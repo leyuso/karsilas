@@ -120,7 +120,7 @@ export function ChatScreen({
     return (
       <div className="relative flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
         {/* Ultra-Clean Header: < Geri | Avatar + Nickname + MM:SS kaldı | Safety Shield */}
-        <header className="px-3.5 py-2.5 border-b border-white/[0.08] bg-[#070913]/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
+        <header className="px-3.5 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-white/[0.08] bg-[#070913]/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onSelectMatch(null)}
@@ -301,7 +301,7 @@ export function ChatScreen({
         </div>
 
         {/* Clean Text-Only Message Composer (NO camera/photo button) */}
-        <footer className="px-3.5 pt-2.5 pb-2.5 border-t border-white/[0.08] bg-[#070913] shrink-0 space-y-2">
+        <footer className="px-3.5 pt-2.5 pb-[max(env(safe-area-inset-bottom),10px)] border-t border-white/[0.08] bg-[#070913] shrink-0 space-y-2">
           {moderationError && (
             <p
               role="alert"
@@ -415,7 +415,7 @@ export function ChatScreen({
     <div className="flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
       <header
         data-testid="chats-list-header"
-        className="h-14 px-4 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
+        className="min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
       >
         <h1 className="text-[20px] font-bold tracking-tight text-[#F8FAFC]">Sohbetler</h1>
       </header>

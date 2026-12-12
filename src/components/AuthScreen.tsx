@@ -188,7 +188,7 @@ export function AuthScreen({
   return (
     <div
       data-testid="auth-screen"
-      className="relative flex flex-col flex-1 w-full max-w-full min-h-0 bg-[#070913] text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
+      className="relative flex-1 w-full max-w-full min-h-0 bg-[#070913] text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
     >
       {/* Subtle Top Ambient Neon Glow (clipped strictly inside viewport) */}
       <div
@@ -198,7 +198,11 @@ export function AuthScreen({
         <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
       </div>
 
-      <div className="relative z-10 flex-1 flex flex-col w-full max-w-full min-w-0 mx-auto px-4 pt-4 pb-safe">
+      <div
+        data-testid="auth-safe-container"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+24px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+      >
+        <div className="my-auto w-full min-w-0 flex flex-col">
         {/* Centered Logo & Clean Title */}
         <div className="flex flex-col items-center text-center">
           <div className="w-13 h-13 rounded-[18px] p-[2px] bg-neon-gradient shadow-neon-dual overflow-hidden">
@@ -785,7 +789,7 @@ export function AuthScreen({
         </div>
 
         {/* Clean Minimal Footer: Standalone KVKK link without bundled checkboxes */}
-        <div className="mt-3 pb-3 flex flex-col items-center gap-1.5 text-center">
+        <div className="mt-4 flex flex-col items-center gap-1.5 text-center">
           <p className="text-[11px] text-[#94A3B8] leading-relaxed">
             Devam ederek{' '}
             <a
@@ -799,6 +803,7 @@ export function AuthScreen({
             </a>
             &apos;ni inceleyebilirsin.
           </p>
+        </div>
         </div>
       </div>
     </div>

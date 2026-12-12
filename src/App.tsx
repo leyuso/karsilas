@@ -79,7 +79,7 @@ import {
 } from './components/ProfileSettingsModals';
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
-import { OfflineIndicator } from './components/PWAInstallBanner';
+import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -1077,6 +1077,12 @@ export default function App() {
             )}
           </>
         )}
+
+        <PWAInstallBanner
+          hasBottomNav={Boolean(
+            !authLoading && authSession && !pendingPhotoSetup && user.onboardingCompleted
+          )}
+        />
       </div>
     </div>
   );

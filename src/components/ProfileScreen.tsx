@@ -252,7 +252,7 @@ export function ProfileScreen({
   if (editing) {
     return (
       <div className="flex flex-col flex-1 min-h-0 bg-[#070913]">
-        <header className="px-4 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+        <header className="px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-white/10 flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => setEditing(false)}
@@ -470,7 +470,7 @@ export function ProfileScreen({
       {/* Clean Minimal Header: < Back + "Profil" + BETA pill (NO Crown) */}
       <header
         data-testid="profile-header"
-        className="h-12 px-4 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
+        className="min-h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <button

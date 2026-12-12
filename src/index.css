@@ -35,6 +35,11 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  #root {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
   input[type='date'] {
     -webkit-appearance: none;
     appearance: none;
@@ -224,13 +229,28 @@
   animation: card-enter-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Safe area padding helpers for notched mobile screens */
+/* Safe area padding helpers for notched / Dynamic Island iOS PWA screens */
 .pb-safe {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-bottom: max(env(safe-area-inset-bottom), 12px);
+}
+
+.pb-safe-lg {
+  padding-bottom: max(env(safe-area-inset-bottom), 16px);
 }
 
 .pt-safe {
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: max(env(safe-area-inset-top), 16px);
+}
+
+.pt-safe-header {
+  padding-top: env(safe-area-inset-top);
+}
+
+.safe-area-inset {
+  padding-top: max(env(safe-area-inset-top), 16px);
+  padding-bottom: max(env(safe-area-inset-bottom), 16px);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 /* Subtle horizontal scrollbar hiding for pill filters */

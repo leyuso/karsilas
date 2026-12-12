@@ -74,11 +74,13 @@ export function ProfilePhotoSetupScreen({
       {/* Subtle Top Ambient Neon Glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[340px] h-[260px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]"
-      />
+        className="pointer-events-none absolute inset-x-0 top-0 h-[260px] overflow-hidden"
+      >
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[340px] h-[260px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
+      </div>
 
       {/* Compact Top Step Bar */}
-      <header className="relative z-10 px-5 pt-4 pb-2 shrink-0">
+      <header className="relative z-10 px-5 pt-[calc(env(safe-area-inset-top)+16px)] pb-2 shrink-0">
         <div className="flex items-center justify-between gap-2 min-h-[36px]">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg p-[1px] bg-neon-gradient shadow-neon-cyan overflow-hidden">

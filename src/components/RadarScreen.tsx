@@ -231,7 +231,7 @@ export function RadarScreen({
       {/* Top Bar: Left (Location Pill) | Center (Enlarged Logo + BETA) | Right (Visibility Toggle) */}
       <header
         data-testid="radar-top-header"
-        className="relative z-[60] h-14 px-3.5 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md grid grid-cols-[1fr_auto_1fr] items-center gap-2 shrink-0"
+        className="relative z-[60] min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-3.5 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md grid grid-cols-[1fr_auto_1fr] items-center gap-2 shrink-0"
       >
         {/* Left: Short Location Label */}
         <div className="flex items-center min-w-0 justify-self-start">

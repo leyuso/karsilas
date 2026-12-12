@@ -66,6 +66,8 @@ import {
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
 import { AuthScreen } from './components/AuthScreen';
+import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
+import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
 import { ProfilePhotoSetupScreen } from './components/ProfilePhotoSetupScreen';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { RadarScreen } from './components/RadarScreen';
@@ -80,6 +82,16 @@ import {
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
+import {
+  hasCompletedIntroOnboarding,
+  markIntroOnboardingDone,
+} from './services/introOnboardingService';
+import {
+  PASSWORD_UPDATED_SUCCESS_MESSAGE,
+  RECOVERY_LINK_EXPIRED_ERROR,
+  cleanAuthUrlParams,
+  parseRecoveryUrlState,
+} from './services/passwordRecoveryService';
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -144,11 +156,44 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
 }
 
 export default function App() {
+  const initialRecoveryUrlRef = useRef(
+    typeof window !== 'undefined'
+      ? parseRecoveryUrlState(window.location.search, window.location.hash)
+      : ({ status: 'none' } as const)
+  );
+  const [introDone, setIntroDone] = useState<boolean>(() =>
+    hasCompletedIntroOnboarding(
+      typeof window !== 'undefined' ? window.localStorage : null,
+      typeof window !== 'undefined' ? window.location.search : ''
+    )
+  );
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<boolean>(() => {
+    const initial = initialRecoveryUrlRef.current;
+    return (
+      initial.status === 'implicit_recovery' ||
+      initial.status === 'token_hash' ||
+      (initial.status === 'pkce_code' && initial.type === 'recovery')
+    );
+  });
+  const isPasswordRecoveryRef = useRef<boolean>(passwordRecoveryMode);
+  const [recoveryAuthError, setRecoveryAuthError] = useState<string | null>(() =>
+    initialRecoveryUrlRef.current.status === 'error'
+      ? initialRecoveryUrlRef.current.errorMessage
+      : null
+  );
+  const [authInitialTab, setAuthInitialTab] = useState<'login' | 'signup'>(() =>
+    initialRecoveryUrlRef.current.status === 'error' ? 'login' : 'signup'
+  );
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
   const isSigningUpRef = useRef<boolean>(false);
   const [user, setUser] = useState<CurrentUserProfile>(() => createEmptyUserProfile());
+
+  const handleCompleteIntro = useCallback(() => {
+    markIntroOnboardingDone(typeof window !== 'undefined' ? window.localStorage : null);
+    setIntroDone(true);
+  }, []);
 
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
@@ -226,24 +271,38 @@ export default function App() {
     if (activeMatches) setMatches(activeMatches);
   }, []);
 
-  // 1. Live Supabase Auth Session Persistence (`getSession` + `onAuthStateChange`)
+  // 1. Live Supabase Auth Session Persistence & Password Recovery Flow (`PASSWORD_RECOVERY`, PKCE, Hash)
   useEffect(() => {
     let cancelled = false;
-    const bootstrap = async () => {
-      const restored = await restoreSupabaseSession();
-      if (cancelled) return;
-      if (restored) {
-        setAuthSession(restored);
-        await hydrateLiveUserData(restored);
-      }
-      setAuthLoading(false);
+    const urlState = initialRecoveryUrlRef.current;
+
+    const enterRecoveryMode = () => {
+      isPasswordRecoveryRef.current = true;
+      setPasswordRecoveryMode(true);
+      setRecoveryAuthError(null);
     };
 
-    void bootstrap();
+    const failRecoveryLink = (message = RECOVERY_LINK_EXPIRED_ERROR) => {
+      isPasswordRecoveryRef.current = false;
+      setPasswordRecoveryMode(false);
+      setRecoveryAuthError(message);
+      setAuthInitialTab('login');
+      cleanAuthUrlParams();
+    };
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, sbSession) => {
+      if (cancelled) return;
+
+      if (event === 'PASSWORD_RECOVERY') {
+        enterRecoveryMode();
+        setAuthLoading(false);
+        return;
+      }
+
       if (event === 'SIGNED_OUT') {
         isSigningUpRef.current = false;
+        isPasswordRecoveryRef.current = false;
+        setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
         setAuthSession(null);
         setIsVisible(false);
@@ -255,22 +314,146 @@ export default function App() {
       }
 
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && sbSession?.user) {
+        // Keep recovery screen active while user sets their new password
+        if (isPasswordRecoveryRef.current) return;
         // While Step 1 registration is transitioning to Step 2 ("Profilini Tamamla"),
         // let handleSignedUp drive the session & photo setup state without skipping Step 2.
         if (isSigningUpRef.current) return;
         void buildSessionFromSupabaseUser(sbSession.user).then((built) => {
-          if (cancelled || isSigningUpRef.current) return;
+          if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
           setAuthSession(built);
           void hydrateLiveUserData(built);
         });
       }
     });
 
+    const bootstrap = async () => {
+      if (urlState.status === 'error') {
+        failRecoveryLink(urlState.errorMessage);
+        setAuthLoading(false);
+        return;
+      }
+
+      if (urlState.status === 'token_hash') {
+        const { error } = await supabase.auth.verifyOtp({
+          type: 'recovery',
+          token_hash: urlState.tokenHash,
+        });
+        if (cancelled) return;
+        if (error) {
+          failRecoveryLink();
+        } else {
+          enterRecoveryMode();
+          cleanAuthUrlParams();
+        }
+        setAuthLoading(false);
+        return;
+      }
+
+      if (urlState.status === 'pkce_code') {
+        const existing = await supabase.auth.getSession();
+        if (cancelled) return;
+        if (!existing.data.session) {
+          const { error } = await supabase.auth.exchangeCodeForSession(urlState.code);
+          if (cancelled) return;
+          if (error) {
+            failRecoveryLink();
+            setAuthLoading(false);
+            return;
+          }
+        }
+        cleanAuthUrlParams();
+        if (isPasswordRecoveryRef.current || urlState.type === 'recovery') {
+          enterRecoveryMode();
+          setAuthLoading(false);
+          return;
+        }
+      }
+
+      if (urlState.status === 'implicit_recovery') {
+        enterRecoveryMode();
+        if (urlState.accessToken && urlState.refreshToken) {
+          const existing = await supabase.auth.getSession();
+          if (!existing.data.session) {
+            const { error } = await supabase.auth.setSession({
+              access_token: urlState.accessToken,
+              refresh_token: urlState.refreshToken,
+            });
+            if (cancelled) return;
+            if (error) {
+              failRecoveryLink();
+              setAuthLoading(false);
+              return;
+            }
+          }
+        }
+        setAuthLoading(false);
+        return;
+      }
+
+      const restored = await restoreSupabaseSession();
+      if (cancelled) return;
+      if (restored && !isPasswordRecoveryRef.current) {
+        setAuthSession(restored);
+        await hydrateLiveUserData(restored);
+      }
+      setAuthLoading(false);
+    };
+
+    const handleHashChange = () => {
+      if (cancelled || typeof window === 'undefined') return;
+      const nextState = parseRecoveryUrlState(window.location.search, window.location.hash);
+      if (nextState.status === 'error') {
+        failRecoveryLink(nextState.errorMessage);
+      } else if (nextState.status === 'implicit_recovery') {
+        enterRecoveryMode();
+        if (nextState.accessToken && nextState.refreshToken) {
+          void supabase.auth
+            .setSession({
+              access_token: nextState.accessToken,
+              refresh_token: nextState.refreshToken,
+            })
+            .then(({ error }) => {
+              if (!cancelled && error) failRecoveryLink();
+            });
+        }
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    void bootstrap();
+
     return () => {
       cancelled = true;
+      window.removeEventListener('hashchange', handleHashChange);
       listener.subscription.unsubscribe();
     };
   }, [hydrateLiveUserData]);
+
+  const handlePasswordRecoverySuccess = useCallback(async () => {
+    cleanAuthUrlParams();
+    isPasswordRecoveryRef.current = false;
+    setPasswordRecoveryMode(false);
+    setRecoveryAuthError(null);
+    markIntroOnboardingDone(typeof window !== 'undefined' ? window.localStorage : null);
+    setIntroDone(true);
+    showToast(PASSWORD_UPDATED_SUCCESS_MESSAGE);
+
+    const restored = await restoreSupabaseSession();
+    if (restored) {
+      setAuthSession(restored);
+      await hydrateLiveUserData(restored);
+    } else {
+      setAuthInitialTab('login');
+    }
+  }, [hydrateLiveUserData, showToast]);
+
+  const handleCancelPasswordRecovery = useCallback(() => {
+    cleanAuthUrlParams();
+    isPasswordRecoveryRef.current = false;
+    setPasswordRecoveryMode(false);
+    setAuthInitialTab('login');
+  }, []);
 
   // 2. Live GPS Tracking (`watchPosition`), Nominatim Reverse Geocoding & `update_my_location` RPC
   const syncGpsCoordinate = useCallback(
@@ -890,18 +1073,28 @@ export default function App() {
         )}
 
         {authLoading ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-[#070913]">
-            <div className="w-14 h-14 rounded-2xl p-[2px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+          <div className="flex-1 flex flex-col items-center justify-center gap-3.5 bg-[#070913]">
+            <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
-                className="w-full h-full object-cover rounded-[14px]"
+                className="w-full h-full object-cover rounded-[21px]"
               />
             </div>
             <p className="text-xs text-[#94A3B8]">Oturum kontrol ediliyor...</p>
           </div>
+        ) : passwordRecoveryMode ? (
+          <PasswordRecoveryScreen
+            onSuccess={handlePasswordRecoverySuccess}
+            onCancelToLogin={handleCancelPasswordRecovery}
+          />
+        ) : !authSession && !introDone && !recoveryAuthError ? (
+          <IntroOnboardingScreen onComplete={handleCompleteIntro} />
         ) : !authSession ? (
           <AuthScreen
+            initialTab={authInitialTab}
+            initialError={recoveryAuthError}
+            onClearInitialError={() => setRecoveryAuthError(null)}
             onAuthenticated={(session) => void handleAuthenticated(session)}
             onSignedUp={(session) => void handleSignedUp(session)}
             onBeginSignUp={() => {
@@ -1078,11 +1271,13 @@ export default function App() {
           </>
         )}
 
-        <PWAInstallBanner
-          hasBottomNav={Boolean(
-            !authLoading && authSession && !pendingPhotoSetup && user.onboardingCompleted
-          )}
-        />
+        {!passwordRecoveryMode && (introDone || Boolean(authSession)) && (
+          <PWAInstallBanner
+            hasBottomNav={Boolean(
+              !authLoading && authSession && !pendingPhotoSetup && user.onboardingCompleted
+            )}
+          />
+        )}
       </div>
     </div>
   );

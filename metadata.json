@@ -1,6 +1,6 @@
 {
   "name": "Karşılaş",
-  "description": "Haritasız, takma ad öncelikli, gerçek zamanlı yakın çevre sosyalleşme radarı.",
+  "description": "Aynı anda, aynı ortamda bulunanlarla anlık karşılaş, sohbet et ve sosyalleş.",
   "requestFramePermissions": [
     "geolocation"
   ]

@@ -1,0 +1,266 @@
+import { type FormEvent, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock } from 'lucide-react';
+import { completePasswordRecovery } from '../services/authService';
+import {
+  MIN_RECOVERY_PASSWORD_LENGTH,
+  PASSWORD_UPDATED_SUCCESS_MESSAGE,
+  validateRecoveryNewPassword,
+} from '../services/passwordRecoveryService';
+
+interface PasswordRecoveryScreenProps {
+  onSuccess: () => void | Promise<void>;
+  onCancelToLogin: () => void;
+}
+
+export function PasswordRecoveryScreen({
+  onSuccess,
+  onCancelToLogin,
+}: PasswordRecoveryScreenProps) {
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const lengthSatisfied = newPassword.length >= MIN_RECOVERY_PASSWORD_LENGTH;
+  const passwordsMatch =
+    confirmPassword.length > 0 && newPassword === confirmPassword;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const validation = validateRecoveryNewPassword(newPassword, confirmPassword);
+    if (!validation.valid) {
+      setError(validation.error ?? 'Lütfen şifre alanlarını kontrol et.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await completePasswordRecovery(newPassword, confirmPassword);
+    setSubmitting(false);
+
+    if (!res.ok) {
+      setError(res.error ?? 'Şifre güncellenemedi. Lütfen tekrar dene.');
+      return;
+    }
+
+    setSuccessMessage(res.message ?? PASSWORD_UPDATED_SUCCESS_MESSAGE);
+    await onSuccess();
+  };
+
+  return (
+    <div
+      data-testid="password-recovery-screen"
+      className="relative flex-1 w-full max-w-full min-h-0 bg-[#070913] text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
+    >
+      {/* Subtle Top Ambient Neon Glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[280px] overflow-hidden"
+      >
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-28 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
+      </div>
+
+      <div
+        data-testid="recovery-safe-container"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+28px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+      >
+        <div className="my-auto w-full min-w-0 flex flex-col">
+          {/* Enlarged Sharp Brand Logo */}
+          <div className="flex flex-col items-center text-center">
+            <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+              <img
+                src="/logo.png"
+                alt="Karşılaş"
+                className="w-full h-full object-cover rounded-[21px] bg-[#070913]"
+              />
+            </div>
+
+            <h1
+              data-testid="recovery-heading"
+              className="mt-3.5 text-[23px] font-extrabold tracking-tight text-[#F8FAFC]"
+            >
+              Yeni Şifre Belirle
+            </h1>
+            <p className="mt-1 text-xs text-[#94A3B8] max-w-[300px] leading-snug">
+              Hesabın için yeni ve güvenli bir şifre oluştur.
+            </p>
+          </div>
+
+          {/* Dark Glassmorphic Form Card */}
+          <div className="mt-5 w-full max-w-full min-w-0 rounded-3xl glass-surface p-5 overflow-hidden">
+            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+              <div className="flex items-center gap-2.5 pb-1 border-b border-white/[0.06]">
+                <div className="w-9 h-9 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/30 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4 text-[#00E5FF]" strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#F8FAFC]">Şifre Sıfırlama</p>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    En az {MIN_RECOVERY_PASSWORD_LENGTH} karakterden oluşan yeni şifreni gir.
+                  </p>
+                </div>
+              </div>
+
+              {/* Yeni Şifre */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="recovery-new-password"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  Yeni Şifre
+                </label>
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                  <Lock
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="recovery-new-password"
+                    data-testid="recovery-new-password-input"
+                    type={showNewPw ? 'text' : 'password'}
+                    placeholder="En az 6 karakter"
+                    value={newPassword}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      setError(null);
+                    }}
+                    autoComplete="new-password"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                  <button
+                    type="button"
+                    data-testid="recovery-toggle-new-pw"
+                    onClick={() => setShowNewPw((prev) => !prev)}
+                    aria-label={showNewPw ? 'Yeni şifreyi gizle' : 'Yeni şifreyi göster'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p
+                  className={`text-[11px] px-0.5 transition-colors ${
+                    newPassword.length === 0
+                      ? 'text-[#94A3B8]'
+                      : lengthSatisfied
+                        ? 'text-[#34D399]'
+                        : 'text-[#FCA5A5]'
+                  }`}
+                >
+                  En az {MIN_RECOVERY_PASSWORD_LENGTH} karakter olmalıdır.
+                </p>
+              </div>
+
+              {/* Yeni Şifre Tekrar */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="recovery-confirm-password"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  Yeni Şifre Tekrar
+                </label>
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                  <Lock
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="recovery-confirm-password"
+                    data-testid="recovery-confirm-password-input"
+                    type={showConfirmPw ? 'text' : 'password'}
+                    placeholder="Yeni şifreni tekrar gir"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setError(null);
+                    }}
+                    autoComplete="new-password"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                  <button
+                    type="button"
+                    data-testid="recovery-toggle-confirm-pw"
+                    onClick={() => setShowConfirmPw((prev) => !prev)}
+                    aria-label={
+                      showConfirmPw ? 'Tekrar şifresini gizle' : 'Tekrar şifresini göster'
+                    }
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    {showConfirmPw ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                {confirmPassword.length > 0 && (
+                  <p
+                    className={`text-[11px] px-0.5 ${
+                      passwordsMatch ? 'text-[#34D399]' : 'text-[#FCA5A5]'
+                    }`}
+                  >
+                    {passwordsMatch
+                      ? 'Şifreler eşleşiyor.'
+                      : 'Şifreler birbiriyle eşleşmiyor.'}
+                  </p>
+                )}
+              </div>
+
+              {error && (
+                <p
+                  role="alert"
+                  data-testid="recovery-error-banner"
+                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                >
+                  {error}
+                </p>
+              )}
+
+              {successMessage && (
+                <p
+                  role="status"
+                  data-testid="recovery-success-banner"
+                  className="flex items-center gap-2 text-xs font-medium text-[#A7F3D0] bg-[#10B981]/12 border border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                  <span>{successMessage}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                data-testid="recovery-submit-btn"
+                className="w-full min-h-[50px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Güncelleniyor...</span>
+                  </>
+                ) : (
+                  <span>Şifreyi Güncelle</span>
+                )}
+              </button>
+            </form>
+          </div>
+
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              data-testid="recovery-back-login-btn"
+              onClick={onCancelToLogin}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.2} />
+              <span>Giriş Ekranına Dön</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

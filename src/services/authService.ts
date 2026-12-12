@@ -20,6 +20,11 @@ import {
   uploadCompressedPhotoBlobToSupabase,
 } from './betaSupabaseService';
 import type { Gender, IntentId, RadiusMeters } from '../types/radar';
+import {
+  PASSWORD_UPDATED_SUCCESS_MESSAGE,
+  RECOVERY_LINK_EXPIRED_ERROR,
+  validateRecoveryNewPassword,
+} from './passwordRecoveryService';
 
 export interface AuthSession {
   userId: string;
@@ -739,6 +744,41 @@ export async function updateAccountPassword(
       return { ok: false, error: error.message || 'Şifre güncellenemedi.' };
     }
     return { ok: true, message: 'Şifren başarıyla güncellendi.' };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function completePasswordRecovery(
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; error?: string; message?: string }> {
+  const check = validateRecoveryNewPassword(newPassword, confirmPassword);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  try {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      const msg = error.message.toLowerCase();
+      if (msg.includes('different from the old password') || msg.includes('same password')) {
+        return { ok: false, error: 'Yeni şifre mevcut şifrenden farklı olmalıdır.' };
+      }
+      if (
+        msg.includes('session missing') ||
+        msg.includes('expired') ||
+        msg.includes('invalid') ||
+        msg.includes('not authenticated')
+      ) {
+        return { ok: false, error: RECOVERY_LINK_EXPIRED_ERROR };
+      }
+      return { ok: false, error: error.message || 'Şifre güncellenemedi.' };
+    }
+    return { ok: true, message: PASSWORD_UPDATED_SUCCESS_MESSAGE };
   } catch {
     return {
       ok: false,

@@ -1,4 +1,4 @@
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -31,6 +31,9 @@ interface AuthScreenProps {
   onSignedUp: (session: AuthSession) => void;
   onBeginSignUp?: () => void;
   onSignUpFailed?: () => void;
+  initialTab?: AuthTab;
+  initialError?: string | null;
+  onClearInitialError?: () => void;
 }
 
 type AuthTab = 'login' | 'signup';
@@ -40,8 +43,11 @@ export function AuthScreen({
   onSignedUp,
   onBeginSignUp,
   onSignUpFailed,
+  initialTab = 'signup',
+  initialError = null,
+  onClearInitialError,
 }: AuthScreenProps) {
-  const [tab, setTab] = useState<AuthTab>('signup');
+  const [tab, setTab] = useState<AuthTab>(initialError ? 'login' : initialTab);
 
   // Login & Forgot Password state
   const [loginEmail, setLoginEmail] = useState('');
@@ -60,7 +66,15 @@ export function AuthScreen({
   const [showSignupPw, setShowSignupPw] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
+
+  useEffect(() => {
+    if (initialError) {
+      setTab('login');
+      setForgotMode(false);
+      setError(initialError);
+    }
+  }, [initialError]);
 
   const todayIso = new Date().toISOString().split('T')[0];
 
@@ -97,6 +111,7 @@ export function AuthScreen({
     setForgotMode(false);
     setResetSuccess(null);
     setError(null);
+    onClearInitialError?.();
   };
 
   const handleLoginSubmit = async (e: FormEvent) => {
@@ -200,26 +215,27 @@ export function AuthScreen({
 
       <div
         data-testid="auth-safe-container"
-        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+24px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+28px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
       >
         <div className="my-auto w-full min-w-0 flex flex-col">
-        {/* Centered Logo & Clean Title */}
+        {/* Centered Enlarged Logo & Clean Title */}
         <div className="flex flex-col items-center text-center">
-          <div className="w-13 h-13 rounded-[18px] p-[2px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+          <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
             <img
               src="/logo.png"
               alt="Karşılaş"
-              className="w-full h-full object-cover rounded-[16px] bg-[#070913]"
+              data-testid="auth-brand-logo"
+              className="w-full h-full object-cover rounded-[21px] bg-[#070913]"
             />
           </div>
 
           <h1
             data-testid="auth-heading"
-            className="mt-2.5 text-[21px] font-extrabold tracking-tight text-[#F8FAFC]"
+            className="mt-3.5 text-[23px] font-extrabold tracking-tight text-[#F8FAFC]"
           >
             Karşılaş
           </h1>
-          <p className="mt-0.5 text-[11.5px] text-[#94A3B8] max-w-[300px] leading-snug">
+          <p className="mt-1 text-xs text-[#94A3B8] max-w-[300px] leading-snug">
             Aynı anda, aynı ortamda bulunanlarla anlık karşılaş ve sosyalleş.
           </p>
         </div>

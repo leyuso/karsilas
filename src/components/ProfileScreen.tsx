@@ -267,7 +267,7 @@ export function ProfileScreen({
 
         <form
           onSubmit={handleSaveProfile}
-          className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 pb-24 space-y-4"
+          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-24 space-y-4"
         >
           {/* Up to 3 Profile Photos + Optional Abstract Avatar Picker */}
           <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-3.5">
@@ -330,7 +330,7 @@ export function ProfileScreen({
                 setEditNickname(e.target.value);
                 setEditError(null);
               }}
-              className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
             />
           </div>
 
@@ -398,7 +398,7 @@ export function ProfileScreen({
                 setEditError(null);
               }}
               placeholder="Mesleğiniz"
-              className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
             />
           </div>
 
@@ -443,7 +443,7 @@ export function ProfileScreen({
                 setEditLiveNote(e.target.value.slice(0, 90));
                 setEditError(null);
               }}
-              className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
             />
           </div>
 
@@ -738,7 +738,7 @@ export function ProfileScreen({
                         onChange={(e) => setNewZoneLabel(e.target.value)}
                         placeholder="Etiket (ör. Ev, İş, Okul)"
                         aria-label="Kör bölge etiketi"
-                        className="w-full min-h-[40px] rounded-lg bg-[#070913] border border-white/10 px-3 text-xs text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#10B981]"
+                        className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-lg bg-[#070913] border border-white/10 px-3 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#10B981]"
                       />
 
                       <div className="space-y-1">

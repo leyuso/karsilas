@@ -873,8 +873,8 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex items-center justify-center sm:py-4">
-      <div className="relative w-full max-w-[430px] h-[100dvh] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
+    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex items-center justify-center sm:py-4">
+      <div className="relative w-full max-w-[430px] min-h-[100dvh] h-[100dvh] sm:min-h-0 sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
 
         {toastMessage && (

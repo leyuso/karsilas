@@ -401,7 +401,7 @@ export function ProfileSettingsModals({
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Güçlü bir şifre oluşturun"
                     autoComplete="new-password"
-                    className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/12 pl-10 pr-11 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF]"
                   />
                   <button
                     type="button"
@@ -463,7 +463,7 @@ export function ProfileSettingsModals({
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     autoComplete="new-password"
-                    className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/12 pl-10 pr-11 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
                   />
                   <button
                     type="button"
@@ -625,7 +625,7 @@ export function ProfileSettingsModals({
                     value={feedbackEmail}
                     onChange={(e) => setFeedbackEmail(e.target.value)}
                     placeholder="E-posta adresiniz"
-                    className="w-full min-h-[40px] rounded-xl bg-[#070913] border border-white/12 px-3 text-xs text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-[#070913] border border-white/12 px-3 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
                   />
                 </div>
 
@@ -982,7 +982,7 @@ export function ProfileSettingsModals({
                     onChange={(e) => setDeleteConfirmText(e.target.value)}
                     placeholder="SİL"
                     autoComplete="off"
-                    className="w-full min-h-[42px] rounded-xl bg-[#070913] border border-[#EF4444]/40 px-3 text-xs font-bold tracking-wider text-[#F8FAFC] placeholder:text-[#94A3B8]/40 focus:outline-none focus:border-[#EF4444]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-[#070913] border border-[#EF4444]/40 px-3 text-base font-bold tracking-wider text-[#F8FAFC] placeholder:text-[#94A3B8]/40 focus:outline-none focus:border-[#EF4444]"
                   />
                 </div>
 

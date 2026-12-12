@@ -324,7 +324,7 @@ export function ChatScreen({
               disabled={isPeerSuspended}
               placeholder={isPeerSuspended ? 'Sohbet kilitlendi' : 'Mesaj yaz...'}
               aria-label="Mesaj yaz"
-              className="flex-1 min-h-[44px] rounded-2xl bg-[#101426] border border-white/10 px-4 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] disabled:opacity-50"
+              className="flex-1 min-w-0 min-h-[44px] rounded-2xl bg-[#101426] border border-white/10 px-4 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] disabled:opacity-50"
             />
             <button
               type="submit"

@@ -188,15 +188,17 @@ export function AuthScreen({
   return (
     <div
       data-testid="auth-screen"
-      className="relative flex flex-col flex-1 min-h-0 bg-[#070913] text-[#F8FAFC] overflow-y-auto overscroll-contain"
+      className="relative flex flex-col flex-1 w-full max-w-full min-h-0 bg-[#070913] text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
     >
-      {/* Subtle Top Ambient Neon Glow */}
+      {/* Subtle Top Ambient Neon Glow (clipped strictly inside viewport) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[340px] h-[260px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]"
-      />
+        className="pointer-events-none absolute inset-x-0 top-0 h-[260px] overflow-hidden"
+      >
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
+      </div>
 
-      <div className="relative z-10 flex-1 flex flex-col px-5 pt-4 pb-safe">
+      <div className="relative z-10 flex-1 flex flex-col w-full max-w-full min-w-0 mx-auto px-4 pt-4 pb-safe">
         {/* Centered Logo & Clean Title */}
         <div className="flex flex-col items-center text-center">
           <div className="w-13 h-13 rounded-[18px] p-[2px] bg-neon-gradient shadow-neon-dual overflow-hidden">
@@ -222,7 +224,7 @@ export function AuthScreen({
         <div
           role="tablist"
           aria-label="Hesap işlemleri"
-          className="mt-3.5 grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#101426] border border-white/[0.08]"
+          className="mt-3.5 w-full grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#101426] border border-white/[0.08]"
         >
           <button
             type="button"
@@ -255,7 +257,7 @@ export function AuthScreen({
         </div>
 
         {/* Auth Form Container */}
-        <div className="mt-3 rounded-3xl glass-surface p-4">
+        <div className="mt-3 w-full max-w-full min-w-0 rounded-3xl glass-surface p-4 overflow-hidden">
           {tab === 'signup' ? (
             <form onSubmit={handleSignUpSubmit} className="space-y-3" noValidate>
               {/* Subtle Step 1/2 Header */}
@@ -285,7 +287,7 @@ export function AuthScreen({
                 >
                   Ad Soyad
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <User
                     className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
@@ -303,7 +305,7 @@ export function AuthScreen({
                     }}
                     aria-describedby="signup-fullname-helper"
                     autoComplete="name"
-                    className="w-full min-h-[44px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
@@ -386,9 +388,9 @@ export function AuthScreen({
                 >
                   Doğum Tarihi
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Calendar
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10"
                     strokeWidth={2}
                   />
                   <input
@@ -405,7 +407,7 @@ export function AuthScreen({
                     aria-invalid={birthDateStatus.isUnderage || birthDateStatus.isFuture}
                     aria-describedby="signup-birthdate-helper"
                     autoComplete="bday"
-                    className={`w-full min-h-[44px] rounded-xl bg-[#070913]/90 border pl-10 pr-3.5 text-sm text-[#F8FAFC] [color-scheme:dark] focus:outline-none transition-colors ${
+                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border pl-10 pr-3.5 text-base text-[#F8FAFC] [color-scheme:dark] focus:outline-none transition-colors ${
                       birthDateStatus.isUnderage || birthDateStatus.isFuture
                         ? 'border-[#EF4444]/75 focus:border-[#EF4444]'
                         : 'border-white/12 focus:border-[#00E5FF]'
@@ -449,7 +451,7 @@ export function AuthScreen({
                 >
                   E-posta
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Mail
                     className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
@@ -466,7 +468,7 @@ export function AuthScreen({
                     }}
                     aria-describedby="signup-email-helper"
                     autoComplete="email"
-                    className="w-full min-h-[44px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
@@ -486,7 +488,7 @@ export function AuthScreen({
                 >
                   Şifre
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <KeyRound
                     className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
@@ -503,7 +505,7 @@ export function AuthScreen({
                     }}
                     aria-describedby={signupPassword.length > 0 ? 'signup-password-rules' : undefined}
                     autoComplete="new-password"
-                    className="w-full min-h-[44px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
                   />
                   <button
                     type="button"
@@ -606,7 +608,7 @@ export function AuthScreen({
                 >
                   E-posta
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Mail
                     className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
@@ -623,7 +625,7 @@ export function AuthScreen({
                       setResetSuccess(null);
                     }}
                     autoComplete="email"
-                    className="w-full min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
               </div>
@@ -674,7 +676,7 @@ export function AuthScreen({
                 >
                   E-posta
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Mail
                     className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
@@ -691,7 +693,7 @@ export function AuthScreen({
                     }}
                     aria-describedby="login-email-helper"
                     autoComplete="email"
-                    className="w-full min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
@@ -709,7 +711,7 @@ export function AuthScreen({
                 >
                   Şifre
                 </label>
-                <div className="relative">
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Lock
                     className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
@@ -725,7 +727,7 @@ export function AuthScreen({
                       setError(null);
                     }}
                     autoComplete="current-password"
-                    className="w-full min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
                   />
                   <button
                     type="button"

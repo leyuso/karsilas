@@ -95,8 +95,12 @@ export interface NearbyProfileRecord {
   isVerified: boolean;
   verifiedAt?: number;
   status: AccountStatus;
-  /** Server-side proximity in meters — NEVER rendered in UI */
+  /** Server-side proximity in meters */
   serverDistanceMeters: number;
+  /** True when the row came directly from get_nearby_users PostGIS RPC */
+  fromNearbyRpc?: boolean;
+  /** False when the RPC row did not specify a category */
+  hasExplicitCategory?: boolean;
   /** Broad neighborhood/district label — never exact coordinates */
   areaLabel: string;
   sessionExpiresAt: number;
@@ -116,6 +120,7 @@ export interface DiscoveryCardProfile {
   occupation?: string;
   photos: ProfilePhoto[];
   intent: IntentId;
+  hasExplicitCategory?: boolean;
   liveNote: string;
   areaLabel: string;
   distanceMeters?: number;

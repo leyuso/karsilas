@@ -4,7 +4,6 @@ import type {
   ChatMessage,
   CurrentUserProfile,
   Gender,
-  IntentFilter,
   IntentId,
   MatchThread,
   NearbyProfileRecord,
@@ -12,13 +11,14 @@ import type {
   ReportCategoryId,
 } from '../types/radar';
 import { formatPostgisPointWkt, getDefaultAvatarForGender } from './complianceService';
-import { CONTINUOUS_VISIBILITY_RPC_MINUTES, MATCH_TTL_MS } from './radarService';
+import { MATCH_TTL_MS } from './radarService';
 import {
-  filterAndMapNearbyProfileRows,
+  mapNearbyUsersRpcRows,
   normalizeProfileGender,
   normalizeProfileIntent,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
+  type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
@@ -98,19 +98,13 @@ export async function ensureUserProfileUpsert(params: {
 
     return await executeProfileWrite('upsert', params.userId, {
       id: params.userId,
-      full_name: cleanName,
       nickname: cleanName,
-      birth_date: params.birthDate || undefined,
-      age: typeof params.age === 'number' && params.age >= 18 ? Math.round(params.age) : undefined,
-      gender: params.gender ?? null,
       profession: params.profession?.trim() || null,
+      gender: params.gender ?? null,
       category: params.category ?? 'coffee',
-      bio: cleanNote,
       status_note: cleanNote,
       avatar_url: params.avatarUrl || defaultAvatar,
-      radar_radius: safeRadius,
       radius_meters: safeRadius,
-      last_seen_at: new Date().toISOString(),
     });
   } catch (err) {
     console.error('[Karşılaş Supabase] ensureUserProfileUpsert exception:', err);
@@ -121,77 +115,36 @@ export async function ensureUserProfileUpsert(params: {
   }
 }
 
-export interface UpsertPresenceParams {
-  userId: string;
-  fullName: string;
-  birthDate?: string;
-  age?: number;
-  gender?: Gender;
-  profession?: string;
-  category: IntentId;
-  bio: string;
-  avatarUrl?: string;
-  lat: number | null;
-  lng: number | null;
-  locationName?: string | null;
-  isVisible: boolean;
-  radiusMeters: RadiusMeters;
-}
-
 /**
- * Immediately upserts the current user's live location, visibility, category, radius,
- * profile metadata, and UTC `last_seen_at` directly to `public.profiles`.
+ * Persists the current user's live GPS location exclusively via the PostGIS RPC
+ * `upsert_user_location({ p_lat, p_lng })`. Never writes raw lat/lng columns directly
+ * to `public.user_locations`.
  */
-export async function upsertUserPresenceInSupabase(
-  params: UpsertPresenceParams
+export async function upsertUserLocationRpc(
+  lat: number,
+  lng: number
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!params.userId) {
-    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { ok: false, error: 'Geçersiz konum koordinatları.' };
   }
 
   try {
-    const nowIso = new Date().toISOString();
-    const visibleUntilIso = params.isVisible
-      ? new Date(Date.now() + CONTINUOUS_VISIBILITY_RPC_MINUTES * 60_000).toISOString()
-      : null;
-    const cleanName = params.fullName.trim() || 'Misafir';
-    const cleanBio = params.bio.trim() || 'Şu an yakın çevrede sohbete açığım.';
-    const defaultAvatar = getDefaultAvatarForGender(params.gender).src;
-    const safeRadius = normalizeRadiusMeters(params.radiusMeters);
-    const hasCoords =
-      params.isVisible &&
-      typeof params.lat === 'number' &&
-      Number.isFinite(params.lat) &&
-      typeof params.lng === 'number' &&
-      Number.isFinite(params.lng);
-
-    return await executeProfileWrite('upsert', params.userId, {
-      id: params.userId,
-      full_name: cleanName,
-      nickname: cleanName,
-      birth_date: params.birthDate || undefined,
-      age: typeof params.age === 'number' && params.age >= 18 ? Math.round(params.age) : undefined,
-      gender: params.gender ?? null,
-      profession: params.profession?.trim() || null,
-      category: params.category,
-      bio: cleanBio,
-      status_note: cleanBio,
-      avatar_url: params.avatarUrl || defaultAvatar,
-      latitude: hasCoords ? params.lat : null,
-      longitude: hasCoords ? params.lng : null,
-      location_name: hasCoords ? params.locationName?.trim() || 'Konum Aktif' : null,
-      district: hasCoords ? params.locationName?.trim() || 'Konum Aktif' : null,
-      is_visible: params.isVisible,
-      radar_radius: safeRadius,
-      radius_meters: safeRadius,
-      last_seen_at: nowIso,
-      visible_until: visibleUntilIso,
+    const { error } = await supabase.rpc('upsert_user_location', {
+      p_lat: lat,
+      p_lng: lng,
     });
+
+    if (error) {
+      console.error('upsert_user_location error:', error);
+      return { ok: false, error: error.message };
+    }
+
+    return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] upsertUserPresenceInSupabase exception:', err);
+    console.error('upsert_user_location error:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Konum ve görünürlük kaydedilemedi.',
+      error: err instanceof Error ? err.message : 'Konum kaydedilemedi.',
     };
   }
 }
@@ -404,171 +357,86 @@ export async function uploadCompressedPhotoBlobToSupabase(
   }
 }
 
-export type UpdateLocationRpcResult =
-  | { status: 'visible' }
-  | { status: 'in_blind_zone'; zoneLabel: string }
-  | { status: 'error'; error: string };
-
-export async function updateMyLocationRpc(params: {
-  lat: number;
-  lng: number;
-  district: string;
-  durationMinutes?: number;
-}): Promise<UpdateLocationRpcResult> {
-  try {
-    const { data, error } = await supabase.rpc('update_my_location', {
-      p_lat: params.lat,
-      p_lng: params.lng,
-      p_district: params.district,
-      p_duration_minutes: params.durationMinutes ?? CONTINUOUS_VISIBILITY_RPC_MINUTES,
-    });
-
-    if (error) {
-      console.error('[Karşılaş Supabase] update_my_location RPC error:', error);
-      return { status: 'error', error: error.message };
-    }
-
-    const payload = (Array.isArray(data) ? data[0] : data) as
-      | { status?: string; zone_label?: string }
-      | null
-      | undefined;
-
-    if (payload?.status === 'in_blind_zone') {
-      return {
-        status: 'in_blind_zone',
-        zoneLabel: payload.zone_label || 'Kör Bölge',
-      };
-    }
-
-    return { status: 'visible' };
-  } catch (err) {
-    console.error('[Karşılaş Supabase] update_my_location RPC exception:', err);
-    return {
-      status: 'error',
-      error: err instanceof Error ? err.message : 'Konum güncellenemedi.',
-    };
-  }
-}
-
 export async function clearMyLocationInSupabase(userId: string): Promise<void> {
   if (!userId) return;
   try {
-    await executeProfileWrite('update', userId, {
-      is_visible: false,
-      latitude: null,
-      longitude: null,
-      location_name: null,
-      district: null,
-      location: null,
-      visible_until: null,
-      last_seen_at: new Date().toISOString(),
-    });
+    const { error } = await supabase
+      .from('user_locations')
+      .delete()
+      .eq('user_id', userId);
+    if (error) {
+      console.error('clear user_locations error:', error);
+    }
   } catch (err) {
-    console.error('[Karşılaş Supabase] clearMyLocationInSupabase exception:', err);
+    console.error('clear user_locations error:', err);
   }
 }
 
 /**
- * Fetches live visible nearby users directly from `public.profiles` (`is_visible = true`,
- * `id != currentUserId`, `latitude IS NOT NULL`, `longitude IS NOT NULL`), computing Haversine
- * distance in meters and applying the viewing user's selected radius and category filter.
- * Falls back to `get_nearby_profiles` RPC if direct table columns are not yet present.
+ * Fetches nearby users exclusively via the PostGIS RPC `get_nearby_users`.
+ * Enriches returned rows with optional `public.profiles` metadata (avatar, gender, category, note)
+ * on a best-effort basis without ever dropping any row returned by `get_nearby_users`.
  */
-export async function fetchNearbyProfilesFromSupabase(params: {
+export async function fetchNearbyUsersViaRpc(params: {
   currentUserId: string;
   lat: number;
   lng: number;
   radiusMeters: RadiusMeters;
-  category: IntentFilter;
 }): Promise<NearbyProfileRecord[]> {
-  const safeRadius = normalizeRadiusMeters(params.radiusMeters);
-  const directRows: RawSupabaseProfileRow[] = [];
-  let directQuerySucceeded = false;
+  const safeRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
 
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('is_visible', true)
-      .neq('id', params.currentUserId)
-      .not('latitude', 'is', null)
-      .not('longitude', 'is', null);
-
-    if (error) {
-      console.error('[Karşılaş Supabase] direct nearby profiles query error:', {
-        code: error.code,
-        message: error.message,
-        details: error.details,
-        hint: error.hint,
-      });
-    } else if (Array.isArray(data)) {
-      directQuerySucceeded = true;
-      directRows.push(...(data as RawSupabaseProfileRow[]));
-    }
-  } catch (err) {
-    console.error('[Karşılaş Supabase] direct nearby profiles query exception:', err);
-  }
-
-  const mappedDirect = filterAndMapNearbyProfileRows(directRows, {
-    currentUserId: params.currentUserId,
-    viewerLat: params.lat,
-    viewerLng: params.lng,
-    radiusMeters: safeRadius,
-    categoryFilter: params.category,
-  });
-
-  if (directQuerySucceeded && mappedDirect.length > 0) {
-    return mappedDirect;
-  }
-
-  // Fallback / supplemental check via PostGIS RPC if direct table query failed or returned 0 rows
-  try {
-    const { data: rpcData, error: rpcError } = await supabase.rpc('get_nearby_profiles', {
+    const { data, error } = await supabase.rpc('get_nearby_users', {
       p_lat: params.lat,
       p_lng: params.lng,
-      p_radius_meters: safeRadius,
-      p_category: params.category === 'all' ? null : params.category,
+      p_radius_meters: safeRadiusMeters,
     });
 
-    if (rpcError) {
-      if (!directQuerySucceeded) {
-        console.error('[Karşılaş Supabase] get_nearby_profiles RPC error:', rpcError);
+    if (error) {
+      console.error('get_nearby_users error:', error);
+      return [];
+    }
+
+    const rpcRows = Array.isArray(data) ? (data as NearbyUserRpcRow[]) : [];
+    if (rpcRows.length === 0) {
+      return [];
+    }
+
+    const userIds = Array.from(
+      new Set(
+        rpcRows
+          .map((row) => String(row?.user_id ?? row?.id ?? '').trim())
+          .filter((id) => id.length > 0 && id !== params.currentUserId)
+      )
+    );
+
+    const profileMap = new Map<string, RawSupabaseProfileRow>();
+    if (userIds.length > 0) {
+      try {
+        const { data: profileRows } = await supabase
+          .from('profiles')
+          .select('*')
+          .in('id', userIds);
+        if (Array.isArray(profileRows)) {
+          for (const row of profileRows as RawSupabaseProfileRow[]) {
+            if (row?.id) {
+              profileMap.set(String(row.id), row);
+            }
+          }
+        }
+      } catch {
+        // Best-effort enrichment only; render RPC rows even if profiles lookup is restricted
       }
-      return mappedDirect;
     }
 
-    if (Array.isArray(rpcData) && rpcData.length > 0) {
-      return filterAndMapNearbyProfileRows(rpcData as RawSupabaseProfileRow[], {
-        currentUserId: params.currentUserId,
-        viewerLat: params.lat,
-        viewerLng: params.lng,
-        radiusMeters: safeRadius,
-        categoryFilter: params.category,
-      });
-    }
+    return mapNearbyUsersRpcRows(rpcRows, {
+      currentUserId: params.currentUserId,
+      profileById: profileMap,
+    });
   } catch (err) {
-    if (!directQuerySucceeded) {
-      console.error('[Karşılaş Supabase] get_nearby_profiles RPC exception:', err);
-    }
+    console.error('get_nearby_users error:', err);
+    return [];
   }
-
-  return mappedDirect;
-}
-
-export async function fetchNearbyProfilesRpc(params: {
-  currentUserId?: string;
-  lat: number;
-  lng: number;
-  radiusMeters: RadiusMeters;
-  category: IntentFilter;
-}): Promise<NearbyProfileRecord[] | null> {
-  return fetchNearbyProfilesFromSupabase({
-    currentUserId: params.currentUserId ?? '',
-    lat: params.lat,
-    lng: params.lng,
-    radiusMeters: params.radiusMeters,
-    category: params.category,
-  });
 }
 
 export async function swipeUserRpc(params: {

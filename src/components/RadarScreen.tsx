@@ -593,10 +593,12 @@ export function RadarScreen({
                         {topCard.occupation}
                       </span>
                     )}
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.12] border border-white/15 text-[11px] font-medium text-[#00E5FF] shrink-0">
-                      <IntentIcon intent={topCard.intent} className="w-3 h-3 shrink-0" />
-                      <span>{getIntentMeta(topCard.intent).label}</span>
-                    </span>
+                    {topCard.hasExplicitCategory !== false && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.12] border border-white/15 text-[11px] font-medium text-[#00E5FF] shrink-0">
+                        <IntentIcon intent={topCard.intent} className="w-3 h-3 shrink-0" />
+                        <span>{getIntentMeta(topCard.intent).label}</span>
+                      </span>
+                    )}
                     {topCard.distanceLabel && (
                       <span
                         data-testid="radar-card-distance"
@@ -609,9 +611,11 @@ export function RadarScreen({
                   </div>
 
                   {/* Short Status Note */}
-                  <p className="text-[13px] text-white/90 leading-snug line-clamp-2 drop-shadow-sm pt-0.5">
-                    {topCard.liveNote}
-                  </p>
+                  {topCard.liveNote && (
+                    <p className="text-[13px] text-white/90 leading-snug line-clamp-2 drop-shadow-sm pt-0.5">
+                      {topCard.liveNote}
+                    </p>
+                  )}
                 </div>
 
                 {/* Free Geri Al + Primary Tanışalım Bar */}

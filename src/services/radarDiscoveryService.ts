@@ -55,8 +55,22 @@ export function normalizeRadiusMeters(raw?: number | string | null): RadiusMeter
   return 500;
 }
 
+export interface NearbyUserRpcRow {
+  user_id?: string | null;
+  id?: string | null;
+  nickname?: string | null;
+  full_name?: string | null;
+  profession?: string | null;
+  distance_meters?: number | string | null;
+  updated_at?: string | null;
+}
+
+export function isValidIntentId(raw?: string | null): raw is IntentId {
+  return raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social';
+}
+
 export function normalizeProfileIntent(raw?: string | null): IntentId {
-  if (raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social') {
+  if (isValidIntentId(raw)) {
     return raw;
   }
   return 'coffee';
@@ -133,16 +147,14 @@ export function isPresenceRecentlyActive(
 }
 
 export function formatApproximateDistanceLabel(distanceMeters: number): string {
-  const safeMeters = Math.max(0, Math.round(distanceMeters));
-  if (safeMeters <= 50) {
+  const safeMeters = Number.isFinite(distanceMeters) ? Math.max(0, distanceMeters) : 0;
+  if (safeMeters < 50) {
     return '50m içinde';
   }
   if (safeMeters < 1000) {
-    const rounded = Math.max(60, Math.round(safeMeters / 10) * 10);
-    return `${rounded}m`;
+    return `${Math.round(safeMeters)} m`;
   }
-  const km = (Math.round(safeMeters / 100) / 10).toFixed(1).replace('.', ',');
-  return `${km} km`;
+  return `${(safeMeters / 1000).toFixed(1)} km`;
 }
 
 /**
@@ -275,4 +287,105 @@ export function filterAndMapNearbyProfileRows(
   }
 
   return results.sort((a, b) => a.serverDistanceMeters - b.serverDistanceMeters);
+}
+
+/**
+ * Maps rows returned directly by the Supabase PostGIS `get_nearby_users` RPC
+ * (`{ user_id, nickname, profession, distance_meters, updated_at }`) into Radar cards.
+ * NEVER drops returned users when optional fields (category, bio, age, profession, nickname)
+ * are null or empty.
+ */
+export function mapNearbyUsersRpcRows(
+  rows: NearbyUserRpcRow[],
+  options: {
+    currentUserId?: string;
+    profileById?: Map<string, RawSupabaseProfileRow>;
+    nowMs?: number;
+  } = {}
+): NearbyProfileRecord[] {
+  const nowMs = options.nowMs ?? Date.now();
+  const seenIds = new Set<string>();
+  const mapped: NearbyProfileRecord[] = [];
+
+  for (const row of rows) {
+    const uid = String(row?.user_id ?? row?.id ?? '').trim();
+    if (!uid) continue;
+    if (options.currentUserId && uid === options.currentUserId) continue;
+    if (seenIds.has(uid)) continue;
+    seenIds.add(uid);
+
+    const enriched = options.profileById?.get(uid);
+    const displayName =
+      (row.nickname ?? '').trim() ||
+      (row.full_name ?? '').trim() ||
+      (enriched?.nickname ?? '').trim() ||
+      (enriched?.full_name ?? '').trim() ||
+      'Kullanıcı';
+
+    const profession =
+      (row.profession ?? '').trim() ||
+      (enriched?.profession ?? '').trim() ||
+      undefined;
+
+    const rawDistance = parseCoordinateNumber(row.distance_meters);
+    const safeDistanceMeters = rawDistance !== null ? Math.max(0, rawDistance) : 0;
+
+    const gender = normalizeProfileGender(enriched?.gender);
+    const avatarSrc = enriched?.avatar_url || getDefaultAvatarForGender(gender).src;
+    const resolvedAge =
+      typeof enriched?.age === 'number' && enriched.age >= 18
+        ? Math.round(enriched.age)
+        : computeAdultAgeFromBirthDate(enriched?.birth_date, new Date(nowMs));
+
+    const hasExplicitCategory = isValidIntentId(enriched?.category);
+    const intent = normalizeProfileIntent(enriched?.category);
+    const liveNote =
+      (enriched?.status_note ?? '').trim() ||
+      (enriched?.bio ?? '').trim() ||
+      '';
+
+    const updatedMs = row.updated_at ? Date.parse(row.updated_at) : NaN;
+    const sessionExpiresAt = Number.isFinite(updatedMs)
+      ? updatedMs + PRESENCE_ACTIVE_WINDOW_MS
+      : nowMs + PRESENCE_ACTIVE_WINDOW_MS;
+
+    mapped.push({
+      id: uid,
+      firstName: displayName,
+      lastInitial: '',
+      age: resolvedAge,
+      gender,
+      occupation: profession,
+      photos: [
+        {
+          id: `rpc_${uid}_0`,
+          src: avatarSrc,
+          alt: `${displayName} profil görseli`,
+          objectPosition: 'center 20%',
+        },
+      ],
+      intent,
+      hasExplicitCategory,
+      liveNote,
+      isVerified: true,
+      status: 'active',
+      serverDistanceMeters: safeDistanceMeters,
+      fromNearbyRpc: true,
+      areaLabel:
+        (enriched?.location_name ?? '').trim() ||
+        (enriched?.district ?? '').trim() ||
+        'Yakın Çevre',
+      sessionExpiresAt,
+      willMutualMatch: false,
+      icebreakers: [],
+      behavioral: {
+        accountAgeDays: 14,
+        sameSpotWaveStreak: 0,
+      },
+      uniqueReporterIds: [],
+      reports: [],
+    });
+  }
+
+  return mapped.sort((a, b) => a.serverDistanceMeters - b.serverDistanceMeters);
 }

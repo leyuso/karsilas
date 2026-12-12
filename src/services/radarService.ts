@@ -103,12 +103,13 @@ export interface DiscoveryQueueInput {
 export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProfile {
   return {
     id: profile.id,
-    displayName: formatDisplayName(profile.firstName),
+    displayName: profile.firstName.trim() || 'Kullanıcı',
     age: profile.age,
     gender: profile.gender,
     occupation: profile.occupation,
     photos: profile.photos,
     intent: profile.intent,
+    hasExplicitCategory: profile.hasExplicitCategory,
     liveNote: profile.liveNote,
     areaLabel: profile.areaLabel,
     distanceMeters: profile.serverDistanceMeters,
@@ -143,8 +144,13 @@ export function getDiscoveryQueue(
     .filter((profile) => {
       if (profile.status !== 'active') return false;
       if (excludedIds.has(profile.id)) return false;
-      if (profile.serverDistanceMeters > input.radiusMeters) return false;
-      if (input.intentFilter !== 'all' && profile.intent !== input.intentFilter) return false;
+      if (!profile.fromNearbyRpc && profile.serverDistanceMeters > input.radiusMeters) {
+        return false;
+      }
+      if (input.intentFilter !== 'all') {
+        if (profile.hasExplicitCategory === false) return false;
+        if (profile.intent !== input.intentFilter) return false;
+      }
       return true;
     })
     .sort((a, b) => {

@@ -459,6 +459,7 @@ export function RadarScreen({
               )}
               <button
                 type="button"
+                data-testid="radar-refresh-btn"
                 onClick={onRefreshQueue}
                 className="min-h-[44px] px-4 rounded-xl bg-[#101426] border border-white/10 text-[#F8FAFC] hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
@@ -596,6 +597,15 @@ export function RadarScreen({
                       <IntentIcon intent={topCard.intent} className="w-3 h-3 shrink-0" />
                       <span>{getIntentMeta(topCard.intent).label}</span>
                     </span>
+                    {topCard.distanceLabel && (
+                      <span
+                        data-testid="radar-card-distance"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.1] border border-white/15 text-[11px] font-medium text-[#E2E8F0] shrink-0"
+                      >
+                        <MapPin className="w-3 h-3 text-[#EC4899] shrink-0" strokeWidth={2.2} />
+                        <span>{topCard.distanceLabel}</span>
+                      </span>
+                    )}
                   </div>
 
                   {/* Short Status Note */}

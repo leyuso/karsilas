@@ -8,6 +8,7 @@ import type {
   RadiusMeters,
 } from '../types/radar';
 import { calculateBehavioralRisk } from './trustSafetyService';
+import { formatApproximateDistanceLabel } from './radarDiscoveryService';
 
 /** Continuous visibility preference persistence key (stays active until manually turned off) */
 export const VISIBILITY_PERSIST_STORAGE_KEY = 'karsilas_visibility_active_v1';
@@ -110,6 +111,8 @@ export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProf
     intent: profile.intent,
     liveNote: profile.liveNote,
     areaLabel: profile.areaLabel,
+    distanceMeters: profile.serverDistanceMeters,
+    distanceLabel: formatApproximateDistanceLabel(profile.serverDistanceMeters),
     sessionExpiresAt: profile.sessionExpiresAt,
     status: profile.status,
   };

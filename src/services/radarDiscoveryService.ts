@@ -1,0 +1,278 @@
+import type {
+  Gender,
+  IntentFilter,
+  IntentId,
+  NearbyProfileRecord,
+  RadiusMeters,
+} from '../types/radar';
+import { calculateHaversineDistanceMeters } from './locationService';
+import { getDefaultAvatarForGender } from './complianceService';
+
+/** Generous UTC recency window (30 minutes) so active users never miss each other */
+export const PRESENCE_ACTIVE_WINDOW_MS = 30 * 60 * 1000;
+
+/** Lightweight presence heartbeat interval while visible */
+export const PRESENCE_HEARTBEAT_INTERVAL_MS = 30 * 1000;
+
+/** Live Radar discovery polling interval while visible */
+export const RADAR_POLL_INTERVAL_MS = 15 * 1000;
+
+/** Tolerance for minor device clock skew ahead of server UTC */
+const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+
+export interface RawSupabaseProfileRow {
+  id: string;
+  full_name?: string | null;
+  nickname?: string | null;
+  gender?: string | null;
+  profession?: string | null;
+  birth_date?: string | null;
+  age?: number | null;
+  category?: string | null;
+  bio?: string | null;
+  status_note?: string | null;
+  avatar_url?: string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  location_name?: string | null;
+  district?: string | null;
+  is_visible?: boolean | null;
+  radar_radius?: number | string | null;
+  radius_meters?: number | string | null;
+  last_seen_at?: string | null;
+  visible_until?: string | null;
+  distance_meters?: number | string | null;
+}
+
+export function normalizeRadiusMeters(raw?: number | string | null): RadiusMeters {
+  const num = typeof raw === 'string' ? Number(raw) : raw;
+  if (num === 50 || num === 150 || num === 300 || num === 500 || num === 1000 || num === 5000) {
+    return num;
+  }
+  // Guard against legacy km values accidentally stored as 1 or 5
+  if (num === 1) return 1000;
+  if (num === 5) return 5000;
+  return 500;
+}
+
+export function normalizeProfileIntent(raw?: string | null): IntentId {
+  if (raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social') {
+    return raw;
+  }
+  return 'coffee';
+}
+
+export function normalizeProfileGender(raw?: unknown): Gender | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const val = raw.trim().toLocaleLowerCase('tr-TR');
+  if (val === 'male' || val === 'erkek') return 'male';
+  if (val === 'female' || val === 'kadın' || val === 'kadin') return 'female';
+  if (
+    val === 'prefer_not_to_say' ||
+    val === 'belirtmek istemiyorum' ||
+    val === 'belirtmek_istemiyorum' ||
+    val === 'unspecified' ||
+    val === 'neutral'
+  ) {
+    return 'prefer_not_to_say';
+  }
+  return undefined;
+}
+
+export function computeAdultAgeFromBirthDate(
+  raw?: string | null,
+  nowDate: Date = new Date()
+): number | undefined {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return undefined;
+  const [y, m, d] = raw.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return undefined;
+  let age = nowDate.getFullYear() - y;
+  const monthDiff = nowDate.getMonth() - (m - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && nowDate.getDate() < d)) {
+    age -= 1;
+  }
+  return age >= 18 && age < 120 ? age : undefined;
+}
+
+export function parseCoordinateNumber(raw?: number | string | null): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Checks presence recency using UTC epoch milliseconds with a generous 30-minute window.
+ * If `last_seen_at` is absent on a visible row, falls back safely to `visible_until` or allows
+ * the explicitly visible profile through so active users never miss each other.
+ */
+export function isPresenceRecentlyActive(
+  lastSeenAt?: string | null,
+  visibleUntil?: string | null,
+  nowMs: number = Date.now(),
+  windowMs: number = PRESENCE_ACTIVE_WINDOW_MS
+): boolean {
+  if (lastSeenAt) {
+    const parsedLastSeen = Date.parse(lastSeenAt);
+    if (Number.isFinite(parsedLastSeen)) {
+      const elapsedMs = nowMs - parsedLastSeen;
+      return elapsedMs <= windowMs && elapsedMs >= -FUTURE_CLOCK_SKEW_TOLERANCE_MS;
+    }
+  }
+
+  if (visibleUntil) {
+    const parsedUntil = Date.parse(visibleUntil);
+    if (Number.isFinite(parsedUntil)) {
+      return parsedUntil > nowMs;
+    }
+  }
+
+  return true;
+}
+
+export function formatApproximateDistanceLabel(distanceMeters: number): string {
+  const safeMeters = Math.max(0, Math.round(distanceMeters));
+  if (safeMeters <= 50) {
+    return '50m içinde';
+  }
+  if (safeMeters < 1000) {
+    const rounded = Math.max(60, Math.round(safeMeters / 10) * 10);
+    return `${rounded}m`;
+  }
+  const km = (Math.round(safeMeters / 100) / 10).toFixed(1).replace('.', ',');
+  return `${km} km`;
+}
+
+/**
+ * Extracts an unknown column name from PostgREST or Postgres schema errors
+ * so upserts can retry without silently dropping valid core presence fields.
+ */
+export function parseMissingColumnFromPostgrestError(errorMessage: string): string | null {
+  const schemaCacheMatch = errorMessage.match(
+    /Could not find the ['"]([^'"]+)['"] column/i
+  );
+  if (schemaCacheMatch?.[1]) return schemaCacheMatch[1];
+
+  const pgColumnMatch = errorMessage.match(
+    /column\s+(?:[a-zA-Z0-9_]+\.)?["']?([a-zA-Z0-9_]+)["']?\s+does not exist/i
+  );
+  if (pgColumnMatch?.[1]) return pgColumnMatch[1];
+
+  return null;
+}
+
+export interface NearbyFilterParams {
+  currentUserId: string;
+  viewerLat: number;
+  viewerLng: number;
+  radiusMeters: RadiusMeters;
+  categoryFilter: IntentFilter;
+  nowMs?: number;
+}
+
+/**
+ * Pure filtering, UTC recency check, Haversine meter distance computation,
+ * category matching ("Tümü" shows all categories), and sorting for Radar discovery.
+ */
+export function filterAndMapNearbyProfileRows(
+  rows: RawSupabaseProfileRow[],
+  params: NearbyFilterParams
+): NearbyProfileRecord[] {
+  const nowMs = params.nowMs ?? Date.now();
+  const maxRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
+  const results: NearbyProfileRecord[] = [];
+
+  for (const row of rows) {
+    if (!row?.id || String(row.id) === params.currentUserId) continue;
+
+    // Require explicit visibility (or active visible_until on legacy RPC rows without is_visible)
+    if (row.is_visible === false) continue;
+
+    if (!isPresenceRecentlyActive(row.last_seen_at, row.visible_until, nowMs)) {
+      continue;
+    }
+
+    // Compute exact Haversine distance in meters (R = 6371000) when lat/lng exist
+    const lat = parseCoordinateNumber(row.latitude);
+    const lng = parseCoordinateNumber(row.longitude);
+    const rpcDistance = parseCoordinateNumber(row.distance_meters);
+
+    let distanceMeters: number | null = null;
+    if (lat !== null && lng !== null) {
+      distanceMeters = calculateHaversineDistanceMeters(
+        { lat: params.viewerLat, lng: params.viewerLng },
+        { lat, lng }
+      );
+    } else if (rpcDistance !== null) {
+      distanceMeters = rpcDistance;
+    }
+
+    if (distanceMeters === null || !Number.isFinite(distanceMeters)) continue;
+
+    // Only compare distance against the viewing user's selected radar_radius (in meters)
+    if (distanceMeters > maxRadiusMeters) continue;
+
+    const intent = normalizeProfileIntent(row.category);
+    // "Tümü" ('all') shows ALL visible nearby users regardless of category
+    if (params.categoryFilter !== 'all' && intent !== params.categoryFilter) {
+      continue;
+    }
+
+    const displayName =
+      (row.full_name ?? '').trim() ||
+      (row.nickname ?? '').trim() ||
+      'Kullanıcı';
+    const gender = normalizeProfileGender(row.gender);
+    const avatarSrc = row.avatar_url || getDefaultAvatarForGender(gender).src;
+    const resolvedAge =
+      typeof row.age === 'number' && row.age >= 18
+        ? Math.round(row.age)
+        : computeAdultAgeFromBirthDate(row.birth_date, new Date(nowMs));
+    const parsedVisibleUntil = row.visible_until ? Date.parse(row.visible_until) : NaN;
+    const roundedMeters = Math.max(0, Math.round(distanceMeters));
+
+    results.push({
+      id: String(row.id),
+      firstName: displayName,
+      lastInitial: '',
+      age: resolvedAge,
+      gender,
+      occupation: row.profession?.trim() || undefined,
+      photos: [
+        {
+          id: `sb_${row.id}_0`,
+          src: avatarSrc,
+          alt: `${displayName} profil görseli`,
+          objectPosition: 'center 20%',
+        },
+      ],
+      intent,
+      liveNote:
+        (row.bio ?? '').trim() ||
+        (row.status_note ?? '').trim() ||
+        'Şu an yakın çevrede aktif.',
+      isVerified: true,
+      status: 'active',
+      serverDistanceMeters: roundedMeters,
+      areaLabel:
+        (row.location_name ?? '').trim() ||
+        (row.district ?? '').trim() ||
+        'Yakın Çevre',
+      sessionExpiresAt: Number.isFinite(parsedVisibleUntil)
+        ? parsedVisibleUntil
+        : nowMs + PRESENCE_ACTIVE_WINDOW_MS,
+      willMutualMatch: false,
+      icebreakers: [],
+      behavioral: {
+        accountAgeDays: 14,
+        sameSpotWaveStreak: 0,
+      },
+      uniqueReporterIds: [],
+      reports: [],
+    });
+  }
+
+  return results.sort((a, b) => a.serverDistanceMeters - b.serverDistanceMeters);
+}

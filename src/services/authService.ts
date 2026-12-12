@@ -31,6 +31,7 @@ export interface AuthSession {
   email: string;
   nickname: string;
   age?: number;
+  birthDate?: string;
   gender?: Gender;
   profession?: string;
   category?: IntentId;
@@ -359,6 +360,7 @@ export async function buildSessionFromSupabaseUser(
 
   const profileRow = await fetchUserProfileFromSupabase(user.id);
   const resolvedNickname =
+    (profileRow?.full_name ?? '').trim() ||
     (profileRow?.nickname ?? '').trim() ||
     (fallbackNickname ?? '').trim() ||
     metaNick.trim() ||
@@ -372,7 +374,7 @@ export async function buildSessionFromSupabaseUser(
     metaProfession ||
     undefined;
 
-  const rawBirthDate = overrides?.birthDate || profileRow?.birth_date || metaBirthDate;
+  const rawBirthDate = overrides?.birthDate || profileRow?.birth_date || metaBirthDate || undefined;
   const computedAge = rawBirthDate ? calculateAgeFromBirthDate(rawBirthDate) : null;
   const resolvedAge =
     computedAge !== null && computedAge >= 18
@@ -383,8 +385,13 @@ export async function buildSessionFromSupabaseUser(
 
   const resolvedCategory = normalizeIntent(profileRow?.category);
   const resolvedStatusNote =
-    (profileRow?.status_note ?? '').trim() || 'Şu an yakın çevrede sohbete açığım.';
-  const resolvedRadius = normalizeRadius(profileRow?.radius_meters);
+    (profileRow?.bio ?? '').trim() ||
+    (profileRow?.status_note ?? '').trim() ||
+    'Şu an yakın çevrede sohbete açığım.';
+  const rawRadius = profileRow?.radar_radius ?? profileRow?.radius_meters;
+  const resolvedRadius = normalizeRadius(
+    typeof rawRadius === 'string' ? Number(rawRadius) : rawRadius
+  );
   const genderDefaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
 
   const metaPhotos = extractPhotoUrlsFromMetadata(user.user_metadata);
@@ -410,6 +417,8 @@ export async function buildSessionFromSupabaseUser(
     await ensureUserProfileUpsert({
       userId: user.id,
       nickname: resolvedNickname,
+      birthDate: rawBirthDate,
+      age: resolvedAge,
       gender: resolvedGender,
       profession: resolvedProfession,
       category: resolvedCategory,
@@ -424,6 +433,7 @@ export async function buildSessionFromSupabaseUser(
     email: user.email ?? '',
     nickname: resolvedNickname,
     age: resolvedAge,
+    birthDate: rawBirthDate,
     gender: resolvedGender,
     profession: resolvedProfession,
     category: resolvedCategory,

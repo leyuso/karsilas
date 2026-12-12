@@ -13,64 +13,76 @@ import type {
 } from '../types/radar';
 import { formatPostgisPointWkt, getDefaultAvatarForGender } from './complianceService';
 import { CONTINUOUS_VISIBILITY_RPC_MINUTES, MATCH_TTL_MS } from './radarService';
+import {
+  filterAndMapNearbyProfileRows,
+  normalizeProfileGender,
+  normalizeProfileIntent,
+  normalizeRadiusMeters,
+  parseMissingColumnFromPostgrestError,
+  type RawSupabaseProfileRow,
+} from './radarDiscoveryService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
 
-function normalizeIntent(raw?: string | null): IntentId {
-  if (raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social') {
-    return raw;
-  }
-  return 'coffee';
-}
+const normalizeIntent = normalizeProfileIntent;
+export const normalizeGender = normalizeProfileGender;
 
-export function normalizeGender(raw?: unknown): Gender | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const val = raw.trim().toLocaleLowerCase('tr-TR');
-  if (val === 'male' || val === 'erkek') return 'male';
-  if (val === 'female' || val === 'kadın' || val === 'kadin') return 'female';
-  if (
-    val === 'prefer_not_to_say' ||
-    val === 'belirtmek istemiyorum' ||
-    val === 'belirtmek_istemiyorum' ||
-    val === 'unspecified' ||
-    val === 'neutral'
-  ) {
-    return 'prefer_not_to_say';
-  }
-  return undefined;
-}
+export type SupabaseProfileRow = RawSupabaseProfileRow;
 
-function computeAgeFromIsoDate(raw?: string | null): number | undefined {
-  if (!raw || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return undefined;
-  const [y, m, d] = raw.slice(0, 10).split('-').map(Number);
-  if (!y || !m || !d) return undefined;
-  const now = new Date();
-  let age = now.getFullYear() - y;
-  const monthDiff = now.getMonth() - (m - 1);
-  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d)) {
-    age -= 1;
+/**
+ * Executes an upsert/update against `public.profiles`, always logging Supabase errors
+ * clearly to `console.error`. If a column is not yet present in the remote schema,
+ * strips only that column and retries so valid presence fields still persist cleanly.
+ */
+async function executeProfileWrite(
+  mode: 'upsert' | 'update',
+  userId: string,
+  initialPayload: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  const payload: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(initialPayload)) {
+    if (value !== undefined) {
+      payload[key] = value;
+    }
   }
-  return age >= 18 && age < 120 ? age : undefined;
-}
 
-export interface SupabaseProfileRow {
-  id: string;
-  nickname?: string | null;
-  gender?: string | null;
-  profession?: string | null;
-  birth_date?: string | null;
-  age?: number | null;
-  category?: string | null;
-  status_note?: string | null;
-  avatar_url?: string | null;
-  radius_meters?: number | null;
-  district?: string | null;
-  visible_until?: string | null;
-  distance_meters?: number | null;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const query =
+      mode === 'upsert'
+        ? supabase.from('profiles').upsert(payload, { onConflict: 'id' })
+        : supabase.from('profiles').update(payload).eq('id', userId);
+
+    const { error } = await query;
+    if (!error) {
+      return { ok: true };
+    }
+
+    console.error(`[Karşılaş Supabase] profiles ${mode} error:`, {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+      hint: error.hint,
+    });
+
+    const missingCol = parseMissingColumnFromPostgrestError(error.message);
+    if (missingCol && missingCol in payload && missingCol !== 'id') {
+      delete payload[missingCol];
+      if (Object.keys(payload).length === 0) {
+        return { ok: false, error: error.message };
+      }
+      continue;
+    }
+
+    return { ok: false, error: error.message };
+  }
+
+  return { ok: false, error: 'Profil kaydedilemedi (şema uyuşmazlığı).' };
 }
 
 export async function ensureUserProfileUpsert(params: {
   userId: string;
   nickname: string;
+  birthDate?: string;
+  age?: number;
   gender?: Gender;
   profession?: string;
   category?: IntentId;
@@ -80,41 +92,106 @@ export async function ensureUserProfileUpsert(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     const defaultAvatar = getDefaultAvatarForGender(params.gender).src;
-    const basePayload = {
+    const cleanName = params.nickname.trim() || 'Misafir';
+    const cleanNote = params.statusNote?.trim() || 'Şu an yakın çevrede sohbete açığım.';
+    const safeRadius = normalizeRadiusMeters(params.radiusMeters);
+
+    return await executeProfileWrite('upsert', params.userId, {
       id: params.userId,
-      nickname: params.nickname.trim() || 'Misafir',
+      full_name: cleanName,
+      nickname: cleanName,
+      birth_date: params.birthDate || undefined,
+      age: typeof params.age === 'number' && params.age >= 18 ? Math.round(params.age) : undefined,
+      gender: params.gender ?? null,
       profession: params.profession?.trim() || null,
       category: params.category ?? 'coffee',
-      status_note: params.statusNote?.trim() || 'Şu an yakın çevrede sohbete açığım.',
+      bio: cleanNote,
+      status_note: cleanNote,
       avatar_url: params.avatarUrl || defaultAvatar,
-      radius_meters: params.radiusMeters ?? 500,
-    };
-
-    const fullPayload = {
-      ...basePayload,
-      gender: params.gender ?? null,
-    };
-
-    const { error } = await supabase
-      .from('profiles')
-      .upsert(fullPayload, { onConflict: 'id' });
-
-    if (error) {
-      // Fallback if DB schema doesn't yet have the `gender` column
-      if (error.message.toLowerCase().includes('gender')) {
-        const retry = await supabase
-          .from('profiles')
-          .upsert(basePayload, { onConflict: 'id' });
-        if (!retry.error) return { ok: true };
-        return { ok: false, error: retry.error.message };
-      }
-      return { ok: false, error: error.message };
-    }
-    return { ok: true };
+      radar_radius: safeRadius,
+      radius_meters: safeRadius,
+      last_seen_at: new Date().toISOString(),
+    });
   } catch (err) {
+    console.error('[Karşılaş Supabase] ensureUserProfileUpsert exception:', err);
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Profil eşitlenemedi.',
+    };
+  }
+}
+
+export interface UpsertPresenceParams {
+  userId: string;
+  fullName: string;
+  birthDate?: string;
+  age?: number;
+  gender?: Gender;
+  profession?: string;
+  category: IntentId;
+  bio: string;
+  avatarUrl?: string;
+  lat: number | null;
+  lng: number | null;
+  locationName?: string | null;
+  isVisible: boolean;
+  radiusMeters: RadiusMeters;
+}
+
+/**
+ * Immediately upserts the current user's live location, visibility, category, radius,
+ * profile metadata, and UTC `last_seen_at` directly to `public.profiles`.
+ */
+export async function upsertUserPresenceInSupabase(
+  params: UpsertPresenceParams
+): Promise<{ ok: boolean; error?: string }> {
+  if (!params.userId) {
+    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+    const visibleUntilIso = params.isVisible
+      ? new Date(Date.now() + CONTINUOUS_VISIBILITY_RPC_MINUTES * 60_000).toISOString()
+      : null;
+    const cleanName = params.fullName.trim() || 'Misafir';
+    const cleanBio = params.bio.trim() || 'Şu an yakın çevrede sohbete açığım.';
+    const defaultAvatar = getDefaultAvatarForGender(params.gender).src;
+    const safeRadius = normalizeRadiusMeters(params.radiusMeters);
+    const hasCoords =
+      params.isVisible &&
+      typeof params.lat === 'number' &&
+      Number.isFinite(params.lat) &&
+      typeof params.lng === 'number' &&
+      Number.isFinite(params.lng);
+
+    return await executeProfileWrite('upsert', params.userId, {
+      id: params.userId,
+      full_name: cleanName,
+      nickname: cleanName,
+      birth_date: params.birthDate || undefined,
+      age: typeof params.age === 'number' && params.age >= 18 ? Math.round(params.age) : undefined,
+      gender: params.gender ?? null,
+      profession: params.profession?.trim() || null,
+      category: params.category,
+      bio: cleanBio,
+      status_note: cleanBio,
+      avatar_url: params.avatarUrl || defaultAvatar,
+      latitude: hasCoords ? params.lat : null,
+      longitude: hasCoords ? params.lng : null,
+      location_name: hasCoords ? params.locationName?.trim() || 'Konum Aktif' : null,
+      district: hasCoords ? params.locationName?.trim() || 'Konum Aktif' : null,
+      is_visible: params.isVisible,
+      radar_radius: safeRadius,
+      radius_meters: safeRadius,
+      last_seen_at: nowIso,
+      visible_until: visibleUntilIso,
+    });
+  } catch (err) {
+    console.error('[Karşılaş Supabase] upsertUserPresenceInSupabase exception:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Konum ve görünürlük kaydedilemedi.',
     };
   }
 }
@@ -125,23 +202,18 @@ export async function fetchUserProfileFromSupabase(
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, nickname, gender, profession, category, status_note, avatar_url, radius_meters, visible_until')
+      .select('*')
       .eq('id', userId)
       .maybeSingle();
 
-    if (error && error.message.toLowerCase().includes('gender')) {
-      const retry = await supabase
-        .from('profiles')
-        .select('id, nickname, profession, category, status_note, avatar_url, radius_meters, visible_until')
-        .eq('id', userId)
-        .maybeSingle();
-      if (retry.error || !retry.data) return null;
-      return retry.data as SupabaseProfileRow;
+    if (error) {
+      console.error('[Karşılaş Supabase] fetchUserProfileFromSupabase error:', error);
+      return null;
     }
-
-    if (error || !data) return null;
+    if (!data) return null;
     return data as SupabaseProfileRow;
-  } catch {
+  } catch (err) {
+    console.error('[Karşılaş Supabase] fetchUserProfileFromSupabase exception:', err);
     return null;
   }
 }
@@ -196,6 +268,8 @@ export async function updateUserProfileInSupabase(
   return ensureUserProfileUpsert({
     userId: user.id,
     nickname: user.firstName,
+    birthDate: user.birthDate,
+    age: user.age,
     gender: user.gender,
     profession: user.occupation,
     category: user.intent,
@@ -350,6 +424,7 @@ export async function updateMyLocationRpc(params: {
     });
 
     if (error) {
+      console.error('[Karşılaş Supabase] update_my_location RPC error:', error);
       return { status: 'error', error: error.message };
     }
 
@@ -367,6 +442,7 @@ export async function updateMyLocationRpc(params: {
 
     return { status: 'visible' };
   } catch (err) {
+    console.error('[Karşılaş Supabase] update_my_location RPC exception:', err);
     return {
       status: 'error',
       error: err instanceof Error ? err.message : 'Konum güncellenemedi.',
@@ -375,81 +451,124 @@ export async function updateMyLocationRpc(params: {
 }
 
 export async function clearMyLocationInSupabase(userId: string): Promise<void> {
+  if (!userId) return;
   try {
-    await supabase
-      .from('profiles')
-      .update({ location: null, visible_until: null })
-      .eq('id', userId);
-  } catch {
-    // ignore transient network failure
+    await executeProfileWrite('update', userId, {
+      is_visible: false,
+      latitude: null,
+      longitude: null,
+      location_name: null,
+      district: null,
+      location: null,
+      visible_until: null,
+      last_seen_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('[Karşılaş Supabase] clearMyLocationInSupabase exception:', err);
   }
 }
 
+/**
+ * Fetches live visible nearby users directly from `public.profiles` (`is_visible = true`,
+ * `id != currentUserId`, `latitude IS NOT NULL`, `longitude IS NOT NULL`), computing Haversine
+ * distance in meters and applying the viewing user's selected radius and category filter.
+ * Falls back to `get_nearby_profiles` RPC if direct table columns are not yet present.
+ */
+export async function fetchNearbyProfilesFromSupabase(params: {
+  currentUserId: string;
+  lat: number;
+  lng: number;
+  radiusMeters: RadiusMeters;
+  category: IntentFilter;
+}): Promise<NearbyProfileRecord[]> {
+  const safeRadius = normalizeRadiusMeters(params.radiusMeters);
+  const directRows: RawSupabaseProfileRow[] = [];
+  let directQuerySucceeded = false;
+
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('is_visible', true)
+      .neq('id', params.currentUserId)
+      .not('latitude', 'is', null)
+      .not('longitude', 'is', null);
+
+    if (error) {
+      console.error('[Karşılaş Supabase] direct nearby profiles query error:', {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+      });
+    } else if (Array.isArray(data)) {
+      directQuerySucceeded = true;
+      directRows.push(...(data as RawSupabaseProfileRow[]));
+    }
+  } catch (err) {
+    console.error('[Karşılaş Supabase] direct nearby profiles query exception:', err);
+  }
+
+  const mappedDirect = filterAndMapNearbyProfileRows(directRows, {
+    currentUserId: params.currentUserId,
+    viewerLat: params.lat,
+    viewerLng: params.lng,
+    radiusMeters: safeRadius,
+    categoryFilter: params.category,
+  });
+
+  if (directQuerySucceeded && mappedDirect.length > 0) {
+    return mappedDirect;
+  }
+
+  // Fallback / supplemental check via PostGIS RPC if direct table query failed or returned 0 rows
+  try {
+    const { data: rpcData, error: rpcError } = await supabase.rpc('get_nearby_profiles', {
+      p_lat: params.lat,
+      p_lng: params.lng,
+      p_radius_meters: safeRadius,
+      p_category: params.category === 'all' ? null : params.category,
+    });
+
+    if (rpcError) {
+      if (!directQuerySucceeded) {
+        console.error('[Karşılaş Supabase] get_nearby_profiles RPC error:', rpcError);
+      }
+      return mappedDirect;
+    }
+
+    if (Array.isArray(rpcData) && rpcData.length > 0) {
+      return filterAndMapNearbyProfileRows(rpcData as RawSupabaseProfileRow[], {
+        currentUserId: params.currentUserId,
+        viewerLat: params.lat,
+        viewerLng: params.lng,
+        radiusMeters: safeRadius,
+        categoryFilter: params.category,
+      });
+    }
+  } catch (err) {
+    if (!directQuerySucceeded) {
+      console.error('[Karşılaş Supabase] get_nearby_profiles RPC exception:', err);
+    }
+  }
+
+  return mappedDirect;
+}
+
 export async function fetchNearbyProfilesRpc(params: {
+  currentUserId?: string;
   lat: number;
   lng: number;
   radiusMeters: RadiusMeters;
   category: IntentFilter;
 }): Promise<NearbyProfileRecord[] | null> {
-  try {
-    const { data, error } = await supabase.rpc('get_nearby_profiles', {
-      p_lat: params.lat,
-      p_lng: params.lng,
-      p_radius_meters: params.radiusMeters,
-      p_category: params.category === 'all' ? null : params.category,
-    });
-
-    if (error || !Array.isArray(data)) {
-      return null;
-    }
-
-    const now = Date.now();
-    return (data as SupabaseProfileRow[]).map((row) => {
-      const nickname = (row.nickname ?? '').trim() || 'Kullanıcı';
-      const gender = normalizeGender(row.gender);
-      const avatarSrc = row.avatar_url || getDefaultAvatarForGender(gender).src;
-      const visibleUntil = row.visible_until ? Date.parse(row.visible_until) : now + 25 * 60 * 1000;
-      const resolvedAge =
-        typeof row.age === 'number' && row.age >= 18
-          ? Math.round(row.age)
-          : computeAgeFromIsoDate(row.birth_date);
-
-      return {
-        id: String(row.id),
-        firstName: nickname,
-        lastInitial: '',
-        age: resolvedAge,
-        gender,
-        occupation: row.profession?.trim() || undefined,
-        photos: [
-          {
-            id: `sb_${row.id}_0`,
-            src: avatarSrc,
-            alt: `${nickname} profil görseli`,
-            objectPosition: 'center 20%',
-          },
-        ],
-        intent: normalizeIntent(row.category),
-        liveNote: row.status_note || 'Şu an yakın çevrede aktif.',
-        isVerified: true,
-        status: 'active',
-        serverDistanceMeters:
-          typeof row.distance_meters === 'number' ? Math.round(row.distance_meters) : 50,
-        areaLabel: row.district || 'Yakın Çevre',
-        sessionExpiresAt: Number.isFinite(visibleUntil) ? visibleUntil : now + 25 * 60 * 1000,
-        willMutualMatch: false,
-        icebreakers: [],
-        behavioral: {
-          accountAgeDays: 14,
-          sameSpotWaveStreak: 0,
-        },
-        uniqueReporterIds: [],
-        reports: [],
-      };
-    });
-  } catch {
-    return null;
-  }
+  return fetchNearbyProfilesFromSupabase({
+    currentUserId: params.currentUserId ?? '',
+    lat: params.lat,
+    lng: params.lng,
+    radiusMeters: params.radiusMeters,
+    category: params.category,
+  });
 }
 
 export async function swipeUserRpc(params: {

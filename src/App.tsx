@@ -58,13 +58,18 @@ import {
   fetchActiveMatchesFromSupabase,
   fetchBlindZonesFromSupabase,
   fetchMatchMessagesFromSupabase,
-  fetchNearbyProfilesRpc,
+  fetchNearbyProfilesFromSupabase,
   sendMessageToSupabase,
   swipeUserRpc,
   undoLastPassInSupabase,
   updateMyLocationRpc,
   updateUserProfileInSupabase,
+  upsertUserPresenceInSupabase,
 } from './services/betaSupabaseService';
+import {
+  PRESENCE_HEARTBEAT_INTERVAL_MS,
+  RADAR_POLL_INTERVAL_MS,
+} from './services/radarDiscoveryService';
 import { AuthScreen } from './components/AuthScreen';
 import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
 import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
@@ -139,6 +144,7 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
     firstName: session.nickname,
     lastInitial: '',
     age: session.age,
+    birthDate: session.birthDate,
     gender: session.gender,
     occupation: session.profession,
     photos: photoSources.map((src, idx) => ({
@@ -244,6 +250,17 @@ export default function App() {
   const lastGeocodedCoordRef = useRef<{ lat: number; lng: number } | null>(null);
   const liveLocationLabelRef = useRef<string>(DEFAULT_DEMO_AREA);
   liveLocationLabelRef.current = liveLocationLabel;
+  const userRef = useRef<CurrentUserProfile>(user);
+  userRef.current = user;
+  const liveCoordsRef = useRef<LiveGpsCoordinate>(liveCoords);
+  liveCoordsRef.current = liveCoords;
+  const radiusMetersRef = useRef<RadiusMeters>(radiusMeters);
+  radiusMetersRef.current = radiusMeters;
+  const intentFilterRef = useRef<IntentFilter>(intentFilter);
+  intentFilterRef.current = intentFilter;
+  const isVisibleRef = useRef<boolean>(isVisible);
+  isVisibleRef.current = isVisible;
+  const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
   const showToast = useCallback((message: string) => {
@@ -257,8 +274,11 @@ export default function App() {
   }, []);
 
   const hydrateLiveUserData = useCallback(async (session: AuthSession) => {
-    setUser(userProfileFromSession(session));
+    const nextProfile = userProfileFromSession(session);
+    userRef.current = nextProfile;
+    setUser(nextProfile);
     if (session.radiusMeters) {
+      radiusMetersRef.current = session.radiusMeters;
       setRadiusMeters(session.radiusMeters);
     }
 
@@ -455,9 +475,89 @@ export default function App() {
     setAuthInitialTab('login');
   }, []);
 
-  // 2. Live GPS Tracking (`watchPosition`), Nominatim Reverse Geocoding & `update_my_location` RPC
+  // 2. Persist Current User Presence & Live GPS Tracking to Supabase (`public.profiles`)
+  const persistPresenceToSupabase = useCallback(
+    async (overrides?: {
+      userOverride?: CurrentUserProfile;
+      lat?: number | null;
+      lng?: number | null;
+      locationName?: string | null;
+      isVisible?: boolean;
+      radiusMeters?: RadiusMeters;
+    }) => {
+      const targetUser = overrides?.userOverride ?? userRef.current;
+      const uid = targetUser.id || authSession?.userId;
+      if (!uid) return;
+
+      const visibleFlag = overrides?.isVisible ?? isVisibleRef.current;
+      const coords = liveCoordsRef.current;
+      const lat = overrides?.lat !== undefined ? overrides.lat : coords.lat;
+      const lng = overrides?.lng !== undefined ? overrides.lng : coords.lng;
+      const locName =
+        overrides?.locationName !== undefined
+          ? overrides.locationName
+          : liveLocationLabelRef.current;
+      const targetRadius = overrides?.radiusMeters ?? radiusMetersRef.current;
+
+      await upsertUserPresenceInSupabase({
+        userId: uid,
+        fullName: targetUser.firstName || authSession?.nickname || 'Misafir',
+        birthDate: targetUser.birthDate ?? authSession?.birthDate,
+        age: targetUser.age ?? authSession?.age,
+        gender: targetUser.gender ?? authSession?.gender,
+        profession: targetUser.occupation ?? authSession?.profession,
+        category: targetUser.intent,
+        bio: targetUser.liveNote || 'Şu an yakın çevrede sohbete açığım.',
+        avatarUrl: targetUser.photos[0]?.src || authSession?.avatarUrl,
+        lat: visibleFlag ? lat : null,
+        lng: visibleFlag ? lng : null,
+        locationName: visibleFlag ? locName : null,
+        isVisible: visibleFlag,
+        radiusMeters: targetRadius,
+      });
+    },
+    [authSession]
+  );
+
+  // 3. Live Nearby Profiles Discovery (`public.profiles` direct query + Haversine meters + RPC fallback)
+  const refreshNearbyProfiles = useCallback(
+    async (options?: {
+      coords?: LiveGpsCoordinate;
+      syncOwnFirst?: boolean;
+      radiusOverride?: RadiusMeters;
+      categoryOverride?: IntentFilter;
+    }) => {
+      const uid = userRef.current.id || authSession?.userId;
+      if (!isVisibleRef.current || !uid) return;
+
+      const activeCoords = options?.coords ?? liveCoordsRef.current;
+      const activeRadius = options?.radiusOverride ?? radiusMetersRef.current;
+      const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
+
+      if (options?.syncOwnFirst) {
+        await persistPresenceToSupabase({
+          lat: activeCoords.lat,
+          lng: activeCoords.lng,
+          isVisible: true,
+          radiusMeters: activeRadius,
+        });
+      }
+
+      const nearby = await fetchNearbyProfilesFromSupabase({
+        currentUserId: uid,
+        lat: activeCoords.lat,
+        lng: activeCoords.lng,
+        radiusMeters: activeRadius,
+        category: activeCategory,
+      });
+      setProfiles(nearby);
+    },
+    [authSession?.userId, persistPresenceToSupabase]
+  );
+
   const syncGpsCoordinate = useCallback(
-    async (coord: LiveGpsCoordinate) => {
+    async (coord: LiveGpsCoordinate, options?: { fetchAfter?: boolean }) => {
+      liveCoordsRef.current = coord;
       setLiveCoords(coord);
       setIsLocating(false);
       setLocationPermissionDenied(false);
@@ -467,10 +567,20 @@ export default function App() {
       if (!prevGeocode || calculateHaversineDistanceMeters(prevGeocode, coord) > 150) {
         lastGeocodedCoordRef.current = { lat: coord.lat, lng: coord.lng };
         district = await reverseGeocodeCoordinates(coord.lat, coord.lng);
+        liveLocationLabelRef.current = district;
         setLiveLocationLabel(district);
       }
 
       if (isAuthenticated) {
+        // Always persist live lat/lng/is_visible/last_seen_at directly to public.profiles
+        await persistPresenceToSupabase({
+          lat: coord.lat,
+          lng: coord.lng,
+          locationName: district,
+          isVisible: true,
+        });
+
+        // Also run PostGIS blind-zone check RPC if deployed
         const rpcRes = await updateMyLocationRpc({
           lat: coord.lat,
           lng: coord.lng,
@@ -481,18 +591,27 @@ export default function App() {
         if (rpcRes.status === 'in_blind_zone') {
           setServerBlindZoneLabel(rpcRes.zoneLabel);
           setIsVisible(false);
+          isVisibleRef.current = false;
           savePersistedVisibility(false);
+          await persistPresenceToSupabase({ isVisible: false, lat: null, lng: null });
           showToast(
             `Şu an '${rpcRes.zoneLabel}' kör bölgesi içindesin, konumun gizli tutuluyor.`
           );
-        } else if (rpcRes.status === 'visible') {
+          return;
+        }
+        if (rpcRes.status === 'visible') {
           setServerBlindZoneLabel(null);
+        }
+
+        if (options?.fetchAfter !== false) {
+          await refreshNearbyProfiles({ coords: coord, syncOwnFirst: false });
         }
       }
     },
-    [isAuthenticated, showToast]
+    [isAuthenticated, persistPresenceToSupabase, refreshNearbyProfiles, showToast]
   );
 
+  // Watch GPS & run 30-second presence heartbeat while visible
   useEffect(() => {
     if (!isVisible) {
       setIsLocating(false);
@@ -514,43 +633,59 @@ export default function App() {
         if (isAuthenticated) {
           setLocationPermissionDenied(true);
           setIsVisible(false);
+          isVisibleRef.current = false;
           savePersistedVisibility(false);
+          if (userRef.current.id) {
+            void clearMyLocationInSupabase(userRef.current.id);
+          }
         }
       },
       onFallback: () => {
         if (cancelled) return;
         setIsLocating(false);
+        if (isAuthenticated) {
+          void persistPresenceToSupabase({ isVisible: true }).then(() =>
+            refreshNearbyProfiles({ syncOwnFirst: false })
+          );
+        }
       },
     });
+
+    // Lightweight 30-second heartbeat updating `last_seen_at` & latest GPS while visible
+    const heartbeatTimer = window.setInterval(() => {
+      if (!isAuthenticated || !isVisibleRef.current) return;
+      void persistPresenceToSupabase({ isVisible: true });
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
 
     return () => {
       cancelled = true;
       stopWatch();
+      window.clearInterval(heartbeatTimer);
     };
-  }, [isVisible, isAuthenticated, syncGpsCoordinate]);
+  }, [
+    isVisible,
+    isAuthenticated,
+    syncGpsCoordinate,
+    persistPresenceToSupabase,
+    refreshNearbyProfiles,
+  ]);
 
-  // 3. Live PostGIS Nearby Profiles Query (`get_nearby_profiles` RPC) every 20s and on filter/radius change
-  const refreshNearbyProfiles = useCallback(async () => {
-    if (!isVisible || !isAuthenticated) return;
-    const nearby = await fetchNearbyProfilesRpc({
-      lat: liveCoords.lat,
-      lng: liveCoords.lng,
-      radiusMeters,
-      category: intentFilter,
-    });
-    if (nearby) {
-      setProfiles(nearby);
-    }
-  }, [isVisible, isAuthenticated, liveCoords.lat, liveCoords.lng, radiusMeters, intentFilter]);
-
+  // Poll live nearby profiles every 15 seconds and immediately on mount/visibility/radius/category change
   useEffect(() => {
-    if (!isVisible || !isAuthenticated) return;
-    void refreshNearbyProfiles();
+    if (!isVisible || !isAuthenticated || !authSession?.userId) return;
+    void refreshNearbyProfiles({ syncOwnFirst: true });
     const timer = window.setInterval(() => {
-      void refreshNearbyProfiles();
-    }, 20_000);
+      void refreshNearbyProfiles({ syncOwnFirst: false });
+    }, RADAR_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isVisible, isAuthenticated, refreshNearbyProfiles]);
+  }, [
+    isVisible,
+    isAuthenticated,
+    authSession?.userId,
+    radiusMeters,
+    intentFilter,
+    refreshNearbyProfiles,
+  ]);
 
   // 4. Load messages from `public.messages` whenever a Supabase match is opened
   useEffect(() => {
@@ -571,12 +706,30 @@ export default function App() {
     };
   }, [activeMatchId, isAuthenticated]);
 
-  // 5. Supabase Realtime Subscription (`supabase.channel('karsilas-live')`)
+  // 5. Supabase Realtime Subscription (`public.profiles` presence + `matches` + `messages`)
   useEffect(() => {
     if (!isAuthenticated || !authSession?.userId) return;
     const currentUid = authSession.userId;
 
     const channel = supabase.channel('karsilas-live');
+
+    // Subscribe to live presence changes on `public.profiles` so nearby users appear automatically
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'profiles' },
+      (payload) => {
+        const changed = (payload.new || payload.old) as { id?: string } | undefined;
+        if (!changed?.id || String(changed.id) === currentUid) return;
+        if (!isVisibleRef.current) return;
+
+        if (realtimeRefreshTimerRef.current) {
+          window.clearTimeout(realtimeRefreshTimerRef.current);
+        }
+        realtimeRefreshTimerRef.current = window.setTimeout(() => {
+          void refreshNearbyProfiles({ syncOwnFirst: false });
+        }, 350);
+      }
+    );
 
     // Listen to new matches (filter in callback — no OR filter string)
     channel.on(
@@ -660,9 +813,12 @@ export default function App() {
     channel.subscribe();
 
     return () => {
+      if (realtimeRefreshTimerRef.current) {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+      }
       void supabase.removeChannel(channel);
     };
-  }, [isAuthenticated, authSession?.userId, activeMatchId]);
+  }, [isAuthenticated, authSession?.userId, activeMatchId, refreshNearbyProfiles]);
 
   // 6. 1-Second Clock Strictly for 30-Minute Ephemeral Chat Auto-Purge (Radar visibility is unlimited)
   useEffect(() => {
@@ -794,23 +950,45 @@ export default function App() {
     }
 
     setLocationPermissionDenied(false);
+    isVisibleRef.current = true;
     setIsVisible(true);
     savePersistedVisibility(true);
 
-    if (posRes.ok && posRes.coord) {
-      await syncGpsCoordinate(posRes.coord);
-    } else {
-      const fallback = createFallbackCoordinate();
-      await syncGpsCoordinate(fallback);
-    }
+    const activeCoord =
+      posRes.ok && posRes.coord ? posRes.coord : createFallbackCoordinate();
+    await syncGpsCoordinate(activeCoord, { fetchAfter: true });
 
     showToast('Görünürüm modu açıldı · Sen kapatana kadar aktif kalacak.');
   };
 
-  const handleToggleVisibility = () => {
-    if (isVisible) {
+  const handleRefreshRadar = async () => {
+    if (!isVisibleRef.current || !isAuthenticated) return;
+    setIsLocating(true);
+    const posRes = await requestCurrentGpsPosition();
+    setIsLocating(false);
+
+    if (!posRes.ok && posRes.errorReason === 'permission_denied') {
+      setLocationPermissionDenied(true);
+      isVisibleRef.current = false;
       setIsVisible(false);
       savePersistedVisibility(false);
+      if (userRef.current.id) {
+        void clearMyLocationInSupabase(userRef.current.id);
+      }
+      return;
+    }
+
+    const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
+    await syncGpsCoordinate(nextCoord, { fetchAfter: true });
+    showToast('Radar yenilendi.');
+  };
+
+  const handleToggleVisibility = () => {
+    if (isVisible) {
+      isVisibleRef.current = false;
+      setIsVisible(false);
+      savePersistedVisibility(false);
+      setProfiles([]);
       setPassedIds([]);
       setWavedIds([]);
       if (isAuthenticated && user.id) {
@@ -967,17 +1145,28 @@ export default function App() {
 
   const handleUpdateProfile = (updates: Partial<CurrentUserProfile>) => {
     const nextUser = { ...user, ...updates };
+    userRef.current = nextUser;
     setUser(nextUser);
     if (isAuthenticated) {
-      void updateUserProfileInSupabase(nextUser, radiusMeters);
+      void updateUserProfileInSupabase(nextUser, radiusMeters).then(() => {
+        if (isVisibleRef.current) {
+          void persistPresenceToSupabase({ userOverride: nextUser, isVisible: true });
+        }
+      });
     }
     showToast('Profil bilgilerin güncellendi.');
   };
 
   const handleChangeRadius = (nextRadius: RadiusMeters) => {
+    radiusMetersRef.current = nextRadius;
     setRadiusMeters(nextRadius);
     if (isAuthenticated) {
       void updateUserProfileInSupabase(user, nextRadius);
+      if (isVisibleRef.current) {
+        void persistPresenceToSupabase({ radiusMeters: nextRadius, isVisible: true }).then(() =>
+          refreshNearbyProfiles({ radiusOverride: nextRadius, syncOwnFirst: false })
+        );
+      }
     }
     const label = nextRadius >= 1000 ? `${nextRadius / 1000} km` : `${nextRadius} m`;
     showToast(`Radar yarıçapı ${label} olarak ayarlandı.`);
@@ -1000,7 +1189,9 @@ export default function App() {
       await signOutAccount();
     }
     setAuthSession(null);
+    isVisibleRef.current = false;
     setIsVisible(false);
+    setProfiles([]);
     savePersistedVisibility(false);
     setActiveMatchId(null);
     setCelebrationMatch(null);
@@ -1133,13 +1324,21 @@ export default function App() {
                   proximityToast={proximityToast}
                   onToggleVisibility={handleToggleVisibility}
                   onRetryLocationPermission={handleRetryLocationPermission}
-                  onSelectIntentFilter={setIntentFilter}
+                  onSelectIntentFilter={(nextCategory) => {
+                    intentFilterRef.current = nextCategory;
+                    setIntentFilter(nextCategory);
+                    if (isVisibleRef.current && isAuthenticated) {
+                      void refreshNearbyProfiles({
+                        categoryOverride: nextCategory,
+                        syncOwnFirst: false,
+                      });
+                    }
+                  }}
                   onPass={handlePass}
                   onWave={(id) => void handleWave(id)}
                   onRewind={handleRewindLastPass}
                   onRefreshQueue={() => {
-                    void refreshNearbyProfiles();
-                    showToast('Radar yenilendi.');
+                    void handleRefreshRadar();
                   }}
                   onOpenBlindZones={() => setActiveTab('profile')}
                   onDismissProximityToast={() => setProximityToast(null)}

@@ -69,6 +69,7 @@ export interface CurrentUserProfile {
   lastInitial: string;
   /** Verified adult age derived from birth date */
   age?: number;
+  birthDate?: string;
   gender?: Gender;
   occupation?: string;
   photos: ProfilePhoto[];
@@ -117,6 +118,8 @@ export interface DiscoveryCardProfile {
   intent: IntentId;
   liveNote: string;
   areaLabel: string;
+  distanceMeters?: number;
+  distanceLabel?: string;
   sessionExpiresAt: number;
   status: AccountStatus;
   priorityBadgeText?: string;

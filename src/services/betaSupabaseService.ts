@@ -18,6 +18,7 @@ import {
   normalizeProfileIntent,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
+  sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
@@ -87,23 +88,36 @@ export async function ensureUserProfileUpsert(params: {
   profession?: string;
   category?: IntentId;
   statusNote?: string;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
+  photos?: string[];
   radiusMeters?: RadiusMeters;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
-    const defaultAvatar = getDefaultAvatarForGender(params.gender).src;
     const cleanName = params.nickname.trim() || 'Misafir';
     const cleanNote = params.statusNote?.trim() || 'Şu an yakın çevrede sohbete açığım.';
     const safeRadius = normalizeRadiusMeters(params.radiusMeters);
 
+    const hasPhotoArgs = params.photos !== undefined || params.avatarUrl !== undefined;
+    const cleanPhotos = hasPhotoArgs
+      ? sanitizeProfilePhotoUrls(params.photos ?? [], params.avatarUrl ?? null)
+      : undefined;
+    const persistedAvatarUrl = hasPhotoArgs ? cleanPhotos?.[0] ?? null : undefined;
+
     return await executeProfileWrite('upsert', params.userId, {
       id: params.userId,
       nickname: cleanName,
+      age:
+        typeof params.age === 'number' && params.age >= 18 && params.age < 120
+          ? Math.round(params.age)
+          : undefined,
+      birth_date: params.birthDate || undefined,
       profession: params.profession?.trim() || null,
-      gender: params.gender ?? null,
       category: params.category ?? 'coffee',
+      bio: cleanNote,
       status_note: cleanNote,
-      avatar_url: params.avatarUrl || defaultAvatar,
+      avatar_url: persistedAvatarUrl,
+      photos: cleanPhotos,
+      gender: params.gender ?? null,
       radius_meters: safeRadius,
     });
   } catch (err) {
@@ -113,6 +127,47 @@ export async function ensureUserProfileUpsert(params: {
       error: err instanceof Error ? err.message : 'Profil eşitlenemedi.',
     };
   }
+}
+
+/**
+ * Immediately persists the user's ordered permanent photo URLs (`photos`, max 3)
+ * and primary cover (`avatar_url = photos[0] || null`) to `public.profiles`.
+ * Never writes temporary `blob:` URLs or base64 data URLs.
+ */
+export async function persistUserPhotosInSupabase(
+  userId: string,
+  rawPhotoUrls: string[]
+): Promise<{ ok: boolean; avatarUrl: string | null; photos: string[]; error?: string }> {
+  const cleanPhotos = sanitizeProfilePhotoUrls(rawPhotoUrls);
+  const avatarUrl = cleanPhotos[0] ?? null;
+
+  if (!userId) {
+    return { ok: false, avatarUrl, photos: cleanPhotos, error: 'Kullanıcı oturumu bulunamadı.' };
+  }
+
+  saveLocalUserPhotoUrls(userId, cleanPhotos);
+
+  try {
+    await supabase.auth.updateUser({
+      data: {
+        photo_urls: cleanPhotos,
+      },
+    });
+  } catch {
+    // non-fatal metadata sync
+  }
+
+  const res = await executeProfileWrite('upsert', userId, {
+    id: userId,
+    avatar_url: avatarUrl,
+    photos: cleanPhotos,
+  });
+
+  if (!res.ok) {
+    console.error('persistUserPhotosInSupabase error:', res.error);
+  }
+
+  return { ok: res.ok, avatarUrl, photos: cleanPhotos, error: res.error };
 }
 
 /**
@@ -200,10 +255,9 @@ export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
   radiusMeters: RadiusMeters
 ): Promise<{ ok: boolean; error?: string }> {
-  const defaultAvatar = getDefaultAvatarForGender(user.gender).src;
-  const photoUrls = user.photos.map((p) => p.src).filter(Boolean).slice(0, 3);
-  const resolvedPhotos = photoUrls.length > 0 ? photoUrls : [defaultAvatar];
-  saveLocalUserPhotoUrls(user.id, resolvedPhotos);
+  const cleanPhotos = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src));
+  const primaryAvatarUrl = cleanPhotos[0] ?? null;
+  saveLocalUserPhotoUrls(user.id, cleanPhotos);
 
   try {
     await supabase.auth.updateUser({
@@ -211,7 +265,8 @@ export async function updateUserProfileInSupabase(
         full_name: user.firstName.trim(),
         gender: user.gender ?? null,
         profession: user.occupation?.trim() || null,
-        photo_urls: resolvedPhotos,
+        birth_date: user.birthDate ?? null,
+        photo_urls: cleanPhotos,
       },
     });
   } catch {
@@ -227,7 +282,8 @@ export async function updateUserProfileInSupabase(
     profession: user.occupation,
     category: user.intent,
     statusNote: user.liveNote,
-    avatarUrl: resolvedPhotos[0],
+    avatarUrl: primaryAvatarUrl,
+    photos: cleanPhotos,
     radiusMeters,
   });
 }
@@ -287,43 +343,48 @@ export async function compressImageFileToJpeg(file: File): Promise<{
 }
 
 /**
- * Compresses and uploads a user avatar to Supabase Storage bucket `avatars`
- * at `${userId}/avatar-${Date.now()}.jpg`. Falls back to compressed data URL
- * if running in preview/offline mode.
+ * Compresses and uploads a user photo to Supabase Storage bucket `avatars`
+ * at `${userId}/avatar-${Date.now()}.jpg` and returns its permanent public URL.
+ * Never falls back to base64 or `blob:` URLs for database persistence.
  */
 export async function uploadProfileAvatarToSupabase(
   userId: string,
   file: File,
-  useSupabaseStorage: boolean
+  _useSupabaseStorage = true
 ): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
-  try {
-    const { blob, dataUrl } = await compressImageFileToJpeg(file);
-    if (!useSupabaseStorage) {
-      return { ok: true, publicUrl: dataUrl };
-    }
+  if (!userId) {
+    return { ok: false, error: 'Fotoğraf yüklemek için oturum açık olmalıdır.' };
+  }
 
-    const path = `${userId}/avatar-${Date.now()}.jpg`;
+  try {
+    const { blob } = await compressImageFileToJpeg(file);
+    const filePath = `${userId}/avatar-${Date.now()}.jpg`;
+
     const { error: uploadError } = await supabase.storage
       .from('avatars')
-      .upload(path, blob, {
-        upsert: true,
+      .upload(filePath, blob, {
         contentType: 'image/jpeg',
+        upsert: true,
       });
 
     if (uploadError) {
-      return { ok: true, publicUrl: dataUrl };
+      console.error('Supabase Storage avatars upload error:', uploadError);
+      return {
+        ok: false,
+        error: 'Fotoğraf depolama alanına yüklenemedi. Lütfen tekrar dene.',
+      };
     }
 
-    const { data } = supabase.storage.from('avatars').getPublicUrl(path);
-    const publicUrl = data?.publicUrl || dataUrl;
-
-    await supabase
-      .from('profiles')
-      .update({ avatar_url: publicUrl })
-      .eq('id', userId);
+    const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
+    const publicUrl = data?.publicUrl?.trim();
+    if (!publicUrl) {
+      console.error('Supabase Storage avatars getPublicUrl returned empty URL for:', filePath);
+      return { ok: false, error: 'Fotoğraf bağlantısı oluşturulamadı.' };
+    }
 
     return { ok: true, publicUrl };
   } catch (err) {
+    console.error('uploadProfileAvatarToSupabase exception:', err);
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Fotoğraf yüklenemedi.',
@@ -334,26 +395,29 @@ export async function uploadProfileAvatarToSupabase(
 export async function uploadCompressedPhotoBlobToSupabase(
   userId: string,
   blob: Blob,
-  fallbackDataUrl: string,
+  _fallbackDataUrl: string,
   slotIndex = 0
-): Promise<string> {
+): Promise<string | null> {
+  if (!userId) return null;
   try {
-    const path = `${userId}/photo-${slotIndex}-${Date.now()}.jpg`;
+    const filePath = `${userId}/avatar-${Date.now()}-${slotIndex}.jpg`;
     const { error: uploadError } = await supabase.storage
       .from('avatars')
-      .upload(path, blob, {
-        upsert: true,
+      .upload(filePath, blob, {
         contentType: 'image/jpeg',
+        upsert: true,
       });
 
     if (uploadError) {
-      return fallbackDataUrl;
+      console.error('Supabase Storage avatars blob upload error:', uploadError);
+      return null;
     }
 
-    const { data } = supabase.storage.from('avatars').getPublicUrl(path);
-    return data?.publicUrl || fallbackDataUrl;
-  } catch {
-    return fallbackDataUrl;
+    const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
+    return data?.publicUrl?.trim() || null;
+  } catch (err) {
+    console.error('uploadCompressedPhotoBlobToSupabase exception:', err);
+    return null;
   }
 }
 

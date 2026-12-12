@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { User } from 'lucide-react';
 
 interface SafePortraitProps {
   src?: string;
+  fallbackSrc?: string;
   alt: string;
   initials?: string;
   objectPosition?: string;
@@ -11,14 +12,33 @@ interface SafePortraitProps {
 
 export function SafePortrait({
   src,
+  fallbackSrc,
   alt,
   initials,
   objectPosition = 'center 20%',
   className = 'w-full h-full object-cover',
 }: SafePortraitProps) {
   const [failed, setFailed] = useState(false);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setFallbackFailed(false);
+  }, [src, fallbackSrc]);
 
   if (!src || failed) {
+    if (fallbackSrc && !fallbackFailed && fallbackSrc !== src) {
+      return (
+        <img
+          src={fallbackSrc}
+          alt={alt}
+          style={{ objectPosition }}
+          onError={() => setFallbackFailed(true)}
+          className={className}
+        />
+      );
+    }
+
     return (
       <div
         role="img"

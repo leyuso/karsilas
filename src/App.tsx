@@ -857,6 +857,8 @@ export default function App() {
       await ensureUserProfileUpsert({
         userId: completedUser.id,
         nickname: completedUser.firstName,
+        birthDate: completedUser.birthDate,
+        age: completedUser.age,
         gender: completedUser.gender,
         profession: completedUser.occupation,
         category: completedUser.intent,
@@ -1093,6 +1095,39 @@ export default function App() {
     showToast('Profil bilgilerin güncellendi.');
   };
 
+  const handleHydrateProfile = useCallback((hydrated: Partial<CurrentUserProfile>) => {
+    setUser((prev) => {
+      const next = { ...prev, ...hydrated };
+      userRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleSyncProfilePhotos = useCallback((cleanPhotoUrls: string[]) => {
+    setUser((prev) => {
+      const defaultAvatar = getDefaultAvatarForGender(prev.gender);
+      const nextPhotos =
+        cleanPhotoUrls.length > 0
+          ? cleanPhotoUrls.slice(0, 3).map((url, idx) => ({
+              id: idx === 0 ? 'primary_avatar' : `user_photo_${idx}`,
+              src: url,
+              alt: `${prev.firstName} profil fotoğrafı ${idx + 1}`,
+              objectPosition: 'center 20%',
+            }))
+          : [
+              {
+                id: 'primary_avatar',
+                src: defaultAvatar.src,
+                alt: `${prev.firstName} profil görseli`,
+                objectPosition: 'center 20%',
+              },
+            ];
+      const next = { ...prev, photos: nextPhotos };
+      userRef.current = next;
+      return next;
+    });
+  }, []);
+
   const handleChangeRadius = (nextRadius: RadiusMeters) => {
     radiusMetersRef.current = nextRadius;
     setRadiusMeters(nextRadius);
@@ -1181,8 +1216,8 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex items-center justify-center sm:py-4">
-      <div className="relative w-full max-w-[430px] min-h-[100dvh] h-[100dvh] sm:min-h-0 sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#070913] sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
+      <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
 
         {toastMessage && (
@@ -1317,6 +1352,8 @@ export default function App() {
                   blockedUsers={blockedUsersSummary}
                   notificationPrefs={notificationPrefs}
                   onUpdateProfile={handleUpdateProfile}
+                  onHydrateProfile={handleHydrateProfile}
+                  onSyncProfilePhotos={handleSyncProfilePhotos}
                   onChangeRadius={handleChangeRadius}
                   onToggleSelectiveVisibility={handleToggleSelectiveVisibility}
                   onAddCurrentLocationBlindZone={handleAddCurrentLocationBlindZone}
@@ -1337,11 +1374,11 @@ export default function App() {
               )}
             </div>
 
-            {/* Pinned 3-Tab Bottom Navigation */}
+            {/* Pinned 3-Tab Bottom Navigation — flush to bottom edge with compact iOS safe-area padding */}
             <nav
               aria-label="Ana gezinme"
               data-testid="bottom-nav"
-              className="border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-1.5 pb-safe grid grid-cols-3 shrink-0 z-30"
+              className="w-full border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] grid grid-cols-3 shrink-0 z-30"
             >
               {(
                 [

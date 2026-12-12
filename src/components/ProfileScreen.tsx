@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   ChevronLeft,
@@ -32,10 +32,20 @@ import {
   ABSTRACT_AVATARS,
   checkProfanityOrAbuse,
   getDefaultAvatarForGender,
-  isDefaultSilhouetteAvatar,
 } from '../services/complianceService';
 import { validateFullName, validateProfession } from '../services/authService';
-import { uploadProfileAvatarToSupabase } from '../services/betaSupabaseService';
+import {
+  fetchUserProfileFromSupabase,
+  persistUserPhotosInSupabase,
+  uploadProfileAvatarToSupabase,
+} from '../services/betaSupabaseService';
+import {
+  computeAdultAgeFromBirthDate,
+  isValidPersistablePhotoUrl,
+  normalizeProfileGender,
+  normalizeProfileIntent,
+  sanitizeProfilePhotoUrls,
+} from '../services/radarDiscoveryService';
 import { IntentIcon } from './IntentIcon';
 import {
   MAX_PROFILE_PHOTOS,
@@ -61,6 +71,8 @@ interface ProfileScreenProps {
   blockedUsers: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   onUpdateProfile: (updates: Partial<CurrentUserProfile>) => void;
+  onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
+  onSyncProfilePhotos?: (cleanPhotoUrls: string[]) => void;
   onChangeRadius: (radius: RadiusMeters) => void;
   onToggleSelectiveVisibility: () => void;
   onAddCurrentLocationBlindZone: (label: string, radiusMeters: number) => Promise<void>;
@@ -73,6 +85,18 @@ interface ProfileScreenProps {
   onLogout: () => void;
 }
 
+function extractValidEditablePhotos(
+  photos: CurrentUserProfile['photos'],
+  displayName: string
+): ManagedPhotoItem[] {
+  const cleanUrls = sanitizeProfilePhotoUrls(photos.map((p) => p.src), null, MAX_PROFILE_PHOTOS);
+  return cleanUrls.map((url, idx) => ({
+    id: `photo_${idx}_${url.slice(-12)}`,
+    src: url,
+    alt: `${displayName} profil fotoğrafı ${idx + 1}`,
+  }));
+}
+
 export function ProfileScreen({
   user,
   accountEmail,
@@ -82,6 +106,8 @@ export function ProfileScreen({
   blockedUsers,
   notificationPrefs,
   onUpdateProfile,
+  onHydrateProfile,
+  onSyncProfilePhotos,
   onChangeRadius,
   onToggleSelectiveVisibility,
   onAddCurrentLocationBlindZone,
@@ -100,13 +126,10 @@ export function ProfileScreen({
   const [editIntent, setEditIntent] = useState<IntentId>(user.intent);
   const [editLiveNote, setEditLiveNote] = useState(user.liveNote);
   const [editPhotos, setEditPhotos] = useState<ManagedPhotoItem[]>(() =>
-    user.photos.slice(0, MAX_PROFILE_PHOTOS).map((p) => ({
-      id: p.id,
-      src: p.src,
-      alt: p.alt,
-    }))
+    extractValidEditablePhotos(user.photos, user.firstName)
   );
   const [editError, setEditError] = useState<string | null>(null);
+  const editDirtyRef = useRef(false);
 
   const [blindZonesExpanded, setBlindZonesExpanded] = useState(false);
   const [addingZone, setAddingZone] = useState(false);
@@ -118,65 +141,152 @@ export function ProfileScreen({
 
   const displayName = formatDisplayName(user.firstName);
 
+  const userSnapshotRef = useRef(user);
+  userSnapshotRef.current = user;
+
+  // Hydrate live profile fields (avatar_url, photos, nickname, age, profession, category, bio)
+  // directly from `public.profiles` so every device shows real saved Storage URLs with zero dead slots.
+  const hydrateProfileFromSupabase = useCallback(
+    async (options?: { populateEditForm?: boolean }) => {
+      const current = userSnapshotRef.current;
+      if (!current.id) return;
+
+      const row = await fetchUserProfileFromSupabase(current.id);
+      if (!row) return;
+
+      const cleanPhotoUrls = sanitizeProfilePhotoUrls(
+        row.photos,
+        row.avatar_url,
+        MAX_PROFILE_PHOTOS
+      );
+      const hydratedNickname =
+        row.nickname?.trim() || row.full_name?.trim() || current.firstName;
+      const hydratedGender = normalizeProfileGender(row.gender) ?? current.gender;
+      const hydratedBirthDate = row.birth_date ?? current.birthDate;
+      const hydratedAge =
+        typeof row.age === 'number' && row.age >= 18 && row.age < 120
+          ? Math.round(row.age)
+          : (computeAdultAgeFromBirthDate(hydratedBirthDate) ?? current.age);
+      const hydratedProfession =
+        typeof row.profession === 'string'
+          ? row.profession.trim() || undefined
+          : current.occupation;
+      const hydratedIntent = normalizeProfileIntent(row.category) ?? current.intent;
+      const hydratedBio =
+        row.bio?.trim() || row.status_note?.trim() || current.liveNote;
+
+      const defaultAvatar = getDefaultAvatarForGender(hydratedGender);
+      const displayPhotos =
+        cleanPhotoUrls.length > 0
+          ? cleanPhotoUrls.map((url, idx) => ({
+              id: idx === 0 ? 'primary_avatar' : `user_photo_${idx}`,
+              src: url,
+              alt: `${hydratedNickname} profil fotoğrafı ${idx + 1}`,
+              objectPosition: 'center 20%',
+            }))
+          : [
+              {
+                id: 'primary_avatar',
+                src: defaultAvatar.src,
+                alt: `${hydratedNickname} profil görseli`,
+                objectPosition: 'center 20%',
+              },
+            ];
+
+      onHydrateProfile?.({
+        firstName: hydratedNickname,
+        age: hydratedAge,
+        birthDate: hydratedBirthDate,
+        gender: hydratedGender,
+        occupation: hydratedProfession,
+        intent: hydratedIntent,
+        liveNote: hydratedBio,
+        photos: displayPhotos,
+      });
+
+      if (options?.populateEditForm && !editDirtyRef.current) {
+        setEditNickname(hydratedNickname);
+        setEditGender(hydratedGender ?? '');
+        setEditOccupation(hydratedProfession ?? '');
+        setEditIntent(hydratedIntent);
+        setEditLiveNote(hydratedBio);
+        setEditPhotos(
+          cleanPhotoUrls.map((url, idx) => ({
+            id: `photo_${idx}_${url.slice(-12)}`,
+            src: url,
+            alt: `${hydratedNickname} profil fotoğrafı ${idx + 1}`,
+          }))
+        );
+      }
+    },
+    [onHydrateProfile]
+  );
+
+  useEffect(() => {
+    void hydrateProfileFromSupabase({ populateEditForm: false });
+  }, [user.id, hydrateProfileFromSupabase]);
+
   const openEdit = () => {
+    editDirtyRef.current = false;
     setEditNickname(user.firstName);
     setEditGender(user.gender ?? '');
     setEditOccupation(user.occupation ?? '');
     setEditIntent(user.intent);
     setEditLiveNote(user.liveNote);
-    setEditPhotos(
-      user.photos.slice(0, MAX_PROFILE_PHOTOS).map((p) => ({
-        id: p.id,
-        src: p.src,
-        alt: p.alt,
-      }))
-    );
+    setEditPhotos(extractValidEditablePhotos(user.photos, user.firstName));
     setEditError(null);
     setEditing(true);
+    void hydrateProfileFromSupabase({ populateEditForm: true });
   };
 
-  const handleSelectEditGender = (nextGender: Gender) => {
-    setEditGender(nextGender);
-    setEditError(null);
-    setEditPhotos((prev) => {
-      if (prev.length === 0 || (prev.length === 1 && isDefaultSilhouetteAvatar(prev[0].src))) {
-        const defaultAvatar = getDefaultAvatarForGender(nextGender);
-        return [
-          {
-            id: defaultAvatar.id,
-            src: defaultAvatar.src,
-            alt: defaultAvatar.label,
-          },
-        ];
+  const handleEditPhotosChange = (nextPhotos: ManagedPhotoItem[]) => {
+    editDirtyRef.current = true;
+    const validPhotos = nextPhotos
+      .filter((item) => isValidPersistablePhotoUrl(item.src))
+      .slice(0, MAX_PROFILE_PHOTOS);
+
+    setEditPhotos(validPhotos);
+    const cleanUrls = sanitizeProfilePhotoUrls(
+      validPhotos.map((p) => p.src),
+      null,
+      MAX_PROFILE_PHOTOS
+    );
+
+    onSyncProfilePhotos?.(cleanUrls);
+
+    void persistUserPhotosInSupabase(user.id, cleanUrls).then((res) => {
+      if (!res.ok) {
+        setEditError(res.error ?? 'Fotoğraflar Supabase profiline kaydedilemedi.');
       }
-      return prev;
     });
   };
 
+  const handleSelectEditGender = (nextGender: Gender) => {
+    editDirtyRef.current = true;
+    setEditGender(nextGender);
+    setEditError(null);
+  };
+
   const handleUploadEditPhoto = async (file: File) => {
+    editDirtyRef.current = true;
     setEditError(null);
     const res = await uploadProfileAvatarToSupabase(user.id, file, true);
     if (res.ok && res.publicUrl) {
-      onNotify('Profil fotoğrafın sıkıştırılıp yüklendi.');
+      onNotify('Profil fotoğrafın yüklendi ve kaydedildi.');
     }
     return res;
   };
 
   const handleSelectAbstractAvatar = (avatarSrc: string, avatarLabel: string) => {
-    setEditPhotos((prev) => {
-      const nextItem: ManagedPhotoItem = {
-        id: `avatar_${Date.now()}`,
-        src: avatarSrc,
-        alt: avatarLabel,
-      };
-      if (prev.length === 0) return [nextItem];
-      const existingIndex = prev.findIndex((p) => p.src === avatarSrc);
-      if (existingIndex === 0) return prev;
-      if (existingIndex > 0) {
-        return [prev[existingIndex], ...prev.filter((_, i) => i !== existingIndex)];
-      }
-      return [nextItem, ...prev.slice(1, MAX_PROFILE_PHOTOS)];
-    });
+    editDirtyRef.current = true;
+    setEditError(null);
+    // Switching to a built-in avatar clears uploaded Storage photos in public.profiles
+    // so no base64 SVG string is ever written to the database.
+    setEditPhotos([]);
+    onSyncProfilePhotos?.([]);
+    void persistUserPhotosInSupabase(user.id, []);
+    onNotify(`${avatarLabel} avatarı seçildi.`);
+    void avatarSrc;
   };
 
   const handleSaveProfile = (e: FormEvent) => {
@@ -207,18 +317,23 @@ export function ProfileScreen({
 
     const resolvedGender: Gender | undefined = editGender || user.gender;
     const defaultAvatar = getDefaultAvatarForGender(resolvedGender);
+    const cleanUrls = sanitizeProfilePhotoUrls(
+      editPhotos.map((item) => item.src),
+      null,
+      MAX_PROFILE_PHOTOS
+    );
 
     const normalizedPhotos =
-      editPhotos.length > 0
-        ? editPhotos.slice(0, MAX_PROFILE_PHOTOS).map((item, idx) => ({
-            id: item.id || `photo_${Date.now()}_${idx}`,
-            src: item.src,
-            alt: `${editNickname.trim()} profil görseli ${idx + 1}`,
+      cleanUrls.length > 0
+        ? cleanUrls.map((url, idx) => ({
+            id: idx === 0 ? 'primary_avatar' : `photo_${Date.now()}_${idx}`,
+            src: url,
+            alt: `${editNickname.trim()} profil fotoğrafı ${idx + 1}`,
             objectPosition: 'center 20%',
           }))
         : [
             {
-              id: `photo_${Date.now()}_0`,
+              id: 'primary_avatar',
               src: defaultAvatar.src,
               alt: `${editNickname.trim()} profil görseli`,
               objectPosition: 'center 20%',
@@ -273,7 +388,7 @@ export function ProfileScreen({
           <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-3.5">
             <ProfilePhotoUploader
               photos={editPhotos}
-              onChange={setEditPhotos}
+              onChange={handleEditPhotosChange}
               onUploadFile={handleUploadEditPhoto}
               label="Profil Fotoğrafları (En fazla 3)"
               helperText="Fotoğrafların cihazında küçültülüp yüklenir. İlk fotoğraf profil kapağın olur."
@@ -285,7 +400,9 @@ export function ProfileScreen({
               </span>
               <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
                 {ABSTRACT_AVATARS.map((avatar) => {
-                  const selected = editPhotos[0]?.src === avatar.src;
+                  const selected =
+                    editPhotos.length === 0 &&
+                    getDefaultAvatarForGender(editGender || user.gender).src === avatar.src;
                   const activeRingClass =
                     avatar.id === 'avatar_silhouette_female'
                       ? 'border-[#EC4899] ring-2 ring-[#EC4899]/55'
@@ -327,6 +444,7 @@ export function ProfileScreen({
               maxLength={50}
               value={editNickname}
               onChange={(e) => {
+                editDirtyRef.current = true;
                 setEditNickname(e.target.value);
                 setEditError(null);
               }}
@@ -394,6 +512,7 @@ export function ProfileScreen({
               maxLength={40}
               value={editOccupation}
               onChange={(e) => {
+                editDirtyRef.current = true;
                 setEditOccupation(e.target.value.slice(0, 40));
                 setEditError(null);
               }}
@@ -412,7 +531,10 @@ export function ProfileScreen({
                   <button
                     key={option.id}
                     type="button"
-                    onClick={() => setEditIntent(option.id)}
+                    onClick={() => {
+                      editDirtyRef.current = true;
+                      setEditIntent(option.id);
+                    }}
                     className={`min-h-[48px] px-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${
                       selected
                         ? 'bg-neon-gradient-subtle border-[#00E5FF]/60 text-[#F8FAFC]'
@@ -440,6 +562,7 @@ export function ProfileScreen({
               type="text"
               value={editLiveNote}
               onChange={(e) => {
+                editDirtyRef.current = true;
                 setEditLiveNote(e.target.value.slice(0, 90));
                 setEditError(null);
               }}
@@ -502,8 +625,10 @@ export function ProfileScreen({
               <div className="w-full h-full rounded-full overflow-hidden bg-[#070913]">
                 <SafePortrait
                   src={user.photos[0]?.src}
+                  fallbackSrc={getDefaultAvatarForGender(user.gender).src}
                   alt={displayName}
                   initials={displayName.slice(0, 1)}
+                  className="w-full h-full object-cover"
                 />
               </div>
             </div>

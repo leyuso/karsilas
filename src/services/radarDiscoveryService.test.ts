@@ -5,9 +5,11 @@ import {
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
   isPresenceRecentlyActive,
+  isValidPersistablePhotoUrl,
   mapNearbyUsersRpcRows,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
+  sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
@@ -50,63 +52,73 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(formatApproximateDistanceLabel(4860), '4.9 km');
   });
 
-  test('maps get_nearby_users RPC rows and NEVER drops users under "Tümü" even when category/bio/age/nickname are null', () => {
+  test('maps full get_nearby_users RPC fields (age, profession, bio, category, avatar_url) and filters categories accurately', () => {
     const rpcRows: NearbyUserRpcRow[] = [
       {
         user_id: 'user-a',
         nickname: 'İbrahim',
+        age: 29,
         profession: 'Kurucu',
         distance_meters: 0,
         updated_at: '2026-12-12T12:00:00.000Z',
       },
       {
         user_id: 'user-b',
-        nickname: 'Selin Kaya',
-        profession: 'Ürün Tasarımcısı',
+        nickname: 'Bilal Yalçın',
+        age: 24,
+        profession: 'Öğrenci',
+        bio: 'Şu an yakın çevrede sohbete açığım.',
+        category: 'coffee',
+        avatar_url: 'https://example.com/bilal.jpg',
         distance_meters: 12.4,
         updated_at: '2026-12-12T12:00:00.000Z',
       },
       {
         user_id: 'user-c',
         nickname: null,
+        age: null,
         profession: null,
+        bio: null,
+        category: null,
+        avatar_url: null,
         distance_meters: 184.6,
         updated_at: null,
       },
       {
         user_id: 'user-d',
         nickname: 'Emre Demir',
-        profession: 'Yazılım Geliştirici',
+        age: 31,
+        profession: 'Yazılımcı',
+        bio: 'Ortak çalışma masası arıyorum.',
+        category: 'cowork',
+        avatar_url: null,
         distance_meters: 1520,
         updated_at: '2026-12-12T11:55:00.000Z',
       },
     ];
 
-    const profileMap = new Map<string, RawSupabaseProfileRow>([
-      [
-        'user-d',
-        {
-          id: 'user-d',
-          nickname: 'Emre Demir',
-          category: 'coffee',
-          status_note: 'Filtre kahve molası',
-        },
-      ],
-    ]);
-
     const mapped = mapNearbyUsersRpcRows(rpcRows, {
       currentUserId: 'user-a',
-      profileById: profileMap,
     });
 
     assert.equal(mapped.length, 3);
     assert.equal(mapped[0].id, 'user-b');
-    assert.equal(mapped[0].firstName, 'Selin Kaya');
-    assert.equal(mapped[0].occupation, 'Ürün Tasarımcısı');
+    assert.equal(mapped[0].firstName, 'Bilal Yalçın');
+    assert.equal(mapped[0].age, 24);
+    assert.equal(mapped[0].occupation, 'Öğrenci');
+    assert.equal(mapped[0].liveNote, 'Şu an yakın çevrede sohbete açığım.');
+    assert.equal(mapped[0].intent, 'coffee');
+    assert.equal(mapped[0].hasExplicitCategory, true);
+    assert.equal(mapped[0].photos[0].src, 'https://example.com/bilal.jpg');
+
     assert.equal(mapped[1].id, 'user-c');
     assert.equal(mapped[1].firstName, 'Kullanıcı');
+    assert.equal(mapped[1].age, undefined);
     assert.equal(mapped[1].occupation, undefined);
+    assert.equal(mapped[1].hasExplicitCategory, false);
+
     assert.equal(mapped[2].id, 'user-d');
+    assert.equal(mapped[2].intent, 'cowork');
 
     // Under "Tümü" ('all'), EVERY returned RPC row must appear in discoveryQueue
     const queueAll = getDiscoveryQueue(mapped, {
@@ -122,14 +134,15 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     });
 
     assert.equal(queueAll.length, 3);
-    assert.equal(queueAll[0].displayName, 'Selin Kaya');
+    assert.equal(queueAll[0].displayName, 'Bilal Yalçın');
+    assert.equal(queueAll[0].age, 24);
     assert.equal(queueAll[0].distanceLabel, '50m içinde');
     assert.equal(queueAll[1].displayName, 'Kullanıcı');
     assert.equal(queueAll[1].distanceLabel, '185 m');
     assert.equal(queueAll[2].displayName, 'Emre Demir');
     assert.equal(queueAll[2].distanceLabel, '1.5 km');
 
-    // When filtering by specific category 'coffee', only user-d with explicit coffee category matches
+    // Specific category filter ('coffee') matches Bilal Yalçın only
     const queueCoffee = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: true,
@@ -142,7 +155,22 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       blockedIds: [],
     });
     assert.equal(queueCoffee.length, 1);
-    assert.equal(queueCoffee[0].id, 'user-d');
+    assert.equal(queueCoffee[0].id, 'user-b');
+
+    // Specific category filter ('cowork') matches Emre Demir only
+    const queueCowork = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: true,
+      blindZones: [],
+      radiusMeters: 5000,
+      intentFilter: 'cowork',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.equal(queueCowork.length, 1);
+    assert.equal(queueCowork[0].id, 'user-d');
   });
 
   test('evaluates presence recency in UTC with a generous 30-minute window', () => {
@@ -188,6 +216,81 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         "Could not find the 'radar_radius' column of 'profiles' in the schema cache"
       ),
       'radar_radius'
+    );
+  });
+
+  test('strictly rejects temporary blob: and base64 data: URLs while keeping up to 3 permanent Storage URLs', () => {
+    assert.equal(isValidPersistablePhotoUrl('blob:https://app.karsilas.com/abc-123'), false);
+    assert.equal(isValidPersistablePhotoUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), false);
+    assert.equal(isValidPersistablePhotoUrl('data:image/svg+xml;utf8,<svg/>'), false);
+    assert.equal(isValidPersistablePhotoUrl(''), false);
+    assert.equal(isValidPersistablePhotoUrl('   '), false);
+    assert.equal(
+      isValidPersistablePhotoUrl(
+        'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/avatar-1.jpg'
+      ),
+      true
+    );
+
+    const sanitized = sanitizeProfilePhotoUrls(
+      [
+        'blob:https://app.karsilas.com/dead-slot',
+        'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p1.jpg',
+        'data:image/png;base64,iVBORw0KGgo=',
+        'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p2.jpg',
+        'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p1.jpg',
+        'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p3.jpg',
+        'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p4.jpg',
+      ],
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/fallback.jpg'
+    );
+
+    assert.deepEqual(sanitized, [
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p1.jpg',
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p2.jpg',
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p3.jpg',
+    ]);
+
+    const fallbackOnly = sanitizeProfilePhotoUrls(
+      ['blob:https://dead.local/1'],
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/cover.jpg'
+    );
+    assert.deepEqual(fallbackOnly, [
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/cover.jpg',
+    ]);
+  });
+
+  test('maps multi-photo arrays and avatar_url from get_nearby_users while stripping dead blob URLs', () => {
+    const mapped = mapNearbyUsersRpcRows(
+      [
+        {
+          user_id: 'user-photo',
+          nickname: 'Bilal Yalçın',
+          age: 24,
+          profession: 'Öğrenci',
+          bio: 'Kahve eşliğinde sohbet.',
+          category: 'coffee',
+          avatar_url: 'https://xyz.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
+          photos: [
+            'blob:https://stale-device/slot-0',
+            'https://xyz.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
+            'https://xyz.supabase.co/storage/v1/object/public/avatars/b/second.jpg',
+          ],
+          distance_meters: 42,
+        },
+      ],
+      { currentUserId: 'viewer-1' }
+    );
+
+    assert.equal(mapped.length, 1);
+    assert.equal(mapped[0].photos.length, 2);
+    assert.equal(
+      mapped[0].photos[0].src,
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/b/cover.jpg'
+    );
+    assert.equal(
+      mapped[0].photos[1].src,
+      'https://xyz.supabase.co/storage/v1/object/public/avatars/b/second.jpg'
     );
   });
 });

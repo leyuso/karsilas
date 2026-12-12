@@ -135,17 +135,24 @@ export function ProfilePhotoUploader({
                 <img
                   src={photo.src}
                   alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                  onError={(e) => {
+                    e.currentTarget.style.opacity = '0';
+                  }}
                   className="w-full h-full object-cover"
                 />
 
                 {isPrimary ? (
-                  <span className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/85 border border-[#00E5FF]/45 text-[9.5px] font-bold text-[#00E5FF] inline-flex items-center gap-0.5">
+                  <span
+                    data-testid={`photo-primary-badge-${idx}`}
+                    className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/85 border border-[#00E5FF]/45 text-[9.5px] font-bold text-[#00E5FF] inline-flex items-center gap-0.5"
+                  >
                     <Star className="w-2.5 h-2.5 fill-[#00E5FF]" />
                     <span>Ana</span>
                   </span>
                 ) : (
                   <button
                     type="button"
+                    data-testid={`photo-make-primary-${idx}`}
                     onClick={() => handleMakePrimary(idx)}
                     aria-label={`Fotoğraf ${idx + 1} ana fotoğraf yap`}
                     className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/80 hover:bg-[#101426] border border-white/15 text-[9.5px] font-semibold text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"

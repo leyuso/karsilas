@@ -14,11 +14,14 @@ import {
 import {
   ensureUserProfileUpsert,
   fetchUserProfileFromSupabase,
-  loadLocalUserPhotoUrls,
   normalizeGender,
   saveLocalUserPhotoUrls,
   uploadCompressedPhotoBlobToSupabase,
 } from './betaSupabaseService';
+import {
+  isValidPersistablePhotoUrl,
+  sanitizeProfilePhotoUrls,
+} from './radarDiscoveryService';
 import type { Gender, IntentId, RadiusMeters } from '../types/radar';
 import {
   PASSWORD_UPDATED_SUCCESS_MESSAGE,
@@ -394,26 +397,37 @@ export async function buildSessionFromSupabaseUser(
   );
   const genderDefaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
 
-  const metaPhotos = extractPhotoUrlsFromMetadata(user.user_metadata);
-  const localPhotos = loadLocalUserPhotoUrls(user.id);
-  const mergedPhotoUrls = Array.from(
-    new Set(
-      [
-        ...(explicitPhotoUrls ?? []),
-        ...(metaPhotos.length > 0 ? metaPhotos : localPhotos),
-        ...(profileRow?.avatar_url ? [profileRow.avatar_url] : []),
-      ].filter(Boolean)
-    )
-  ).slice(0, 3);
+  // Hydrate permanent public photo URLs directly from `public.profiles` (`photos` + `avatar_url`),
+  // falling back to valid auth metadata URLs only if DB columns are empty. Filters out dead `blob:` / base64 URLs.
+  const dbPhotoUrls = sanitizeProfilePhotoUrls(profileRow?.photos, profileRow?.avatar_url);
+  const metaPhotoUrls = sanitizeProfilePhotoUrls(extractPhotoUrlsFromMetadata(user.user_metadata));
+  const explicitCleanUrls = sanitizeProfilePhotoUrls(explicitPhotoUrls ?? []);
+  const persistedPhotoUrls =
+    explicitCleanUrls.length > 0
+      ? explicitCleanUrls
+      : dbPhotoUrls.length > 0
+        ? dbPhotoUrls
+        : metaPhotoUrls;
 
-  const resolvedAvatarUrl =
-    mergedPhotoUrls[0] || profileRow?.avatar_url || genderDefaultAvatar;
+  const resolvedAvatarUrl = persistedPhotoUrls[0] || genderDefaultAvatar;
   const finalPhotoUrls =
-    mergedPhotoUrls.length > 0 ? mergedPhotoUrls : [resolvedAvatarUrl];
+    persistedPhotoUrls.length > 0 ? persistedPhotoUrls : [resolvedAvatarUrl];
 
-  saveLocalUserPhotoUrls(user.id, finalPhotoUrls);
+  saveLocalUserPhotoUrls(user.id, persistedPhotoUrls);
 
-  if (!profileRow) {
+  // Always sync full profile fields to public.profiles on login / app open so existing
+  // accounts immediately populate nickname, age, birth_date, profession, category, bio, avatar_url, photos.
+  const needsProfileSync =
+    !profileRow ||
+    !(profileRow.nickname ?? '').trim() ||
+    (resolvedAge !== undefined && profileRow.age !== resolvedAge) ||
+    (rawBirthDate !== undefined && !profileRow.birth_date) ||
+    (resolvedProfession !== undefined && !(profileRow.profession ?? '').trim()) ||
+    !(profileRow.category ?? '').trim() ||
+    !(profileRow.bio ?? '').trim() ||
+    (persistedPhotoUrls.length > 0 && !(profileRow.avatar_url ?? '').trim());
+
+  if (needsProfileSync) {
     await ensureUserProfileUpsert({
       userId: user.id,
       nickname: resolvedNickname,
@@ -423,7 +437,8 @@ export async function buildSessionFromSupabaseUser(
       profession: resolvedProfession,
       category: resolvedCategory,
       statusNote: resolvedStatusNote,
-      avatarUrl: resolvedAvatarUrl,
+      avatarUrl: persistedPhotoUrls[0] ?? null,
+      photos: persistedPhotoUrls,
       radiusMeters: resolvedRadius,
     });
   }
@@ -572,20 +587,23 @@ export async function signUpWithSupabase(
           item.src,
           idx
         );
-        uploadedPhotoUrls.push(uploadedUrl);
-      } else if (item.src) {
-        uploadedPhotoUrls.push(item.src);
+        if (uploadedUrl) {
+          uploadedPhotoUrls.push(uploadedUrl);
+        }
+      } else if (isValidPersistablePhotoUrl(item.src)) {
+        uploadedPhotoUrls.push(item.src.trim());
       }
     }
 
-    const primaryAvatarUrl = uploadedPhotoUrls[0] || defaultGenderAvatar;
+    const cleanUploadedUrls = sanitizeProfilePhotoUrls(uploadedPhotoUrls);
+    const primaryAvatarUrl = cleanUploadedUrls[0] || defaultGenderAvatar;
     const finalPhotoUrls =
-      uploadedPhotoUrls.length > 0 ? uploadedPhotoUrls : [primaryAvatarUrl];
+      cleanUploadedUrls.length > 0 ? cleanUploadedUrls : [primaryAvatarUrl];
 
-    saveLocalUserPhotoUrls(activeUser.id, finalPhotoUrls);
+    saveLocalUserPhotoUrls(activeUser.id, cleanUploadedUrls);
 
     if (activeSession) {
-      if (uploadedPhotoUrls.length > 0) {
+      if (cleanUploadedUrls.length > 0) {
         try {
           await supabase.auth.updateUser({
             data: {
@@ -593,22 +611,26 @@ export async function signUpWithSupabase(
               gender,
               profession: profession ?? null,
               birth_date: birthDate,
-              photo_urls: uploadedPhotoUrls,
+              photo_urls: cleanUploadedUrls,
             },
           });
         } catch {
-          // ignore metadata update failure; primary avatar & local persistence remain intact
+          // ignore metadata update failure; primary avatar remains intact
         }
       }
 
+      const computedAge = calculateAgeFromBirthDate(birthDate);
       await ensureUserProfileUpsert({
         userId: activeUser.id,
         nickname: fullName,
+        birthDate,
+        age: computedAge !== null && computedAge >= 18 ? computedAge : undefined,
         gender,
         profession,
         category: 'coffee',
         statusNote: 'Şu an yakın çevrede sohbete açığım.',
-        avatarUrl: primaryAvatarUrl,
+        avatarUrl: cleanUploadedUrls[0] ?? null,
+        photos: cleanUploadedUrls,
         radiusMeters: 500,
       });
     }
@@ -652,36 +674,50 @@ export async function saveOnboardingPhotosForSession(
           item.src,
           idx
         );
-        uploadedUrls.push(url);
-      } else if (item.src) {
-        uploadedUrls.push(item.src);
+        if (url) {
+          uploadedUrls.push(url);
+        }
+      } else if (isValidPersistablePhotoUrl(item.src)) {
+        uploadedUrls.push(item.src.trim());
       }
     }
 
+    if (selected.length > 0 && uploadedUrls.length === 0) {
+      return {
+        ok: false,
+        photoUrls: [defaultGenderAvatar],
+        error: 'Fotoğraflar depolama alanına yüklenemedi. Lütfen tekrar dene.',
+      };
+    }
+
+    const cleanUploadedUrls = sanitizeProfilePhotoUrls(uploadedUrls);
     const finalPhotoUrls =
-      uploadedUrls.length > 0 ? uploadedUrls : [defaultGenderAvatar];
-    saveLocalUserPhotoUrls(session.userId, finalPhotoUrls);
+      cleanUploadedUrls.length > 0 ? cleanUploadedUrls : [defaultGenderAvatar];
+    saveLocalUserPhotoUrls(session.userId, cleanUploadedUrls);
 
     try {
       await supabase.auth.updateUser({
         data: {
           gender: session.gender ?? null,
           profession: session.profession ?? null,
-          photo_urls: finalPhotoUrls,
+          photo_urls: cleanUploadedUrls,
         },
       });
     } catch {
-      // ignore metadata update error; primary avatar & local persistence remain intact
+      // ignore metadata update error
     }
 
     await ensureUserProfileUpsert({
       userId: session.userId,
       nickname: session.nickname,
+      birthDate: session.birthDate,
+      age: session.age,
       gender: session.gender,
       profession: session.profession,
       category: session.category ?? 'coffee',
       statusNote: session.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
-      avatarUrl: finalPhotoUrls[0],
+      avatarUrl: cleanUploadedUrls[0] ?? null,
+      photos: cleanUploadedUrls,
       radiusMeters: session.radiusMeters ?? 500,
     });
 

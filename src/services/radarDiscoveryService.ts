@@ -32,6 +32,7 @@ export interface RawSupabaseProfileRow {
   bio?: string | null;
   status_note?: string | null;
   avatar_url?: string | null;
+  photos?: string[] | string | null;
   latitude?: number | string | null;
   longitude?: number | string | null;
   location_name?: string | null;
@@ -42,6 +43,64 @@ export interface RawSupabaseProfileRow {
   last_seen_at?: string | null;
   visible_until?: string | null;
   distance_meters?: number | string | null;
+}
+
+/**
+ * Returns true only for permanent, cross-device photo URLs (HTTPS/HTTP or static app paths).
+ * Explicitly rejects temporary `blob:` URLs and inline `data:` base64 strings so they are
+ * never written to `public.profiles` or rendered as broken black slots after reload.
+ */
+export function isValidPersistablePhotoUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('blob:') || lower.startsWith('data:')) {
+    return false;
+  }
+  return (
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+  );
+}
+
+/**
+ * Extracts and deduplicates up to 3 valid permanent photo URLs from a `photos` array
+ * (or JSON-encoded array) and optional `avatar_url`, filtering out dead `blob:`, `data:`,
+ * and empty values.
+ */
+export function sanitizeProfilePhotoUrls(
+  rawPhotos: unknown,
+  fallbackAvatarUrl?: unknown,
+  maxCount = 3
+): string[] {
+  let list: unknown[] = [];
+  if (Array.isArray(rawPhotos)) {
+    list = rawPhotos;
+  } else if (typeof rawPhotos === 'string' && rawPhotos.trim().startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawPhotos);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+
+  const orderedCandidates: unknown[] =
+    list.length > 0 ? [...list, fallbackAvatarUrl] : [fallbackAvatarUrl, ...list];
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const item of orderedCandidates) {
+    if (!isValidPersistablePhotoUrl(item)) continue;
+    const clean = item.trim();
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    unique.push(clean);
+    if (unique.length >= maxCount) break;
+  }
+  return unique;
 }
 
 export function normalizeRadiusMeters(raw?: number | string | null): RadiusMeters {
@@ -60,13 +119,36 @@ export interface NearbyUserRpcRow {
   id?: string | null;
   nickname?: string | null;
   full_name?: string | null;
+  age?: number | string | null;
+  birth_date?: string | null;
+  gender?: string | null;
   profession?: string | null;
+  bio?: string | null;
+  status_note?: string | null;
+  category?: string | null;
+  avatar_url?: string | null;
+  photos?: string[] | string | null;
   distance_meters?: number | string | null;
   updated_at?: string | null;
 }
 
 export function isValidIntentId(raw?: string | null): raw is IntentId {
   return raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social';
+}
+
+export function parseOptionalIntentId(raw?: string | null): IntentId | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLocaleLowerCase('tr-TR');
+  if (isValidIntentId(trimmed)) return trimmed;
+  if (trimmed.includes('kahve') || trimmed.includes('sohbet')) return 'coffee';
+  if (trimmed.includes('çalışma') || trimmed.includes('calisma') || trimmed.includes('networking')) {
+    return 'cowork';
+  }
+  if (trimmed.includes('etkinlik') || trimmed.includes('konser')) return 'event';
+  if (trimmed.includes('sosyal') || trimmed.includes('spor') || trimmed.includes('yürüyüş')) {
+    return 'social';
+  }
+  return null;
 }
 
 export function normalizeProfileIntent(raw?: string | null): IntentId {
@@ -291,9 +373,8 @@ export function filterAndMapNearbyProfileRows(
 
 /**
  * Maps rows returned directly by the Supabase PostGIS `get_nearby_users` RPC
- * (`{ user_id, nickname, profession, distance_meters, updated_at }`) into Radar cards.
- * NEVER drops returned users when optional fields (category, bio, age, profession, nickname)
- * are null or empty.
+ * (`{ user_id, nickname, age, profession, bio, category, avatar_url, distance_meters, updated_at }`)
+ * into Radar cards. NEVER drops returned users when optional fields are null or empty.
  */
 export function mapNearbyUsersRpcRows(
   rows: NearbyUserRpcRow[],
@@ -330,18 +411,69 @@ export function mapNearbyUsersRpcRows(
     const rawDistance = parseCoordinateNumber(row.distance_meters);
     const safeDistanceMeters = rawDistance !== null ? Math.max(0, rawDistance) : 0;
 
-    const gender = normalizeProfileGender(enriched?.gender);
-    const avatarSrc = enriched?.avatar_url || getDefaultAvatarForGender(gender).src;
-    const resolvedAge =
-      typeof enriched?.age === 'number' && enriched.age >= 18
-        ? Math.round(enriched.age)
-        : computeAdultAgeFromBirthDate(enriched?.birth_date, new Date(nowMs));
+    const gender = normalizeProfileGender(row.gender ?? enriched?.gender);
+    const defaultAvatarSrc = getDefaultAvatarForGender(gender).src;
 
-    const hasExplicitCategory = isValidIntentId(enriched?.category);
-    const intent = normalizeProfileIntent(enriched?.category);
+    // Prioritize avatar_url and photos returned directly from get_nearby_users (with profiles fallback)
+    const rpcUrls = sanitizeProfilePhotoUrls(
+      row.photos,
+      row.avatar_url
+    );
+    const enrichedUrls = sanitizeProfilePhotoUrls(
+      enriched?.photos,
+      enriched?.avatar_url
+    );
+    const combinedRealUrls: string[] = [];
+    const seenUrls = new Set<string>();
+    for (const candidate of [
+      row.avatar_url,
+      ...rpcUrls,
+      enriched?.avatar_url,
+      ...enrichedUrls,
+    ]) {
+      if (!isValidPersistablePhotoUrl(candidate)) continue;
+      const clean = candidate.trim();
+      if (seenUrls.has(clean)) continue;
+      seenUrls.add(clean);
+      combinedRealUrls.push(clean);
+      if (combinedRealUrls.length >= 3) break;
+    }
+
+    const resolvedPhotos =
+      combinedRealUrls.length > 0
+        ? combinedRealUrls.map((src, idx) => ({
+            id: `rpc_${uid}_${idx}`,
+            src,
+            alt: `${displayName} profil fotoğrafı ${idx + 1}`,
+            objectPosition: 'center 20%',
+          }))
+        : [
+            {
+              id: `rpc_${uid}_default`,
+              src: defaultAvatarSrc,
+              alt: `${displayName} varsayılan avatar`,
+              objectPosition: 'center 20%',
+            },
+          ];
+
+    const parsedRpcAge = parseCoordinateNumber(row.age);
+    const parsedProfileAge = parseCoordinateNumber(enriched?.age);
+    const resolvedAge =
+      parsedRpcAge !== null && parsedRpcAge >= 18 && parsedRpcAge < 120
+        ? Math.round(parsedRpcAge)
+        : parsedProfileAge !== null && parsedProfileAge >= 18 && parsedProfileAge < 120
+          ? Math.round(parsedProfileAge)
+          : computeAdultAgeFromBirthDate(row.birth_date ?? enriched?.birth_date, new Date(nowMs));
+
+    const parsedCategory = parseOptionalIntentId(row.category ?? enriched?.category);
+    const hasExplicitCategory = parsedCategory !== null;
+    const intent: IntentId = parsedCategory ?? 'coffee';
+
     const liveNote =
-      (enriched?.status_note ?? '').trim() ||
+      (row.bio ?? '').trim() ||
+      (row.status_note ?? '').trim() ||
       (enriched?.bio ?? '').trim() ||
+      (enriched?.status_note ?? '').trim() ||
       '';
 
     const updatedMs = row.updated_at ? Date.parse(row.updated_at) : NaN;
@@ -356,14 +488,7 @@ export function mapNearbyUsersRpcRows(
       age: resolvedAge,
       gender,
       occupation: profession,
-      photos: [
-        {
-          id: `rpc_${uid}_0`,
-          src: avatarSrc,
-          alt: `${displayName} profil görseli`,
-          objectPosition: 'center 20%',
-        },
-      ],
+      photos: resolvedPhotos,
       intent,
       hasExplicitCategory,
       liveNote,

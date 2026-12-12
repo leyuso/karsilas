@@ -9,10 +9,12 @@ import {
   mapNearbyUsersRpcRows,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
+  resolveAvatarUrl,
   sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
+import { SUPABASE_URL } from '../lib/supabase';
 import { getDiscoveryQueue } from './radarService';
 import type { CurrentUserProfile } from '../types/radar';
 
@@ -246,9 +248,9 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     );
 
     assert.deepEqual(sanitized, [
-      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p1.jpg',
-      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p2.jpg',
-      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/p3.jpg',
+      `${SUPABASE_URL}/storage/v1/object/public/avatars/uid/p1.jpg`,
+      `${SUPABASE_URL}/storage/v1/object/public/avatars/uid/p2.jpg`,
+      `${SUPABASE_URL}/storage/v1/object/public/avatars/uid/p3.jpg`,
     ]);
 
     const fallbackOnly = sanitizeProfilePhotoUrls(
@@ -256,11 +258,39 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/cover.jpg'
     );
     assert.deepEqual(fallbackOnly, [
-      'https://xyz.supabase.co/storage/v1/object/public/avatars/uid/cover.jpg',
+      `${SUPABASE_URL}/storage/v1/object/public/avatars/uid/cover.jpg`,
     ]);
   });
 
-  test('maps multi-photo arrays and avatar_url from get_nearby_users while stripping dead blob URLs', () => {
+  test('resolveAvatarUrl repairs malformed Storage domains, resolves relative paths, and rejects blob/data URLs', () => {
+    const expectedCanonical = `${SUPABASE_URL}/storage/v1/object/public/avatars/user-42/avatar-123.jpg`;
+
+    assert.equal(resolveAvatarUrl(null), null);
+    assert.equal(resolveAvatarUrl(undefined), null);
+    assert.equal(resolveAvatarUrl(''), null);
+    assert.equal(resolveAvatarUrl('   '), null);
+    assert.equal(resolveAvatarUrl('blob:https://app.karsilas.com/dead-blob'), null);
+    assert.equal(resolveAvatarUrl('data:image/svg+xml;utf8,<svg/>'), null);
+
+    // Malformed domain containing /storage/v1/object/public/avatars/ gets repaired
+    assert.equal(
+      resolveAvatarUrl(
+        'https://wrong-project.supabase.co/storage/v1/object/public/avatars/user-42/avatar-123.jpg'
+      ),
+      expectedCanonical
+    );
+
+    // Bare relative Storage path resolves to canonical public URL
+    assert.equal(resolveAvatarUrl('user-42/avatar-123.jpg'), expectedCanonical);
+
+    // Valid non-Storage HTTPS URL stays intact
+    assert.equal(
+      resolveAvatarUrl('https://cdn.example.com/portraits/a.jpg'),
+      'https://cdn.example.com/portraits/a.jpg'
+    );
+  });
+
+  test('maps multi-photo arrays and avatar_url from get_nearby_users while repairing relative/malformed paths and stripping dead blob URLs', () => {
     const mapped = mapNearbyUsersRpcRows(
       [
         {
@@ -270,11 +300,11 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
           profession: 'Öğrenci',
           bio: 'Kahve eşliğinde sohbet.',
           category: 'coffee',
-          avatar_url: 'https://xyz.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
+          avatar_url: 'https://old-domain.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
           photos: [
             'blob:https://stale-device/slot-0',
-            'https://xyz.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
-            'https://xyz.supabase.co/storage/v1/object/public/avatars/b/second.jpg',
+            'https://old-domain.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
+            'b/second.jpg',
           ],
           distance_meters: 42,
         },
@@ -286,11 +316,11 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(mapped[0].photos.length, 2);
     assert.equal(
       mapped[0].photos[0].src,
-      'https://xyz.supabase.co/storage/v1/object/public/avatars/b/cover.jpg'
+      `${SUPABASE_URL}/storage/v1/object/public/avatars/b/cover.jpg`
     );
     assert.equal(
       mapped[0].photos[1].src,
-      'https://xyz.supabase.co/storage/v1/object/public/avatars/b/second.jpg'
+      `${SUPABASE_URL}/storage/v1/object/public/avatars/b/second.jpg`
     );
   });
 });

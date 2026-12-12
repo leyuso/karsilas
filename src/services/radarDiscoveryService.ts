@@ -7,6 +7,9 @@ import type {
 } from '../types/radar';
 import { calculateHaversineDistanceMeters } from './locationService';
 import { getDefaultAvatarForGender } from './complianceService';
+import { resolveAvatarUrl } from './avatarUrlService';
+
+export { resolveAvatarUrl };
 
 /** Generous UTC recency window (30 minutes) so active users never miss each other */
 export const PRESENCE_ACTIVE_WINDOW_MS = 30 * 60 * 1000;
@@ -46,29 +49,20 @@ export interface RawSupabaseProfileRow {
 }
 
 /**
- * Returns true only for permanent, cross-device photo URLs (HTTPS/HTTP or static app paths).
+ * Returns true only for permanent, cross-device photo URLs or resolvable Storage paths.
  * Explicitly rejects temporary `blob:` URLs and inline `data:` base64 strings so they are
  * never written to `public.profiles` or rendered as broken black slots after reload.
  */
 export function isValidPersistablePhotoUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
-  const lower = trimmed.toLowerCase();
-  if (lower.startsWith('blob:') || lower.startsWith('data:')) {
-    return false;
-  }
-  return (
-    lower.startsWith('https://') ||
-    lower.startsWith('http://') ||
-    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
-  );
+  return resolveAvatarUrl(raw) !== null;
 }
 
 /**
- * Extracts and deduplicates up to 3 valid permanent photo URLs from a `photos` array
- * (or JSON-encoded array) and optional `avatar_url`, filtering out dead `blob:`, `data:`,
- * and empty values.
+ * Extracts, resolves via `resolveAvatarUrl`, and deduplicates up to 3 valid permanent
+ * photo URLs from a `photos` array (or JSON-encoded array) and optional `avatar_url`,
+ * filtering out dead `blob:`, `data:`, and empty values while repairing relative paths
+ * and malformed Supabase Storage domains.
  */
 export function sanitizeProfilePhotoUrls(
   rawPhotos: unknown,
@@ -93,11 +87,12 @@ export function sanitizeProfilePhotoUrls(
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const item of orderedCandidates) {
-    if (!isValidPersistablePhotoUrl(item)) continue;
-    const clean = item.trim();
-    if (seen.has(clean)) continue;
-    seen.add(clean);
-    unique.push(clean);
+    if (typeof item !== 'string') continue;
+    const resolved = resolveAvatarUrl(item);
+    if (!resolved) continue;
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    unique.push(resolved);
     if (unique.length >= maxCount) break;
   }
   return unique;
@@ -319,7 +314,7 @@ export function filterAndMapNearbyProfileRows(
       (row.nickname ?? '').trim() ||
       'Kullanıcı';
     const gender = normalizeProfileGender(row.gender);
-    const avatarSrc = row.avatar_url || getDefaultAvatarForGender(gender).src;
+    const avatarSrc = resolveAvatarUrl(row.avatar_url) || getDefaultAvatarForGender(gender).src;
     const resolvedAge =
       typeof row.age === 'number' && row.age >= 18
         ? Math.round(row.age)
@@ -431,11 +426,11 @@ export function mapNearbyUsersRpcRows(
       enriched?.avatar_url,
       ...enrichedUrls,
     ]) {
-      if (!isValidPersistablePhotoUrl(candidate)) continue;
-      const clean = candidate.trim();
-      if (seenUrls.has(clean)) continue;
-      seenUrls.add(clean);
-      combinedRealUrls.push(clean);
+      const resolved = resolveAvatarUrl(candidate);
+      if (!resolved) continue;
+      if (seenUrls.has(resolved)) continue;
+      seenUrls.add(resolved);
+      combinedRealUrls.push(resolved);
       if (combinedRealUrls.length >= 3) break;
     }
 

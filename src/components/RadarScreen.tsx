@@ -29,6 +29,7 @@ import {
   shouldDismissOnSwipeRelease,
 } from '../services/cardSwipePhysics';
 import { getDefaultAvatarForGender } from '../services/complianceService';
+import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
 
@@ -483,7 +484,7 @@ export function RadarScreen({
                 }}
               >
                 <SafePortrait
-                  src={secondCard.photos[0]?.src}
+                  src={resolveAvatarUrl(secondCard.photos[0]?.src) ?? undefined}
                   fallbackSrc={getDefaultAvatarForGender(secondCard.gender).src}
                   alt={secondCard.displayName}
                   initials={secondCard.displayName.slice(0, 1)}
@@ -514,7 +515,11 @@ export function RadarScreen({
               }}
             >
               <SafePortrait
-                src={topCard.photos[activePhotoIndex]?.src ?? topCard.photos[0]?.src}
+                src={
+                  resolveAvatarUrl(
+                    topCard.photos[activePhotoIndex]?.src ?? topCard.photos[0]?.src
+                  ) ?? undefined
+                }
                 fallbackSrc={getDefaultAvatarForGender(topCard.gender).src}
                 alt={topCard.photos[activePhotoIndex]?.alt ?? topCard.displayName}
                 initials={topCard.displayName.slice(0, 1)}

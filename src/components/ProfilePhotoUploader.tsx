@@ -1,6 +1,7 @@
 import { type ChangeEvent, useState } from 'react';
 import { Camera, Loader2, Plus, Star, X } from 'lucide-react';
 import { compressImageFileToJpeg } from '../services/betaSupabaseService';
+import { resolveAvatarUrl } from '../services/avatarUrlService';
 
 export interface ManagedPhotoItem {
   id: string;
@@ -133,7 +134,7 @@ export function ProfilePhotoUploader({
                 } ${compact ? 'aspect-square' : 'aspect-[4/5]'}`}
               >
                 <img
-                  src={photo.src}
+                  src={photo.blob ? photo.src : (resolveAvatarUrl(photo.src) ?? photo.src)}
                   alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
                   onError={(e) => {
                     e.currentTarget.style.opacity = '0';

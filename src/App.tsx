@@ -67,6 +67,7 @@ import {
 import {
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   RADAR_POLL_INTERVAL_MS,
+  sanitizeProfilePhotoUrls,
 } from './services/radarDiscoveryService';
 import { AuthScreen } from './components/AuthScreen';
 import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
@@ -132,10 +133,8 @@ function triggerBrowserNotification(title: string, body: string): void {
 
 function userProfileFromSession(session: AuthSession): CurrentUserProfile {
   const defaultAvatar = getDefaultAvatarForGender(session.gender).src;
-  const photoSources =
-    session.photoUrls && session.photoUrls.length > 0
-      ? session.photoUrls.slice(0, 3)
-      : [session.avatarUrl || defaultAvatar];
+  const resolvedPhotos = sanitizeProfilePhotoUrls(session.photoUrls, session.avatarUrl, 3);
+  const photoSources = resolvedPhotos.length > 0 ? resolvedPhotos : [defaultAvatar];
 
   return {
     id: session.userId,
@@ -1085,14 +1084,22 @@ export default function App() {
     showToast('Kör bölge kaldırıldı.');
   };
 
-  const handleUpdateProfile = (updates: Partial<CurrentUserProfile>) => {
-    const nextUser = { ...user, ...updates };
+  const handleUpdateProfile = async (
+    updates: Partial<CurrentUserProfile>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const nextUser = { ...userRef.current, ...updates };
+    if (isAuthenticated) {
+      const res = await updateUserProfileInSupabase(nextUser, radiusMetersRef.current);
+      if (!res.ok) {
+        console.error('[Karşılaş] Profil Supabase kaydı başarısız:', res.error);
+        showToast('Profil kaydedilemedi. Bağlantını kontrol edip tekrar dene.');
+        return { ok: false, error: res.error ?? 'Profil kaydedilemedi.' };
+      }
+    }
     userRef.current = nextUser;
     setUser(nextUser);
-    if (isAuthenticated) {
-      void updateUserProfileInSupabase(nextUser, radiusMeters);
-    }
     showToast('Profil bilgilerin güncellendi.');
+    return { ok: true };
   };
 
   const handleHydrateProfile = useCallback((hydrated: Partial<CurrentUserProfile>) => {

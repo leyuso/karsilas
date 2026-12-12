@@ -13,6 +13,7 @@ import type {
 import { formatPostgisPointWkt, getDefaultAvatarForGender } from './complianceService';
 import { MATCH_TTL_MS } from './radarService';
 import {
+  computeAdultAgeFromBirthDate,
   mapNearbyUsersRpcRows,
   normalizeProfileGender,
   normalizeProfileIntent,
@@ -22,6 +23,7 @@ import {
   type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
+import { resolveAvatarUrl } from './avatarUrlService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
 
 const normalizeIntent = normalizeProfileIntent;
@@ -94,8 +96,12 @@ export async function ensureUserProfileUpsert(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     const cleanName = params.nickname.trim() || 'Misafir';
-    const cleanNote = params.statusNote?.trim() || 'Şu an yakın çevrede sohbete açığım.';
+    const cleanNote = params.statusNote?.trim() || null;
     const safeRadius = normalizeRadiusMeters(params.radiusMeters);
+    const parsedAge =
+      typeof params.age === 'number' && params.age >= 18 && params.age < 120
+        ? Math.round(params.age)
+        : (computeAdultAgeFromBirthDate(params.birthDate) ?? null);
 
     const hasPhotoArgs = params.photos !== undefined || params.avatarUrl !== undefined;
     const cleanPhotos = hasPhotoArgs
@@ -106,11 +112,8 @@ export async function ensureUserProfileUpsert(params: {
     return await executeProfileWrite('upsert', params.userId, {
       id: params.userId,
       nickname: cleanName,
-      age:
-        typeof params.age === 'number' && params.age >= 18 && params.age < 120
-          ? Math.round(params.age)
-          : undefined,
-      birth_date: params.birthDate || undefined,
+      age: parsedAge,
+      birth_date: params.birthDate || null,
       profession: params.profession?.trim() || null,
       category: params.category ?? 'coffee',
       bio: cleanNote,
@@ -119,6 +122,7 @@ export async function ensureUserProfileUpsert(params: {
       photos: cleanPhotos,
       gender: params.gender ?? null,
       radius_meters: safeRadius,
+      updated_at: new Date().toISOString(),
     });
   } catch (err) {
     console.error('[Karşılaş Supabase] ensureUserProfileUpsert exception:', err);
@@ -145,6 +149,18 @@ export async function persistUserPhotosInSupabase(
     return { ok: false, avatarUrl, photos: cleanPhotos, error: 'Kullanıcı oturumu bulunamadı.' };
   }
 
+  const res = await executeProfileWrite('upsert', userId, {
+    id: userId,
+    avatar_url: avatarUrl,
+    photos: cleanPhotos,
+    updated_at: new Date().toISOString(),
+  });
+
+  if (!res.ok) {
+    console.error('persistUserPhotosInSupabase error:', res.error);
+    return { ok: false, avatarUrl, photos: cleanPhotos, error: res.error };
+  }
+
   saveLocalUserPhotoUrls(userId, cleanPhotos);
 
   try {
@@ -157,17 +173,7 @@ export async function persistUserPhotosInSupabase(
     // non-fatal metadata sync
   }
 
-  const res = await executeProfileWrite('upsert', userId, {
-    id: userId,
-    avatar_url: avatarUrl,
-    photos: cleanPhotos,
-  });
-
-  if (!res.ok) {
-    console.error('persistUserPhotosInSupabase error:', res.error);
-  }
-
-  return { ok: res.ok, avatarUrl, photos: cleanPhotos, error: res.error };
+  return { ok: true, avatarUrl, photos: cleanPhotos };
 }
 
 /**
@@ -255,9 +261,41 @@ export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
   radiusMeters: RadiusMeters
 ): Promise<{ ok: boolean; error?: string }> {
-  const cleanPhotos = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src));
-  const primaryAvatarUrl = cleanPhotos[0] ?? null;
-  saveLocalUserPhotoUrls(user.id, cleanPhotos);
+  if (!user.id) {
+    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
+  }
+
+  const resolvedPhotosArray = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src));
+  const resolvedPrimaryPhoto = resolvedPhotosArray[0] ?? null;
+  const parsedAge =
+    typeof user.age === 'number' && user.age >= 18 && user.age < 120
+      ? Math.round(user.age)
+      : (computeAdultAgeFromBirthDate(user.birthDate) ?? null);
+  const cleanBio = user.liveNote.trim() || null;
+
+  // Strictly persist directly to `public.profiles` FIRST so DB errors are never swallowed
+  const dbRes = await executeProfileWrite('upsert', user.id, {
+    id: user.id,
+    nickname: user.firstName.trim(),
+    age: parsedAge,
+    birth_date: user.birthDate || null,
+    profession: user.occupation?.trim() || null,
+    category: user.intent,
+    bio: cleanBio,
+    status_note: cleanBio,
+    avatar_url: resolvedPrimaryPhoto,
+    photos: resolvedPhotosArray,
+    gender: user.gender ?? null,
+    radius_meters: normalizeRadiusMeters(radiusMeters),
+    updated_at: new Date().toISOString(),
+  });
+
+  if (!dbRes.ok) {
+    console.error('[Karşılaş Supabase] updateUserProfileInSupabase failed:', dbRes.error);
+    return dbRes;
+  }
+
+  saveLocalUserPhotoUrls(user.id, resolvedPhotosArray);
 
   try {
     await supabase.auth.updateUser({
@@ -266,26 +304,14 @@ export async function updateUserProfileInSupabase(
         gender: user.gender ?? null,
         profession: user.occupation?.trim() || null,
         birth_date: user.birthDate ?? null,
-        photo_urls: cleanPhotos,
+        photo_urls: resolvedPhotosArray,
       },
     });
   } catch {
-    // ignore transient metadata sync error
+    // non-fatal auth metadata mirror
   }
 
-  return ensureUserProfileUpsert({
-    userId: user.id,
-    nickname: user.firstName,
-    birthDate: user.birthDate,
-    age: user.age,
-    gender: user.gender,
-    profession: user.occupation,
-    category: user.intent,
-    statusNote: user.liveNote,
-    avatarUrl: primaryAvatarUrl,
-    photos: cleanPhotos,
-    radiusMeters,
-  });
+  return { ok: true };
 }
 
 /**
@@ -376,7 +402,7 @@ export async function uploadProfileAvatarToSupabase(
     }
 
     const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-    const publicUrl = data?.publicUrl?.trim();
+    const publicUrl = resolveAvatarUrl(data?.publicUrl);
     if (!publicUrl) {
       console.error('Supabase Storage avatars getPublicUrl returned empty URL for:', filePath);
       return { ok: false, error: 'Fotoğraf bağlantısı oluşturulamadı.' };
@@ -414,7 +440,7 @@ export async function uploadCompressedPhotoBlobToSupabase(
     }
 
     const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-    return data?.publicUrl?.trim() || null;
+    return resolveAvatarUrl(data?.publicUrl);
   } catch (err) {
     console.error('uploadCompressedPhotoBlobToSupabase exception:', err);
     return null;
@@ -683,7 +709,8 @@ export async function fetchActiveMatchesFromSupabase(
         id: String(row.id),
         profileId: peerId,
         displayName: (peer?.nickname ?? '').trim() || 'Karşılaşma',
-        avatarSrc: peer?.avatar_url || getDefaultAvatarForGender(peerGender).src,
+        avatarSrc:
+          resolveAvatarUrl(peer?.avatar_url) || getDefaultAvatarForGender(peerGender).src,
         intent: normalizeIntent(peer?.category),
         quotedLiveNote: peer?.status_note || '',
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),

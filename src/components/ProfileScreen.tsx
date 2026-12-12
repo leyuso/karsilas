@@ -46,6 +46,7 @@ import {
   normalizeProfileIntent,
   sanitizeProfilePhotoUrls,
 } from '../services/radarDiscoveryService';
+import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import {
   MAX_PROFILE_PHOTOS,
@@ -70,7 +71,9 @@ interface ProfileScreenProps {
   blindZones: BlindZone[];
   blockedUsers: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
-  onUpdateProfile: (updates: Partial<CurrentUserProfile>) => void;
+  onUpdateProfile: (
+    updates: Partial<CurrentUserProfile>
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
   onSyncProfilePhotos?: (cleanPhotoUrls: string[]) => void;
   onChangeRadius: (radius: RadiusMeters) => void;
@@ -129,6 +132,7 @@ export function ProfileScreen({
     extractValidEditablePhotos(user.photos, user.firstName)
   );
   const [editError, setEditError] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
   const editDirtyRef = useRef(false);
 
   const [blindZonesExpanded, setBlindZonesExpanded] = useState(false);
@@ -289,8 +293,10 @@ export function ProfileScreen({
     void avatarSrc;
   };
 
-  const handleSaveProfile = (e: FormEvent) => {
+  const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingProfile) return;
+
     const nameCheck = validateFullName(editNickname);
     if (!nameCheck.valid) {
       setEditError(nameCheck.error ?? 'Ad Soyad en az 2 karakter olmalıdır.');
@@ -340,16 +346,32 @@ export function ProfileScreen({
             },
           ];
 
-    onUpdateProfile({
-      firstName: editNickname.trim(),
-      lastInitial: '',
-      gender: resolvedGender,
-      occupation: editOccupation.trim() || undefined,
-      intent: editIntent,
-      liveNote: trimmedNote,
-      photos: normalizedPhotos,
-    });
-    setEditing(false);
+    setEditError(null);
+    setSavingProfile(true);
+    try {
+      const result = await onUpdateProfile({
+        firstName: editNickname.trim(),
+        lastInitial: '',
+        gender: resolvedGender,
+        occupation: editOccupation.trim() || undefined,
+        intent: editIntent,
+        liveNote: trimmedNote,
+        photos: normalizedPhotos,
+      });
+
+      if (result && result.ok === false) {
+        setEditError(
+          result.error
+            ? `Değişiklikler kaydedilemedi: ${result.error}`
+            : 'Değişiklikler kaydedilemedi. Lütfen tekrar dene.'
+        );
+        return;
+      }
+
+      setEditing(false);
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleAddZoneSubmit = async (e: FormEvent) => {
@@ -578,10 +600,11 @@ export function ProfileScreen({
 
           <button
             type="submit"
+            disabled={savingProfile}
             data-testid="edit-profile-save-btn"
-            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer"
+            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Değişiklikleri Kaydet
+            {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
         </form>
       </div>
@@ -624,7 +647,7 @@ export function ProfileScreen({
             <div className="w-16 h-16 rounded-full p-[1.5px] bg-neon-gradient shrink-0">
               <div className="w-full h-full rounded-full overflow-hidden bg-[#070913]">
                 <SafePortrait
-                  src={user.photos[0]?.src}
+                  src={resolveAvatarUrl(user.photos[0]?.src) ?? undefined}
                   fallbackSrc={getDefaultAvatarForGender(user.gender).src}
                   alt={displayName}
                   initials={displayName.slice(0, 1)}

@@ -1,0 +1,47 @@
+import { useState } from 'react';
+import { User } from 'lucide-react';
+
+interface SafePortraitProps {
+  src?: string;
+  alt: string;
+  initials?: string;
+  objectPosition?: string;
+  className?: string;
+}
+
+export function SafePortrait({
+  src,
+  alt,
+  initials,
+  objectPosition = 'center 20%',
+  className = 'w-full h-full object-cover',
+}: SafePortraitProps) {
+  const [failed, setFailed] = useState(false);
+
+  if (!src || failed) {
+    return (
+      <div
+        role="img"
+        aria-label={alt}
+        className={`flex flex-col items-center justify-center bg-gradient-to-br from-[#232834] via-[#1A1D24] to-[#12151C] text-[#94A3B8] ${className}`}
+      >
+        {initials ? (
+          <span className="text-2xl font-semibold tracking-tight text-[#F8FAFC]">{initials}</span>
+        ) : (
+          <User className="w-8 h-8 text-[#94A3B8]" strokeWidth={2} aria-hidden="true" />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      style={{ objectPosition }}
+      onError={() => setFailed(true)}
+      className={className}
+    />
+  );
+}

@@ -1,0 +1,376 @@
+import { type ChangeEvent, useState } from 'react';
+import {
+  Camera,
+  ChevronLeft,
+  Loader2,
+  MapPin,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
+import {
+  INTENT_OPTIONS,
+  type CurrentUserProfile,
+  type IntentId,
+} from '../types/radar';
+import {
+  ABSTRACT_AVATARS,
+  checkProfanityOrAbuse,
+} from '../services/complianceService';
+import { validateFullName } from '../services/authService';
+import { uploadProfileAvatarToSupabase } from '../services/betaSupabaseService';
+import { IntentIcon } from './IntentIcon';
+import { SafePortrait } from './SafePortrait';
+
+interface OnboardingFlowProps {
+  initialUser: CurrentUserProfile;
+  useSupabaseStorage: boolean;
+  onComplete: (completedUser: CurrentUserProfile, enableVisibilityNow: boolean) => void;
+}
+
+export function OnboardingFlow({
+  initialUser,
+  useSupabaseStorage,
+  onComplete,
+}: OnboardingFlowProps) {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [nickname, setNickname] = useState(initialUser.firstName);
+  const [occupation, setOccupation] = useState(initialUser.occupation ?? '');
+  const [avatarSrc, setAvatarSrc] = useState(
+    initialUser.photos[0]?.src || ABSTRACT_AVATARS[0].src
+  );
+  const [uploading, setUploading] = useState(false);
+  const [intent, setIntent] = useState<IntentId>(initialUser.intent);
+  const [liveNote, setLiveNote] = useState(
+    initialUser.liveNote || 'Şu an yakın çevrede sohbete açığım.'
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploading(true);
+    setError(null);
+    const res = await uploadProfileAvatarToSupabase(
+      initialUser.id,
+      file,
+      useSupabaseStorage
+    );
+    setUploading(false);
+
+    if (!res.ok || !res.publicUrl) {
+      setError(res.error ?? 'Fotoğraf yüklenemedi.');
+      return;
+    }
+    setAvatarSrc(res.publicUrl);
+  };
+
+  const handleNext = () => {
+    const nameCheck = validateFullName(nickname);
+    if (!nameCheck.valid) {
+      setError(nameCheck.error ?? 'Ad Soyad en az 2 karakter olmalıdır.');
+      return;
+    }
+    setError(null);
+    setStep(2);
+  };
+
+  const handleFinish = () => {
+    const trimmedNote = liveNote.trim();
+    if (trimmedNote.length < 4) {
+      setError('Kısa bir anlık not yaz (en az 4 karakter).');
+      return;
+    }
+    const modCheck = checkProfanityOrAbuse(trimmedNote);
+    if (modCheck.blocked) {
+      setError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
+      return;
+    }
+
+    onComplete(
+      {
+        ...initialUser,
+        firstName: nickname.trim(),
+        lastInitial: '',
+        occupation: occupation.trim() || undefined,
+        photos: [
+          {
+            id: `avatar_${Date.now()}`,
+            src: avatarSrc,
+            alt: `${nickname.trim()} profil görseli`,
+            objectPosition: 'center 20%',
+          },
+        ],
+        intent,
+        liveNote: trimmedNote,
+        isVerified: true,
+        onboardingCompleted: true,
+        locationPermissionGranted: true,
+      },
+      false
+    );
+  };
+
+  const selectedIntentMeta =
+    INTENT_OPTIONS.find((item) => item.id === intent) ?? INTENT_OPTIONS[0];
+
+  return (
+    <div className="flex flex-col flex-1 bg-[#070913] text-[#F8FAFC] overflow-y-auto">
+      <header className="sticky top-0 z-20 bg-[#070913]/95 backdrop-blur-md border-b border-white/10 px-4 pt-safe pb-3">
+        <div className="flex items-center justify-between gap-2 min-h-[44px]">
+          {step === 2 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setStep(1);
+              }}
+              className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 text-sm font-medium text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+              <span>Geri</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg p-[1px] bg-neon-gradient overflow-hidden">
+                <img
+                  src="/logo.png"
+                  alt="Karşılaş"
+                  className="w-full h-full object-cover rounded-[7px]"
+                />
+              </div>
+              <span className="text-base font-extrabold tracking-tight">Karşılaş</span>
+            </div>
+          )}
+          <span className="text-xs font-medium text-[#94A3B8] tabular-nums">Adım {step}/2</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 mt-2" aria-hidden="true">
+          {[1, 2].map((index) => (
+            <div
+              key={index}
+              className={`h-1 rounded-full transition-colors ${
+                index <= step ? 'bg-neon-gradient' : 'bg-white/10'
+              }`}
+            />
+          ))}
+        </div>
+      </header>
+
+      <main className="flex-1 px-5 py-6 flex flex-col">
+        {step === 1 ? (
+          <div className="flex flex-col flex-1 space-y-5">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Profilini tamamla</h1>
+              <p className="text-sm text-[#94A3B8] mt-1 leading-relaxed">
+                Fotoğrafını veya avatarını seç, adını ve mesleğini ekle.
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-3">
+              <div className="flex items-center gap-3.5">
+                <div className="w-16 h-16 rounded-full p-[1.5px] bg-neon-gradient shrink-0">
+                  <div className="w-full h-full rounded-full overflow-hidden bg-[#070913]">
+                    <SafePortrait
+                      src={avatarSrc}
+                      alt={nickname || 'Profil'}
+                      initials={(nickname || 'K').slice(0, 1)}
+                    />
+                  </div>
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <label className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#F8FAFC] cursor-pointer">
+                    {uploading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF]" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5 text-[#00E5FF]" />
+                    )}
+                    <span>{uploading ? 'Yükleniyor...' : 'Fotoğraf Yükle'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploading}
+                      onChange={handlePhotoUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Veya aşağıdan minimalist bir avatar seç.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#CBD5E1] mb-2">
+                  <Sparkles className="w-3.5 h-3.5 text-[#00E5FF]" />
+                  Avatar Kullan
+                </span>
+                <div className="grid grid-cols-6 gap-2">
+                  {ABSTRACT_AVATARS.map((avatar) => {
+                    const selected = avatarSrc === avatar.src;
+                    return (
+                      <button
+                        key={avatar.id}
+                        type="button"
+                        onClick={() => setAvatarSrc(avatar.src)}
+                        aria-label={`${avatar.label} avatarını seç`}
+                        className={`aspect-square rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                          selected
+                            ? 'border-[#10B981] ring-2 ring-[#10B981]/60'
+                            : 'border-white/15 hover:border-[#00E5FF]'
+                        }`}
+                      >
+                        <img
+                          src={avatar.src}
+                          alt={avatar.label}
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="onboarding-nickname"
+                className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+              >
+                Ad Soyad
+              </label>
+              <input
+                id="onboarding-nickname"
+                type="text"
+                value={nickname}
+                onChange={(e) => {
+                  setNickname(e.target.value);
+                  setError(null);
+                }}
+                placeholder="Örn. Deniz Yılmaz"
+                maxLength={50}
+                className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="onboarding-occupation"
+                className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+              >
+                Meslek / Alan (İsteğe bağlı)
+              </label>
+              <input
+                id="onboarding-occupation"
+                type="text"
+                value={occupation}
+                onChange={(e) => setOccupation(e.target.value.slice(0, 40))}
+                placeholder="Örn: Mimar, Yazılımcı, Öğrenci"
+                maxLength={40}
+                className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+              />
+            </div>
+
+            {error && (
+              <p role="alert" className="text-xs font-medium text-[#FCA5A5]">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-auto pt-4 pb-safe">
+              <button
+                type="button"
+                onClick={handleNext}
+                className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm cursor-pointer"
+              >
+                Devam Et
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col flex-1 space-y-5">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Şu an neye açıksın?</h1>
+              <p className="text-sm text-[#94A3B8] mt-1 leading-relaxed">
+                Aktivite kategorini ve tek satırlık anlık notunu belirle.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {INTENT_OPTIONS.map((option) => {
+                const selected = intent === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => {
+                      setIntent(option.id);
+                      setError(null);
+                    }}
+                    className={`min-h-[72px] rounded-2xl p-3.5 text-left border transition-colors flex flex-col justify-between cursor-pointer ${
+                      selected
+                        ? 'bg-neon-gradient-subtle border-[#00E5FF]/60 text-[#F8FAFC]'
+                        : 'bg-[#101426] border-white/[0.08] text-[#94A3B8] hover:text-[#F8FAFC]'
+                    }`}
+                  >
+                    <IntentIcon
+                      intent={option.id}
+                      className={`w-5 h-5 ${selected ? 'text-[#00E5FF]' : 'text-[#94A3B8]'}`}
+                    />
+                    <span className="text-sm font-semibold mt-2">{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="onboarding-live-note" className="text-xs font-medium text-[#94A3B8]">
+                  Anlık not
+                </label>
+                <span className="text-xs text-[#94A3B8] tabular-nums">{liveNote.length}/90</span>
+              </div>
+              <input
+                id="onboarding-live-note"
+                type="text"
+                value={liveNote}
+                onChange={(e) => {
+                  setLiveNote(e.target.value.slice(0, 90));
+                  setError(null);
+                }}
+                placeholder={selectedIntentMeta.placeholderNote}
+                className="w-full min-h-[48px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+              />
+            </div>
+
+            <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 flex items-start gap-2.5">
+              <MapPin className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
+                Karşılaş yalnızca sen <strong className="text-[#F8FAFC]">Görünürüm</strong> modunu
+                açık tuttuğun sürece konumunu kullanır; kapattığında konumun anında gizlenir.
+              </p>
+            </div>
+
+            {error && (
+              <p role="alert" className="text-xs font-medium text-[#FCA5A5]">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-auto pt-4 pb-safe">
+              <button
+                type="button"
+                onClick={handleFinish}
+                className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Radara Geç</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

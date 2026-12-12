@@ -1,0 +1,314 @@
+/**
+ * Karşılaş Kapalı Beta Compliance, Moderation & Pseudonymity Helpers
+ *
+ * Covers:
+ * - Closed Beta invite code verification (default: KARSILAS2026)
+ * - 6 minimalist abstract SVG avatars ("Avatar Kullan") for zero-biometric pseudonymity
+ * - Pre-post profanity / hate / abuse filter for Nicknames, Status Notes, and Chat Messages
+ * - Beta Feedback, Bug Report & Safety Appeal submission store
+ * - PostGIS WKT point formatting helper for Blind Zones
+ * - Intro walkthrough seen persistence
+ */
+
+import type { Gender } from '../types/radar';
+
+export interface AbstractAvatarOption {
+  id: string;
+  label: string;
+  src: string;
+}
+
+export type FeedbackTopicId = 'beta_feedback' | 'bug_report' | 'safety_appeal';
+
+export interface FeedbackRecord {
+  id: string;
+  referenceCode: string;
+  topic: FeedbackTopicId;
+  topicLabel: string;
+  contactEmail: string;
+  description: string;
+  createdAt: number;
+  status: string;
+}
+
+export const FEEDBACK_STORAGE_KEY = 'karsilas_beta_feedback_v1';
+export const INTRO_SEEN_STORAGE_KEY = 'karsilas_intro_seen_v1';
+export const SELECTIVE_VISIBILITY_STORAGE_KEY = 'karsilas_selective_visibility_v1';
+
+export const DEFAULT_BETA_INVITE_CODE = 'KARSILAS2026';
+
+export const LEGAL_HUB_BASE_URL = 'https://leyuso.github.io/Karsilas-yasal/';
+
+export const LEGAL_HUB_URLS = {
+  base: LEGAL_HUB_BASE_URL,
+  kvkk: `${LEGAL_HUB_BASE_URL}#kvkk`,
+  privacy5651: `${LEGAL_HUB_BASE_URL}#gizlilik`,
+  terms: `${LEGAL_HUB_BASE_URL}#kosullar`,
+  imprint: `${LEGAL_HUB_BASE_URL}#kunye`,
+} as const;
+
+export const FEEDBACK_TOPICS: readonly { id: FeedbackTopicId; label: string }[] = [
+  { id: 'beta_feedback', label: 'Geri Bildirim / Öneri' },
+  { id: 'bug_report', label: 'Hata / Teknik Sorun Bildirimi' },
+  { id: 'safety_appeal', label: 'Güvenlik Bildirimi / Hesap İtirazı' },
+];
+
+function svgToDataUri(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+/** Teal / emerald-blue glowing glassmorphic person silhouette (Default for Erkek) */
+export const MALE_SILHOUETTE_AVATAR: AbstractAvatarOption = {
+  id: 'avatar_silhouette_male',
+  label: 'Erkek Silüet',
+  src: svgToDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" fill="#0A1320"/><rect x="48" y="48" width="144" height="144" rx="36" fill="#10B981" fill-opacity="0.14" stroke="#10B981" stroke-width="4"/><circle cx="120" cy="98" r="24" fill="#00E5FF"/><path d="M76 168 C84 136, 156 136, 164 168" fill="none" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round"/></svg>`
+  ),
+};
+
+/** Pink / rose-magenta glowing glassmorphic person silhouette (Default for Kadın) */
+export const FEMALE_SILHOUETTE_AVATAR: AbstractAvatarOption = {
+  id: 'avatar_silhouette_female',
+  label: 'Kadın Silüet',
+  src: svgToDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" fill="#160B1E"/><rect x="48" y="48" width="144" height="144" rx="36" fill="#EC4899" fill-opacity="0.16" stroke="#EC4899" stroke-width="4"/><circle cx="120" cy="98" r="24" fill="#F472B6"/><path d="M76 168 C84 136, 156 136, 164 168" fill="none" stroke="#FDF2F8" stroke-width="10" stroke-linecap="round"/></svg>`
+  ),
+};
+
+/** Neutral slate / violet glowing glassmorphic person silhouette (Default for Belirtmek istemiyorum) */
+export const NEUTRAL_SILHOUETTE_AVATAR: AbstractAvatarOption = {
+  id: 'avatar_silhouette_neutral',
+  label: 'Nötr Silüet',
+  src: svgToDataUri(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><rect width="240" height="240" fill="#0E0D1D"/><rect x="48" y="48" width="144" height="144" rx="36" fill="#8B5CF6" fill-opacity="0.16" stroke="#8B5CF6" stroke-width="4"/><circle cx="120" cy="98" r="24" fill="#A78BFA"/><path d="M76 168 C84 136, 156 136, 164 168" fill="none" stroke="#E2E8F0" stroke-width="10" stroke-linecap="round"/></svg>`
+  ),
+};
+
+export function getDefaultAvatarForGender(gender?: Gender | null): AbstractAvatarOption {
+  if (gender === 'male') return MALE_SILHOUETTE_AVATAR;
+  if (gender === 'female') return FEMALE_SILHOUETTE_AVATAR;
+  return NEUTRAL_SILHOUETTE_AVATAR;
+}
+
+export function isDefaultSilhouetteAvatar(src?: string | null): boolean {
+  if (!src) return true;
+  return (
+    src === MALE_SILHOUETTE_AVATAR.src ||
+    src === FEMALE_SILHOUETTE_AVATAR.src ||
+    src === NEUTRAL_SILHOUETTE_AVATAR.src
+  );
+}
+
+export const ABSTRACT_AVATARS: readonly AbstractAvatarOption[] = [
+  MALE_SILHOUETTE_AVATAR,
+  FEMALE_SILHOUETTE_AVATAR,
+  NEUTRAL_SILHOUETTE_AVATAR,
+  {
+    id: 'avatar_neon_wave',
+    label: 'Neon Dalga',
+    src: svgToDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#061428"/><stop offset="100%" stop-color="#1E1038"/></linearGradient><linearGradient id="l1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#00E5FF"/><stop offset="100%" stop-color="#EC4899"/></linearGradient></defs><rect width="240" height="240" fill="url(#g1)"/><circle cx="120" cy="120" r="82" fill="none" stroke="url(#l1)" stroke-width="6" opacity="0.85"/><path d="M24 138 Q72 86 120 128 T216 112" fill="none" stroke="#00E5FF" stroke-width="8" stroke-linecap="round"/><path d="M24 162 Q78 118 126 154 T216 140" fill="none" stroke="#EC4899" stroke-width="6" stroke-linecap="round" opacity="0.85"/><circle cx="166" cy="76" r="10" fill="#00E5FF"/></svg>`
+    ),
+  },
+  {
+    id: 'avatar_night_compass',
+    label: 'Gece Pusulası',
+    src: svgToDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#081C24"/><stop offset="100%" stop-color="#0D142B"/></linearGradient></defs><rect width="240" height="240" fill="url(#g2)"/><circle cx="120" cy="120" r="76" fill="none" stroke="#10B981" stroke-width="3" stroke-dasharray="8 8" opacity="0.7"/><circle cx="120" cy="120" r="52" fill="#10B981" fill-opacity="0.12" stroke="#00E5FF" stroke-width="3"/><polygon points="120,46 140,120 120,194 100,120" fill="#00E5FF" opacity="0.88"/><polygon points="120,46 140,120 120,120" fill="#10B981"/><circle cx="120" cy="120" r="10" fill="#070913" stroke="#FFFFFF" stroke-width="3"/></svg>`
+    ),
+  },
+  {
+    id: 'avatar_aura_ring',
+    label: 'Aura Halka',
+    src: svgToDataUri(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><radialGradient id="g4" cx="50%" cy="45%" r="60%"><stop offset="0%" stop-color="#311B5C"/><stop offset="100%" stop-color="#070913"/></radialGradient></defs><rect width="240" height="240" fill="url(#g4)"/><circle cx="96" cy="112" r="52" fill="#00E5FF" fill-opacity="0.22" stroke="#00E5FF" stroke-width="4"/><circle cx="144" cy="128" r="52" fill="#EC4899" fill-opacity="0.22" stroke="#EC4899" stroke-width="4"/><circle cx="120" cy="120" r="14" fill="#F8FAFC"/></svg>`
+    ),
+  },
+];
+
+const PROFANITY_PATTERNS: readonly RegExp[] = [
+  /\b(amk|aq|amq|mk|oç|oc|orospu|piç|pic|siktir|sikim|sikeyim|yarrak|yarak|göt|gotveren|pezevenk|kahpe|ibne|puşt|pust|şerefsiz|serefsiz|gerizekalı|gerizekali|salak|aptal|mal)\b/i,
+  /\b(fuck|shit|bitch|asshole|cunt|whore|slut|retard)\b/i,
+  /(öldürürüm|oldururum|gebertirim|tehdit ediyorum|evini basarım)/i,
+];
+
+function normalizeForModeration(text: string): string {
+  return text
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[@4]/g, 'a')
+    .replace(/[3]/g, 'e')
+    .replace(/[1!]/g, 'i')
+    .replace(/[0]/g, 'o')
+    .replace(/[$5]/g, 's')
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim();
+}
+
+export function checkProfanityOrAbuse(text: string): { blocked: boolean; error?: string } {
+  const normalized = normalizeForModeration(text);
+  if (!normalized) return { blocked: false };
+
+  for (const pattern of PROFANITY_PATTERNS) {
+    if (pattern.test(normalized)) {
+      return {
+        blocked: true,
+        error:
+          'Topluluk güvenliği gereği küfür, hakaret veya tehdit içeren ifadeler kullanılamaz.',
+      };
+    }
+  }
+  return { blocked: false };
+}
+
+export function isValidNickname(raw: string): { valid: boolean; error?: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length < 2) {
+    return { valid: false, error: 'Takma ad en az 2 karakter olmalıdır.' };
+  }
+  if (trimmed.length > 24) {
+    return { valid: false, error: 'Takma ad en fazla 24 karakter olabilir.' };
+  }
+  const mod = checkProfanityOrAbuse(trimmed);
+  if (mod.blocked) {
+    return { valid: false, error: mod.error };
+  }
+  return { valid: true };
+}
+
+export function getExpectedBetaInviteCode(
+  env: Record<string, string | undefined> = (import.meta.env ?? {}) as Record<
+    string,
+    string | undefined
+  >
+): string {
+  const fromEnv = (env.VITE_BETA_INVITE_CODE ?? '').trim();
+  return (fromEnv || DEFAULT_BETA_INVITE_CODE).toUpperCase();
+}
+
+export function validateBetaInviteCode(
+  input: string,
+  expectedCode = getExpectedBetaInviteCode()
+): { valid: boolean; error?: string } {
+  const normalized = input.trim().toUpperCase();
+  if (!normalized) {
+    return { valid: false, error: 'Kapalı Beta için geçerli bir davetiye kodu gir.' };
+  }
+  if (normalized !== expectedCode.trim().toUpperCase()) {
+    return {
+      valid: false,
+      error: 'Davetiye kodu geçersiz. Kapalı Beta erişim kodunu kontrol et.',
+    };
+  }
+  return { valid: true };
+}
+
+export function formatPostgisPointWkt(lat: number, lng: number): string {
+  return `SRID=4326;POINT(${lng} ${lat})`;
+}
+
+export function validateFeedbackInput(input: {
+  contactEmail: string;
+  description: string;
+}): { valid: boolean; error?: string } {
+  const email = input.contactEmail.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    return { valid: false, error: 'Lütfen geçerli bir iletişim e-posta adresi gir.' };
+  }
+  if (input.description.trim().length < 10) {
+    return {
+      valid: false,
+      error: 'Açıklaman en az 10 karakter olmalıdır.',
+    };
+  }
+  return { valid: true };
+}
+
+export function loadFeedbackRecords(): FeedbackRecord[] {
+  try {
+    if (typeof window === 'undefined') return [];
+    const raw = window.localStorage.getItem(FEEDBACK_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as FeedbackRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function submitFeedbackRecord(
+  input: {
+    topic: FeedbackTopicId;
+    contactEmail: string;
+    description: string;
+  },
+  now = Date.now()
+): { ok: boolean; error?: string; record?: FeedbackRecord; records: FeedbackRecord[] } {
+  const check = validateFeedbackInput(input);
+  const existing = loadFeedbackRecords();
+  if (!check.valid) {
+    return { ok: false, error: check.error, records: existing };
+  }
+
+  const topicMeta = FEEDBACK_TOPICS.find((t) => t.id === input.topic) ?? FEEDBACK_TOPICS[0];
+  const refDigits = String(now).slice(-6);
+  const record: FeedbackRecord = {
+    id: `fb_${now}`,
+    referenceCode: `GB-${refDigits}`,
+    topic: input.topic,
+    topicLabel: topicMeta.label,
+    contactEmail: input.contactEmail.trim(),
+    description: input.description.trim(),
+    createdAt: now,
+    status: 'Alındı · İnceleniyor',
+  };
+
+  const updated = [record, ...existing].slice(0, 20);
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(updated));
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  return { ok: true, record, records: updated };
+}
+
+export function hasSeenIntro(): boolean {
+  try {
+    if (typeof window === 'undefined') return true;
+    return window.localStorage.getItem(INTRO_SEEN_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markIntroSeen(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(INTRO_SEEN_STORAGE_KEY, '1');
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSelectiveVisibilityPref(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(SELECTIVE_VISIBILITY_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveSelectiveVisibilityPref(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SELECTIVE_VISIBILITY_STORAGE_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // ignore
+  }
+}

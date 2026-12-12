@@ -1,0 +1,756 @@
+/**
+ * Karşılaş Authentication Service (Live Supabase Auth + public.profiles Upsert)
+ * - Direct login after registration (email confirmation disabled)
+ * - Strict 18+ age verification via birth date
+ * - Strong password policy (8+ chars, uppercase, lowercase, number, special char)
+ * - Two-step registration: Step 1 Account Details -> Step 2 Profile Photos (up to 3)
+ */
+
+import { supabase } from '../lib/supabase';
+import {
+  checkProfanityOrAbuse,
+  getDefaultAvatarForGender,
+} from './complianceService';
+import {
+  ensureUserProfileUpsert,
+  fetchUserProfileFromSupabase,
+  loadLocalUserPhotoUrls,
+  normalizeGender,
+  saveLocalUserPhotoUrls,
+  uploadCompressedPhotoBlobToSupabase,
+} from './betaSupabaseService';
+import type { Gender, IntentId, RadiusMeters } from '../types/radar';
+
+export interface AuthSession {
+  userId: string;
+  email: string;
+  nickname: string;
+  age?: number;
+  gender?: Gender;
+  profession?: string;
+  category?: IntentId;
+  statusNote?: string;
+  avatarUrl?: string;
+  photoUrls?: string[];
+  radiusMeters?: RadiusMeters;
+  isNewAccount: boolean;
+  isDemoSession: boolean;
+  signedInAt: number;
+}
+
+export interface SignUpPhotoInput {
+  id: string;
+  src: string;
+  blob?: Blob;
+}
+
+export interface BetaSignUpPayload {
+  fullName: string;
+  gender?: Gender | '';
+  profession?: string;
+  birthDate: string;
+  email: string;
+  password: string;
+  photos?: SignUpPhotoInput[];
+}
+
+export interface BetaSignInPayload {
+  email: string;
+  password: string;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+export interface PasswordStrengthStatus {
+  minLength: boolean;
+  hasUppercase: boolean;
+  hasLowercase: boolean;
+  hasNumber: boolean;
+  hasSpecial: boolean;
+  valid: boolean;
+}
+
+export interface AuthActionResult {
+  ok: boolean;
+  error?: string;
+  info?: string;
+  session?: AuthSession;
+}
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const UPPERCASE_REGEX = /[A-ZÇĞİÖŞÜ]/;
+const LOWERCASE_REGEX = /[a-zçğıöşü]/;
+const NUMBER_REGEX = /[0-9]/;
+const SPECIAL_CHAR_REGEX = /[^A-Za-zÇĞİÖŞÜçğıöşü0-9\s]/;
+
+export const MIN_PASSWORD_LENGTH = 8;
+
+export const UNDERAGE_WARNING_MESSAGE =
+  "Karşılaş'a katılabilmek için en az 18 yaşında olmalısın.";
+
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLocaleLowerCase('tr-TR');
+}
+
+export function validateEmail(raw: string): ValidationResult {
+  const trimmed = raw.trim();
+  if (!EMAIL_REGEX.test(trimmed)) {
+    return { valid: false, error: 'Lütfen geçerli bir e-posta adresi girin.' };
+  }
+  return { valid: true };
+}
+
+export function checkPasswordStrength(password: string): PasswordStrengthStatus {
+  const minLength = password.length >= MIN_PASSWORD_LENGTH;
+  const hasUppercase = UPPERCASE_REGEX.test(password);
+  const hasLowercase = LOWERCASE_REGEX.test(password);
+  const hasNumber = NUMBER_REGEX.test(password);
+  const hasSpecial = SPECIAL_CHAR_REGEX.test(password);
+  return {
+    minLength,
+    hasUppercase,
+    hasLowercase,
+    hasNumber,
+    hasSpecial,
+    valid: minLength && hasUppercase && hasLowercase && hasNumber && hasSpecial,
+  };
+}
+
+export function validatePassword(password: string): ValidationResult {
+  const status = checkPasswordStrength(password);
+  if (!status.minLength) {
+    return {
+      valid: false,
+      error: `Şifre en az ${MIN_PASSWORD_LENGTH} karakter olmalıdır.`,
+    };
+  }
+  if (!status.hasUppercase) {
+    return { valid: false, error: 'Şifre en az 1 büyük harf (A-Z) içermelidir.' };
+  }
+  if (!status.hasLowercase) {
+    return { valid: false, error: 'Şifre en az 1 küçük harf (a-z) içermelidir.' };
+  }
+  if (!status.hasNumber) {
+    return { valid: false, error: 'Şifre en az 1 rakam (0-9) içermelidir.' };
+  }
+  if (!status.hasSpecial) {
+    return {
+      valid: false,
+      error: 'Şifre en az 1 özel karakter (ör. !@#$%^&*._-) içermelidir.',
+    };
+  }
+  return { valid: true };
+}
+
+export function validateLoginPassword(password: string): ValidationResult {
+  if (!password.trim()) {
+    return { valid: false, error: 'Lütfen şifrenizi girin.' };
+  }
+  return { valid: true };
+}
+
+export function validateFullName(raw: string): ValidationResult {
+  const trimmed = raw.trim();
+  if (trimmed.length < 2) {
+    return { valid: false, error: 'Ad Soyad en az 2 karakter olmalıdır.' };
+  }
+  if (trimmed.length > 50) {
+    return { valid: false, error: 'Ad Soyad en fazla 50 karakter olabilir.' };
+  }
+  const mod = checkProfanityOrAbuse(trimmed);
+  if (mod.blocked) {
+    return { valid: false, error: mod.error };
+  }
+  return { valid: true };
+}
+
+export function calculateAgeFromBirthDate(
+  raw: string,
+  nowDate: Date = new Date()
+): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return null;
+  }
+  const [yearStr, monthStr, dayStr] = trimmed.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+
+  const parsed = new Date(year, month - 1, day);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day ||
+    year < 1900
+  ) {
+    return null;
+  }
+
+  const today = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  if (parsed > today) {
+    return -1;
+  }
+
+  let age = today.getFullYear() - year;
+  const monthDiff = today.getMonth() - (month - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+    age -= 1;
+  }
+  return age;
+}
+
+export function validateBirthDate(
+  raw: string,
+  nowDate: Date = new Date()
+): ValidationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Lütfen doğum tarihinizi seçin.' };
+  }
+  const age = calculateAgeFromBirthDate(trimmed, nowDate);
+  if (age === null) {
+    return { valid: false, error: 'Lütfen geçerli bir doğum tarihi girin.' };
+  }
+  if (age < 0) {
+    return { valid: false, error: 'Doğum tarihi ileri bir tarih olamaz.' };
+  }
+  if (age < 18) {
+    return { valid: false, error: UNDERAGE_WARNING_MESSAGE };
+  }
+  return { valid: true };
+}
+
+export function validateGender(raw?: Gender | '' | null): ValidationResult {
+  if (raw !== 'male' && raw !== 'female' && raw !== 'prefer_not_to_say') {
+    return { valid: false, error: 'Lütfen cinsiyetini seç.' };
+  }
+  return { valid: true };
+}
+
+export function validateProfession(raw?: string | null): ValidationResult {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return { valid: true };
+  if (trimmed.length < 2) {
+    return { valid: false, error: 'Meslek en az 2 karakter olmalıdır.' };
+  }
+  if (trimmed.length > 40) {
+    return { valid: false, error: 'Meslek en fazla 40 karakter olabilir.' };
+  }
+  const mod = checkProfanityOrAbuse(trimmed);
+  if (mod.blocked) {
+    return { valid: false, error: mod.error };
+  }
+  return { valid: true };
+}
+
+export function validateBetaSignIn(payload: BetaSignInPayload): ValidationResult {
+  const emailCheck = validateEmail(payload.email);
+  if (!emailCheck.valid) return emailCheck;
+  return validateLoginPassword(payload.password);
+}
+
+export function validateBetaSignUp(
+  payload: BetaSignUpPayload,
+  nowDate: Date = new Date()
+): ValidationResult {
+  const nameCheck = validateFullName(payload.fullName);
+  if (!nameCheck.valid) return nameCheck;
+
+  const genderCheck = validateGender(payload.gender);
+  if (!genderCheck.valid) return genderCheck;
+
+  const professionCheck = validateProfession(payload.profession);
+  if (!professionCheck.valid) return professionCheck;
+
+  const birthDateCheck = validateBirthDate(payload.birthDate, nowDate);
+  if (!birthDateCheck.valid) return birthDateCheck;
+
+  const emailCheck = validateEmail(payload.email);
+  if (!emailCheck.valid) return emailCheck;
+
+  return validatePassword(payload.password);
+}
+
+export function validatePasswordChange(
+  newPassword: string,
+  confirmPassword: string
+): ValidationResult {
+  const pwCheck = validatePassword(newPassword);
+  if (!pwCheck.valid) return pwCheck;
+
+  if (newPassword !== confirmPassword) {
+    return { valid: false, error: 'Yeni şifreler birbiriyle eşleşmiyor.' };
+  }
+
+  return { valid: true };
+}
+
+function normalizeIntent(raw?: string | null): IntentId {
+  if (raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social') {
+    return raw;
+  }
+  return 'coffee';
+}
+
+function normalizeRadius(raw?: number | null): RadiusMeters {
+  if (
+    raw === 50 ||
+    raw === 150 ||
+    raw === 300 ||
+    raw === 500 ||
+    raw === 1000 ||
+    raw === 5000
+  ) {
+    return raw;
+  }
+  return 500;
+}
+
+function extractPhotoUrlsFromMetadata(meta?: Record<string, unknown>): string[] {
+  const raw = meta?.photo_urls;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 3);
+}
+
+export async function buildSessionFromSupabaseUser(
+  user: {
+    id: string;
+    email?: string | null;
+    user_metadata?: Record<string, unknown>;
+  },
+  fallbackNickname?: string,
+  explicitPhotoUrls?: string[],
+  overrides?: {
+    gender?: Gender;
+    profession?: string;
+    birthDate?: string;
+  }
+): Promise<AuthSession> {
+  const metaNick =
+    typeof user.user_metadata?.full_name === 'string'
+      ? user.user_metadata.full_name
+      : typeof user.user_metadata?.nickname === 'string'
+        ? user.user_metadata.nickname
+        : typeof user.user_metadata?.first_name === 'string'
+          ? user.user_metadata.first_name
+          : '';
+
+  const metaGender = normalizeGender(user.user_metadata?.gender);
+  const metaProfession =
+    typeof user.user_metadata?.profession === 'string'
+      ? user.user_metadata.profession.trim()
+      : '';
+  const metaBirthDate =
+    typeof user.user_metadata?.birth_date === 'string'
+      ? user.user_metadata.birth_date.trim()
+      : '';
+
+  const profileRow = await fetchUserProfileFromSupabase(user.id);
+  const resolvedNickname =
+    (profileRow?.nickname ?? '').trim() ||
+    (fallbackNickname ?? '').trim() ||
+    metaNick.trim() ||
+    (user.email ? user.email.split('@')[0].slice(0, 20) : 'Misafir');
+
+  const resolvedGender =
+    overrides?.gender ?? normalizeGender(profileRow?.gender) ?? metaGender;
+  const resolvedProfession =
+    overrides?.profession?.trim() ||
+    profileRow?.profession?.trim() ||
+    metaProfession ||
+    undefined;
+
+  const rawBirthDate = overrides?.birthDate || profileRow?.birth_date || metaBirthDate;
+  const computedAge = rawBirthDate ? calculateAgeFromBirthDate(rawBirthDate) : null;
+  const resolvedAge =
+    computedAge !== null && computedAge >= 18
+      ? computedAge
+      : typeof profileRow?.age === 'number' && profileRow.age >= 18
+        ? Math.round(profileRow.age)
+        : undefined;
+
+  const resolvedCategory = normalizeIntent(profileRow?.category);
+  const resolvedStatusNote =
+    (profileRow?.status_note ?? '').trim() || 'Şu an yakın çevrede sohbete açığım.';
+  const resolvedRadius = normalizeRadius(profileRow?.radius_meters);
+  const genderDefaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
+
+  const metaPhotos = extractPhotoUrlsFromMetadata(user.user_metadata);
+  const localPhotos = loadLocalUserPhotoUrls(user.id);
+  const mergedPhotoUrls = Array.from(
+    new Set(
+      [
+        ...(explicitPhotoUrls ?? []),
+        ...(metaPhotos.length > 0 ? metaPhotos : localPhotos),
+        ...(profileRow?.avatar_url ? [profileRow.avatar_url] : []),
+      ].filter(Boolean)
+    )
+  ).slice(0, 3);
+
+  const resolvedAvatarUrl =
+    mergedPhotoUrls[0] || profileRow?.avatar_url || genderDefaultAvatar;
+  const finalPhotoUrls =
+    mergedPhotoUrls.length > 0 ? mergedPhotoUrls : [resolvedAvatarUrl];
+
+  saveLocalUserPhotoUrls(user.id, finalPhotoUrls);
+
+  if (!profileRow) {
+    await ensureUserProfileUpsert({
+      userId: user.id,
+      nickname: resolvedNickname,
+      gender: resolvedGender,
+      profession: resolvedProfession,
+      category: resolvedCategory,
+      statusNote: resolvedStatusNote,
+      avatarUrl: resolvedAvatarUrl,
+      radiusMeters: resolvedRadius,
+    });
+  }
+
+  return {
+    userId: user.id,
+    email: user.email ?? '',
+    nickname: resolvedNickname,
+    age: resolvedAge,
+    gender: resolvedGender,
+    profession: resolvedProfession,
+    category: resolvedCategory,
+    statusNote: resolvedStatusNote,
+    avatarUrl: resolvedAvatarUrl,
+    photoUrls: finalPhotoUrls,
+    radiusMeters: resolvedRadius,
+    isNewAccount: false,
+    isDemoSession: false,
+    signedInAt: Date.now(),
+  };
+}
+
+export async function restoreSupabaseSession(): Promise<AuthSession | null> {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session?.user) return null;
+    return await buildSessionFromSupabaseUser(data.session.user);
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithSupabase(
+  payload: BetaSignInPayload
+): Promise<AuthActionResult> {
+  const check = validateBetaSignIn(payload);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  const email = normalizeEmail(payload.email);
+
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password: payload.password,
+    });
+
+    if (error) {
+      const msg = error.message.toLowerCase();
+      if (msg.includes('invalid login credentials')) {
+        return { ok: false, error: 'E-posta veya şifre hatalı.' };
+      }
+      return { ok: false, error: error.message || 'Giriş yapılamadı. Lütfen tekrar dene.' };
+    }
+
+    if (!data.user) {
+      return { ok: false, error: 'Oturum başlatılamadı. Lütfen tekrar dene.' };
+    }
+
+    const session = await buildSessionFromSupabaseUser(data.user);
+    return { ok: true, session };
+  } catch {
+    return {
+      ok: false,
+      error: 'Bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function signUpWithSupabase(
+  payload: BetaSignUpPayload
+): Promise<AuthActionResult> {
+  const check = validateBetaSignUp(payload);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  const email = normalizeEmail(payload.email);
+  const fullName = payload.fullName.trim();
+  const gender: Gender = normalizeGender(payload.gender) ?? 'prefer_not_to_say';
+  const profession = payload.profession?.trim() || undefined;
+  const birthDate = payload.birthDate.trim();
+  const selectedPhotos = (payload.photos ?? []).slice(0, 3);
+  const defaultGenderAvatar = getDefaultAvatarForGender(gender).src;
+
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password: payload.password,
+      options: {
+        data: {
+          full_name: fullName,
+          gender,
+          profession: profession ?? null,
+          birth_date: birthDate,
+        },
+      },
+    });
+
+    if (error) {
+      const msg = error.message.toLowerCase();
+      if (msg.includes('already registered') || msg.includes('already exists')) {
+        return {
+          ok: false,
+          error: 'Bu e-posta adresiyle kayıtlı bir hesap zaten var. Giriş Yap sekmesini dene.',
+        };
+      }
+      if (msg.includes('rate limit')) {
+        return {
+          ok: false,
+          error: 'Çok fazla deneme yapıldı. Lütfen kısa süre sonra tekrar dene.',
+        };
+      }
+      return { ok: false, error: error.message || 'Kayıt oluşturulamadı.' };
+    }
+
+    let activeUser = data.user;
+    let activeSession = data.session;
+
+    // Direct sign-in fallback if signUp returned user without attaching session
+    if (activeUser && !activeSession) {
+      const signInRes = await supabase.auth.signInWithPassword({
+        email,
+        password: payload.password,
+      });
+      if (!signInRes.error && signInRes.data.user) {
+        activeUser = signInRes.data.user;
+        activeSession = signInRes.data.session;
+      }
+    }
+
+    if (!activeUser) {
+      return { ok: false, error: 'Hesap oluşturulamadı. Lütfen tekrar dene.' };
+    }
+
+    // Upload up to 3 selected profile photos to Supabase Storage `avatars` bucket
+    const uploadedPhotoUrls: string[] = [];
+    for (let idx = 0; idx < selectedPhotos.length; idx++) {
+      const item = selectedPhotos[idx];
+      if (item.blob && activeSession) {
+        const uploadedUrl = await uploadCompressedPhotoBlobToSupabase(
+          activeUser.id,
+          item.blob,
+          item.src,
+          idx
+        );
+        uploadedPhotoUrls.push(uploadedUrl);
+      } else if (item.src) {
+        uploadedPhotoUrls.push(item.src);
+      }
+    }
+
+    const primaryAvatarUrl = uploadedPhotoUrls[0] || defaultGenderAvatar;
+    const finalPhotoUrls =
+      uploadedPhotoUrls.length > 0 ? uploadedPhotoUrls : [primaryAvatarUrl];
+
+    saveLocalUserPhotoUrls(activeUser.id, finalPhotoUrls);
+
+    if (activeSession) {
+      if (uploadedPhotoUrls.length > 0) {
+        try {
+          await supabase.auth.updateUser({
+            data: {
+              full_name: fullName,
+              gender,
+              profession: profession ?? null,
+              birth_date: birthDate,
+              photo_urls: uploadedPhotoUrls,
+            },
+          });
+        } catch {
+          // ignore metadata update failure; primary avatar & local persistence remain intact
+        }
+      }
+
+      await ensureUserProfileUpsert({
+        userId: activeUser.id,
+        nickname: fullName,
+        gender,
+        profession,
+        category: 'coffee',
+        statusNote: 'Şu an yakın çevrede sohbete açığım.',
+        avatarUrl: primaryAvatarUrl,
+        radiusMeters: 500,
+      });
+    }
+
+    const session = await buildSessionFromSupabaseUser(
+      activeUser,
+      fullName,
+      finalPhotoUrls,
+      { gender, profession, birthDate }
+    );
+    return { ok: true, session: { ...session, isNewAccount: true } };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+/**
+ * Step 2 of registration ("Profilini Tamamla"):
+ * Uploads up to 3 selected profile photos to Supabase Storage `avatars` bucket,
+ * or assigns the automatic gender-based default silhouette avatar when skipped,
+ * then updates `user_metadata.photo_urls`, `public.profiles.avatar_url`, and localStorage.
+ */
+export async function saveOnboardingPhotosForSession(
+  session: AuthSession,
+  photos: SignUpPhotoInput[]
+): Promise<{ ok: boolean; photoUrls: string[]; error?: string }> {
+  const defaultGenderAvatar = getDefaultAvatarForGender(session.gender).src;
+  const selected = photos.slice(0, 3);
+
+  try {
+    const uploadedUrls: string[] = [];
+    for (let idx = 0; idx < selected.length; idx++) {
+      const item = selected[idx];
+      if (item.blob) {
+        const url = await uploadCompressedPhotoBlobToSupabase(
+          session.userId,
+          item.blob,
+          item.src,
+          idx
+        );
+        uploadedUrls.push(url);
+      } else if (item.src) {
+        uploadedUrls.push(item.src);
+      }
+    }
+
+    const finalPhotoUrls =
+      uploadedUrls.length > 0 ? uploadedUrls : [defaultGenderAvatar];
+    saveLocalUserPhotoUrls(session.userId, finalPhotoUrls);
+
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          gender: session.gender ?? null,
+          profession: session.profession ?? null,
+          photo_urls: finalPhotoUrls,
+        },
+      });
+    } catch {
+      // ignore metadata update error; primary avatar & local persistence remain intact
+    }
+
+    await ensureUserProfileUpsert({
+      userId: session.userId,
+      nickname: session.nickname,
+      gender: session.gender,
+      profession: session.profession,
+      category: session.category ?? 'coffee',
+      statusNote: session.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
+      avatarUrl: finalPhotoUrls[0],
+      radiusMeters: session.radiusMeters ?? 500,
+    });
+
+    return { ok: true, photoUrls: finalPhotoUrls };
+  } catch {
+    return {
+      ok: false,
+      photoUrls: [defaultGenderAvatar],
+      error: 'Fotoğraflar kaydedilirken bir sorun oluştu. Lütfen tekrar dene.',
+    };
+  }
+}
+
+export async function requestPasswordReset(
+  emailRaw: string
+): Promise<{ ok: boolean; error?: string; message?: string }> {
+  const check = validateEmail(emailRaw);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  const email = normalizeEmail(emailRaw);
+  try {
+    const redirectTo =
+      typeof window !== 'undefined' ? window.location.origin : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo,
+    });
+    if (error) {
+      return {
+        ok: false,
+        error: error.message || 'Şifre sıfırlama bağlantısı gönderilemedi.',
+      };
+    }
+    return {
+      ok: true,
+      message: 'Şifre sıfırlama bağlantısı e-posta adresine gönderildi.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function updateAccountPassword(
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; error?: string; message?: string }> {
+  const check = validatePasswordChange(newPassword, confirmPassword);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  try {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      const msg = error.message.toLowerCase();
+      if (msg.includes('different from the old password') || msg.includes('same password')) {
+        return { ok: false, error: 'Yeni şifre mevcut şifrenden farklı olmalıdır.' };
+      }
+      if (msg.includes('weak') || msg.includes('length')) {
+        return {
+          ok: false,
+          error:
+            'Şifre en az 8 karakter, büyük harf, küçük harf, rakam ve özel karakter içermelidir.',
+        };
+      }
+      return { ok: false, error: error.message || 'Şifre güncellenemedi.' };
+    }
+    return { ok: true, message: 'Şifren başarıyla güncellendi.' };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function signOutAccount(): Promise<void> {
+  try {
+    await supabase.auth.signOut();
+  } catch {
+    // ignore transient signOut errors
+  }
+}

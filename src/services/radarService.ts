@@ -1,0 +1,255 @@
+import type {
+  BlindZone,
+  CurrentUserProfile,
+  DiscoveryCardProfile,
+  IntentFilter,
+  MatchThread,
+  NearbyProfileRecord,
+  RadiusMeters,
+} from '../types/radar';
+import { calculateBehavioralRisk } from './trustSafetyService';
+
+/** Continuous visibility preference persistence key (stays active until manually turned off) */
+export const VISIBILITY_PERSIST_STORAGE_KEY = 'karsilas_visibility_active_v1';
+
+/** Long-lived RPC duration (365 days in minutes) so PostGIS keeps user visible until manually toggled off */
+export const CONTINUOUS_VISIBILITY_RPC_MINUTES = 525_600;
+
+/** Strictly 30-minute ephemeral lifetime for every matched conversation (untouched) */
+export const MATCH_TTL_MS = 30 * 60 * 1000;
+
+export const RADIUS_OPTIONS: readonly {
+  meters: RadiusMeters;
+  label: string;
+  hint: string;
+}[] = [
+  { meters: 50, label: '50 m', hint: 'Aynı mekan' },
+  { meters: 150, label: '150 m', hint: 'Aynı sokak' },
+  { meters: 300, label: '300 m', hint: 'Yakın çevre' },
+  { meters: 500, label: '500 m', hint: 'Semt çevresi' },
+  { meters: 1000, label: '1 km', hint: 'Geniş semt' },
+  { meters: 5000, label: '5 km', hint: 'Tüm bölge' },
+];
+
+export function formatDisplayName(nickname: string, _legacyInitial?: string): string {
+  return nickname.trim() || 'Misafir';
+}
+
+export function loadPersistedVisibility(defaultValue = false): boolean {
+  try {
+    if (typeof window === 'undefined') return defaultValue;
+    const raw = window.localStorage.getItem(VISIBILITY_PERSIST_STORAGE_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+    return defaultValue;
+  } catch {
+    return defaultValue;
+  }
+}
+
+export function savePersistedVisibility(visible: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(VISIBILITY_PERSIST_STORAGE_KEY, visible ? '1' : '0');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getActiveTriggeredBlindZone(blindZones: BlindZone[]): BlindZone | null {
+  return blindZones.find((zone) => zone.enabled && zone.simulatedInside) ?? null;
+}
+
+export interface VisibilityActivationCheck {
+  allowed: boolean;
+  reason?: 'blind_zone' | 'mock_gps';
+  activeBlindZoneLabel?: string;
+}
+
+export function canActivateVisibility(
+  _user: CurrentUserProfile,
+  blindZones: BlindZone[],
+  options: { mockGpsDetected?: boolean } = {}
+): VisibilityActivationCheck {
+  if (options.mockGpsDetected) {
+    return { allowed: false, reason: 'mock_gps' };
+  }
+  const triggered = getActiveTriggeredBlindZone(blindZones);
+  if (triggered) {
+    return {
+      allowed: false,
+      reason: 'blind_zone',
+      activeBlindZoneLabel: triggered.label,
+    };
+  }
+  return { allowed: true };
+}
+
+export interface DiscoveryQueueInput {
+  user: CurrentUserProfile;
+  isVisible: boolean;
+  blindZones: BlindZone[];
+  radiusMeters: RadiusMeters;
+  intentFilter: IntentFilter;
+  mockGpsDetected?: boolean;
+  passedIds: string[];
+  wavedIds: string[];
+  matchedProfileIds: string[];
+  blockedIds: string[];
+}
+
+export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProfile {
+  return {
+    id: profile.id,
+    displayName: formatDisplayName(profile.firstName),
+    age: profile.age,
+    gender: profile.gender,
+    occupation: profile.occupation,
+    photos: profile.photos,
+    intent: profile.intent,
+    liveNote: profile.liveNote,
+    areaLabel: profile.areaLabel,
+    sessionExpiresAt: profile.sessionExpiresAt,
+    status: profile.status,
+  };
+}
+
+export function getDiscoveryQueue(
+  profiles: NearbyProfileRecord[],
+  input: DiscoveryQueueInput
+): DiscoveryCardProfile[] {
+  if (!input.isVisible) {
+    return [];
+  }
+  if (input.mockGpsDetected) {
+    return [];
+  }
+  if (getActiveTriggeredBlindZone(input.blindZones)) {
+    return [];
+  }
+
+  const excludedIds = new Set([
+    ...input.passedIds,
+    ...input.wavedIds,
+    ...input.matchedProfileIds,
+    ...input.blockedIds,
+  ]);
+
+  return profiles
+    .filter((profile) => {
+      if (profile.status !== 'active') return false;
+      if (excludedIds.has(profile.id)) return false;
+      if (profile.serverDistanceMeters > input.radiusMeters) return false;
+      if (input.intentFilter !== 'all' && profile.intent !== input.intentFilter) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const riskA = calculateBehavioralRisk(a);
+      const riskB = calculateBehavioralRisk(b);
+      if (riskA.shouldDemote !== riskB.shouldDemote) {
+        return riskA.shouldDemote ? 1 : -1;
+      }
+      if (a.serverDistanceMeters !== b.serverDistanceMeters) {
+        return a.serverDistanceMeters - b.serverDistanceMeters;
+      }
+      return b.sessionExpiresAt - a.sessionExpiresAt;
+    })
+    .map(toDiscoveryCard);
+}
+
+export interface WaveActionResult {
+  ok: boolean;
+  errorReason?: 'not_visible' | 'profile_unavailable' | 'blocked';
+  isMutualMatch: boolean;
+  newMatch?: MatchThread;
+}
+
+export function processWave(
+  profiles: NearbyProfileRecord[],
+  targetProfileId: string,
+  state: {
+    user: CurrentUserProfile;
+    isVisible: boolean;
+    blockedIds: string[];
+    now?: number;
+  }
+): WaveActionResult {
+  if (!state.isVisible) {
+    return { ok: false, errorReason: 'not_visible', isMutualMatch: false };
+  }
+  if (state.blockedIds.includes(targetProfileId)) {
+    return { ok: false, errorReason: 'blocked', isMutualMatch: false };
+  }
+
+  const target = profiles.find((p) => p.id === targetProfileId);
+  if (!target || target.status !== 'active') {
+    return { ok: false, errorReason: 'profile_unavailable', isMutualMatch: false };
+  }
+
+  const now = state.now ?? Date.now();
+  if (!target.willMutualMatch) {
+    return { ok: true, isMutualMatch: false };
+  }
+
+  const matchId = `match_${target.id}_${now}`;
+  const newMatch: MatchThread = {
+    id: matchId,
+    profileId: target.id,
+    displayName: formatDisplayName(target.firstName),
+    avatarSrc: target.photos[0]?.src ?? '',
+    intent: target.intent,
+    quotedLiveNote: target.liveNote,
+    createdAt: now,
+    expiresAt: now + MATCH_TTL_MS,
+    unreadCount: 0,
+    messages: [],
+    anomalyWarningActive: false,
+  };
+
+  return {
+    ok: true,
+    isMutualMatch: true,
+    newMatch,
+  };
+}
+
+export function clampMatchToEphemeralWindow(
+  match: MatchThread,
+  now = Date.now()
+): MatchThread {
+  const maxAllowedExpiry = now + MATCH_TTL_MS;
+  if (match.expiresAt <= maxAllowedExpiry) {
+    return match;
+  }
+  return {
+    ...match,
+    expiresAt: maxAllowedExpiry,
+  };
+}
+
+export function purgeExpiredMatches(
+  matches: MatchThread[],
+  now = Date.now()
+): { activeMatches: MatchThread[]; purgedMatchIds: string[] } {
+  const activeMatches: MatchThread[] = [];
+  const purgedMatchIds: string[] = [];
+
+  for (const match of matches) {
+    if (match.expiresAt <= now) {
+      purgedMatchIds.push(match.id);
+    } else {
+      activeMatches.push(match);
+    }
+  }
+
+  return { activeMatches, purgedMatchIds };
+}
+
+export function formatChatCountdown(remainingMs: number): string {
+  const clamped = Math.max(0, Math.floor(remainingMs / 1000));
+  const minutes = Math.floor(clamped / 60);
+  const seconds = clamped % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(minutes)}:${pad(seconds)} kaldı`;
+}

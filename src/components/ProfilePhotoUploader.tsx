@@ -1,0 +1,215 @@
+import { type ChangeEvent, useState } from 'react';
+import { Camera, Loader2, Plus, Star, X } from 'lucide-react';
+import { compressImageFileToJpeg } from '../services/betaSupabaseService';
+
+export interface ManagedPhotoItem {
+  id: string;
+  src: string;
+  blob?: Blob;
+  alt?: string;
+}
+
+export const MAX_PROFILE_PHOTOS = 3;
+
+interface ProfilePhotoUploaderProps {
+  photos: ManagedPhotoItem[];
+  onChange: (nextPhotos: ManagedPhotoItem[]) => void;
+  /** Optional async uploader (e.g. Supabase Storage in Edit Profile). If omitted, keeps compressed dataUrl + blob locally until form submit. */
+  onUploadFile?: (file: File) => Promise<{ ok: boolean; publicUrl?: string; error?: string }>;
+  compact?: boolean;
+  label?: string;
+  helperText?: string;
+}
+
+export function ProfilePhotoUploader({
+  photos,
+  onChange,
+  onUploadFile,
+  compact = false,
+  label = 'Profil Fotoğrafları',
+  helperText = 'En fazla 3 fotoğraf ekleyebilirsin. İlk fotoğraf profil kapağın olur.',
+}: ProfilePhotoUploaderProps) {
+  const [busySlot, setBusySlot] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleFileSelected = async (slotIndex: number, e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setError('Lütfen yalnızca görsel dosyası seçin.');
+      return;
+    }
+
+    setError(null);
+    setBusySlot(slotIndex);
+
+    try {
+      if (onUploadFile) {
+        const res = await onUploadFile(file);
+        if (!res.ok || !res.publicUrl) {
+          setError(res.error ?? 'Fotoğraf yüklenemedi.');
+          return;
+        }
+        const newItem: ManagedPhotoItem = {
+          id: `photo_${Date.now()}_${slotIndex}`,
+          src: res.publicUrl,
+          alt: `Profil fotoğrafı ${slotIndex + 1}`,
+        };
+        const next = [...photos];
+        if (slotIndex < next.length) {
+          next[slotIndex] = newItem;
+        } else if (next.length < MAX_PROFILE_PHOTOS) {
+          next.push(newItem);
+        }
+        onChange(next.slice(0, MAX_PROFILE_PHOTOS));
+      } else {
+        const { blob, dataUrl } = await compressImageFileToJpeg(file);
+        const newItem: ManagedPhotoItem = {
+          id: `photo_${Date.now()}_${slotIndex}`,
+          src: dataUrl,
+          blob,
+          alt: `Profil fotoğrafı ${slotIndex + 1}`,
+        };
+        const next = [...photos];
+        if (slotIndex < next.length) {
+          next[slotIndex] = newItem;
+        } else if (next.length < MAX_PROFILE_PHOTOS) {
+          next.push(newItem);
+        }
+        onChange(next.slice(0, MAX_PROFILE_PHOTOS));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fotoğraf işlenemedi.');
+    } finally {
+      setBusySlot(null);
+    }
+  };
+
+  const handleRemove = (index: number) => {
+    setError(null);
+    onChange(photos.filter((_, i) => i !== index));
+  };
+
+  const handleMakePrimary = (index: number) => {
+    if (index <= 0 || index >= photos.length) return;
+    const picked = photos[index];
+    const rest = photos.filter((_, i) => i !== index);
+    onChange([picked, ...rest]);
+  };
+
+  const slots = Array.from({ length: MAX_PROFILE_PHOTOS }, (_, idx) => photos[idx] ?? null);
+
+  return (
+    <div data-testid="profile-photo-uploader" className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-[#CBD5E1] flex items-center gap-1.5">
+          <Camera className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2} />
+          <span>{label}</span>
+        </span>
+        <span
+          data-testid="photo-upload-count"
+          className="text-[11px] font-semibold text-[#94A3B8] tabular-nums"
+        >
+          {photos.length}/{MAX_PROFILE_PHOTOS}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2.5">
+        {slots.map((photo, idx) => {
+          const isBusy = busySlot === idx;
+          const isPrimary = idx === 0;
+
+          if (photo) {
+            return (
+              <div
+                key={photo.id}
+                data-testid={`photo-slot-${idx}`}
+                className={`relative rounded-2xl overflow-hidden bg-[#070913] border ${
+                  isPrimary
+                    ? 'border-[#00E5FF]/60 shadow-[0_0_14px_rgba(0,229,255,0.16)]'
+                    : 'border-white/12'
+                } ${compact ? 'aspect-square' : 'aspect-[4/5]'}`}
+              >
+                <img
+                  src={photo.src}
+                  alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                  className="w-full h-full object-cover"
+                />
+
+                {isPrimary ? (
+                  <span className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/85 border border-[#00E5FF]/45 text-[9.5px] font-bold text-[#00E5FF] inline-flex items-center gap-0.5">
+                    <Star className="w-2.5 h-2.5 fill-[#00E5FF]" />
+                    <span>Ana</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleMakePrimary(idx)}
+                    aria-label={`Fotoğraf ${idx + 1} ana fotoğraf yap`}
+                    className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/80 hover:bg-[#101426] border border-white/15 text-[9.5px] font-semibold text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
+                  >
+                    Ana yap
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid={`photo-remove-${idx}`}
+                  onClick={() => handleRemove(idx)}
+                  aria-label={`Fotoğraf ${idx + 1} kaldır`}
+                  className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-[#070913]/85 hover:bg-[#EF4444] border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={2.4} />
+                </button>
+              </div>
+            );
+          }
+
+          return (
+            <label
+              key={`empty_${idx}`}
+              data-testid={`photo-slot-empty-${idx}`}
+              className={`relative rounded-2xl border border-dashed border-white/18 hover:border-[#00E5FF]/60 bg-[#070913]/70 hover:bg-[#0D1326] flex flex-col items-center justify-center gap-1 text-[#94A3B8] hover:text-[#F8FAFC] transition-colors cursor-pointer ${
+                compact ? 'aspect-square' : 'aspect-[4/5]'
+              }`}
+            >
+              {isBusy ? (
+                <Loader2 className="w-5 h-5 animate-spin text-[#00E5FF]" />
+              ) : (
+                <>
+                  <div className="w-7 h-7 rounded-full bg-white/[0.06] border border-white/12 flex items-center justify-center">
+                    <Plus className="w-4 h-4 text-[#00E5FF]" strokeWidth={2.3} />
+                  </div>
+                  <span className="text-[10.5px] font-medium">
+                    {isPrimary ? 'Ana Foto' : `Foto ${idx + 1}`}
+                  </span>
+                </>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                disabled={busySlot !== null}
+                aria-label={`Profil fotoğrafı ${idx + 1} yükle`}
+                data-testid={`photo-input-${idx}`}
+                onChange={(e) => void handleFileSelected(idx, e)}
+                className="sr-only"
+              />
+            </label>
+          );
+        })}
+      </div>
+
+      {helperText && (
+        <p className="text-[11px] text-[#94A3B8] leading-snug">{helperText}</p>
+      )}
+
+      {error && (
+        <p role="alert" className="text-[11px] font-medium text-[#FCA5A5]">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

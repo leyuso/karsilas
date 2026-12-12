@@ -1,0 +1,804 @@
+import { type FormEvent, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  Mail,
+  User,
+} from 'lucide-react';
+import type { Gender } from '../types/radar';
+import {
+  UNDERAGE_WARNING_MESSAGE,
+  calculateAgeFromBirthDate,
+  checkPasswordStrength,
+  requestPasswordReset,
+  signInWithSupabase,
+  signUpWithSupabase,
+  validateBetaSignUp,
+  type AuthSession,
+} from '../services/authService';
+import { LEGAL_HUB_URLS } from '../services/complianceService';
+
+interface AuthScreenProps {
+  onAuthenticated: (session: AuthSession) => void;
+  onSignedUp: (session: AuthSession) => void;
+  onBeginSignUp?: () => void;
+  onSignUpFailed?: () => void;
+}
+
+type AuthTab = 'login' | 'signup';
+
+export function AuthScreen({
+  onAuthenticated,
+  onSignedUp,
+  onBeginSignUp,
+  onSignUpFailed,
+}: AuthScreenProps) {
+  const [tab, setTab] = useState<AuthTab>('signup');
+
+  // Login & Forgot Password state
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPw, setShowLoginPw] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+
+  // Step 1 Registration ("Katıl") state
+  const [fullName, setFullName] = useState('');
+  const [gender, setGender] = useState<Gender | ''>('');
+  const [birthDate, setBirthDate] = useState('');
+  const [signupEmail, setSignupEmail] = useState('');
+  const [signupPassword, setSignupPassword] = useState('');
+  const [showSignupPw, setShowSignupPw] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const todayIso = new Date().toISOString().split('T')[0];
+
+  // Real-time 18+ age verification on Doğum Tarihi
+  const birthDateStatus = useMemo(() => {
+    if (!birthDate.trim()) {
+      return { isUnderage: false, isFuture: false, isAdult: false };
+    }
+    const age = calculateAgeFromBirthDate(birthDate);
+    if (age === null) return { isUnderage: false, isFuture: false, isAdult: false };
+    if (age < 0) return { isUnderage: false, isFuture: true, isAdult: false };
+    return { isUnderage: age < 18, isFuture: false, isAdult: age >= 18 };
+  }, [birthDate]);
+
+  // Real-time 5-rule strong password validation
+  const passwordStrength = useMemo(
+    () => checkPasswordStrength(signupPassword),
+    [signupPassword]
+  );
+
+  const passwordRules = useMemo(
+    () => [
+      { key: 'minLength', label: 'En az 8 karakter', satisfied: passwordStrength.minLength },
+      { key: 'hasUppercase', label: '1 büyük harf (A-Z)', satisfied: passwordStrength.hasUppercase },
+      { key: 'hasLowercase', label: '1 küçük harf (a-z)', satisfied: passwordStrength.hasLowercase },
+      { key: 'hasNumber', label: '1 rakam (0-9)', satisfied: passwordStrength.hasNumber },
+      { key: 'hasSpecial', label: '1 özel karakter (!@#...)', satisfied: passwordStrength.hasSpecial },
+    ],
+    [passwordStrength]
+  );
+
+  const switchTab = (next: AuthTab) => {
+    setTab(next);
+    setForgotMode(false);
+    setResetSuccess(null);
+    setError(null);
+  };
+
+  const handleLoginSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+
+    const res = await signInWithSupabase({
+      email: loginEmail,
+      password: loginPassword,
+    });
+
+    setSubmitting(false);
+    if (!res.ok || !res.session) {
+      setError(res.error ?? 'Giriş yapılamadı.');
+      return;
+    }
+
+    onAuthenticated(res.session);
+  };
+
+  const handleForgotSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResetSuccess(null);
+    setSubmitting(true);
+
+    const res = await requestPasswordReset(resetEmail);
+    setSubmitting(false);
+
+    if (!res.ok) {
+      setError(res.error ?? 'Şifre sıfırlama bağlantısı gönderilemedi.');
+      return;
+    }
+
+    setResetSuccess(res.message ?? 'Şifre sıfırlama bağlantısı e-posta adresine gönderildi.');
+  };
+
+  const handleSignUpSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+
+    if (birthDateStatus.isUnderage) {
+      setError(UNDERAGE_WARNING_MESSAGE);
+      return;
+    }
+    if (birthDateStatus.isFuture) {
+      setError('Doğum tarihi ileri bir tarih olamaz.');
+      return;
+    }
+
+    const validation = validateBetaSignUp({
+      fullName,
+      gender,
+      birthDate,
+      email: signupEmail,
+      password: signupPassword,
+    });
+    if (!validation.valid) {
+      setError(validation.error ?? 'Lütfen tüm alanları kontrol et.');
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    onBeginSignUp?.();
+
+    const res = await signUpWithSupabase({
+      fullName,
+      gender,
+      birthDate,
+      email: signupEmail,
+      password: signupPassword,
+    });
+
+    setSubmitting(false);
+    if (!res.ok || !res.session) {
+      onSignUpFailed?.();
+      setError(res.error ?? 'Kayıt oluşturulamadı.');
+      return;
+    }
+
+    // Step 1 succeeded -> transition immediately to Step 2 ("Profilini Tamamla")
+    onSignedUp(res.session);
+  };
+
+  const isSignupBlocked =
+    submitting || !gender || !birthDateStatus.isAdult || !passwordStrength.valid;
+
+  return (
+    <div
+      data-testid="auth-screen"
+      className="relative flex flex-col flex-1 min-h-0 bg-[#070913] text-[#F8FAFC] overflow-y-auto overscroll-contain"
+    >
+      {/* Subtle Top Ambient Neon Glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[340px] h-[260px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]"
+      />
+
+      <div className="relative z-10 flex-1 flex flex-col px-5 pt-4 pb-safe">
+        {/* Centered Logo & Clean Title */}
+        <div className="flex flex-col items-center text-center">
+          <div className="w-13 h-13 rounded-[18px] p-[2px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+            <img
+              src="/logo.png"
+              alt="Karşılaş"
+              className="w-full h-full object-cover rounded-[16px] bg-[#070913]"
+            />
+          </div>
+
+          <h1
+            data-testid="auth-heading"
+            className="mt-2.5 text-[21px] font-extrabold tracking-tight text-[#F8FAFC]"
+          >
+            Karşılaş
+          </h1>
+          <p className="mt-0.5 text-[11.5px] text-[#94A3B8] max-w-[300px] leading-snug">
+            Aynı anda, aynı ortamda bulunanlarla anlık karşılaş ve sosyalleş.
+          </p>
+        </div>
+
+        {/* Clean Segmented Mode Switch: Katıl | Giriş Yap */}
+        <div
+          role="tablist"
+          aria-label="Hesap işlemleri"
+          className="mt-3.5 grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#101426] border border-white/[0.08]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'signup'}
+            data-testid="auth-tab-signup"
+            onClick={() => switchTab('signup')}
+            className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              tab === 'signup'
+                ? 'bg-neon-gradient text-white shadow-neon-cyan'
+                : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+            }`}
+          >
+            Katıl
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'login'}
+            data-testid="auth-tab-login"
+            onClick={() => switchTab('login')}
+            className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              tab === 'login'
+                ? 'bg-neon-gradient text-white shadow-neon-cyan'
+                : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+            }`}
+          >
+            Giriş Yap
+          </button>
+        </div>
+
+        {/* Auth Form Container */}
+        <div className="mt-3 rounded-3xl glass-surface p-4">
+          {tab === 'signup' ? (
+            <form onSubmit={handleSignUpSubmit} className="space-y-3" noValidate>
+              {/* Subtle Step 1/2 Header */}
+              <div className="space-y-1.5 pb-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-semibold text-[#E2E8F0]">
+                    Hesap Bilgileri
+                  </span>
+                  <span
+                    data-testid="signup-step-indicator"
+                    className="text-[11px] font-semibold text-[#94A3B8] tabular-nums"
+                  >
+                    Adım 1 / 2
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5" aria-hidden="true">
+                  <div className="h-1 rounded-full bg-neon-gradient" />
+                  <div className="h-1 rounded-full bg-white/10" />
+                </div>
+              </div>
+
+              {/* 1. Ad Soyad */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-full-name"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  Ad Soyad
+                </label>
+                <div className="relative">
+                  <User
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="signup-full-name"
+                    data-testid="signup-fullname-input"
+                    type="text"
+                    maxLength={50}
+                    placeholder="Adınız ve soyadınız"
+                    value={fullName}
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      setError(null);
+                    }}
+                    aria-describedby="signup-fullname-helper"
+                    autoComplete="name"
+                    className="w-full min-h-[44px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                </div>
+                <p
+                  id="signup-fullname-helper"
+                  data-testid="signup-fullname-helper"
+                  className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                >
+                  Profilinde görünecek adın · en az 2 karakter
+                </p>
+              </div>
+
+              {/* 2. Cinsiyet (Erkek / Kadın / Belirtmek istemiyorum) */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold text-[#E2E8F0]">Cinsiyet</span>
+                <div
+                  role="radiogroup"
+                  aria-label="Cinsiyet"
+                  data-testid="signup-gender-group"
+                  className="grid grid-cols-2 gap-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={gender === 'male'}
+                    data-testid="signup-gender-male"
+                    onClick={() => {
+                      setGender('male');
+                      setError(null);
+                    }}
+                    className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                      gender === 'male'
+                        ? 'bg-[#00E5FF]/14 border-[#00E5FF]/75 text-[#F8FAFC] shadow-[0_0_14px_rgba(0,229,255,0.2)]'
+                        : 'bg-[#070913]/90 border-white/12 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                    }`}
+                  >
+                    Erkek
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={gender === 'female'}
+                    data-testid="signup-gender-female"
+                    onClick={() => {
+                      setGender('female');
+                      setError(null);
+                    }}
+                    className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                      gender === 'female'
+                        ? 'bg-[#EC4899]/16 border-[#EC4899]/75 text-[#F8FAFC] shadow-[0_0_14px_rgba(236,72,153,0.22)]'
+                        : 'bg-[#070913]/90 border-white/12 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                    }`}
+                  >
+                    Kadın
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={gender === 'prefer_not_to_say'}
+                    data-testid="signup-gender-prefer-not-to-say"
+                    onClick={() => {
+                      setGender('prefer_not_to_say');
+                      setError(null);
+                    }}
+                    className={`col-span-2 min-h-[40px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                      gender === 'prefer_not_to_say'
+                        ? 'bg-[#8B5CF6]/18 border-[#A78BFA]/70 text-[#F8FAFC] shadow-[0_0_14px_rgba(139,92,246,0.22)]'
+                        : 'bg-[#070913]/90 border-white/12 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                    }`}
+                  >
+                    Belirtmek istemiyorum
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. Doğum Tarihi (Real-time <18 restriction) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-birth-date"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  Doğum Tarihi
+                </label>
+                <div className="relative">
+                  <Calendar
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="signup-birth-date"
+                    data-testid="signup-birthdate-input"
+                    type="date"
+                    max={todayIso}
+                    min="1900-01-01"
+                    value={birthDate}
+                    onChange={(e) => {
+                      setBirthDate(e.target.value);
+                      setError(null);
+                    }}
+                    aria-invalid={birthDateStatus.isUnderage || birthDateStatus.isFuture}
+                    aria-describedby="signup-birthdate-helper"
+                    autoComplete="bday"
+                    className={`w-full min-h-[44px] rounded-xl bg-[#070913]/90 border pl-10 pr-3.5 text-sm text-[#F8FAFC] [color-scheme:dark] focus:outline-none transition-colors ${
+                      birthDateStatus.isUnderage || birthDateStatus.isFuture
+                        ? 'border-[#EF4444]/75 focus:border-[#EF4444]'
+                        : 'border-white/12 focus:border-[#00E5FF]'
+                    }`}
+                  />
+                </div>
+                {birthDateStatus.isUnderage ? (
+                  <p
+                    role="alert"
+                    data-testid="signup-age-warning"
+                    className="flex items-start gap-1.5 text-[11.5px] font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mt-0.5" />
+                    <span>{UNDERAGE_WARNING_MESSAGE}</span>
+                  </p>
+                ) : birthDateStatus.isFuture ? (
+                  <p
+                    role="alert"
+                    data-testid="signup-age-warning"
+                    className="flex items-start gap-1.5 text-[11.5px] font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mt-0.5" />
+                    <span>Doğum tarihi ileri bir tarih olamaz.</span>
+                  </p>
+                ) : (
+                  <p
+                    id="signup-birthdate-helper"
+                    data-testid="signup-birthdate-helper"
+                    className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                  >
+                    Yaş doğrulaması için gereklidir; kartında yalnızca yaşın görünür.
+                  </p>
+                )}
+              </div>
+
+              {/* 5. E-posta */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-email"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  E-posta
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="signup-email"
+                    data-testid="signup-email-input"
+                    type="email"
+                    placeholder="E-posta adresiniz"
+                    value={signupEmail}
+                    onChange={(e) => {
+                      setSignupEmail(e.target.value);
+                      setError(null);
+                    }}
+                    aria-describedby="signup-email-helper"
+                    autoComplete="email"
+                    className="w-full min-h-[44px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                </div>
+                <p
+                  id="signup-email-helper"
+                  data-testid="signup-email-helper"
+                  className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                >
+                  Hesabına giriş yapmak için geçerli e-posta adresin.
+                </p>
+              </div>
+
+              {/* 5. Şifre (Strong password policy — checklist revealed once typing begins) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-password"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  Şifre
+                </label>
+                <div className="relative">
+                  <KeyRound
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="signup-password"
+                    data-testid="signup-password-input"
+                    type={showSignupPw ? 'text' : 'password'}
+                    placeholder="Güçlü bir şifre oluşturun"
+                    value={signupPassword}
+                    onChange={(e) => {
+                      setSignupPassword(e.target.value);
+                      setError(null);
+                    }}
+                    aria-describedby={signupPassword.length > 0 ? 'signup-password-rules' : undefined}
+                    autoComplete="new-password"
+                    className="w-full min-h-[44px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignupPw((prev) => !prev)}
+                    aria-label={showSignupPw ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    {showSignupPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {signupPassword.length > 0 && (
+                  <ul
+                    id="signup-password-rules"
+                    data-testid="signup-password-rules"
+                    className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 px-0.5 animate-toast-enter"
+                  >
+                    {passwordRules.map((rule) => (
+                      <li
+                        key={rule.key}
+                        data-testid={`pw-rule-${rule.key}`}
+                        data-satisfied={rule.satisfied ? 'true' : 'false'}
+                        className={`flex items-center gap-1.5 text-[11px] leading-snug transition-colors ${
+                          rule.key === 'hasSpecial' ? 'col-span-2' : ''
+                        } ${rule.satisfied ? 'text-[#10B981]' : 'text-[#94A3B8]'}`}
+                      >
+                        {rule.satisfied ? (
+                          <Check className="w-3 h-3 shrink-0 text-[#10B981]" strokeWidth={2.8} />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 mx-[3px] rounded-full bg-[#94A3B8]/45 shrink-0"
+                          />
+                        )}
+                        <span>{rule.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {error && !birthDateStatus.isUnderage && !birthDateStatus.isFuture && (
+                <p
+                  role="alert"
+                  data-testid="auth-error-banner"
+                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                >
+                  {error}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSignupBlocked}
+                data-testid="signup-submit-btn"
+                className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Hesap oluşturuluyor...</span>
+                  </>
+                ) : (
+                  <span>Katıl</span>
+                )}
+              </button>
+            </form>
+          ) : forgotMode ? (
+            <form
+              onSubmit={handleForgotSubmit}
+              data-testid="forgot-password-form"
+              className="space-y-4"
+              noValidate
+            >
+              <button
+                type="button"
+                data-testid="forgot-back-to-login-btn"
+                onClick={() => {
+                  setForgotMode(false);
+                  setError(null);
+                  setResetSuccess(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <span>Giriş ekranına dön</span>
+              </button>
+
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-[#F8FAFC]">Şifre Sıfırlama</h2>
+                <p className="text-[11.5px] text-[#94A3B8] leading-relaxed">
+                  Kayıtlı e-posta adresini gir; şifreni yenilemen için güvenli bağlantı gönderelim.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="reset-email"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  E-posta
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="reset-email"
+                    data-testid="forgot-email-input"
+                    type="email"
+                    placeholder="E-posta adresiniz"
+                    value={resetEmail}
+                    onChange={(e) => {
+                      setResetEmail(e.target.value);
+                      setError(null);
+                      setResetSuccess(null);
+                    }}
+                    autoComplete="email"
+                    className="w-full min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <p
+                  role="alert"
+                  data-testid="auth-error-banner"
+                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                >
+                  {error}
+                </p>
+              )}
+
+              {resetSuccess && (
+                <p
+                  role="status"
+                  data-testid="forgot-success-banner"
+                  className="flex items-start gap-2 text-xs font-medium text-[#A7F3D0] bg-[#10B981]/12 border border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                  <span>{resetSuccess}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                data-testid="forgot-submit-btn"
+                className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Gönderiliyor...</span>
+                  </>
+                ) : (
+                  <span>Sıfırlama Bağlantısı Gönder</span>
+                )}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLoginSubmit} className="space-y-4" noValidate>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="login-email"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  E-posta
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="login-email"
+                    data-testid="login-email-input"
+                    type="email"
+                    placeholder="E-posta adresiniz"
+                    value={loginEmail}
+                    onChange={(e) => {
+                      setLoginEmail(e.target.value);
+                      setError(null);
+                    }}
+                    aria-describedby="login-email-helper"
+                    autoComplete="email"
+                    className="w-full min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                </div>
+                <p
+                  id="login-email-helper"
+                  className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                >
+                  Kayıt sırasında kullandığın e-posta adresi.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="login-password"
+                  className="block text-xs font-semibold text-[#E2E8F0]"
+                >
+                  Şifre
+                </label>
+                <div className="relative">
+                  <Lock
+                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="login-password"
+                    data-testid="login-password-input"
+                    type={showLoginPw ? 'text' : 'password'}
+                    placeholder="Şifreniz"
+                    value={loginPassword}
+                    onChange={(e) => {
+                      setLoginPassword(e.target.value);
+                      setError(null);
+                    }}
+                    autoComplete="current-password"
+                    className="w-full min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPw((prev) => !prev)}
+                    aria-label={showLoginPw ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <div className="flex justify-end pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="forgot-password-btn"
+                    onClick={() => {
+                      setResetEmail(loginEmail);
+                      setError(null);
+                      setResetSuccess(null);
+                      setForgotMode(true);
+                    }}
+                    className="text-[11.5px] font-semibold text-[#00E5FF] hover:text-[#7CF0FF] transition-colors cursor-pointer"
+                  >
+                    Şifremi Unuttum?
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <p
+                  role="alert"
+                  data-testid="auth-error-banner"
+                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                >
+                  {error}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                data-testid="login-submit-btn"
+                className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Giriş yapılıyor...</span>
+                  </>
+                ) : (
+                  <span>Giriş Yap</span>
+                )}
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Clean Minimal Footer: Standalone KVKK link without bundled checkboxes */}
+        <div className="mt-3 pb-3 flex flex-col items-center gap-1.5 text-center">
+          <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+            Devam ederek{' '}
+            <a
+              href={LEGAL_HUB_URLS.kvkk}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="auth-kvkk-link"
+              className="no-underline text-[#00E5FF] font-semibold hover:text-[#7CF0FF] transition-colors"
+            >
+              KVKK Aydınlatma Metni
+            </a>
+            &apos;ni inceleyebilirsin.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

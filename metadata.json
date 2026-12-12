@@ -1,0 +1,7 @@
+{
+  "name": "Karşılaş",
+  "description": "Haritasız, takma ad öncelikli, gerçek zamanlı yakın çevre sosyalleşme radarı.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

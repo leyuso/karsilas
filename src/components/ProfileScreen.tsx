@@ -1,0 +1,964 @@
+import { type FormEvent, useState } from 'react';
+import {
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  EyeOff,
+  FileText,
+  HelpCircle,
+  Home,
+  KeyRound,
+  LogOut,
+  MapPin,
+  Pencil,
+  Plus,
+  Radio,
+  Trash2,
+  User,
+  UserX,
+} from 'lucide-react';
+import {
+  INTENT_OPTIONS,
+  getIntentMeta,
+  type BlindZone,
+  type CurrentUserProfile,
+  type Gender,
+  type IntentId,
+  type RadiusMeters,
+} from '../types/radar';
+import { RADIUS_OPTIONS, formatDisplayName } from '../services/radarService';
+import {
+  ABSTRACT_AVATARS,
+  checkProfanityOrAbuse,
+  getDefaultAvatarForGender,
+  isDefaultSilhouetteAvatar,
+} from '../services/complianceService';
+import { validateFullName, validateProfession } from '../services/authService';
+import { uploadProfileAvatarToSupabase } from '../services/betaSupabaseService';
+import { IntentIcon } from './IntentIcon';
+import {
+  MAX_PROFILE_PHOTOS,
+  ProfilePhotoUploader,
+  type ManagedPhotoItem,
+} from './ProfilePhotoUploader';
+import { SafePortrait } from './SafePortrait';
+import {
+  ProfileSettingsModals,
+  type BlockedUserSummary,
+  type NotificationPrefs,
+  type ProfileSettingsModalId,
+} from './ProfileSettingsModals';
+
+const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
+
+interface ProfileScreenProps {
+  user: CurrentUserProfile;
+  accountEmail: string;
+  radiusMeters: RadiusMeters;
+  selectiveVisibilityEnabled: boolean;
+  blindZones: BlindZone[];
+  blockedUsers: BlockedUserSummary[];
+  notificationPrefs: NotificationPrefs;
+  onUpdateProfile: (updates: Partial<CurrentUserProfile>) => void;
+  onChangeRadius: (radius: RadiusMeters) => void;
+  onToggleSelectiveVisibility: () => void;
+  onAddCurrentLocationBlindZone: (label: string, radiusMeters: number) => Promise<void>;
+  onDeleteBlindZone: (id: string) => void;
+  onUnblockUser: (profileId: string) => void;
+  onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
+  onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
+  onNotify: (message: string) => void;
+  onBackToRadar: () => void;
+  onLogout: () => void;
+}
+
+export function ProfileScreen({
+  user,
+  accountEmail,
+  radiusMeters,
+  selectiveVisibilityEnabled,
+  blindZones,
+  blockedUsers,
+  notificationPrefs,
+  onUpdateProfile,
+  onChangeRadius,
+  onToggleSelectiveVisibility,
+  onAddCurrentLocationBlindZone,
+  onDeleteBlindZone,
+  onUnblockUser,
+  onUpdateNotificationPrefs,
+  onDeactivateAccount,
+  onNotify,
+  onBackToRadar,
+  onLogout,
+}: ProfileScreenProps) {
+  const [editing, setEditing] = useState(false);
+  const [editNickname, setEditNickname] = useState(user.firstName);
+  const [editGender, setEditGender] = useState<Gender | ''>(user.gender ?? '');
+  const [editOccupation, setEditOccupation] = useState(user.occupation ?? '');
+  const [editIntent, setEditIntent] = useState<IntentId>(user.intent);
+  const [editLiveNote, setEditLiveNote] = useState(user.liveNote);
+  const [editPhotos, setEditPhotos] = useState<ManagedPhotoItem[]>(() =>
+    user.photos.slice(0, MAX_PROFILE_PHOTOS).map((p) => ({
+      id: p.id,
+      src: p.src,
+      alt: p.alt,
+    }))
+  );
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const [blindZonesExpanded, setBlindZonesExpanded] = useState(false);
+  const [addingZone, setAddingZone] = useState(false);
+  const [newZoneLabel, setNewZoneLabel] = useState('');
+  const [newZoneRadius, setNewZoneRadius] = useState<number>(250);
+  const [savingZone, setSavingZone] = useState(false);
+
+  const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
+
+  const displayName = formatDisplayName(user.firstName);
+
+  const openEdit = () => {
+    setEditNickname(user.firstName);
+    setEditGender(user.gender ?? '');
+    setEditOccupation(user.occupation ?? '');
+    setEditIntent(user.intent);
+    setEditLiveNote(user.liveNote);
+    setEditPhotos(
+      user.photos.slice(0, MAX_PROFILE_PHOTOS).map((p) => ({
+        id: p.id,
+        src: p.src,
+        alt: p.alt,
+      }))
+    );
+    setEditError(null);
+    setEditing(true);
+  };
+
+  const handleSelectEditGender = (nextGender: Gender) => {
+    setEditGender(nextGender);
+    setEditError(null);
+    setEditPhotos((prev) => {
+      if (prev.length === 0 || (prev.length === 1 && isDefaultSilhouetteAvatar(prev[0].src))) {
+        const defaultAvatar = getDefaultAvatarForGender(nextGender);
+        return [
+          {
+            id: defaultAvatar.id,
+            src: defaultAvatar.src,
+            alt: defaultAvatar.label,
+          },
+        ];
+      }
+      return prev;
+    });
+  };
+
+  const handleUploadEditPhoto = async (file: File) => {
+    setEditError(null);
+    const res = await uploadProfileAvatarToSupabase(user.id, file, true);
+    if (res.ok && res.publicUrl) {
+      onNotify('Profil fotoğrafın sıkıştırılıp yüklendi.');
+    }
+    return res;
+  };
+
+  const handleSelectAbstractAvatar = (avatarSrc: string, avatarLabel: string) => {
+    setEditPhotos((prev) => {
+      const nextItem: ManagedPhotoItem = {
+        id: `avatar_${Date.now()}`,
+        src: avatarSrc,
+        alt: avatarLabel,
+      };
+      if (prev.length === 0) return [nextItem];
+      const existingIndex = prev.findIndex((p) => p.src === avatarSrc);
+      if (existingIndex === 0) return prev;
+      if (existingIndex > 0) {
+        return [prev[existingIndex], ...prev.filter((_, i) => i !== existingIndex)];
+      }
+      return [nextItem, ...prev.slice(1, MAX_PROFILE_PHOTOS)];
+    });
+  };
+
+  const handleSaveProfile = (e: FormEvent) => {
+    e.preventDefault();
+    const nameCheck = validateFullName(editNickname);
+    if (!nameCheck.valid) {
+      setEditError(nameCheck.error ?? 'Ad Soyad en az 2 karakter olmalıdır.');
+      return;
+    }
+
+    const profCheck = validateProfession(editOccupation);
+    if (!profCheck.valid) {
+      setEditError(profCheck.error ?? 'Geçerli bir meslek giriniz.');
+      return;
+    }
+
+    const trimmedNote = editLiveNote.trim();
+    if (trimmedNote.length < 4) {
+      setEditError('Anlık not en az 4 karakter olmalıdır.');
+      return;
+    }
+
+    const noteModeration = checkProfanityOrAbuse(trimmedNote);
+    if (noteModeration.blocked) {
+      setEditError(noteModeration.error ?? 'Uygunsuz ifade tespit edildi.');
+      return;
+    }
+
+    const resolvedGender: Gender | undefined = editGender || user.gender;
+    const defaultAvatar = getDefaultAvatarForGender(resolvedGender);
+
+    const normalizedPhotos =
+      editPhotos.length > 0
+        ? editPhotos.slice(0, MAX_PROFILE_PHOTOS).map((item, idx) => ({
+            id: item.id || `photo_${Date.now()}_${idx}`,
+            src: item.src,
+            alt: `${editNickname.trim()} profil görseli ${idx + 1}`,
+            objectPosition: 'center 20%',
+          }))
+        : [
+            {
+              id: `photo_${Date.now()}_0`,
+              src: defaultAvatar.src,
+              alt: `${editNickname.trim()} profil görseli`,
+              objectPosition: 'center 20%',
+            },
+          ];
+
+    onUpdateProfile({
+      firstName: editNickname.trim(),
+      lastInitial: '',
+      gender: resolvedGender,
+      occupation: editOccupation.trim() || undefined,
+      intent: editIntent,
+      liveNote: trimmedNote,
+      photos: normalizedPhotos,
+    });
+    setEditing(false);
+  };
+
+  const handleAddZoneSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = newZoneLabel.trim();
+    if (trimmed.length < 2) return;
+    setSavingZone(true);
+    await onAddCurrentLocationBlindZone(trimmed, newZoneRadius);
+    setSavingZone(false);
+    setNewZoneLabel('');
+    setAddingZone(false);
+  };
+
+  // Profile Edit View (NO Age Input, Nickname-Only + Compressed Photo Upload or 6 Abstract Avatars)
+  if (editing) {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 bg-[#070913]">
+        <header className="px-4 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 text-sm font-medium text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+            <span>Geri</span>
+          </button>
+          <h1 className="text-base font-bold text-[#F8FAFC]">Profili Düzenle</h1>
+          <div className="w-14" aria-hidden="true" />
+        </header>
+
+        <form
+          onSubmit={handleSaveProfile}
+          className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 pb-24 space-y-4"
+        >
+          {/* Up to 3 Profile Photos + Optional Abstract Avatar Picker */}
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-3.5">
+            <ProfilePhotoUploader
+              photos={editPhotos}
+              onChange={setEditPhotos}
+              onUploadFile={handleUploadEditPhoto}
+              label="Profil Fotoğrafları (En fazla 3)"
+              helperText="Fotoğrafların cihazında küçültülüp yüklenir. İlk fotoğraf profil kapağın olur."
+            />
+
+            <div className="pt-2 border-t border-white/[0.06]">
+              <span className="block text-[11px] font-semibold text-[#CBD5E1] mb-2">
+                Veya Avatar Kullan
+              </span>
+              <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
+                {ABSTRACT_AVATARS.map((avatar) => {
+                  const selected = editPhotos[0]?.src === avatar.src;
+                  const activeRingClass =
+                    avatar.id === 'avatar_silhouette_female'
+                      ? 'border-[#EC4899] ring-2 ring-[#EC4899]/55'
+                      : avatar.id === 'avatar_silhouette_neutral'
+                        ? 'border-[#A78BFA] ring-2 ring-[#8B5CF6]/55'
+                        : 'border-[#00E5FF] ring-2 ring-[#00E5FF]/55';
+                  return (
+                    <button
+                      key={avatar.id}
+                      type="button"
+                      data-testid={`avatar-option-${avatar.id}`}
+                      onClick={() => handleSelectAbstractAvatar(avatar.src, avatar.label)}
+                      aria-label={`${avatar.label} avatarını seç`}
+                      className={`aspect-square rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                        selected ? activeRingClass : 'border-white/15 hover:border-[#00E5FF]'
+                      }`}
+                    >
+                      <img
+                        src={avatar.src}
+                        alt={avatar.label}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Ad Soyad Field (bound to profiles.nickname) */}
+          <div>
+            <label htmlFor="edit-nickname" className="block text-xs text-[#94A3B8] mb-1.5">
+              Ad Soyad
+            </label>
+            <input
+              id="edit-nickname"
+              data-testid="edit-nickname-input"
+              type="text"
+              maxLength={50}
+              value={editNickname}
+              onChange={(e) => {
+                setEditNickname(e.target.value);
+                setEditError(null);
+              }}
+              className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+            />
+          </div>
+
+          {/* Gender Segmented Selector */}
+          <div>
+            <span className="block text-xs text-[#94A3B8] mb-1.5">Cinsiyet</span>
+            <div
+              role="radiogroup"
+              aria-label="Cinsiyet"
+              className="grid grid-cols-2 gap-2"
+            >
+              {(
+                [
+                  { id: 'male', label: 'Erkek', testId: 'edit-gender-male', span: '' },
+                  { id: 'female', label: 'Kadın', testId: 'edit-gender-female', span: '' },
+                  {
+                    id: 'prefer_not_to_say',
+                    label: 'Belirtmek istemiyorum',
+                    testId: 'edit-gender-prefer-not-to-say',
+                    span: 'col-span-2',
+                  },
+                ] as const
+              ).map((option) => {
+                const selected = editGender === option.id;
+                const activeClasses =
+                  option.id === 'female'
+                    ? 'bg-[#EC4899]/18 border-[#EC4899]/65 text-white shadow-[0_0_16px_rgba(236,72,153,0.18)]'
+                    : option.id === 'prefer_not_to_say'
+                      ? 'bg-[#8B5CF6]/18 border-[#A78BFA]/70 text-white shadow-[0_0_16px_rgba(139,92,246,0.2)]'
+                      : 'bg-[#10B981]/16 border-[#00E5FF]/60 text-white shadow-[0_0_16px_rgba(0,229,255,0.16)]';
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={option.testId}
+                    onClick={() => handleSelectEditGender(option.id)}
+                    className={`${option.span} min-h-[42px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                      selected
+                        ? activeClasses
+                        : 'bg-[#101426] border-white/10 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Profession (Optional) */}
+          <div>
+            <label htmlFor="edit-occupation" className="block text-xs text-[#94A3B8] mb-1.5">
+              Meslek (İsteğe bağlı)
+            </label>
+            <input
+              id="edit-occupation"
+              data-testid="edit-occupation-input"
+              type="text"
+              maxLength={40}
+              value={editOccupation}
+              onChange={(e) => {
+                setEditOccupation(e.target.value.slice(0, 40));
+                setEditError(null);
+              }}
+              placeholder="Mesleğiniz"
+              className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+            />
+          </div>
+
+          {/* Strictly 4 Neutral Categories */}
+          <div>
+            <span className="block text-xs text-[#94A3B8] mb-2">Aktivite Kategorin</span>
+            <div className="grid grid-cols-2 gap-2">
+              {INTENT_OPTIONS.map((option) => {
+                const selected = editIntent === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setEditIntent(option.id)}
+                    className={`min-h-[48px] px-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-neon-gradient-subtle border-[#00E5FF]/60 text-[#F8FAFC]'
+                        : 'bg-[#101426] border-white/[0.08] text-[#94A3B8]'
+                    }`}
+                  >
+                    <IntentIcon intent={option.id} className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Short Status Note */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="edit-live-note" className="text-xs text-[#94A3B8]">
+                Anlık not
+              </label>
+              <span className="text-xs text-[#94A3B8] tabular-nums">{editLiveNote.length}/90</span>
+            </div>
+            <input
+              id="edit-live-note"
+              type="text"
+              value={editLiveNote}
+              onChange={(e) => {
+                setEditLiveNote(e.target.value.slice(0, 90));
+                setEditError(null);
+              }}
+              className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+            />
+          </div>
+
+          {editError && (
+            <p role="alert" className="text-xs text-[#FCA5A5] font-medium">
+              {editError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            data-testid="edit-profile-save-btn"
+            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer"
+          >
+            Değişiklikleri Kaydet
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
+      {/* Clean Minimal Header: < Back + "Profil" + BETA pill (NO Crown) */}
+      <header
+        data-testid="profile-header"
+        className="h-12 px-4 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            data-testid="profile-back-button"
+            onClick={onBackToRadar}
+            aria-label="Radara dön"
+            className="min-h-[40px] min-w-[40px] -ml-2.5 rounded-xl flex items-center justify-center text-[#CBD5E1] hover:text-[#F8FAFC] hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0 active:scale-95"
+          >
+            <ChevronLeft className="w-5 h-5" strokeWidth={2.2} />
+          </button>
+          <h1 className="text-[19px] font-bold tracking-tight text-[#F8FAFC] truncate">Profil</h1>
+        </div>
+      </header>
+
+      {/* Smooth Scrollable Settings & Profile Canvas */}
+      <main
+        data-testid="profile-scroll-container"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-24 space-y-6"
+      >
+        {/* User Identity Card — Nickname ONLY (NO age, NO 18+ badge, NO subscription card) */}
+        <section
+          aria-label="Profil özeti"
+          data-testid="profile-identity-card"
+          className="rounded-3xl bg-[#101426] border border-white/[0.09] p-4 space-y-3.5"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-16 h-16 rounded-full p-[1.5px] bg-neon-gradient shrink-0">
+              <div className="w-full h-full rounded-full overflow-hidden bg-[#070913]">
+                <SafePortrait
+                  src={user.photos[0]?.src}
+                  alt={displayName}
+                  initials={displayName.slice(0, 1)}
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <h2
+                data-testid="profile-display-name"
+                className="text-[18px] font-bold tracking-tight text-[#F8FAFC] truncate"
+              >
+                {displayName}
+                {typeof user.age === 'number' && (
+                  <span className="font-normal text-[#CBD5E1]">, {user.age}</span>
+                )}
+              </h2>
+
+              {user.occupation && (
+                <p
+                  data-testid="profile-occupation"
+                  className="text-xs text-slate-300 font-medium truncate mt-0.5"
+                >
+                  {user.occupation}
+                </p>
+              )}
+
+              <div className="flex items-center flex-wrap gap-2 text-xs text-[#94A3B8] mt-1">
+                <span className="inline-flex items-center gap-1 text-[#00E5FF] font-medium truncate">
+                  <IntentIcon intent={user.intent} className="w-3 h-3 shrink-0" />
+                  <span>{getIntentMeta(user.intent).label}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[13px] text-slate-200 leading-relaxed">“{user.liveNote}”</p>
+
+          <button
+            type="button"
+            data-testid="profile-edit-btn"
+            onClick={openEdit}
+            className="w-full min-h-[40px] px-3.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/12 text-xs font-semibold text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} />
+            <span>Profili Düzenle</span>
+          </button>
+        </section>
+
+        {/* SECTION 1: Hesap ve Güvenlik */}
+        <section aria-label="Hesap ve Güvenlik" data-testid="profile-section-account">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+            Hesap ve Güvenlik
+          </h2>
+
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setActiveModal('account')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#F8FAFC]">Hesap Bilgileri</p>
+                  <p className="text-[11px] text-[#94A3B8] truncate">{accountEmail}</p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveModal('password')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#8B5CF6]/14 border border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4 text-[#A78BFA]" strokeWidth={2} />
+                </div>
+                <span className="text-sm font-semibold text-[#F8FAFC]">Şifre Değiştir</span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 2: Radar ve Görünürlük */}
+        <section aria-label="Radar ve Görünürlük" data-testid="profile-section-radar">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+            Radar ve Görünürlük
+          </h2>
+
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+            {/* Radar Radius (ALL free) */}
+            <div className="px-4 py-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                    <Radio className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                  </div>
+                  <span className="text-sm font-semibold text-[#F8FAFC]">Radar Yarıçapı</span>
+                </div>
+                <span className="text-[11px] text-[#94A3B8] truncate">
+                  {RADIUS_OPTIONS.find((r) => r.meters === radiusMeters)?.hint ?? 'Yakın çevre'}
+                </span>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label="Radar mesafe yarıçapı"
+                data-testid="radar-radius-options"
+                className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-[#070913]/85 border border-white/[0.07]"
+              >
+                {RADIUS_OPTIONS.map((option) => {
+                  const active = radiusMeters === option.meters;
+                  return (
+                    <button
+                      key={option.meters}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-testid={`radius-option-${option.meters}`}
+                      onClick={() => onChangeRadius(option.meters)}
+                      className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-all cursor-pointer ${
+                        active
+                          ? 'bg-neon-gradient text-white shadow-neon-cyan'
+                          : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Selective Visibility (Free for everyone) */}
+            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#8B5CF6]/14 border border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                  <EyeOff className="w-4 h-4 text-[#A78BFA]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-sm font-semibold text-[#F8FAFC] block">
+                    Seçici Görünürlük
+                  </span>
+                  <p className="text-[11px] text-[#94A3B8] leading-snug">
+                    Yalnızca Tanışalım dediğim kişiler beni görsün.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                data-testid="selective-visibility-toggle"
+                aria-checked={selectiveVisibilityEnabled}
+                aria-label="Seçici Görünürlük"
+                onClick={onToggleSelectiveVisibility}
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                  selectiveVisibilityEnabled ? 'bg-neon-gradient' : 'bg-white/15'
+                }`}
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                    selectiveVisibilityEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Real PostGIS Ev / İş Kör Bölgeleri */}
+            <div>
+              <button
+                type="button"
+                data-testid="blind-zones-accordion-btn"
+                aria-expanded={blindZonesExpanded}
+                onClick={() => setBlindZonesExpanded((prev) => !prev)}
+                className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
+                    <Home className="w-4 h-4 text-[#10B981]" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#F8FAFC]">Ev / İş Kör Bölgeleri</p>
+                    <p className="text-[11px] text-[#94A3B8] tabular-nums">
+                      {blindZones.length > 0
+                        ? `${blindZones.length} kayıtlı koruma bölgesi`
+                        : 'Henüz kör bölge eklenmedi'}
+                    </p>
+                  </div>
+                </div>
+                {blindZonesExpanded ? (
+                  <ChevronUp className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+                )}
+              </button>
+
+              {blindZonesExpanded && (
+                <div className="px-4 pb-3.5 pt-1 space-y-2.5 bg-[#0A0D18]/65">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-[#94A3B8] leading-snug">
+                      Bu alanlara girdiğinde konumun otomatik gizlenir.
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="add-blind-zone-toggle"
+                      onClick={() => setAddingZone((prev) => !prev)}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-[#10B981]/14 hover:bg-[#10B981]/22 text-[11px] font-semibold text-[#10B981] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      <span>Kör Bölge Ekle</span>
+                    </button>
+                  </div>
+
+                  {addingZone && (
+                    <form
+                      onSubmit={handleAddZoneSubmit}
+                      data-testid="add-blind-zone-form"
+                      className="rounded-xl bg-[#101426] border border-white/10 p-3 space-y-2.5"
+                    >
+                      <p className="text-[11px] font-semibold text-[#CBD5E1] flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-[#10B981]" />
+                        <span>Şu Anki Konumu Kör Bölge Ekle</span>
+                      </p>
+
+                      <input
+                        type="text"
+                        value={newZoneLabel}
+                        onChange={(e) => setNewZoneLabel(e.target.value)}
+                        placeholder="Etiket (ör. Ev, İş, Okul)"
+                        aria-label="Kör bölge etiketi"
+                        className="w-full min-h-[40px] rounded-lg bg-[#070913] border border-white/10 px-3 text-xs text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#10B981]"
+                      />
+
+                      <div className="space-y-1">
+                        <span className="text-[10.5px] text-[#94A3B8]">Koruma Yarıçapı</span>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {BLIND_ZONE_RADIUS_OPTIONS.map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setNewZoneRadius(r)}
+                              className={`min-h-[32px] rounded-lg text-[11px] font-semibold border cursor-pointer tabular-nums ${
+                                newZoneRadius === r
+                                  ? 'bg-[#10B981]/18 border-[#10B981] text-[#10B981]'
+                                  : 'bg-[#070913] border-white/[0.08] text-[#94A3B8]'
+                              }`}
+                            >
+                              {r >= 1000 ? '1 km' : `${r} m`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={savingZone || newZoneLabel.trim().length < 2}
+                        className="w-full min-h-[38px] rounded-lg bg-[#10B981] hover:brightness-105 text-[#070913] text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {savingZone ? 'Konum kaydediliyor...' : 'Şu Anki Konumu Kaydet'}
+                      </button>
+                    </form>
+                  )}
+
+                  {blindZones.length === 0 ? (
+                    <p className="text-[11px] text-[#94A3B8] py-1">
+                      Kayıtlı kör bölge yok. Ev veya iş yerindeyken tek tıkla ekleyebilirsin.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {blindZones.map((zone) => (
+                        <div
+                          key={zone.id}
+                          className="rounded-xl bg-[#101426] border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#F8FAFC] truncate">
+                              {zone.label}
+                            </p>
+                            <p className="text-[11px] text-[#94A3B8] tabular-nums">
+                              {zone.radiusMeters >= 1000
+                                ? `${zone.radiusMeters / 1000} km yarıçap · Aktif koruma`
+                                : `${zone.radiusMeters} m yarıçap · Aktif koruma`}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBlindZone(zone.id)}
+                            aria-label={`${zone.label} kör bölgesini sil`}
+                            className="w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-[#EF4444] transition-colors cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Engellenen Kullanıcılar */}
+            <button
+              type="button"
+              onClick={() => setActiveModal('blocked')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
+                  <UserX className="w-4 h-4 text-slate-300" strokeWidth={2} />
+                </div>
+                <span className="text-sm font-semibold text-[#F8FAFC]">Engellenen Kullanıcılar</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {blockedUsers.length > 0 && (
+                  <span className="text-xs font-semibold text-[#94A3B8] tabular-nums">
+                    {blockedUsers.length}
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-[#94A3B8]" strokeWidth={2} />
+              </div>
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 3: Bildirimler ve Gizlilik */}
+        <section aria-label="Bildirimler ve Gizlilik" data-testid="profile-section-privacy">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+            Bildirimler ve Gizlilik
+          </h2>
+
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+            <button
+              type="button"
+              data-testid="profile-notifications-row"
+              onClick={() => setActiveModal('notifications')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#EC4899]/14 border border-[#EC4899]/30 flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4 text-[#EC4899]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#F8FAFC]">Bildirim Ayarları</p>
+                  <p className="text-[11px] text-[#94A3B8] truncate">
+                    Karşılaşmalar ve anlık mesaj bildirimleri
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="profile-legal-hub-row"
+              onClick={() => setActiveModal('privacy')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4 text-[#10B981]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#F8FAFC]">Gizlilik ve Şartlar</p>
+                  <p className="text-[11px] text-[#94A3B8] truncate">
+                    KVKK, kullanım koşulları ve künye
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="profile-help-row"
+              onClick={() => setActiveModal('help')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                  <HelpCircle className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#F8FAFC]">Yardım ve Destek</p>
+                  <p className="text-[11px] text-[#94A3B8] truncate">
+                    Sorun bildir, geri bildirim gönder veya güvenlik talebi oluştur
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 4: Oturum */}
+        <section aria-label="Oturum" data-testid="profile-section-session">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+            Oturum
+          </h2>
+
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+            <button
+              type="button"
+              data-testid="profile-delete-row"
+              onClick={() => setActiveModal('delete')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[#EF4444]/[0.06] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-[#EF4444]/12 border border-[#EF4444]/30 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-4 h-4 text-[#EF4444]" strokeWidth={2} />
+                </div>
+                <span className="text-sm font-semibold text-[#FCA5A5]">
+                  Hesabı Dondur / Kalıcı Sil
+                </span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#FCA5A5]/70 shrink-0" strokeWidth={2} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="profile-logout-btn"
+              onClick={onLogout}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
+                  <LogOut className="w-4 h-4 text-slate-300" strokeWidth={2} />
+                </div>
+                <span className="text-sm font-semibold text-[#F8FAFC]">Çıkış Yap</span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+            </button>
+          </div>
+        </section>
+
+      </main>
+
+      <ProfileSettingsModals
+        activeModal={activeModal}
+        user={user}
+        displayName={displayName}
+        accountEmail={accountEmail}
+        blockedUsers={blockedUsers}
+        notificationPrefs={notificationPrefs}
+        onClose={() => setActiveModal(null)}
+        onUnblockUser={onUnblockUser}
+        onUpdateNotificationPrefs={onUpdateNotificationPrefs}
+        onOpenEditProfile={openEdit}
+        onDeactivateAccount={onDeactivateAccount}
+        onNotify={onNotify}
+      />
+    </div>
+  );
+}

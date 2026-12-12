@@ -1,0 +1,221 @@
+export type IntentId = 'coffee' | 'cowork' | 'event' | 'social';
+
+export type IntentFilter = 'all' | IntentId;
+
+export type RadiusMeters = 50 | 150 | 300 | 500 | 1000 | 5000;
+
+export type AppTab = 'radar' | 'chat' | 'profile';
+
+export type Gender = 'male' | 'female' | 'prefer_not_to_say';
+
+export const GENDER_LABELS: Record<Gender, string> = {
+  male: 'Erkek',
+  female: 'Kadın',
+  prefer_not_to_say: 'Belirtmek istemiyorum',
+};
+
+export type AccountStatus = 'active' | 'suspended';
+
+export type ReportCategoryId =
+  | 'underage_or_urgent_safety'
+  | 'venue_trap_suspicion'
+  | 'commercial_marketing'
+  | 'fake_account'
+  | 'harassment';
+
+export interface ProfilePhoto {
+  id: string;
+  src: string;
+  alt: string;
+  objectPosition?: string;
+  caption?: string;
+}
+
+export interface BlindZone {
+  id: string;
+  label: string;
+  category: 'home' | 'work' | 'other';
+  radiusMeters: number;
+  enabled: boolean;
+  simulatedInside: boolean;
+  centerWkt?: string;
+}
+
+export interface LiveGpsCoordinate {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  timestamp: number;
+  source: 'gps' | 'fallback';
+}
+
+export interface ProfileReport {
+  id: string;
+  reporterId: string;
+  category: ReportCategoryId;
+  createdAt: number;
+}
+
+export interface BehavioralSignals {
+  accountAgeDays: number;
+  sameSpotWaveStreak: number;
+  venueTrapDemoEnabled?: boolean;
+}
+
+export interface CurrentUserProfile {
+  id: string;
+  /** Display name shown on cards & profile */
+  firstName: string;
+  lastInitial: string;
+  /** Verified adult age derived from birth date */
+  age?: number;
+  gender?: Gender;
+  occupation?: string;
+  photos: ProfilePhoto[];
+  intent: IntentId;
+  liveNote: string;
+  isVerified: boolean;
+  verifiedAt?: number;
+  onboardingCompleted: boolean;
+  locationPermissionGranted: boolean;
+}
+
+export interface NearbyProfileRecord {
+  id: string;
+  /** Display name */
+  firstName: string;
+  lastInitial: string;
+  age?: number;
+  gender?: Gender;
+  occupation?: string;
+  photos: ProfilePhoto[];
+  intent: IntentId;
+  liveNote: string;
+  isVerified: boolean;
+  verifiedAt?: number;
+  status: AccountStatus;
+  /** Server-side proximity in meters — NEVER rendered in UI */
+  serverDistanceMeters: number;
+  /** Broad neighborhood/district label — never exact coordinates */
+  areaLabel: string;
+  sessionExpiresAt: number;
+  willMutualMatch: boolean;
+  icebreakers: string[];
+  demoIncomingReply?: string;
+  behavioral: BehavioralSignals;
+  uniqueReporterIds: string[];
+  reports: ProfileReport[];
+}
+
+export interface DiscoveryCardProfile {
+  id: string;
+  displayName: string;
+  age?: number;
+  gender?: Gender;
+  occupation?: string;
+  photos: ProfilePhoto[];
+  intent: IntentId;
+  liveNote: string;
+  areaLabel: string;
+  sessionExpiresAt: number;
+  status: AccountStatus;
+  priorityBadgeText?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  text: string;
+  createdAt: number;
+  anomalyTriggered?: boolean;
+  anomalyTriggers?: string[];
+  scamWarningTriggered?: boolean;
+}
+
+export interface MatchThread {
+  id: string;
+  profileId: string;
+  displayName: string;
+  avatarSrc: string;
+  intent: IntentId;
+  quotedLiveNote: string;
+  createdAt: number;
+  expiresAt: number;
+  unreadCount: number;
+  messages: ChatMessage[];
+  anomalyWarningActive: boolean;
+  anomalyWarningText?: string;
+  isSupabaseMatch?: boolean;
+}
+
+export interface IntentMeta {
+  id: IntentId;
+  label: string;
+  shortLabel: string;
+  placeholderNote: string;
+}
+
+export const INTENT_OPTIONS: readonly IntentMeta[] = [
+  {
+    id: 'coffee',
+    label: 'Kahve & Sohbet',
+    shortLabel: 'Kahve',
+    placeholderNote: 'Cam kenarında filtre kahve molasındayım',
+  },
+  {
+    id: 'cowork',
+    label: 'Ortak Çalışma',
+    shortLabel: 'Çalışma',
+    placeholderNote: 'Sessiz bir masada 1 saatlik odaklanmadayım',
+  },
+  {
+    id: 'event',
+    label: 'Etkinlik',
+    shortLabel: 'Etkinlik',
+    placeholderNote: 'Etkinlik öncesi bahçede kısa bir sohbet',
+  },
+  {
+    id: 'social',
+    label: 'Sosyalleşme',
+    shortLabel: 'Sosyalleşme',
+    placeholderNote: 'Yeni insanlarla samimi bir sohbete açığım',
+  },
+];
+
+export const REPORT_CATEGORIES: readonly {
+  id: ReportCategoryId;
+  label: string;
+  description: string;
+  highPriority?: boolean;
+}[] = [
+  {
+    id: 'underage_or_urgent_safety',
+    label: 'Acil Güvenlik / 18 Yaş Altı Şüphesi (Öncelikli)',
+    description: '18 yaş altı şüphesi, fiziksel tehdit veya acil güvenlik ihlali — öncelikli inceleme',
+    highPriority: true,
+  },
+  {
+    id: 'venue_trap_suspicion',
+    label: 'Mekân Tuzağı / Hesap Şüphesi',
+    description: 'Belirli bir mekana acil çekme, giriş ücreti veya ticari yönlendirme',
+  },
+  {
+    id: 'commercial_marketing',
+    label: 'Ticari Amaç / Dolandırıcılık Şüphesi',
+    description: 'IBAN/para talebi, tanıtım, organizatör veya harici uygulama yönlendirmesi',
+  },
+  {
+    id: 'fake_account',
+    label: 'Sahte Hesap / Profil',
+    description: 'Başkasına ait fotoğraf veya yanıltıcı profil bilgisi',
+  },
+  {
+    id: 'harassment',
+    label: 'Rahatsız Edici Davranış',
+    description: 'İstenmeyen ısrarcı mesaj veya saygısız üslup',
+  },
+];
+
+export function getIntentMeta(intent: IntentId): IntentMeta {
+  return INTENT_OPTIONS.find((item) => item.id === intent) ?? INTENT_OPTIONS[0];
+}

@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg-primary: #070913;
+    --bg-card: #101426;
+    --bg-elevated: #171D35;
+    --neon-cyan: #00E5FF;
+    --neon-violet: #8B5CF6;
+    --neon-magenta: #EC4899;
+    --trust-emerald: #10B981;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #070913;
+    color: #F8FAFC;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Brand Neon Utilities */
+.bg-neon-gradient {
+  background-image: linear-gradient(135deg, #00E5FF 0%, #8B5CF6 52%, #EC4899 100%);
+}
+
+.bg-neon-gradient-subtle {
+  background-image: linear-gradient(
+    135deg,
+    rgba(0, 229, 255, 0.16) 0%,
+    rgba(139, 92, 246, 0.14) 52%,
+    rgba(236, 72, 153, 0.16) 100%
+  );
+}
+
+.text-neon-gradient {
+  background-image: linear-gradient(135deg, #00E5FF 0%, #A78BFA 52%, #F472B6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.glass-surface {
+  background: rgba(16, 20, 38, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.shadow-neon-cyan {
+  box-shadow: 0 0 24px rgba(0, 229, 255, 0.28);
+}
+
+.shadow-neon-magenta {
+  box-shadow: 0 0 24px rgba(236, 72, 153, 0.32);
+}
+
+.shadow-neon-dual {
+  box-shadow:
+    0 6px 24px rgba(0, 229, 255, 0.22),
+    0 8px 28px rgba(236, 72, 153, 0.24);
+}
+
+@keyframes radar-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-radar-breathe {
+  animation: radar-breathe 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-enter {
+  animation: toast-enter 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes neon-ring-expand {
+  0% {
+    transform: scale(0.76);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-neon-ring-1 {
+  animation: neon-ring-expand 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-neon-ring-2 {
+  animation: neon-ring-expand 2.8s cubic-bezier(0.16, 1, 0.3, 1) 1.4s infinite;
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-float-slow {
+  animation: float-slow 3.4s ease-in-out infinite;
+}
+
+.animate-float-delayed {
+  animation: float-slow 3.4s ease-in-out 1.4s infinite;
+}
+
+@keyframes neon-cta-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 6px 22px rgba(0, 229, 255, 0.28),
+      0 8px 28px rgba(236, 72, 153, 0.32);
+  }
+  50% {
+    box-shadow:
+      0 6px 32px rgba(0, 229, 255, 0.48),
+      0 10px 38px rgba(236, 72, 153, 0.52);
+  }
+}
+
+.animate-neon-cta-pulse {
+  animation: neon-cta-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-slide-in-left {
+  animation: slide-in-left 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes card-enter-up {
+  from {
+    opacity: 0.72;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-card-enter {
+  animation: card-enter-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Safe area padding helpers for notched mobile screens */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+/* Subtle horizontal scrollbar hiding for pill filters */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

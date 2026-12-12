@@ -1,0 +1,27 @@
+{
+  "name": "Karşılaş",
+  "short_name": "Karşılaş",
+  "description": "Aynı anda, aynı ortamda bulunan 18+ insanlarla takma ad gizliliğiyle gerçek zamanlı sosyalleşme radarı.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070913",
+  "theme_color": "#070913",
+  "lang": "tr",
+  "categories": ["social", "lifestyle"],
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

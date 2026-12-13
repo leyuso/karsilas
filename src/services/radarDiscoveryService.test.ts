@@ -4,11 +4,13 @@ import {
   PRESENCE_ACTIVE_WINDOW_MS,
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
+  formatNearbyActiveCountBadge,
   isPresenceRecentlyActive,
   isValidPersistablePhotoUrl,
   mapNearbyUsersRpcRows,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
+  parseNearbyActiveCountRpcResult,
   resolveAvatarUrl,
   sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
@@ -323,4 +325,50 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       `${SUPABASE_URL}/storage/v1/object/public/avatars/b/second.jpg`
     );
   });
+
+  test('parses get_nearby_active_users_count RPC integer and formats Turkish local-area badge states', () => {
+    assert.equal(parseNearbyActiveCountRpcResult(4), 4);
+    assert.equal(parseNearbyActiveCountRpcResult('7'), 7);
+    assert.equal(parseNearbyActiveCountRpcResult(0), 0);
+    assert.equal(parseNearbyActiveCountRpcResult(-3), 0);
+    assert.equal(parseNearbyActiveCountRpcResult(null), null);
+    assert.equal(parseNearbyActiveCountRpcResult({ invalid: true }), null);
+
+    assert.deepEqual(
+      formatNearbyActiveCountBadge({ count: 4, permissionState: 'granted' }),
+      {
+        visible: true,
+        tone: 'active',
+        label: 'Çevrende 4 kişi çevrimiçi',
+      }
+    );
+
+    assert.deepEqual(
+      formatNearbyActiveCountBadge({ count: 0, permissionState: 'granted' }),
+      {
+        visible: true,
+        tone: 'empty',
+        label: 'Çevrende şu an aktif kullanıcı yok',
+      }
+    );
+
+    assert.deepEqual(
+      formatNearbyActiveCountBadge({ count: null, permissionState: 'prompt' }),
+      {
+        visible: true,
+        tone: 'prompt',
+        label: 'Çevrendekileri görmek için konum izni ver',
+      }
+    );
+
+    assert.deepEqual(
+      formatNearbyActiveCountBadge({ count: null, permissionState: 'unknown' }),
+      {
+        visible: false,
+        tone: 'empty',
+        label: '',
+      }
+    );
+  });
 });
+

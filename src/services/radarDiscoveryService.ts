@@ -20,6 +20,9 @@ export const PRESENCE_HEARTBEAT_INTERVAL_MS = 30 * 1000;
 /** Live Radar discovery polling interval while visible */
 export const RADAR_POLL_INTERVAL_MS = 15 * 1000;
 
+/** Lightweight polling interval for aggregate nearby active users count RPC */
+export const NEARBY_COUNT_POLL_INTERVAL_MS = 20 * 1000;
+
 /** Tolerance for minor device clock skew ahead of server UTC */
 const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 
@@ -509,3 +512,70 @@ export function mapNearbyUsersRpcRows(
 
   return mapped.sort((a, b) => a.serverDistanceMeters - b.serverDistanceMeters);
 }
+
+export type NearbyCountPermissionState = 'unknown' | 'granted' | 'prompt' | 'denied';
+
+export interface NearbyCountBadgeState {
+  visible: boolean;
+  tone: 'active' | 'empty' | 'prompt';
+  label: string;
+}
+
+/**
+ * Safely parses the scalar integer returned by `get_nearby_active_users_count`.
+ * Never reads or expects user rows or coordinates.
+ */
+export function parseNearbyActiveCountRpcResult(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, Math.floor(raw));
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed)) {
+      return Math.max(0, Math.floor(parsed));
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the Turkish label and visual state for the local-area-only
+ * Nearby Active Users Counter pill on the Radar screen.
+ */
+export function formatNearbyActiveCountBadge(params: {
+  count: number | null;
+  permissionState: NearbyCountPermissionState;
+}): NearbyCountBadgeState {
+  if (params.permissionState === 'denied' || params.permissionState === 'prompt') {
+    if (params.count === null) {
+      return {
+        visible: true,
+        tone: 'prompt',
+        label: 'Çevrendekileri görmek için konum izni ver',
+      };
+    }
+  }
+
+  if (typeof params.count === 'number' && Number.isFinite(params.count)) {
+    const safeCount = Math.max(0, Math.floor(params.count));
+    if (safeCount > 0) {
+      return {
+        visible: true,
+        tone: 'active',
+        label: `Çevrende ${safeCount} kişi çevrimiçi`,
+      };
+    }
+    return {
+      visible: true,
+      tone: 'empty',
+      label: 'Çevrende şu an aktif kullanıcı yok',
+    };
+  }
+
+  return {
+    visible: false,
+    tone: 'empty',
+    label: '',
+  };
+}
+

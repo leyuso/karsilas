@@ -7,10 +7,9 @@ import {
 } from 'react';
 import {
   Briefcase,
-  Eye,
-  EyeOff,
   Hand,
   MapPin,
+  MapPinOff,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -31,6 +30,10 @@ import {
 } from '../services/cardSwipePhysics';
 import { getDefaultAvatarForGender } from '../services/complianceService';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
+import {
+  formatNearbyActiveCountBadge,
+  type NearbyCountPermissionState,
+} from '../services/radarDiscoveryService';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
 
@@ -40,12 +43,15 @@ interface RadarScreenProps {
   isLocating: boolean;
   activeBlindZoneLabel: string | null;
   locationPermissionDenied: boolean;
+  nearbyActiveCount: number | null;
+  nearbyCountPermission: NearbyCountPermissionState;
   intentFilter: IntentFilter;
   queue: DiscoveryCardProfile[];
   canRewind: boolean;
   proximityToast: { id: string; profileName: string } | null;
   onToggleVisibility: () => void;
   onRetryLocationPermission: () => void;
+  onRequestCountLocationPermission: () => void;
   onSelectIntentFilter: (filter: IntentFilter) => void;
   onPass: (profileId: string) => void;
   onWave: (profileId: string) => void;
@@ -64,12 +70,15 @@ export function RadarScreen({
   isLocating,
   activeBlindZoneLabel,
   locationPermissionDenied,
+  nearbyActiveCount,
+  nearbyCountPermission,
   intentFilter,
   queue,
   canRewind,
   proximityToast,
   onToggleVisibility,
   onRetryLocationPermission,
+  onRequestCountLocationPermission,
   onSelectIntentFilter,
   onPass,
   onWave,
@@ -229,19 +238,69 @@ export function RadarScreen({
   const secondCardScale = 0.96 + dragProgress * 0.04;
   const secondCardTranslateY = 8 - dragProgress * 8;
 
+  const nearbyCountBadge = formatNearbyActiveCountBadge({
+    count: nearbyActiveCount,
+    permissionState: locationPermissionDenied ? 'denied' : nearbyCountPermission,
+  });
+
+  const renderNearbyActiveCounterPill = (extraClassName = '') => {
+    if (!nearbyCountBadge.visible) return null;
+
+    if (nearbyCountBadge.tone === 'prompt') {
+      return (
+        <button
+          type="button"
+          data-testid="radar-nearby-count-pill"
+          data-count-state="prompt"
+          onClick={onRequestCountLocationPermission}
+          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/12 text-[11.5px] font-medium text-[#CBD5E1] transition-colors cursor-pointer max-w-full ${extraClassName}`}
+        >
+          <MapPin className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" strokeWidth={2.1} />
+          <span className="truncate">{nearbyCountBadge.label}</span>
+        </button>
+      );
+    }
+
+    const isActive = nearbyCountBadge.tone === 'active';
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="radar-nearby-count-pill"
+        data-count-state={nearbyCountBadge.tone}
+        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-[#101426]/85 backdrop-blur-md border text-[11.5px] font-semibold max-w-full ${
+          isActive
+            ? 'border-emerald-500/25 text-[#E2E8F0]'
+            : 'border-white/10 text-[#94A3B8]'
+        } ${extraClassName}`}
+      >
+        <span
+          aria-hidden="true"
+          data-testid="radar-nearby-count-dot"
+          className={`w-2 h-2 rounded-full shrink-0 ${
+            isActive
+              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] animate-pulse'
+              : 'bg-[#64748B]'
+          }`}
+        />
+        <span className="truncate">{nearbyCountBadge.label}</span>
+      </div>
+    );
+  };
+
   return (
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
-      {/* Top Bar: Left (Location Pill) | Center (Enlarged Logo + BETA) | Right (Visibility Toggle) */}
+      {/* Top Bar: Left (Location Pill) | Center (Enlarged Logo) | Right (Location Status Pill) */}
       <header
         data-testid="radar-top-header"
-        className="relative z-[60] min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-3.5 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md grid grid-cols-[1fr_auto_1fr] items-center gap-2 shrink-0"
+        className="relative z-[60] min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-3 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 shrink-0"
       >
         {/* Left: Short Location Label */}
         <div className="flex items-center min-w-0 justify-self-start">
           <span
             data-testid="header-location-label"
             title={liveLocationLabel}
-            className="inline-flex items-center gap-1 max-w-[116px] px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] min-w-0"
+            className="inline-flex items-center gap-1 max-w-[106px] px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] min-w-0"
           >
             <MapPin className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.2} />
             <span className="truncate">{shortLocationLabel}</span>
@@ -258,30 +317,31 @@ export function RadarScreen({
           />
         </div>
 
-        {/* Right: Continuous Visibility Mode Toggle Button (No Timer) */}
+        {/* Right: Dynamic Location Status Pill ("Konum Kapalı" / "Konum Açık") */}
         <div className="flex items-center justify-end justify-self-end">
           <button
             type="button"
             role="switch"
             aria-checked={isVisible}
-            aria-label={isVisible ? 'Görünürlük açık, kapat' : 'Görünmez modda, görünür ol'}
+            aria-label={isVisible ? 'Konum açık, kapat' : 'Konum kapalı, görünür ol'}
             data-testid="header-visibility-toggle"
+            data-location-active={isVisible ? 'true' : 'false'}
             onClick={onToggleVisibility}
-            className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-all cursor-pointer shrink-0 border ${
+            className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 border ${
               isVisible
-                ? 'bg-[#10B981]/18 border-[#10B981]/65 text-[#10B981] shadow-[0_0_12px_rgba(16,185,129,0.28)]'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
                 : 'bg-white/[0.05] border-white/12 text-[#94A3B8] hover:text-[#F8FAFC]'
             }`}
           >
             {isVisible ? (
               <>
-                <Eye className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                <span>Açık</span>
+                <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Konum Açık</span>
               </>
             ) : (
               <>
-                <EyeOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                <span>Gizli</span>
+                <MapPinOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Konum Kapalı</span>
               </>
             )}
           </button>
@@ -407,13 +467,17 @@ export function RadarScreen({
         ) : !isVisible ? (
           /* State 3: Invisible Mode */
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-4">
-            <div className="relative w-24 h-24 flex items-center justify-center mb-5">
+            <div className="relative w-24 h-24 flex items-center justify-center mb-4">
               <span className="absolute inset-0 rounded-full border border-[#00E5FF]/25" />
               <span className="absolute inset-3 rounded-full border border-[#EC4899]/25" />
               <div className="w-12 h-12 rounded-2xl bg-[#101426] border border-white/10 flex items-center justify-center">
                 <Radio className="w-6 h-6 text-[#94A3B8]" strokeWidth={2} />
               </div>
             </div>
+
+            {/* Subtle Local-Area Nearby Active Users Counter Pill */}
+            {renderNearbyActiveCounterPill('mb-4')}
+
             <h2 className="text-xl font-bold tracking-tight text-[#F8FAFC]">
               Şu an görünmezsin
             </h2>
@@ -425,7 +489,7 @@ export function RadarScreen({
               type="button"
               data-testid="radar-go-visible-btn"
               onClick={onToggleVisibility}
-              className="mt-6 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-bold text-sm inline-flex items-center gap-2 transition-all cursor-pointer"
+              className="mt-5 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-bold text-sm inline-flex items-center gap-2 transition-all cursor-pointer"
             >
               <Sparkles className="w-4 h-4" strokeWidth={2.2} />
               <span>Görünürüm Modunu Aç</span>
@@ -440,9 +504,12 @@ export function RadarScreen({
             data-testid="radar-empty-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#101426] border border-white/10 flex items-center justify-center mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-[#101426] border border-white/10 flex items-center justify-center mb-3.5">
               <Radio className="w-6 h-6 text-[#00E5FF]" strokeWidth={2} />
             </div>
+
+            {renderNearbyActiveCounterPill('mb-3.5')}
+
             <h2 className="text-lg font-bold text-[#F8FAFC]">
               Yakında şu an görünür kimse yok
             </h2>
@@ -472,8 +539,14 @@ export function RadarScreen({
             </div>
           </div>
         ) : (
-          /* State 5: Full-Height Photo-First Swipeable Card Stack (ZERO overlays, nickname-only) */
+          /* State 5: Full-Height Photo-First Swipeable Card Stack */
           <div className="relative flex-1 min-h-0 flex flex-col">
+            {nearbyCountBadge.visible && nearbyCountBadge.tone === 'active' && (
+              <div className="flex justify-center pb-2 shrink-0">
+                {renderNearbyActiveCounterPill()}
+              </div>
+            )}
+            <div className="relative flex-1 min-h-0 flex flex-col">
             {secondCard && (
               <div
                 aria-hidden="true"
@@ -684,6 +757,7 @@ export function RadarScreen({
                 </div>
               </div>
             </article>
+            </div>
           </div>
         )}
       </main>

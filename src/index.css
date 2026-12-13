@@ -264,3 +264,67 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Native X-style Cold Launch Splash Animation (GPU transform + opacity, 60fps) */
+@keyframes splash-logo-reveal {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+    animation-timing-function: linear;
+  }
+  45% {
+    transform: scale(1);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  60% {
+    transform: scale(0.88);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  100% {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+
+@keyframes splash-overlay-fade {
+  0%,
+  60% {
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes splash-reduced-fade {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.splash-overlay-animate {
+  will-change: opacity;
+  animation: splash-overlay-fade 1050ms forwards;
+}
+
+.splash-logo-animate {
+  will-change: transform, opacity;
+  animation: splash-logo-reveal 1050ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-overlay-animate {
+    animation: splash-reduced-fade 360ms ease-out forwards;
+  }
+
+  .splash-logo-animate {
+    animation: splash-reduced-fade 360ms ease-out forwards;
+  }
+}
+

@@ -52,14 +52,18 @@ import { supabase } from './lib/supabase';
 import {
   addBlindZoneInSupabase,
   blockAndReportUserInSupabase,
+  blockUserInSupabase,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
   deleteBlindZoneInSupabase,
   ensureUserProfileUpsert,
   fetchActiveMatchesFromSupabase,
   fetchBlindZonesFromSupabase,
+  fetchBlockedUserIdsFromSupabase,
   fetchMatchMessagesFromSupabase,
+  fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
+  reportUserInSupabase,
   sendMessageToSupabase,
   swipeUserRpc,
   undoLastPassInSupabase,
@@ -67,9 +71,15 @@ import {
   upsertUserLocationRpc,
 } from './services/betaSupabaseService';
 import {
+  formatReportReasonPayload,
+  type ChatReportReasonId,
+} from './services/chatSafetyService';
+import {
+  NEARBY_COUNT_POLL_INTERVAL_MS,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   RADAR_POLL_INTERVAL_MS,
   sanitizeProfilePhotoUrls,
+  type NearbyCountPermissionState,
 } from './services/radarDiscoveryService';
 import { AuthScreen } from './components/AuthScreen';
 import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
@@ -77,6 +87,7 @@ import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
 import { ProfilePhotoSetupScreen } from './components/ProfilePhotoSetupScreen';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { RadarScreen } from './components/RadarScreen';
+import { SplashScreen } from './components/SplashScreen';
 import { CHAT_SAFETY_ACK_STORAGE_KEY, ChatScreen } from './components/ChatScreen';
 import { NotificationsScreen } from './components/NotificationsScreen';
 import { TopNotificationBanner } from './components/TopNotificationBanner';
@@ -217,6 +228,7 @@ export default function App() {
     setIntroDone(true);
   }, []);
 
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
   const [radiusMeters, setRadiusMeters] = useState<RadiusMeters>(500);
@@ -228,6 +240,11 @@ export default function App() {
 
   const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
+  const [nearbyActiveCount, setNearbyActiveCount] = useState<number | null>(null);
+  const [nearbyCountPermission, setNearbyCountPermission] =
+    useState<NearbyCountPermissionState>('unknown');
+  const countCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const countRealtimeTimerRef = useRef<number | null>(null);
 
   const [profiles, setProfiles] = useState<NearbyProfileRecord[]>([]);
   const [passedIds, setPassedIds] = useState<string[]>([]);
@@ -338,16 +355,18 @@ export default function App() {
     }
 
     setNotificationsLoading(true);
-    const [zones, activeMatches, loadedNotifications] = await Promise.all([
+    const [zones, activeMatches, loadedNotifications, loadedBlockedIds] = await Promise.all([
       fetchBlindZonesFromSupabase(session.userId),
       fetchActiveMatchesFromSupabase(session.userId),
       fetchNotificationsFromSupabase(session.userId),
+      fetchBlockedUserIdsFromSupabase(session.userId),
     ]);
     setNotificationsLoading(false);
 
     if (zones) setBlindZones(zones);
     if (activeMatches) setMatches(activeMatches);
     if (loadedNotifications) setNotifications(loadedNotifications);
+    if (loadedBlockedIds) setBlockedIds(loadedBlockedIds);
   }, []);
 
   // 1. Live Supabase Auth Session Persistence & Password Recovery Flow (`PASSWORD_RECOVERY`, PKCE, Hash)
@@ -575,9 +594,43 @@ export default function App() {
     [authSession?.userId]
   );
 
+  // 3b. Secure Aggregate Nearby Active Users Count via SECURITY DEFINER RPC (`get_nearby_active_users_count`)
+  // Runs using real browser coordinates even when visibility is OFF (never exposes profiles or coordinates).
+  const refreshNearbyActiveCount = useCallback(
+    async (options?: { coords?: { lat: number; lng: number }; radiusOverride?: RadiusMeters }) => {
+      const uid = userRef.current.id || authSession?.userId;
+      if (!uid) return;
+
+      const targetCoords =
+        options?.coords ??
+        countCoordsRef.current ??
+        (liveCoordsRef.current.source === 'gps'
+          ? { lat: liveCoordsRef.current.lat, lng: liveCoordsRef.current.lng }
+          : null);
+
+      if (!targetCoords) return;
+
+      const activeRadius = options?.radiusOverride ?? radiusMetersRef.current;
+      const count = await fetchNearbyActiveUsersCountRpc({
+        lat: targetCoords.lat,
+        lng: targetCoords.lng,
+        radiusMeters: activeRadius,
+      });
+
+      if (count !== null) {
+        setNearbyActiveCount(count);
+      }
+    },
+    [authSession?.userId]
+  );
+
   const syncGpsCoordinate = useCallback(
     async (coord: LiveGpsCoordinate, options?: { fetchAfter?: boolean }) => {
       liveCoordsRef.current = coord;
+      if (coord.source === 'gps') {
+        countCoordsRef.current = { lat: coord.lat, lng: coord.lng };
+        setNearbyCountPermission('granted');
+      }
       setLiveCoords(coord);
       setIsLocating(false);
       setLocationPermissionDenied(false);
@@ -590,6 +643,10 @@ export default function App() {
         setLiveLocationLabel(district);
       }
 
+      if (isAuthenticated && coord.source === 'gps') {
+        void refreshNearbyActiveCount({ coords: coord });
+      }
+
       if (isAuthenticated && isVisibleRef.current) {
         await persistLocationViaRpc(coord);
         if (options?.fetchAfter !== false) {
@@ -597,8 +654,113 @@ export default function App() {
         }
       }
     },
-    [isAuthenticated, persistLocationViaRpc, refreshNearbyProfiles]
+    [isAuthenticated, persistLocationViaRpc, refreshNearbyProfiles, refreshNearbyActiveCount]
   );
+
+  // Silent geolocation permission probe & 20s aggregate count polling (active even when visibility is OFF)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) return;
+    let cancelled = false;
+    let permStatusObj: PermissionStatus | null = null;
+
+    const readCoordsSilentlyAndFetchCount = async () => {
+      const posRes = await requestCurrentGpsPosition();
+      if (cancelled) return;
+      if (posRes.ok && posRes.coord) {
+        countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+        setNearbyCountPermission('granted');
+        setLocationPermissionDenied(false);
+
+        const prevGeocode = lastGeocodedCoordRef.current;
+        if (
+          !prevGeocode ||
+          calculateHaversineDistanceMeters(prevGeocode, posRes.coord) > 150
+        ) {
+          lastGeocodedCoordRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+          const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
+          if (!cancelled) {
+            liveLocationLabelRef.current = district;
+            setLiveLocationLabel(district);
+          }
+        }
+
+        await refreshNearbyActiveCount({ coords: posRes.coord });
+      } else if (posRes.errorReason === 'permission_denied') {
+        countCoordsRef.current = null;
+        setNearbyCountPermission('denied');
+        setNearbyActiveCount(null);
+      }
+    };
+
+    const inspectPermission = async () => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setNearbyCountPermission('denied');
+        return;
+      }
+
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        try {
+          const status = await navigator.permissions.query({
+            name: 'geolocation' as PermissionName,
+          });
+          if (cancelled) return;
+          permStatusObj = status;
+
+          const applyPermissionState = (state: PermissionState) => {
+            if (cancelled) return;
+            if (state === 'granted') {
+              setNearbyCountPermission('granted');
+              void readCoordsSilentlyAndFetchCount();
+            } else if (state === 'denied') {
+              countCoordsRef.current = null;
+              setNearbyCountPermission('denied');
+              setNearbyActiveCount(null);
+            } else {
+              if (countCoordsRef.current) {
+                setNearbyCountPermission('granted');
+                void refreshNearbyActiveCount();
+              } else {
+                setNearbyCountPermission('prompt');
+                setNearbyActiveCount(null);
+              }
+            }
+          };
+
+          applyPermissionState(status.state);
+          status.onchange = () => applyPermissionState(status.state);
+          return;
+        } catch {
+          // Permissions API unavailable in some Safari/iOS WebViews; fall back cleanly
+        }
+      }
+
+      if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
+        setNearbyCountPermission('granted');
+        void refreshNearbyActiveCount();
+      } else if (isVisibleRef.current) {
+        void readCoordsSilentlyAndFetchCount();
+      } else {
+        setNearbyCountPermission('prompt');
+      }
+    };
+
+    void inspectPermission();
+
+    const pollTimer = window.setInterval(() => {
+      if (cancelled) return;
+      if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
+        void refreshNearbyActiveCount();
+      }
+    }, NEARBY_COUNT_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
+      if (permStatusObj) {
+        permStatusObj.onchange = null;
+      }
+    };
+  }, [isAuthenticated, authSession?.userId, refreshNearbyActiveCount]);
 
   // Watch GPS & run 30-second location heartbeat (`upsert_user_location`) while visible
   useEffect(() => {
@@ -723,6 +885,17 @@ export default function App() {
           | undefined;
         const changedUid = String(changed?.user_id ?? changed?.id ?? '');
         if (changedUid && changedUid === currentUid) return;
+
+        // Always update the local-area aggregate count in real time (even while invisible)
+        if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
+          if (countRealtimeTimerRef.current) {
+            window.clearTimeout(countRealtimeTimerRef.current);
+          }
+          countRealtimeTimerRef.current = window.setTimeout(() => {
+            void refreshNearbyActiveCount();
+          }, 400);
+        }
+
         if (!isVisibleRef.current) return;
 
         if (realtimeRefreshTimerRef.current) {
@@ -871,6 +1044,9 @@ export default function App() {
       if (realtimeRefreshTimerRef.current) {
         window.clearTimeout(realtimeRefreshTimerRef.current);
       }
+      if (countRealtimeTimerRef.current) {
+        window.clearTimeout(countRealtimeTimerRef.current);
+      }
       void supabase.removeChannel(channel);
     };
   }, [
@@ -878,6 +1054,7 @@ export default function App() {
     authSession?.userId,
     activeMatchId,
     refreshNearbyProfiles,
+    refreshNearbyActiveCount,
     presentInAppNotification,
   ]);
 
@@ -1100,6 +1277,27 @@ export default function App() {
   const handleRetryLocationPermission = () => {
     setLocationPermissionDenied(false);
     void handleActivateVisibility();
+  };
+
+  const handleRequestCountLocationPermission = async () => {
+    const posRes = await requestCurrentGpsPosition();
+    if (!posRes.ok || !posRes.coord) {
+      if (posRes.errorReason === 'permission_denied') {
+        setNearbyCountPermission('denied');
+        showToast('Konum izni tarayıcı ayarlarından engellenmiş görünüyor.');
+      } else {
+        showToast('Konum şu an alınamadı. Lütfen tekrar dene.');
+      }
+      return;
+    }
+
+    countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+    setNearbyCountPermission('granted');
+    setLocationPermissionDenied(false);
+    const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
+    liveLocationLabelRef.current = district;
+    setLiveLocationLabel(district);
+    await refreshNearbyActiveCount({ coords: posRes.coord });
   };
 
   const handlePass = (profileId: string) => {
@@ -1360,6 +1558,41 @@ export default function App() {
     );
   };
 
+  const handleReportChatUser = async (
+    match: MatchThread,
+    reasonId: ChatReportReasonId,
+    note: string
+  ) => {
+    const formattedReason = formatReportReasonPayload(reasonId, note);
+    if (isAuthenticated && user.id) {
+      await reportUserInSupabase({
+        reporterId: user.id,
+        targetId: match.profileId,
+        reason: formattedReason,
+      });
+    }
+    showToast('Bildiriminiz alındı');
+  };
+
+  const handleBlockChatUser = async (match: MatchThread) => {
+    const targetId = match.profileId;
+    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    setProfiles((prev) => prev.filter((p) => p.id !== targetId));
+    setMatches((prev) => prev.filter((m) => m.profileId !== targetId && m.id !== match.id));
+    setActiveMatchId(null);
+
+    if (isAuthenticated && user.id) {
+      await blockUserInSupabase({
+        reporterId: user.id,
+        targetId,
+        matchId: match.id,
+      });
+      void refreshNearbyActiveCount();
+    }
+
+    showToast('Kullanıcı engellendi');
+  };
+
   const handleSubmitReport = async (category: ReportCategoryId) => {
     if (!reportTarget) return;
     const { id: targetId, matchId } = reportTarget;
@@ -1476,6 +1709,7 @@ export default function App() {
     setRadiusMeters(nextRadius);
     if (isAuthenticated) {
       void updateUserProfileInSupabase(user, nextRadius);
+      void refreshNearbyActiveCount({ radiusOverride: nextRadius });
       if (isVisibleRef.current) {
         void refreshNearbyProfiles({ radiusOverride: nextRadius, syncOwnFirst: false });
       }
@@ -1506,6 +1740,9 @@ export default function App() {
     setProfiles([]);
     setMatches([]);
     setNotifications([]);
+    setNearbyActiveCount(null);
+    setNearbyCountPermission('unknown');
+    countCoordsRef.current = null;
     setTopBanner(null);
     savePersistedVisibility(false);
     setActiveMatchId(null);
@@ -1565,6 +1802,8 @@ export default function App() {
 
   return (
     <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#070913] sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
+      {showLaunchSplash && <SplashScreen onFinish={() => setShowLaunchSplash(false)} />}
+
       <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
 
@@ -1633,7 +1872,7 @@ export default function App() {
           />
         ) : (
           <>
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-[calc(53px+max(10px,calc(env(safe-area-inset-bottom)-10px)))] sm:pb-0">
               {activeTab === 'radar' && (
                 <RadarScreen
                   isVisible={isVisible}
@@ -1641,12 +1880,15 @@ export default function App() {
                   isLocating={isLocating}
                   activeBlindZoneLabel={activeBlindZoneLabel}
                   locationPermissionDenied={locationPermissionDenied}
+                  nearbyActiveCount={nearbyActiveCount}
+                  nearbyCountPermission={nearbyCountPermission}
                   intentFilter={intentFilter}
                   queue={discoveryQueue}
                   canRewind={passedIds.length > 0}
                   proximityToast={proximityToast}
                   onToggleVisibility={handleToggleVisibility}
                   onRetryLocationPermission={handleRetryLocationPermission}
+                  onRequestCountLocationPermission={() => void handleRequestCountLocationPermission()}
                   onSelectIntentFilter={(nextCategory) => {
                     intentFilterRef.current = nextCategory;
                     setIntentFilter(nextCategory);
@@ -1656,6 +1898,7 @@ export default function App() {
                   onRewind={handleRewindLastPass}
                   onRefreshQueue={() => {
                     void handleRefreshRadar();
+                    void refreshNearbyActiveCount();
                   }}
                   onOpenBlindZones={() => setActiveTab('profile')}
                   onDismissProximityToast={() => setProximityToast(null)}
@@ -1685,13 +1928,8 @@ export default function App() {
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
                   onSendMessage={(matchId, text) => void handleSendMessage(matchId, text)}
-                  onReportMatch={(match) =>
-                    setReportTarget({
-                      id: match.profileId,
-                      name: match.displayName,
-                      matchId: match.id,
-                    })
-                  }
+                  onReportUser={handleReportChatUser}
+                  onBlockUser={handleBlockChatUser}
                   onGoToRadar={() => setActiveTab('radar')}
                 />
               )}
@@ -1740,11 +1978,11 @@ export default function App() {
               )}
             </div>
 
-            {/* Pinned 4-Tab Bottom Navigation — flush to bottom edge with compact iOS safe-area padding */}
+            {/* Pinned 4-Tab Bottom Navigation — flush to physical bottom edge in iOS PWA standalone */}
             <nav
               aria-label="Ana gezinme"
               data-testid="bottom-nav"
-              className="w-full border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] grid grid-cols-4 shrink-0 z-30"
+              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40"
             >
               {(
                 [
@@ -1762,7 +2000,7 @@ export default function App() {
                     data-testid={`nav-tab-${id}`}
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setActiveTab(id)}
-                    className={`relative min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                    className={`relative min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                       active ? 'text-[#00E5FF]' : 'text-[#94A3B8] hover:text-[#F8FAFC]'
                     }`}
                   >

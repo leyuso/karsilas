@@ -35,7 +35,7 @@ export function PWAInstallBanner({ hasBottomNav = false }: PWAInstallBannerProps
       data-platform={bannerMode}
       className={`absolute inset-x-3 z-[75] animate-toast-enter ${
         hasBottomNav
-          ? 'bottom-[calc(max(env(safe-area-inset-bottom),10px)+70px)]'
+          ? 'bottom-[calc(max(10px,calc(env(safe-area-inset-bottom)-10px))+68px)]'
           : 'bottom-[calc(max(env(safe-area-inset-bottom),16px)+4px)]'
       }`}
     >

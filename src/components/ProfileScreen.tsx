@@ -428,7 +428,7 @@ export function ProfileScreen({
 
         <form
           onSubmit={handleSaveProfile}
-          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-24 space-y-4"
+          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-8 space-y-4"
         >
           {/* Up to 3 Profile Photos + Optional Abstract Avatar Picker */}
           <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-3.5">
@@ -684,7 +684,7 @@ export function ProfileScreen({
       {/* Smooth Scrollable Settings & Profile Canvas */}
       <main
         data-testid="profile-scroll-container"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-24 space-y-6"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-6"
       >
         {/* User Identity Card — Nickname ONLY (NO age, NO 18+ badge, NO subscription card) */}
         <section

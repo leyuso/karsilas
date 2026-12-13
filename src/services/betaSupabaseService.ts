@@ -19,6 +19,7 @@ import {
   normalizeProfileIntent,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
+  parseNearbyActiveCountRpcResult,
   sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
@@ -529,6 +530,41 @@ export async function fetchNearbyUsersViaRpc(params: {
   }
 }
 
+/**
+ * Calls the secure SECURITY DEFINER RPC `get_nearby_active_users_count` which returns
+ * ONLY a single integer count of active users within `radiusMeters` (excluding the
+ * caller and blocked users in both directions). Never fetches profiles or coordinates.
+ */
+export async function fetchNearbyActiveUsersCountRpc(params: {
+  lat: number;
+  lng: number;
+  radiusMeters: RadiusMeters;
+}): Promise<number | null> {
+  if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
+    return null;
+  }
+
+  const safeRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
+
+  try {
+    const { data, error } = await supabase.rpc('get_nearby_active_users_count', {
+      user_lat: params.lat,
+      user_lng: params.lng,
+      radius_meters: safeRadiusMeters,
+    });
+
+    if (error) {
+      console.error('get_nearby_active_users_count error:', error);
+      return null;
+    }
+
+    return parseNearbyActiveCountRpcResult(data);
+  } catch (err) {
+    console.error('get_nearby_active_users_count error:', err);
+    return null;
+  }
+}
+
 export async function swipeUserRpc(params: {
   targetId: string;
   action: 'like' | 'pass';
@@ -785,6 +821,99 @@ export async function sendMessageToSupabase(params: {
       ok: false,
       error: err instanceof Error ? err.message : 'Mesaj gönderilemedi.',
     };
+  }
+}
+
+export async function reportUserInSupabase(params: {
+  reporterId: string;
+  targetId: string;
+  reason: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { error } = await supabase.from('blocks_reports').insert({
+      reporter_id: params.reporterId,
+      target_id: params.targetId,
+      reason: params.reason,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Bildirim kaydedilemedi.',
+    };
+  }
+}
+
+export async function blockUserInSupabase(params: {
+  reporterId: string;
+  targetId: string;
+  matchId?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { error: blockErr } = await supabase.from('blocks_reports').insert({
+      reporter_id: params.reporterId,
+      target_id: params.targetId,
+      reason: 'blocked',
+    });
+
+    if (params.matchId) {
+      await supabase.from('matches').delete().eq('id', params.matchId);
+    } else {
+      await supabase
+        .from('matches')
+        .delete()
+        .eq('user_a', params.reporterId)
+        .eq('user_b', params.targetId);
+      await supabase
+        .from('matches')
+        .delete()
+        .eq('user_a', params.targetId)
+        .eq('user_b', params.reporterId);
+    }
+
+    if (blockErr) {
+      return { ok: false, error: blockErr.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Kullanıcı engellenemedi.',
+    };
+  }
+}
+
+export async function fetchBlockedUserIdsFromSupabase(userId: string): Promise<string[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from('blocks_reports')
+      .select('target_id, reason')
+      .eq('reporter_id', userId);
+
+    if (error || !Array.isArray(data)) return null;
+
+    const blockedSet = new Set<string>();
+    for (const row of data as Array<{ target_id?: string | null; reason?: string | null }>) {
+      const targetId = typeof row.target_id === 'string' ? row.target_id.trim() : '';
+      const reason = typeof row.reason === 'string' ? row.reason.trim().toLowerCase() : '';
+      // Treat explicit blocks and legacy block+report categories as blocked users
+      if (
+        targetId &&
+        (reason === 'blocked' ||
+          reason === 'harassment' ||
+          reason === 'fake_account' ||
+          reason === 'commercial_marketing' ||
+          reason === 'underage_suspicion')
+      ) {
+        blockedSet.add(targetId);
+      }
+    }
+    return Array.from(blockedSet);
+  } catch {
+    return null;
   }
 }
 

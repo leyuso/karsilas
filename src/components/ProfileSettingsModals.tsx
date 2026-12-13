@@ -2,7 +2,9 @@ import { type FormEvent, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  Briefcase,
   Building2,
+  Calendar,
   CheckCircle2,
   Clock,
   Eye,
@@ -20,12 +22,14 @@ import {
   ShieldCheck,
   Trash2,
   User,
+  Users,
   UserX,
   Volume2,
   X,
 } from 'lucide-react';
 import { GENDER_LABELS, type CurrentUserProfile } from '../types/radar';
 import { checkPasswordStrength, updateAccountPassword } from '../services/authService';
+import { resolveAccountDisplayAge } from '../services/chatSafetyService';
 import {
   FEEDBACK_TOPICS,
   LEGAL_HUB_URLS,
@@ -339,8 +343,8 @@ export function ProfileSettingsModals({
             <div className="space-y-3">
               <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.06]">
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8]">
-                    <Mail className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
+                    <Mail className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
                     E-posta
                   </span>
                   <span className="text-xs font-semibold text-[#F8FAFC] truncate">
@@ -348,17 +352,34 @@ export function ProfileSettingsModals({
                   </span>
                 </div>
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8]">
-                    <User className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
+                    <User className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
                     Ad Soyad
                   </span>
-                  <span className="text-xs font-semibold text-[#F8FAFC]">
+                  <span
+                    data-testid="account-modal-name"
+                    className="text-xs font-semibold text-[#F8FAFC] truncate"
+                  >
                     {displayName}
-                    {typeof user.age === 'number' ? `, ${user.age}` : ''}
                   </span>
                 </div>
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="text-xs text-[#94A3B8]">Cinsiyet</span>
+                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
+                    <Calendar className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                    Yaş
+                  </span>
+                  <span
+                    data-testid="account-modal-age"
+                    className="text-xs font-semibold text-[#F8FAFC] tabular-nums"
+                  >
+                    {resolveAccountDisplayAge(user.birthDate, user.age)}
+                  </span>
+                </div>
+                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
+                    <Users className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                    Cinsiyet
+                  </span>
                   <span
                     data-testid="account-modal-gender"
                     className="text-xs font-semibold text-[#F8FAFC]"
@@ -368,7 +389,10 @@ export function ProfileSettingsModals({
                 </div>
                 {user.occupation && (
                   <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                    <span className="text-xs text-[#94A3B8]">Meslek</span>
+                    <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
+                      <Briefcase className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                      Meslek
+                    </span>
                     <span
                       data-testid="account-modal-profession"
                       className="text-xs font-semibold text-[#F8FAFC] truncate"

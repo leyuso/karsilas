@@ -156,6 +156,35 @@ export const ABSTRACT_AVATARS: readonly AbstractAvatarOption[] = [
   },
 ];
 
+export const PRESET_AVATAR_PREFIX = 'preset:';
+
+export function formatPresetAvatarValue(avatarId: string): string {
+  const cleanId = avatarId.startsWith(PRESET_AVATAR_PREFIX)
+    ? avatarId.slice(PRESET_AVATAR_PREFIX.length).trim()
+    : avatarId.trim();
+  return `${PRESET_AVATAR_PREFIX}${cleanId}`;
+}
+
+export function findPresetAvatar(value: string | null | undefined): AbstractAvatarOption | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const normalizedId = trimmed.startsWith(PRESET_AVATAR_PREFIX)
+    ? trimmed.slice(PRESET_AVATAR_PREFIX.length).trim()
+    : trimmed;
+
+  return (
+    ABSTRACT_AVATARS.find(
+      (option) => option.id === normalizedId || option.src === trimmed
+    ) ?? null
+  );
+}
+
+export function isPresetAvatarValue(value: string | null | undefined): boolean {
+  return findPresetAvatar(value) !== null;
+}
+
 const PROFANITY_PATTERNS: readonly RegExp[] = [
   /\b(amk|aq|amq|mk|oç|oc|orospu|piç|pic|siktir|sikim|sikeyim|yarrak|yarak|göt|gotveren|pezevenk|kahpe|ibne|puşt|pust|şerefsiz|serefsiz|gerizekalı|gerizekali|salak|aptal|mal)\b/i,
   /\b(fuck|shit|bitch|asshole|cunt|whore|slut|retard)\b/i,

@@ -32,6 +32,7 @@ import {
   buildSessionFromSupabaseUser,
   restoreSupabaseSession,
   signOutAccount,
+  syncGoogleSessionStorage,
   type AuthSession,
 } from './services/authService';
 import {
@@ -44,10 +45,13 @@ import {
 } from './services/locationService';
 import {
   FEEDBACK_STORAGE_KEY,
+  findPresetAvatar,
+  formatPresetAvatarValue,
   getDefaultAvatarForGender,
   loadSelectiveVisibilityPref,
   saveSelectiveVisibilityPref,
 } from './services/complianceService';
+import { resolveUploadedPhotoUrl } from './services/avatarUrlService';
 import { supabase } from './lib/supabase';
 import {
   addBlindZoneInSupabase,
@@ -70,6 +74,10 @@ import {
   undoLastPassInSupabase,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
+import {
+  formatChatListLastMessagePreview,
+  sanitizeChatImageUrl,
+} from './services/chatPhotoService';
 import {
   formatReportReasonPayload,
   type ChatReportReasonId,
@@ -163,9 +171,11 @@ function triggerBrowserNotification(title: string, body: string): void {
 }
 
 function userProfileFromSession(session: AuthSession): CurrentUserProfile {
-  const defaultAvatar = getDefaultAvatarForGender(session.gender).src;
+  const defaultAvatar = getDefaultAvatarForGender(session.gender);
   const resolvedPhotos = sanitizeProfilePhotoUrls(session.photoUrls, session.avatarUrl, 3);
-  const photoSources = resolvedPhotos.length > 0 ? resolvedPhotos : [defaultAvatar];
+  const savedPreset = resolvedPhotos.length === 0 ? findPresetAvatar(session.avatarUrl) : null;
+  const photoSources =
+    resolvedPhotos.length > 0 ? resolvedPhotos : [savedPreset?.src ?? defaultAvatar.src];
 
   return {
     id: session.userId,
@@ -175,6 +185,7 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
     birthDate: session.birthDate,
     gender: session.gender,
     occupation: session.profession,
+    selectedAvatarId: resolvedPhotos.length === 0 ? (savedPreset?.id ?? null) : null,
     photos: photoSources.map((src, idx) => ({
       id: idx === 0 ? 'primary_avatar' : `user_photo_${idx}`,
       src,
@@ -243,6 +254,9 @@ export default function App() {
   const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
   const [isRefreshingLocation, setIsRefreshingLocation] = useState<boolean>(false);
+  const [refreshingLocationSource, setRefreshingLocationSource] = useState<
+    'location' | 'status' | null
+  >(null);
   const [isRefreshingRadar, setIsRefreshingRadar] = useState<boolean>(false);
   const [nearbyActiveCount, setNearbyActiveCount] = useState<number | null>(null);
   const [nearbyCountPermission, setNearbyCountPermission] =
@@ -308,14 +322,15 @@ export default function App() {
   const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
-  const showToast = useCallback((message: string) => {
+  const showToast = useCallback((message: string, durationMs = 3800) => {
     setToastMessage(message);
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
+    const effectiveDuration = durationMs === 0 ? 15000 : durationMs;
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
-    }, 3800);
+    }, effectiveDuration);
   }, []);
 
   const presentInAppNotification = useCallback(
@@ -1040,13 +1055,21 @@ export default function App() {
         },
         (payload) => {
           const row = payload.new as
-            | { id?: string; match_id?: string; sender_id?: string; body?: string; created_at?: string }
+            | {
+                id?: string;
+                match_id?: string;
+                sender_id?: string;
+                body?: string | null;
+                image_url?: string | null;
+                created_at?: string;
+              }
             | undefined;
           if (!row?.id || !row.match_id) return;
 
           const body = String(row.body ?? '');
+          const imageUrl = sanitizeChatImageUrl(row.image_url);
           const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
-          const scamScan = detectScamOrOffPlatformContent(body);
+          const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
 
           setMatches((prev) =>
             prev.map((match) => {
@@ -1054,11 +1077,14 @@ export default function App() {
               if (match.messages.some((m) => m.id === String(row.id))) {
                 return match;
               }
-              const anomalyScan = scanMessageForAnomaly(body, match.createdAt, createdAt);
+              const anomalyScan = body
+                ? scanMessageForAnomaly(body, match.createdAt, createdAt)
+                : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
               const incoming: ChatMessage = {
                 id: String(row.id),
                 senderId: String(row.sender_id ?? ''),
                 text: body,
+                imageUrl,
                 createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
                 anomalyTriggered: anomalyScan.triggered,
                 anomalyTriggers: anomalyScan.matchedTriggers,
@@ -1076,7 +1102,12 @@ export default function App() {
           );
 
           if (row.sender_id !== currentUid && notifPrefsRef.current.messages) {
-            triggerBrowserNotification('Karşılaş', '30 dakikalık sohbetinden yeni bir mesaj var.');
+            triggerBrowserNotification(
+              'Karşılaş',
+              imageUrl
+                ? '30 dakikalık sohbetinden yeni bir fotoğraf geldi.'
+                : '30 dakikalık sohbetinden yeni bir mesaj var.'
+            );
           }
         }
       );
@@ -1330,39 +1361,47 @@ export default function App() {
     showToast('Görünürüm modu açıldı · Sen kapatana kadar aktif kalacak.');
   };
 
-  // Tap-to-Refresh Header Location Pill (inline feedback only — no bottom toast)
-  const handleRefreshLocation = async () => {
+  // Tap-to-Refresh Header Location / Active Status Pill with crisp loading & completion feedback
+  const handleRefreshLocation = async (source: 'location' | 'status' = 'location') => {
     if (isRefreshingLocation) return;
     setIsRefreshingLocation(true);
+    setRefreshingLocationSource(source);
+    showToast('Konum güncelleniyor...', 0);
     const startMs = Date.now();
 
     try {
       const posRes = await requestCurrentGpsPosition({ forceFresh: true });
-      if (!posRes.ok && posRes.errorReason === 'permission_denied') {
-        setNearbyCountPermission('denied');
-        if (isVisibleRef.current) {
-          setLocationPermissionDenied(true);
-          isVisibleRef.current = false;
-          setIsVisible(false);
-          savePersistedVisibility(false);
-          if (userRef.current.id) {
-            void clearMyLocationInSupabase(userRef.current.id);
+      if (!posRes.ok || !posRes.coord) {
+        if (posRes.errorReason === 'permission_denied') {
+          setNearbyCountPermission('denied');
+          if (isVisibleRef.current) {
+            setLocationPermissionDenied(true);
+            isVisibleRef.current = false;
+            setIsVisible(false);
+            savePersistedVisibility(false);
+            if (userRef.current.id) {
+              void clearMyLocationInSupabase(userRef.current.id);
+            }
           }
         }
+        showToast('Konum güncellenemedi. Konum iznini kontrol et.', 3200);
         return;
       }
 
-      const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
-      await syncGpsCoordinate(nextCoord, {
+      await syncGpsCoordinate(posRes.coord, {
         fetchAfter: isVisibleRef.current,
         forceGeocode: true,
       });
+      showToast('Konum güncellendi', 2500);
+    } catch {
+      showToast('Konum güncellenemedi. Konum iznini kontrol et.', 3200);
     } finally {
       const elapsed = Date.now() - startMs;
-      if (elapsed < 500) {
-        await new Promise((resolve) => window.setTimeout(resolve, 500 - elapsed));
+      if (elapsed < 350) {
+        await new Promise((resolve) => window.setTimeout(resolve, 350 - elapsed));
       }
       setIsRefreshingLocation(false);
+      setRefreshingLocationSource(null);
     }
   };
 
@@ -1654,30 +1693,48 @@ export default function App() {
     setActiveTab('notifications');
   };
 
-  const handleSendMessage = async (matchId: string, text: string) => {
+  const handleSendMessage = async (
+    matchId: string,
+    text: string,
+    imageUrl?: string | null
+  ): Promise<{ ok: boolean; error?: string }> => {
     const ts = Date.now();
     const targetMatch = matches.find((m) => m.id === matchId);
-    if (!targetMatch || !isAuthenticated) return;
+    if (!targetMatch || !isAuthenticated) {
+      return { ok: false, error: 'Aktif sohbet bulunamadı.' };
+    }
 
-    const scamScan = detectScamOrOffPlatformContent(text);
+    const safeText = typeof text === 'string' ? text : '';
+    const safeImageUrl = sanitizeChatImageUrl(imageUrl);
+    const scamScan = safeText ? detectScamOrOffPlatformContent(safeText) : { detected: false };
+
     const sent = await sendMessageToSupabase({
       matchId,
       senderId: user.id,
-      body: text,
+      body: safeText,
+      imageUrl: safeImageUrl,
     });
 
     if (!sent.ok) {
-      showToast('Mesaj gönderilemedi. Bağlantını kontrol et.');
-      return;
+      showToast(
+        safeImageUrl
+          ? 'Fotoğraf gönderilemedi. Bağlantını kontrol et.'
+          : 'Mesaj gönderilemedi. Bağlantını kontrol et.'
+      );
+      return { ok: false, error: sent.error };
     }
 
     const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+    const previewBody = formatChatListLastMessagePreview({
+      text: safeText,
+      imageUrl: safeImageUrl,
+    });
     void createNotificationInSupabase({
       userId: targetMatch.profileId,
       actorId: user.id,
       type: 'message',
-      title: `${myName} mesaj gönderdi`,
-      body: truncateNotificationBody(text, 80),
+      title: safeImageUrl ? `${myName} fotoğraf gönderdi` : `${myName} mesaj gönderdi`,
+      body: truncateNotificationBody(previewBody || '📷 Fotoğraf', 80),
       status: 'info',
       referenceId: matchId,
     });
@@ -1685,7 +1742,8 @@ export default function App() {
     const persistedMsg: ChatMessage = {
       id: sent.id ?? `msg_out_${ts}`,
       senderId: user.id,
-      text,
+      text: safeText,
+      imageUrl: safeImageUrl,
       createdAt: ts,
       scamWarningTriggered: scamScan.detected,
     };
@@ -1697,6 +1755,8 @@ export default function App() {
         return { ...match, unreadCount: 0, messages: [...match.messages, persistedMsg] };
       })
     );
+
+    return { ok: true };
   };
 
   const handleReportChatUser = async (
@@ -1806,8 +1866,35 @@ export default function App() {
         return { ok: false, error: res.error ?? 'Profil kaydedilemedi.' };
       }
     }
+
+    const uploadedPhotoUrls = nextUser.photos
+      .map((photo) => resolveUploadedPhotoUrl(photo.src))
+      .filter((url): url is string => Boolean(url));
+    const selectedPreset =
+      uploadedPhotoUrls.length === 0
+        ? findPresetAvatar(nextUser.selectedAvatarId) ?? findPresetAvatar(nextUser.photos[0]?.src)
+        : null;
+    const persistedAvatarValue =
+      uploadedPhotoUrls[0] ??
+      (selectedPreset ? formatPresetAvatarValue(selectedPreset.id) : undefined);
+
     userRef.current = nextUser;
     setUser(nextUser);
+
+    const sessionPatch: Partial<AuthSession> = {
+      nickname: nextUser.firstName,
+      age: nextUser.age,
+      birthDate: nextUser.birthDate,
+      gender: nextUser.gender,
+      profession: nextUser.occupation,
+      category: nextUser.intent,
+      statusNote: nextUser.liveNote,
+      avatarUrl: persistedAvatarValue,
+      photoUrls: uploadedPhotoUrls,
+    };
+    setAuthSession((prev) => (prev ? { ...prev, ...sessionPatch } : prev));
+    syncGoogleSessionStorage(sessionPatch);
+
     showToast('Profil bilgilerin güncellendi.');
     return { ok: true };
   };
@@ -1822,7 +1909,10 @@ export default function App() {
 
   const handleSyncProfilePhotos = useCallback((cleanPhotoUrls: string[]) => {
     setUser((prev) => {
-      const defaultAvatar = getDefaultAvatarForGender(prev.gender);
+      const chosenAvatar =
+        findPresetAvatar(prev.selectedAvatarId) ??
+        findPresetAvatar(prev.photos[0]?.src) ??
+        getDefaultAvatarForGender(prev.gender);
       const nextPhotos =
         cleanPhotoUrls.length > 0
           ? cleanPhotoUrls.slice(0, 3).map((url, idx) => ({
@@ -1834,12 +1924,16 @@ export default function App() {
           : [
               {
                 id: 'primary_avatar',
-                src: defaultAvatar.src,
+                src: chosenAvatar.src,
                 alt: `${prev.firstName} profil görseli`,
                 objectPosition: 'center 20%',
               },
             ];
-      const next = { ...prev, photos: nextPhotos };
+      const next: CurrentUserProfile = {
+        ...prev,
+        selectedAvatarId: cleanPhotoUrls.length > 0 ? null : chosenAvatar.id,
+        photos: nextPhotos,
+      };
       userRef.current = next;
       return next;
     });
@@ -1958,9 +2052,10 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-20 inset-x-4 z-50 flex justify-center animate-toast-enter"
+            data-testid="app-toast"
+            className="pointer-events-none absolute bottom-20 inset-x-4 z-[90] flex justify-center animate-toast-enter"
           >
-            <div className="rounded-2xl glass-surface border-slate-200/90 dark:border-[#00E5FF]/25 px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-[#F8FAFC] shadow-lg dark:shadow-neon-cyan text-center leading-relaxed">
+            <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/35 px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-[#F8FAFC] shadow-none text-center leading-relaxed">
               {toastMessage}
             </div>
           </div>
@@ -2020,6 +2115,7 @@ export default function App() {
                   liveLocationLabel={liveLocationLabel}
                   isLocating={isLocating}
                   isRefreshingLocation={isRefreshingLocation}
+                  refreshingLocationSource={refreshingLocationSource}
                   isRefreshingRadar={isRefreshingRadar}
                   activeBlindZoneLabel={activeBlindZoneLabel}
                   locationPermissionDenied={locationPermissionDenied}
@@ -2030,7 +2126,7 @@ export default function App() {
                   canRewind={passedIds.length > 0}
                   proximityToast={proximityToast}
                   onToggleVisibility={handleToggleVisibility}
-                  onRefreshLocation={() => void handleRefreshLocation()}
+                  onRefreshLocation={(source) => void handleRefreshLocation(source)}
                   onRetryLocationPermission={handleRetryLocationPermission}
                   onRequestCountLocationPermission={() => void handleRequestCountLocationPermission()}
                   onSelectIntentFilter={(nextCategory) => {
@@ -2070,7 +2166,9 @@ export default function App() {
                     }
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
-                  onSendMessage={(matchId, text) => void handleSendMessage(matchId, text)}
+                  onSendMessage={(matchId, text, imageUrl) =>
+                    handleSendMessage(matchId, text, imageUrl)
+                  }
                   onReportUser={handleReportChatUser}
                   onBlockUser={handleBlockChatUser}
                   onGoToRadar={() => setActiveTab('radar')}
@@ -2127,7 +2225,7 @@ export default function App() {
             <nav
               aria-label="Ana gezinme"
               data-testid="bottom-nav"
-              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200/85 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/95 backdrop-blur-md px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40"
+              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#070913] px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
             >
               {(
                 [
@@ -2156,7 +2254,7 @@ export default function App() {
                       {id === 'chat' && totalUnreadCount > 0 && (
                         <span
                           data-testid="nav-badge-chat"
-                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums"
+                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
                         >
                           {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                         </span>
@@ -2164,7 +2262,7 @@ export default function App() {
                       {id === 'notifications' && unreadNotificationsCount > 0 && (
                         <span
                           data-testid="nav-badge-notifications"
-                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-[0_0_8px_rgba(236,72,153,0.45)] dark:shadow-[0_0_8px_rgba(236,72,153,0.6)]"
+                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
                         >
                           {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                         </span>

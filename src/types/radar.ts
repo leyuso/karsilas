@@ -105,6 +105,7 @@ export interface CurrentUserProfile {
   gender?: Gender;
   occupation?: string;
   photos: ProfilePhoto[];
+  selectedAvatarId?: string | null;
   intent: IntentId;
   liveNote: string;
   isVerified: boolean;
@@ -166,6 +167,7 @@ export interface ChatMessage {
   id: string;
   senderId: string;
   text: string;
+  imageUrl?: string | null;
   createdAt: number;
   anomalyTriggered?: boolean;
   anomalyTriggers?: string[];

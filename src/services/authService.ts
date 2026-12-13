@@ -11,6 +11,8 @@ import { auth as firebaseAuth, googleProvider } from '../lib/firebase';
 import { supabase } from '../lib/supabase';
 import {
   checkProfanityOrAbuse,
+  findPresetAvatar,
+  formatPresetAvatarValue,
   getDefaultAvatarForGender,
 } from './complianceService';
 import {
@@ -414,7 +416,18 @@ export async function buildSessionFromSupabaseUser(
         ? dbPhotoUrls
         : metaPhotoUrls;
 
-  const resolvedAvatarUrl = persistedPhotoUrls[0] || genderDefaultAvatar;
+  const savedPresetAvatar =
+    persistedPhotoUrls.length === 0
+      ? findPresetAvatar(profileRow?.avatar_url) ??
+        findPresetAvatar(
+          typeof user.user_metadata?.avatar_url === 'string'
+            ? user.user_metadata.avatar_url
+            : null
+        )
+      : null;
+
+  const resolvedAvatarUrl =
+    persistedPhotoUrls[0] || savedPresetAvatar?.src || genderDefaultAvatar;
   const finalPhotoUrls =
     persistedPhotoUrls.length > 0 ? persistedPhotoUrls : [resolvedAvatarUrl];
 
@@ -442,7 +455,9 @@ export async function buildSessionFromSupabaseUser(
       profession: resolvedProfession,
       category: resolvedCategory,
       statusNote: resolvedStatusNote,
-      avatarUrl: persistedPhotoUrls[0] ?? null,
+      avatarUrl:
+        persistedPhotoUrls[0] ??
+        (savedPresetAvatar ? formatPresetAvatarValue(savedPresetAvatar.id) : null),
       photos: persistedPhotoUrls,
       radiusMeters: resolvedRadius,
     });
@@ -534,6 +549,12 @@ function clearGoogleSessionFromStorage(): void {
   } catch {
     // ignore
   }
+}
+
+export function syncGoogleSessionStorage(updates: Partial<AuthSession>): void {
+  const existing = loadGoogleSessionFromStorage();
+  if (!existing) return;
+  saveGoogleSessionToStorage({ ...existing, ...updates });
 }
 
 export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {

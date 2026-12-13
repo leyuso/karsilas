@@ -19,10 +19,10 @@ export function TopNotificationBanner({
 
   const accentBorder =
     banner.type === 'countdown_warning'
-      ? 'border-amber-300 shadow-lg dark:border-[#F59E0B]/55 dark:shadow-[0_12px_36px_rgba(245,158,11,0.28)]'
+      ? 'border-amber-300 dark:border-[#F59E0B]/55'
       : banner.type === 'match'
-        ? 'border-pink-300 shadow-lg dark:border-[#EC4899]/55 dark:shadow-[0_12px_36px_rgba(236,72,153,0.3)]'
-        : 'border-cyan-300 shadow-lg dark:border-[#00E5FF]/50 dark:shadow-[0_12px_36px_rgba(0,229,255,0.26)]';
+        ? 'border-pink-300 dark:border-[#EC4899]/55'
+        : 'border-cyan-300 dark:border-[#00E5FF]/50';
 
   const renderIcon = () => {
     if (resolvedAvatar) {
@@ -82,7 +82,7 @@ export function TopNotificationBanner({
       className="absolute top-[calc(env(safe-area-inset-top)+10px)] inset-x-3 z-[85] animate-toast-enter"
     >
       <div
-        className={`w-full rounded-2xl bg-white/95 dark:bg-[#0C1020]/95 backdrop-blur-xl border ${accentBorder} px-3 py-2.5 flex items-center gap-2.5`}
+        className={`w-full rounded-2xl bg-white dark:bg-[#0C1020] border ${accentBorder} px-3 py-2.5 flex items-center gap-2.5 shadow-none`}
       >
         <button
           type="button"

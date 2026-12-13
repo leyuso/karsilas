@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
+  BellRing,
   Briefcase,
   ChevronLeft,
   ChevronRight,
@@ -40,7 +42,9 @@ import {
   OFFICIAL_SOCIAL_LINKS,
   SUPPORT_EMAIL,
   checkProfanityOrAbuse,
+  findPresetAvatar,
   getDefaultAvatarForGender,
+  type AbstractAvatarOption,
 } from '../services/complianceService';
 import { validateFullName, validateProfession } from '../services/authService';
 import {
@@ -70,6 +74,13 @@ import {
   type ProfileSettingsModalId,
 } from './ProfileSettingsModals';
 import type { ThemePreference } from '../services/themeService';
+import {
+  getCurrentPushState,
+  getPushStatusMeta,
+  subscribeToPushNotifications,
+  unsubscribeFromPushNotifications,
+  type PushSubscriptionStatus,
+} from '../utils/pushNotifications';
 
 const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
 
@@ -122,6 +133,16 @@ function extractValidEditablePhotos(
   }));
 }
 
+function resolveInitialPresetAvatarId(user: CurrentUserProfile): string | null {
+  const uploaded = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src), null, MAX_PROFILE_PHOTOS);
+  if (uploaded.length > 0) return null;
+  const fromField = findPresetAvatar(user.selectedAvatarId);
+  if (fromField) return fromField.id;
+  const fromPrimary = findPresetAvatar(user.photos[0]?.src);
+  if (fromPrimary) return fromPrimary.id;
+  return getDefaultAvatarForGender(user.gender).id;
+}
+
 export function ProfileScreen({
   user,
   accountEmail,
@@ -156,6 +177,9 @@ export function ProfileScreen({
   const [editPhotos, setEditPhotos] = useState<ManagedPhotoItem[]>(() =>
     extractValidEditablePhotos(user.photos, user.firstName)
   );
+  const [editSelectedAvatarId, setEditSelectedAvatarId] = useState<string | null>(() =>
+    resolveInitialPresetAvatarId(user)
+  );
   const [editError, setEditError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const editDirtyRef = useRef(false);
@@ -167,6 +191,50 @@ export function ProfileScreen({
   const [savingZone, setSavingZone] = useState(false);
 
   const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
+
+  // Web Push notification subscription state
+  const [pushStatus, setPushStatus] = useState<PushSubscriptionStatus>('loading');
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getCurrentPushState().then((nextStatus) => {
+      if (active) setPushStatus(nextStatus);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleWebPush = async () => {
+    if (pushBusy) return;
+    if (pushStatus === 'unsupported' || pushStatus === 'denied' || pushStatus === 'loading') return;
+
+    setPushBusy(true);
+    try {
+      if (pushStatus === 'subscribed') {
+        const res = await unsubscribeFromPushNotifications(user.id);
+        setPushStatus(res.status);
+        if (res.ok) {
+          onNotify('Anlık bildirimler kapatıldı.');
+        } else if (res.error) {
+          onNotify(res.error);
+        }
+      } else {
+        const res = await subscribeToPushNotifications(user.id);
+        setPushStatus(res.status);
+        if (res.ok) {
+          onNotify('Anlık bildirimler açıldı.');
+        } else if (res.error) {
+          onNotify(res.error);
+        }
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const pushMeta = getPushStatusMeta(pushStatus);
 
   const displayName = formatDisplayName(user.firstName);
 
@@ -205,6 +273,16 @@ export function ProfileScreen({
         row.bio?.trim() || row.status_note?.trim() || current.liveNote;
 
       const defaultAvatar = getDefaultAvatarForGender(hydratedGender);
+      const savedPresetAvatar =
+        cleanPhotoUrls.length === 0 ? findPresetAvatar(row.avatar_url) : null;
+      const effectivePresetAvatar =
+        cleanPhotoUrls.length === 0
+          ? savedPresetAvatar ??
+            findPresetAvatar(current.selectedAvatarId) ??
+            findPresetAvatar(current.photos[0]?.src) ??
+            defaultAvatar
+          : null;
+
       const displayPhotos =
         cleanPhotoUrls.length > 0
           ? cleanPhotoUrls.map((url, idx) => ({
@@ -216,7 +294,7 @@ export function ProfileScreen({
           : [
               {
                 id: 'primary_avatar',
-                src: defaultAvatar.src,
+                src: (effectivePresetAvatar ?? defaultAvatar).src,
                 alt: `${hydratedNickname} profil görseli`,
                 objectPosition: 'center 20%',
               },
@@ -230,6 +308,7 @@ export function ProfileScreen({
         occupation: hydratedProfession,
         intent: hydratedIntent,
         liveNote: hydratedBio,
+        selectedAvatarId: cleanPhotoUrls.length > 0 ? null : (effectivePresetAvatar?.id ?? null),
         photos: displayPhotos,
       });
 
@@ -246,6 +325,9 @@ export function ProfileScreen({
             src: url,
             alt: `${hydratedNickname} profil fotoğrafı ${idx + 1}`,
           }))
+        );
+        setEditSelectedAvatarId(
+          cleanPhotoUrls.length > 0 ? null : (effectivePresetAvatar ?? defaultAvatar).id
         );
       }
     },
@@ -265,6 +347,7 @@ export function ProfileScreen({
     setEditIntent(user.intent);
     setEditLiveNote(user.liveNote);
     setEditPhotos(extractValidEditablePhotos(user.photos, user.firstName));
+    setEditSelectedAvatarId(resolveInitialPresetAvatarId(user));
     setEditError(null);
     setEditing(true);
     void hydrateProfileFromSupabase({ populateEditForm: true });
@@ -277,6 +360,12 @@ export function ProfileScreen({
       .slice(0, MAX_PROFILE_PHOTOS);
 
     setEditPhotos(validPhotos);
+    if (validPhotos.length > 0) {
+      setEditSelectedAvatarId(null);
+    } else {
+      setEditSelectedAvatarId((prev) => prev ?? getDefaultAvatarForGender(editGender || user.gender).id);
+    }
+
     const cleanUrls = sanitizeProfilePhotoUrls(
       validPhotos.map((p) => p.src),
       null,
@@ -303,21 +392,18 @@ export function ProfileScreen({
     setEditError(null);
     const res = await uploadProfileAvatarToSupabase(user.id, file, true);
     if (res.ok && res.publicUrl) {
+      setEditSelectedAvatarId(null);
       onNotify('Profil fotoğrafın yüklendi ve kaydedildi.');
     }
     return res;
   };
 
-  const handleSelectAbstractAvatar = (avatarSrc: string, avatarLabel: string) => {
+  const handleSelectAbstractAvatar = (avatar: AbstractAvatarOption) => {
     editDirtyRef.current = true;
     setEditError(null);
-    // Switching to a built-in avatar clears uploaded Storage photos in public.profiles
-    // so no base64 SVG string is ever written to the database.
     setEditPhotos([]);
-    onSyncProfilePhotos?.([]);
-    void persistUserPhotosInSupabase(user.id, []);
-    onNotify(`${avatarLabel} avatarı seçildi.`);
-    void avatarSrc;
+    setEditSelectedAvatarId(avatar.id);
+    onNotify(`${avatar.label} avatarı seçildi.`);
   };
 
   const handleSaveProfile = async (e: FormEvent) => {
@@ -362,12 +448,14 @@ export function ProfileScreen({
     }
 
     const resolvedGender: Gender | undefined = editGender || user.gender;
-    const defaultAvatar = getDefaultAvatarForGender(resolvedGender);
+    const chosenPresetAvatar =
+      findPresetAvatar(editSelectedAvatarId) ?? getDefaultAvatarForGender(resolvedGender);
     const cleanUrls = sanitizeProfilePhotoUrls(
       editPhotos.map((item) => item.src),
       null,
       MAX_PROFILE_PHOTOS
     );
+    const resolvedSelectedAvatarId = cleanUrls.length > 0 ? null : chosenPresetAvatar.id;
 
     const normalizedPhotos =
       cleanUrls.length > 0
@@ -380,7 +468,7 @@ export function ProfileScreen({
         : [
             {
               id: 'primary_avatar',
-              src: defaultAvatar.src,
+              src: chosenPresetAvatar.src,
               alt: `${editNickname.trim()} profil görseli`,
               objectPosition: 'center 20%',
             },
@@ -397,6 +485,7 @@ export function ProfileScreen({
         occupation: editOccupation.trim() || undefined,
         intent: editIntent,
         liveNote: trimmedNote,
+        selectedAvatarId: resolvedSelectedAvatarId,
         photos: normalizedPhotos,
       });
 
@@ -464,31 +553,26 @@ export function ProfileScreen({
               <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
                 {ABSTRACT_AVATARS.map((avatar) => {
                   const selected =
-                    editPhotos.length === 0 &&
-                    getDefaultAvatarForGender(editGender || user.gender).src === avatar.src;
-                  const activeRingClass =
-                    avatar.id === 'avatar_silhouette_female'
-                      ? 'border-[#EC4899] ring-2 ring-[#EC4899]/55'
-                      : avatar.id === 'avatar_silhouette_neutral'
-                        ? 'border-[#A78BFA] ring-2 ring-[#8B5CF6]/55'
-                        : 'border-[#00E5FF] ring-2 ring-[#00E5FF]/55';
+                    editPhotos.length === 0 && editSelectedAvatarId === avatar.id;
                   return (
                     <button
                       key={avatar.id}
                       type="button"
                       data-testid={`avatar-option-${avatar.id}`}
-                      onClick={() => handleSelectAbstractAvatar(avatar.src, avatar.label)}
+                      data-selected={selected ? 'true' : 'false'}
+                      aria-pressed={selected}
+                      onClick={() => handleSelectAbstractAvatar(avatar)}
                       aria-label={`${avatar.label} avatarını seç`}
-                      className={`aspect-square rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                      className={`aspect-square rounded-xl overflow-hidden transition-colors cursor-pointer shadow-none ${
                         selected
-                          ? activeRingClass
-                          : 'border-slate-200 dark:border-white/15 hover:border-cyan-500 dark:hover:border-[#00E5FF]'
+                          ? 'border-2 border-[#8B5CF6] dark:border-[#A78BFA] p-[1.5px] bg-[#8B5CF6]/15'
+                          : 'border border-slate-200 dark:border-white/15 hover:border-slate-400 dark:hover:border-white/35'
                       }`}
                     >
                       <img
                         src={avatar.src}
                         alt={avatar.label}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover rounded-[9px]"
                       />
                     </button>
                   );
@@ -565,10 +649,10 @@ export function ProfileScreen({
                 const selected = editGender === option.id;
                 const activeClasses =
                   option.id === 'female'
-                    ? 'bg-pink-50 border-pink-400 text-pink-700 dark:bg-[#EC4899]/18 dark:border-[#EC4899]/65 dark:text-white dark:shadow-[0_0_16px_rgba(236,72,153,0.18)]'
+                    ? 'bg-pink-50 border-pink-400 text-pink-700 dark:bg-[#EC4899]/18 dark:border-[#EC4899]/65 dark:text-white shadow-none'
                     : option.id === 'prefer_not_to_say'
-                      ? 'bg-violet-50 border-violet-400 text-violet-700 dark:bg-[#8B5CF6]/18 dark:border-[#A78BFA]/70 dark:text-white dark:shadow-[0_0_16px_rgba(139,92,246,0.2)]'
-                      : 'bg-cyan-50 border-cyan-500 text-cyan-800 dark:bg-[#10B981]/16 dark:border-[#00E5FF]/60 dark:text-white dark:shadow-[0_0_16px_rgba(0,229,255,0.16)]';
+                      ? 'bg-violet-50 border-violet-400 text-violet-700 dark:bg-[#8B5CF6]/18 dark:border-[#A78BFA]/70 dark:text-white shadow-none'
+                      : 'bg-cyan-50 border-cyan-500 text-cyan-800 dark:bg-[#10B981]/16 dark:border-[#00E5FF]/60 dark:text-white shadow-none';
                 return (
                   <button
                     key={option.id}
@@ -670,7 +754,7 @@ export function ProfileScreen({
             type="submit"
             disabled={savingProfile}
             data-testid="edit-profile-save-btn"
-            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
@@ -681,10 +765,10 @@ export function ProfileScreen({
 
   return (
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
-      {/* Clean Minimal Header: < Back + "Profil" */}
+      {/* Clean Minimal Header: < Back + "Profil" (solid crisp surface, zero blur/shadow) */}
       <header
         data-testid="profile-header"
-        className="min-h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
+        className="min-h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070913] shadow-none flex items-center justify-between shrink-0"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -709,13 +793,17 @@ export function ProfileScreen({
         <section
           aria-label="Profil özeti"
           data-testid="profile-identity-card"
-          className="rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-4 space-y-3.5"
+          className="rounded-3xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 shadow-none p-4 space-y-3.5"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-16 h-16 rounded-full p-[1.5px] bg-neon-gradient shrink-0">
+            <div className="w-16 h-16 rounded-full border border-slate-200 dark:border-white/15 p-[2px] bg-white dark:bg-[#070913] shadow-none shrink-0">
               <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
                 <SafePortrait
-                  src={resolveAvatarUrl(user.photos[0]?.src) ?? undefined}
+                  src={
+                    resolveAvatarUrl(user.photos[0]?.src) ??
+                    resolveAvatarUrl(user.selectedAvatarId) ??
+                    undefined
+                  }
                   fallbackSrc={getDefaultAvatarForGender(user.gender).src}
                   alt={displayName}
                   initials={displayName.slice(0, 1)}
@@ -760,7 +848,7 @@ export function ProfileScreen({
             type="button"
             data-testid="profile-edit-btn"
             onClick={openEdit}
-            className="w-full min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-slate-200/90 dark:border-white/12 text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="w-full min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-slate-200 dark:border-white/15 shadow-none text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
             <span>Profili Düzenle</span>
@@ -844,10 +932,10 @@ export function ProfileScreen({
                       aria-checked={active}
                       data-testid={`radius-option-${option.meters}`}
                       onClick={() => onChangeRadius(option.meters)}
-                      className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-all cursor-pointer shadow-none transform-gpu ${
+                      className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer shadow-none border ${
                         active
-                          ? 'bg-neon-gradient text-white'
-                          : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
+                          ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
+                          : 'border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
                       }`}
                     >
                       {option.label}
@@ -860,7 +948,7 @@ export function ProfileScreen({
             {/* Selective Visibility (Free for everyone) */}
             <div className="px-4 py-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 shadow-none flex items-center justify-center shrink-0">
                   <EyeOff className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
@@ -880,12 +968,12 @@ export function ProfileScreen({
                 aria-checked={selectiveVisibilityEnabled}
                 aria-label="Seçici Görünürlük"
                 onClick={onToggleSelectiveVisibility}
-                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none cursor-pointer ${
                   selectiveVisibilityEnabled ? 'bg-neon-gradient' : 'bg-slate-300 dark:bg-white/15'
                 }`}
               >
                 <span
-                  className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  className={`block w-5 h-5 rounded-full bg-white border border-slate-200/80 dark:border-transparent shadow-none transition-transform ${
                     selectiveVisibilityEnabled ? 'translate-x-5' : 'translate-x-0'
                   }`}
                 />
@@ -1085,10 +1173,10 @@ export function ProfileScreen({
                     aria-checked={active}
                     data-testid={`theme-option-${id}`}
                     onClick={() => onChangeTheme(id)}
-                    className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-none transform-gpu ${
+                    className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-none border ${
                       active
-                        ? 'bg-neon-gradient text-white'
-                        : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
+                        ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
+                        : 'border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
@@ -1100,7 +1188,84 @@ export function ProfileScreen({
           </div>
         </section>
 
-        {/* SECTION 4: Bildirimler ve Gizlilik */}
+        {/* SECTION 4: Bildirimler (Web Push Aboneliği) */}
+        <section aria-label="Bildirimler" data-testid="profile-section-web-push">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
+            Bildirimler
+          </h2>
+
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 shadow-none px-4 py-3.5 space-y-3 overflow-hidden">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 shadow-none flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                      Anlık Bildirimler
+                    </span>
+                    <span
+                      data-testid="web-push-status-label"
+                      className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border shadow-none ${
+                        pushStatus === 'subscribed'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-[#10B981]/14 dark:border-[#10B981]/35 dark:text-[#34D399]'
+                          : pushStatus === 'denied'
+                            ? 'bg-amber-50 border-amber-200 text-amber-700 dark:bg-[#F59E0B]/14 dark:border-[#F59E0B]/35 dark:text-[#FBBF24]'
+                            : 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-white/[0.06] dark:border-white/10 dark:text-[#94A3B8]'
+                      }`}
+                    >
+                      {pushBusy ? 'İşleniyor...' : pushMeta.label}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug mt-0.5">
+                    {pushMeta.description}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                data-testid="web-push-toggle"
+                aria-checked={pushMeta.checked}
+                aria-label="Anlık Bildirimler"
+                disabled={!pushMeta.canToggle || pushBusy}
+                onClick={() => void handleToggleWebPush()}
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none ${
+                  !pushMeta.canToggle || pushBusy
+                    ? 'bg-slate-200 dark:bg-white/10 opacity-55 cursor-not-allowed'
+                    : pushMeta.checked
+                      ? 'bg-neon-gradient cursor-pointer'
+                      : 'bg-slate-300 dark:bg-white/15 cursor-pointer'
+                }`}
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white border border-slate-200/80 dark:border-transparent shadow-none transition-transform ${
+                    pushMeta.checked ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {pushMeta.hint && (
+              <div
+                data-testid="web-push-hint"
+                className="rounded-xl bg-amber-50/90 dark:bg-[#F59E0B]/10 border border-amber-200/80 dark:border-[#F59E0B]/30 px-3 py-2 flex items-start gap-2"
+              >
+                <AlertCircle
+                  className="w-3.5 h-3.5 text-amber-600 dark:text-[#FBBF24] shrink-0 mt-0.5"
+                  strokeWidth={2.1}
+                />
+                <p className="text-[11px] text-amber-900 dark:text-[#FDE68A] leading-snug">
+                  {pushMeta.hint}
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* SECTION 5: Bildirimler ve Gizlilik */}
         <section aria-label="Bildirimler ve Gizlilik" data-testid="profile-section-privacy">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Bildirimler ve Gizlilik

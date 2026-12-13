@@ -1,10 +1,13 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
+  Camera,
   ChevronLeft,
   Clock,
   Flag,
+  Image as ImageIcon,
+  Loader2,
   Lock,
   MapPin,
   MessageCircle,
@@ -25,6 +28,13 @@ import {
   type ChatReportReasonId,
   type SafetyReminderIconKey,
 } from '../services/chatSafetyService';
+import {
+  compressChatImageFile,
+  formatChatListLastMessagePreview,
+  uploadChatPhotoToSupabase,
+  validateChatImageFile,
+  type CompressedChatPhoto,
+} from '../services/chatPhotoService';
 import { SafePortrait } from './SafePortrait';
 
 export const CHAT_SAFETY_ACK_STORAGE_KEY = 'karsilas_chat_safety_ack_v1';
@@ -62,6 +72,65 @@ function ReminderIcon({ icon }: { icon: SafetyReminderIconKey }) {
   }
 }
 
+function ChatPhotoBubbleImage({
+  src,
+  alt,
+  isMine,
+  onOpen,
+}: {
+  src: string;
+  alt: string;
+  isMine: boolean;
+  onOpen: () => void;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div
+        className={`w-[220px] h-[140px] rounded-xl border flex flex-col items-center justify-center gap-1.5 text-xs ${
+          isMine
+            ? 'bg-black/20 border-white/20 text-white/85'
+            : 'bg-slate-100 dark:bg-white/[0.04] border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#94A3B8]'
+        }`}
+      >
+        <ImageIcon className="w-5 h-5 opacity-75" strokeWidth={1.8} />
+        <span>Fotoğraf yüklenemedi</span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-testid="chat-message-image-btn"
+      onClick={onOpen}
+      aria-label="Fotoğrafı tam ekran görüntüle"
+      className="relative block overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-slate-200/70 dark:bg-white/[0.06] cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-500/70 shadow-none"
+    >
+      {!loaded && (
+        <div
+          aria-hidden="true"
+          className="w-[220px] h-[180px] animate-pulse bg-slate-200 dark:bg-white/[0.08] flex items-center justify-center"
+        >
+          <ImageIcon className="w-6 h-6 text-slate-400 dark:text-white/25" strokeWidth={1.7} />
+        </div>
+      )}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={`max-w-[240px] max-h-[300px] w-full h-auto object-cover rounded-xl transition-opacity duration-200 ${
+          loaded ? 'opacity-100' : 'opacity-0 absolute inset-0'
+        }`}
+      />
+    </button>
+  );
+}
+
 interface ChatScreenProps {
   matches: MatchThread[];
   profiles: NearbyProfileRecord[];
@@ -71,7 +140,11 @@ interface ChatScreenProps {
   now: number;
   onSelectMatch: (matchId: string | null) => void;
   onDismissExpiredNotice: () => void;
-  onSendMessage: (matchId: string, text: string) => void;
+  onSendMessage: (
+    matchId: string,
+    text: string,
+    imageUrl?: string | null
+  ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
   onReportUser: (
     match: MatchThread,
     reasonId: ChatReportReasonId,
@@ -118,14 +191,46 @@ export function ChatScreen({
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [submittingBlock, setSubmittingBlock] = useState(false);
 
+  // Photo messaging state (camera/gallery popover, compressed preview, uploading, lightbox)
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<CompressedChatPhoto | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const attachMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingPhotoUrlRef = useRef<string | null>(null);
 
   const activeMatch = matches.find((m) => m.id === activeMatchId) ?? null;
   const activePeerProfile = activeMatch
     ? profiles.find((p) => p.id === activeMatch.profileId) ?? null
     : null;
   const isPeerSuspended = activePeerProfile?.status === 'suspended';
+  const activeRemainingMs = activeMatch ? Math.max(0, activeMatch.expiresAt - now) : 0;
+  const isChatExpired = Boolean(activeMatch && activeRemainingMs <= 0);
+  const isChatLocked = isPeerSuspended || isChatExpired;
+
+  const clearPendingPhoto = () => {
+    if (pendingPhotoUrlRef.current) {
+      URL.revokeObjectURL(pendingPhotoUrlRef.current);
+      pendingPhotoUrlRef.current = null;
+    }
+    setPendingPhoto(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (pendingPhotoUrlRef.current) {
+        URL.revokeObjectURL(pendingPhotoUrlRef.current);
+        pendingPhotoUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -135,10 +240,22 @@ export function ChatScreen({
 
   useEffect(() => {
     setModerationError(null);
+    setPhotoError(null);
     setMenuOpen(false);
+    setAttachMenuOpen(false);
     setReportModalOpen(false);
     setBlockModalOpen(false);
+    setLightboxImageUrl(null);
+    clearPendingPhoto();
   }, [activeMatchId]);
+
+  // Enforce 30-minute ephemeral lifecycle: close menus/previews immediately on expiry or lock
+  useEffect(() => {
+    if (!isChatLocked) return;
+    setAttachMenuOpen(false);
+    setLightboxImageUrl(null);
+    clearPendingPhoto();
+  }, [isChatLocked]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -167,6 +284,45 @@ export function ChatScreen({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (
+        attachMenuContainerRef.current &&
+        !attachMenuContainerRef.current.contains(event.target as Node)
+      ) {
+        setAttachMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAttachMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [attachMenuOpen]);
+
+  useEffect(() => {
+    if (!lightboxImageUrl) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightboxImageUrl(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxImageUrl]);
 
   const handleAcknowledgeSafety = () => {
     saveChatSafetyAcknowledged();
@@ -209,26 +365,95 @@ export function ChatScreen({
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeMatch || isPeerSuspended) return;
-    const trimmed = draft.trim();
-    if (!trimmed) return;
+  const handleSelectPhotoFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset input value immediately so selecting or shooting another photo works every time
+    e.target.value = '';
+    setAttachMenuOpen(false);
 
-    const modCheck = checkProfanityOrAbuse(trimmed);
-    if (modCheck.blocked) {
-      setModerationError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
+    if (!file || isChatLocked || uploadingPhoto) return;
+
+    const validation = validateChatImageFile(file);
+    if (!validation.valid) {
+      setPhotoError(validation.error ?? 'Geçersiz fotoğraf dosyası.');
       return;
     }
 
+    setPhotoError(null);
     setModerationError(null);
-    onSendMessage(activeMatch.id, trimmed);
+    setCompressingPhoto(true);
+    try {
+      const compressed = await compressChatImageFile(file);
+      if (pendingPhotoUrlRef.current) {
+        URL.revokeObjectURL(pendingPhotoUrlRef.current);
+      }
+      pendingPhotoUrlRef.current = compressed.previewUrl;
+      setPendingPhoto(compressed);
+    } catch (err) {
+      console.error('[Karşılaş Chat] image compression error:', err);
+      setPhotoError(
+        err instanceof Error ? err.message : 'Fotoğraf hazırlanamadı. Lütfen tekrar dene.'
+      );
+    } finally {
+      setCompressingPhoto(false);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeMatch || isChatLocked || uploadingPhoto || compressingPhoto) return;
+
+    const trimmed = draft.trim();
+    if (!trimmed && !pendingPhoto) return;
+
+    if (trimmed) {
+      const modCheck = checkProfanityOrAbuse(trimmed);
+      if (modCheck.blocked) {
+        setModerationError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
+        return;
+      }
+    }
+
+    setModerationError(null);
+    setPhotoError(null);
+
+    // Photo message flow (optional caption; empty string "" when no caption entered)
+    if (pendingPhoto) {
+      setUploadingPhoto(true);
+      try {
+        const uploadRes = await uploadChatPhotoToSupabase({
+          chatId: activeMatch.id,
+          currentUserId,
+          blob: pendingPhoto.blob,
+        });
+
+        if (!uploadRes.ok || !uploadRes.publicUrl) {
+          setPhotoError(uploadRes.error ?? 'Fotoğraf yüklenemedi. Lütfen tekrar dene.');
+          return;
+        }
+
+        const sendRes = await onSendMessage(activeMatch.id, trimmed || '', uploadRes.publicUrl);
+        if (sendRes && sendRes.ok === false) {
+          setPhotoError(sendRes.error ?? 'Fotoğraf mesajı gönderilemedi. Lütfen tekrar dene.');
+          return;
+        }
+
+        clearPendingPhoto();
+        setDraft('');
+      } finally {
+        setUploadingPhoto(false);
+      }
+      return;
+    }
+
+    // Standard text-only message flow
+    await onSendMessage(activeMatch.id, trimmed, null);
     setDraft('');
   };
 
-  // Active Chat Conversation View (Text-Only Beta)
+  // Active Chat Conversation View (Text + Ephemeral Photo Messaging)
   if (activeMatch) {
-    const remainingMs = Math.max(0, activeMatch.expiresAt - now);
+    const remainingMs = activeRemainingMs;
     const isLastFiveMinutes = isWithinLastFiveMinutes(remainingMs);
     const showFiveMinBanner =
       isLastFiveMinutes && !dismissedFiveMinBanners[activeMatch.id];
@@ -237,7 +462,7 @@ export function ChatScreen({
     return (
       <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
         {/* Clean Active Chat Header: < Geri | Avatar + Name + MM:SS | Three-Dot Menu */}
-        <header className="relative z-40 px-3.5 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/95 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
+        <header className="relative z-40 px-3.5 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#070913] flex items-center justify-between gap-2 shrink-0 shadow-none">
           <button
             type="button"
             onClick={() => onSelectMatch(null)}
@@ -296,7 +521,7 @@ export function ChatScreen({
               <div
                 role="menu"
                 data-testid="active-chat-menu-dropdown"
-                className="absolute right-0 top-12 w-52 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/15 shadow-[0_14px_34px_rgba(15,23,42,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.92)] p-1.5 z-50"
+                className="absolute right-0 top-12 w-52 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/15 shadow-none p-1.5 z-50"
               >
                 <button
                   type="button"
@@ -412,21 +637,38 @@ export function ChatScreen({
           {/* Messages */}
           {activeMatch.messages.map((msg) => {
             const isMine = msg.senderId === currentUserId;
+            const hasImage = Boolean(msg.imageUrl);
+            const hasText = Boolean(msg.text && msg.text.trim().length > 0);
             return (
               <div key={msg.id} className="space-y-1.5">
                 <div className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words ${
+                    data-testid={`chat-bubble-${msg.id}`}
+                    className={`max-w-[82%] rounded-2xl text-sm leading-relaxed break-words shadow-none ${
+                      hasImage ? 'p-1.5' : 'px-3.5 py-2.5'
+                    } ${
                       isMine
-                        ? 'bg-neon-gradient text-white font-medium rounded-br-sm shadow-none dark:shadow-neon-cyan'
+                        ? 'bg-neon-gradient text-white font-medium rounded-br-sm'
                         : 'bg-white dark:bg-[#101426] border border-slate-200/85 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-bl-sm'
                     }`}
                   >
-                    <p>{msg.text}</p>
+                    {hasImage && msg.imageUrl && (
+                      <ChatPhotoBubbleImage
+                        src={msg.imageUrl}
+                        alt={hasText ? msg.text : 'Sohbet fotoğrafı'}
+                        isMine={isMine}
+                        onOpen={() => setLightboxImageUrl(msg.imageUrl ?? null)}
+                      />
+                    )}
+                    {hasText && (
+                      <p className={hasImage ? 'px-2 pt-2 text-[13.5px] leading-snug' : ''}>
+                        {msg.text}
+                      </p>
+                    )}
                     <span
-                      className={`block text-[10px] mt-1 tabular-nums text-right ${
-                        isMine ? 'text-white/80' : 'text-slate-400 dark:text-[#94A3B8]'
-                      }`}
+                      className={`block text-[10px] tabular-nums text-right ${
+                        hasImage ? 'px-2 pt-1 pb-0.5' : 'mt-1'
+                      } ${isMine ? 'text-white/80' : 'text-slate-400 dark:text-[#94A3B8]'}`}
                     >
                       {new Date(msg.createdAt).toLocaleTimeString('tr-TR', {
                         hour: '2-digit',
@@ -481,8 +723,27 @@ export function ChatScreen({
           )}
         </div>
 
-        {/* Clean Text-Only Message Composer (Compact bottom padding — bottom nav owns safe-area inset) */}
-        <footer className="px-3.5 py-2.5 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#070913] shrink-0 space-y-2">
+        {/* Message Composer with Native Camera / Gallery Attachment + Pre-Send Preview */}
+        <footer className="relative px-3.5 py-2.5 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#070913] shrink-0 space-y-2">
+          {/* Hidden native inputs: camera (capture="environment") & gallery (no capture) */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            data-testid="chat-camera-input"
+            className="hidden"
+            onChange={(e) => void handleSelectPhotoFile(e)}
+          />
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            data-testid="chat-gallery-input"
+            className="hidden"
+            onChange={(e) => void handleSelectPhotoFile(e)}
+          />
+
           {moderationError && (
             <p
               role="alert"
@@ -493,7 +754,144 @@ export function ChatScreen({
             </p>
           )}
 
-          <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          {photoError && (
+            <div
+              role="alert"
+              data-testid="chat-photo-error"
+              className="text-[11px] font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2"
+            >
+              <span>{photoError}</span>
+              <button
+                type="button"
+                onClick={() => setPhotoError(null)}
+                aria-label="Hata mesajını kapat"
+                className="text-red-500 hover:text-red-700 dark:text-[#FCA5A5] dark:hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+              </button>
+            </div>
+          )}
+
+          {/* Compressing Indicator */}
+          {compressingPhoto && !pendingPhoto && (
+            <div
+              data-testid="chat-photo-compressing"
+              className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 px-3 py-2 flex items-center gap-2.5 text-xs text-slate-600 dark:text-[#CBD5E1]"
+            >
+              <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF] shrink-0" />
+              <span>Fotoğraf hazırlanıyor...</span>
+            </div>
+          )}
+
+          {/* Pre-Send Photo Preview Bar */}
+          {pendingPhoto && (
+            <div
+              data-testid="chat-photo-preview"
+              className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/85 dark:border-white/10 p-2 flex items-center gap-3 shadow-none animate-toast-enter"
+            >
+              <div className="relative w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 bg-slate-200 dark:bg-[#070913] shrink-0">
+                <img
+                  src={pendingPhoto.previewUrl}
+                  alt="Gönderilecek fotoğraf önizlemesi"
+                  className="w-full h-full object-cover"
+                />
+                {uploadingPhoto && (
+                  <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                  {uploadingPhoto ? 'Fotoğraf yükleniyor...' : 'Fotoğraf gönderilmeye hazır'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate tabular-nums">
+                  {Math.max(1, Math.round(pendingPhoto.sizeBytes / 1024))} KB · İstersen açıklama
+                  yazabilirsin
+                </p>
+              </div>
+
+              <button
+                type="button"
+                data-testid="chat-photo-preview-cancel"
+                disabled={uploadingPhoto}
+                onClick={() => {
+                  clearPendingPhoto();
+                  setPhotoError(null);
+                }}
+                aria-label="Fotoğrafı iptal et"
+                className="w-8 h-8 rounded-full bg-slate-200/80 hover:bg-slate-300/80 dark:bg-white/[0.08] dark:hover:bg-white/15 text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+              >
+                <X className="w-4 h-4" strokeWidth={2.2} />
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex items-center gap-2">
+            {/* Attachment Trigger + Camera / Gallery Popover */}
+            <div ref={attachMenuContainerRef} className="relative shrink-0">
+              {attachMenuOpen && !isChatLocked && (
+                <div
+                  role="menu"
+                  data-testid="chat-attach-menu"
+                  className="absolute left-0 bottom-[52px] w-48 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/12 p-1.5 z-50 shadow-none animate-toast-enter"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="chat-attach-camera-btn"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      cameraInputRef.current?.click();
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <Camera
+                      className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                      strokeWidth={2.1}
+                    />
+                    <span>Fotoğraf Çek</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="chat-attach-gallery-btn"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      galleryInputRef.current?.click();
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <ImageIcon
+                      className="w-4 h-4 text-violet-600 dark:text-[#A78BFA] shrink-0"
+                      strokeWidth={2.1}
+                    />
+                    <span>Galeriden Seç</span>
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                data-testid="chat-attach-btn"
+                disabled={isChatLocked || uploadingPhoto || compressingPhoto}
+                onClick={() => setAttachMenuOpen((prev) => !prev)}
+                aria-label="Fotoğraf ekle"
+                aria-haspopup="menu"
+                aria-expanded={attachMenuOpen}
+                className={`w-11 h-11 rounded-2xl border flex items-center justify-center transition-colors shrink-0 shadow-none ${
+                  isChatLocked || uploadingPhoto || compressingPhoto
+                    ? 'bg-slate-100 dark:bg-[#101426] border-slate-200 dark:border-white/10 text-slate-400 dark:text-[#94A3B8]/50 cursor-not-allowed'
+                    : attachMenuOpen
+                      ? 'bg-cyan-50 dark:bg-[#00E5FF]/14 border-cyan-400 dark:border-[#00E5FF]/50 text-cyan-700 dark:text-[#00E5FF] cursor-pointer'
+                      : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-[#101426] dark:hover:bg-[#161C34] border-slate-200 dark:border-white/10 text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white cursor-pointer'
+                }`}
+              >
+                <Camera className="w-[18px] h-[18px]" strokeWidth={2.1} />
+              </button>
+            </div>
+
             <input
               type="text"
               data-testid="chat-message-input"
@@ -502,26 +900,69 @@ export function ChatScreen({
                 setDraft(e.target.value.slice(0, 320));
                 if (moderationError) setModerationError(null);
               }}
-              disabled={isPeerSuspended}
-              placeholder={isPeerSuspended ? 'Sohbet kilitlendi' : 'Mesaj yaz...'}
-              aria-label="Mesaj yaz"
+              disabled={isChatLocked || uploadingPhoto}
+              placeholder={
+                isChatExpired
+                  ? 'Sohbet süresi doldu'
+                  : isPeerSuspended
+                    ? 'Sohbet kilitlendi'
+                    : pendingPhoto
+                      ? 'Açıklama ekle (isteğe bağlı)...'
+                      : 'Mesaj yaz...'
+              }
+              aria-label={pendingPhoto ? 'Fotoğraf açıklaması ekle' : 'Mesaj yaz'}
               className="flex-1 min-w-0 min-h-[44px] rounded-2xl bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-4 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] disabled:opacity-50"
             />
             <button
               type="submit"
               data-testid="chat-send-btn"
-              disabled={isPeerSuspended || !draft.trim()}
-              aria-label="Mesaj gönder"
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all shrink-0 ${
-                !isPeerSuspended && draft.trim()
-                  ? 'bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-cyan text-white cursor-pointer'
+              disabled={isChatLocked || uploadingPhoto || compressingPhoto || (!draft.trim() && !pendingPhoto)}
+              aria-label={pendingPhoto ? 'Fotoğraf gönder' : 'Mesaj gönder'}
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all shrink-0 shadow-none ${
+                !isChatLocked && !uploadingPhoto && !compressingPhoto && (draft.trim() || pendingPhoto)
+                  ? 'bg-neon-gradient hover:brightness-110 text-white cursor-pointer'
                   : 'bg-slate-200 dark:bg-[#161B2E] border border-slate-300/70 dark:border-white/10 text-slate-400 dark:text-[#94A3B8] cursor-not-allowed'
               }`}
             >
-              <Send className="w-4 h-4" strokeWidth={2.2} />
+              {uploadingPhoto ? (
+                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} />
+              ) : (
+                <Send className="w-4 h-4" strokeWidth={2.2} />
+              )}
             </button>
           </form>
         </footer>
+
+        {/* Full-Screen Photo Lightbox Modal */}
+        {lightboxImageUrl && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Tam ekran fotoğraf görünümü"
+            data-testid="chat-photo-lightbox"
+            onClick={() => setLightboxImageUrl(null)}
+            className="fixed inset-0 z-[120] bg-black/92 backdrop-blur-sm flex items-center justify-center p-4 animate-toast-enter"
+          >
+            <button
+              type="button"
+              data-testid="chat-lightbox-close"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxImageUrl(null);
+              }}
+              aria-label="Fotoğraf görünümünü kapat"
+              className="fixed top-[calc(env(safe-area-inset-top)+14px)] right-4 z-[125] w-10 h-10 rounded-full bg-white/14 hover:bg-white/24 border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer shadow-none"
+            >
+              <X className="w-5 h-5" strokeWidth={2.3} />
+            </button>
+            <img
+              src={lightboxImageUrl}
+              alt="Tam ekran sohbet fotoğrafı"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[86dvh] w-auto h-auto object-contain rounded-2xl border border-white/10 shadow-none"
+            />
+          </div>
+        )}
 
         {/* Report User Modal */}
         {reportModalOpen && (
@@ -750,7 +1191,7 @@ export function ChatScreen({
                   type="button"
                   data-testid="chat-safety-ack-btn"
                   onClick={handleAcknowledgeSafety}
-                  className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-bold text-sm cursor-pointer"
+                  className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-bold text-sm cursor-pointer"
                 >
                   Anladım, Sohbete Başla
                 </button>
@@ -779,7 +1220,7 @@ export function ChatScreen({
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
       <header
         data-testid="chats-list-header"
-        className="min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/92 backdrop-blur-md flex items-center justify-between gap-3 shrink-0"
+        className="min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070913] shadow-none flex items-center justify-between gap-3 shrink-0"
       >
         <h1 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">Sohbetler</h1>
 
@@ -788,7 +1229,7 @@ export function ChatScreen({
           data-testid="chats-safety-shield-btn"
           onClick={() => setSafetyRemindersModalOpen(true)}
           aria-label="Güvenlik Hatırlatmaları"
-          className="w-10 h-10 rounded-full bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-600 dark:bg-[#101426]/90 dark:border-[#00E5FF]/25 dark:hover:border-[#00E5FF]/55 dark:hover:bg-[#00E5FF]/10 dark:text-[#00E5FF] flex items-center justify-center transition-all cursor-pointer shrink-0"
+          className="w-10 h-10 rounded-full bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-600 dark:bg-[#101426] dark:border-[#00E5FF]/30 dark:hover:border-[#00E5FF]/55 dark:hover:bg-[#161C34] dark:text-[#00E5FF] shadow-none flex items-center justify-center transition-colors cursor-pointer shrink-0"
         >
           <ShieldCheck className="w-5 h-5" strokeWidth={2.1} />
         </button>
@@ -798,7 +1239,7 @@ export function ChatScreen({
         {expiredPurgedMatchName && (
           <div
             role="status"
-            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 p-3 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
+            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none p-3 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
           >
             <span>
               <strong className="text-slate-900 dark:text-[#F8FAFC]">{expiredPurgedMatchName}</strong> ile 30 dakikalık
@@ -816,7 +1257,7 @@ export function ChatScreen({
 
         {matches.length === 0 ? (
           <div className="py-16 flex flex-col items-center text-center px-5">
-            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 flex items-center justify-center mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
               <MessageCircle className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz aktif sohbet yok</h2>
@@ -826,8 +1267,9 @@ export function ChatScreen({
             </p>
             <button
               type="button"
+              data-testid="chats-return-radar-btn"
               onClick={onGoToRadar}
-              className="mt-5 min-h-[44px] px-5 rounded-2xl bg-neon-gradient text-white text-xs font-bold shadow-none dark:shadow-neon-cyan cursor-pointer"
+              className="mt-5 min-h-[44px] px-5 rounded-2xl bg-neon-gradient border border-transparent dark:border-white/15 text-white text-xs font-bold shadow-none cursor-pointer"
             >
               Radara Dön
             </button>
@@ -870,11 +1312,14 @@ export function ChatScreen({
                         {formatChatCountdown(remainingMs)}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-[#94A3B8] truncate mt-0.5">
+                    <p
+                      data-testid={`chat-list-preview-${match.id}`}
+                      className="text-xs text-slate-500 dark:text-[#94A3B8] truncate mt-0.5"
+                    >
                       {suspended
                         ? 'Güvenlik incelemesi nedeniyle kilitli'
                         : lastMsg
-                          ? lastMsg.text
+                          ? formatChatListLastMessagePreview(lastMsg)
                           : 'Karşılıklı onay! İlk mesajı gönder.'}
                     </p>
                   </div>
@@ -954,7 +1399,7 @@ export function ChatScreen({
                 type="button"
                 data-testid="chats-safety-reminders-ok-btn"
                 onClick={() => setSafetyRemindersModalOpen(false)}
-                className="w-full min-h-[46px] rounded-2xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-sm font-bold text-white transition-all cursor-pointer"
+                className="w-full min-h-[46px] rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-sm font-bold text-white transition-colors cursor-pointer"
               >
                 Anladım
               </button>

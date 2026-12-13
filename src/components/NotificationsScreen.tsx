@@ -63,7 +63,7 @@ export function NotificationsScreen({
       {/* Header */}
       <header
         data-testid="notifications-header"
-        className="min-h-[calc(3.25rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/92 backdrop-blur-md flex items-center justify-between gap-2 shrink-0"
+        className="min-h-[calc(3.25rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070913] shadow-none flex items-center justify-between gap-2 shrink-0"
       >
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
@@ -105,7 +105,7 @@ export function NotificationsScreen({
             data-testid="notifications-empty-state"
             className="h-full flex flex-col items-center justify-center text-center px-6 py-16"
           >
-            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 flex items-center justify-center mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
               <Bell className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz bildirimin yok</h2>
@@ -142,10 +142,10 @@ export function NotificationsScreen({
                 key={item.id}
                 data-testid={`notification-item-${item.id}`}
                 data-unread={item.isRead ? 'false' : 'true'}
-                className={`rounded-2xl border p-3.5 transition-all ${
+                className={`rounded-2xl border p-3.5 shadow-none transition-colors ${
                   item.isRead
-                    ? 'bg-white border-slate-200/80 dark:bg-[#101426]/85 dark:border-white/[0.08]'
-                    : 'bg-cyan-50/50 border-cyan-300/80 dark:bg-[#121933]/95 dark:border-[#00E5FF]/35 dark:shadow-[0_8px_24px_rgba(0,229,255,0.12)]'
+                    ? 'bg-white border-slate-200 dark:bg-[#101426] dark:border-white/10'
+                    : 'bg-cyan-50/70 border-cyan-300 dark:bg-[#121933] dark:border-[#00E5FF]/40'
                 }`}
               >
                 <div
@@ -203,7 +203,7 @@ export function NotificationsScreen({
                         {!item.isRead && (
                           <span
                             aria-label="Okunmadı"
-                            className="w-2 h-2 rounded-full bg-[#EC4899] dark:shadow-[0_0_8px_#EC4899]"
+                            className="w-2 h-2 rounded-full bg-[#EC4899] shadow-none"
                           />
                         )}
                         <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] whitespace-nowrap tabular-nums">
@@ -252,7 +252,7 @@ export function NotificationsScreen({
                       disabled={isBusy}
                       data-testid={`notif-accept-${item.id}`}
                       onClick={() => void handleAction(item, 'accept')}
-                      className="min-h-[40px] px-3 rounded-xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-55"
+                      className="min-h-[40px] px-3 rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
                     >
                       {isBusy ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />

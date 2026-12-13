@@ -1,0 +1,18 @@
+{
+  "crons": [
+    {
+      "path": "/api/send-notifications?slot=afternoon",
+      "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/send-notifications?slot=evening",
+      "schedule": "0 16 * * *"
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

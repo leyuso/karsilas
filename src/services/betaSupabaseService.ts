@@ -10,7 +10,12 @@ import type {
   RadiusMeters,
   ReportCategoryId,
 } from '../types/radar';
-import { formatPostgisPointWkt, getDefaultAvatarForGender } from './complianceService';
+import {
+  findPresetAvatar,
+  formatPostgisPointWkt,
+  formatPresetAvatarValue,
+  getDefaultAvatarForGender,
+} from './complianceService';
 import { MATCH_TTL_MS } from './radarService';
 import {
   computeAdultAgeFromBirthDate,
@@ -25,6 +30,7 @@ import {
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
 import { resolveAvatarUrl } from './avatarUrlService';
+import { sanitizeChatImageUrl } from './chatPhotoService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
 
 const normalizeIntent = normalizeProfileIntent;
@@ -108,7 +114,10 @@ export async function ensureUserProfileUpsert(params: {
     const cleanPhotos = hasPhotoArgs
       ? sanitizeProfilePhotoUrls(params.photos ?? [], params.avatarUrl ?? null)
       : undefined;
-    const persistedAvatarUrl = hasPhotoArgs ? cleanPhotos?.[0] ?? null : undefined;
+    const presetAvatar = findPresetAvatar(params.avatarUrl);
+    const persistedAvatarUrl = hasPhotoArgs
+      ? cleanPhotos?.[0] ?? (presetAvatar ? formatPresetAvatarValue(presetAvatar.id) : null)
+      : undefined;
 
     return await executeProfileWrite('upsert', params.userId, {
       id: params.userId,
@@ -320,7 +329,12 @@ export async function updateUserProfileInSupabase(
   }
 
   const resolvedPhotosArray = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src));
-  const resolvedPrimaryPhoto = resolvedPhotosArray[0] ?? null;
+  const selectedPreset =
+    resolvedPhotosArray.length === 0
+      ? findPresetAvatar(user.selectedAvatarId) ?? findPresetAvatar(user.photos[0]?.src)
+      : null;
+  const resolvedPrimaryPhoto =
+    resolvedPhotosArray[0] ?? (selectedPreset ? formatPresetAvatarValue(selectedPreset.id) : null);
   const parsedAge =
     typeof user.age === 'number' && user.age >= 18 && user.age < 120
       ? Math.round(user.age)
@@ -358,6 +372,7 @@ export async function updateUserProfileInSupabase(
         gender: user.gender ?? null,
         profession: user.occupation?.trim() || null,
         birth_date: user.birthDate ?? null,
+        avatar_url: resolvedPrimaryPhoto,
         photo_urls: resolvedPhotosArray,
       },
     });
@@ -766,15 +781,64 @@ export async function fetchActiveMatchesFromSupabase(
       peerMap.set(String(row.id), row);
     }
 
+    const matchIds = myMatches.map((row) => String(row.id));
+    const latestMsgByMatch = new Map<string, ChatMessage>();
+
+    if (matchIds.length > 0) {
+      type RawMessageRow = {
+        id?: string;
+        match_id?: string;
+        sender_id?: string;
+        body?: string | null;
+        image_url?: string | null;
+        created_at?: string | null;
+      };
+
+      const initialQuery = await supabase
+        .from('messages')
+        .select('id, match_id, sender_id, body, image_url, created_at')
+        .in('match_id', matchIds)
+        .order('created_at', { ascending: true });
+
+      let rows: RawMessageRow[] | null = initialQuery.data as RawMessageRow[] | null;
+      let queryError = initialQuery.error;
+
+      if (queryError && parseMissingColumnFromPostgrestError(queryError.message) === 'image_url') {
+        const fallbackQuery = await supabase
+          .from('messages')
+          .select('id, match_id, sender_id, body, created_at')
+          .in('match_id', matchIds)
+          .order('created_at', { ascending: true });
+        rows = fallbackQuery.data as RawMessageRow[] | null;
+        queryError = fallbackQuery.error;
+      }
+
+      if (!queryError && Array.isArray(rows)) {
+        for (const raw of rows) {
+          if (!raw.id || !raw.match_id) continue;
+          const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
+          latestMsgByMatch.set(String(raw.match_id), {
+            id: String(raw.id),
+            senderId: String(raw.sender_id ?? ''),
+            text: String(raw.body ?? ''),
+            imageUrl: sanitizeChatImageUrl(raw.image_url),
+            createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+          });
+        }
+      }
+    }
+
     return myMatches.map((row) => {
+      const matchId = String(row.id);
       const peerId = row.user_a === currentUserId ? String(row.user_b) : String(row.user_a);
       const peer = peerMap.get(peerId);
       const peerGender = normalizeGender(peer?.gender);
       const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
       const expiresMs = row.expires_at ? Date.parse(row.expires_at) : createdMs + MATCH_TTL_MS;
+      const latestMsg = latestMsgByMatch.get(matchId);
 
       return {
-        id: String(row.id),
+        id: matchId,
         profileId: peerId,
         displayName: (peer?.nickname ?? '').trim() || 'Karşılaşma',
         avatarSrc:
@@ -784,7 +848,7 @@ export async function fetchActiveMatchesFromSupabase(
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
         expiresAt: Number.isFinite(expiresMs) ? expiresMs : Date.now() + MATCH_TTL_MS,
         unreadCount: 0,
-        messages: [],
+        messages: latestMsg ? [latestMsg] : [],
         anomalyWarningActive: false,
         isSupabaseMatch: true,
       };
@@ -799,31 +863,63 @@ export async function fetchMatchMessagesFromSupabase(
   matchCreatedAt: number
 ): Promise<ChatMessage[] | null> {
   try {
-    const { data, error } = await supabase
+    type RawMatchMessageRow = {
+      id: string;
+      match_id: string;
+      sender_id: string;
+      body?: string | null;
+      image_url?: string | null;
+      created_at?: string | null;
+    };
+
+    const initialQuery = await supabase
       .from('messages')
-      .select('id, match_id, sender_id, body, created_at')
+      .select('id, match_id, sender_id, body, image_url, created_at')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
 
-    if (error || !Array.isArray(data)) return null;
+    let rows: RawMatchMessageRow[] | null = initialQuery.data as RawMatchMessageRow[] | null;
+    let queryError = initialQuery.error;
 
-    return data.map((row) => {
+    if (queryError && parseMissingColumnFromPostgrestError(queryError.message) === 'image_url') {
+      const fallbackQuery = await supabase
+        .from('messages')
+        .select('id, match_id, sender_id, body, created_at')
+        .eq('match_id', matchId)
+        .order('created_at', { ascending: true });
+      rows = fallbackQuery.data as RawMatchMessageRow[] | null;
+      queryError = fallbackQuery.error;
+    }
+
+    if (queryError || !Array.isArray(rows)) {
+      if (queryError) {
+        console.error('[Karşılaş Supabase] fetchMatchMessagesFromSupabase error:', queryError);
+      }
+      return null;
+    }
+
+    return rows.map((row) => {
       const text = String(row.body ?? '');
+      const imageUrl = sanitizeChatImageUrl(row.image_url);
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
-      const scamScan = detectScamOrOffPlatformContent(text);
-      const anomalyScan = scanMessageForAnomaly(text, matchCreatedAt, createdAt);
+      const scamScan = text ? detectScamOrOffPlatformContent(text) : { detected: false };
+      const anomalyScan = text
+        ? scanMessageForAnomaly(text, matchCreatedAt, createdAt)
+        : { triggered: false, matchedTriggers: [] as string[] };
 
       return {
         id: String(row.id),
         senderId: String(row.sender_id),
         text,
+        imageUrl,
         createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
         anomalyTriggered: anomalyScan.triggered,
         anomalyTriggers: anomalyScan.matchedTriggers,
         scamWarningTriggered: scamScan.detected,
       };
     });
-  } catch {
+  } catch (err) {
+    console.error('[Karşılaş Supabase] fetchMatchMessagesFromSupabase exception:', err);
     return null;
   }
 }
@@ -832,23 +928,33 @@ export async function sendMessageToSupabase(params: {
   matchId: string;
   senderId: string;
   body: string;
+  imageUrl?: string | null;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
   try {
+    const safeBody = typeof params.body === 'string' ? params.body : '';
+    const safeImageUrl = sanitizeChatImageUrl(params.imageUrl);
+    const payload: Record<string, unknown> = {
+      match_id: params.matchId,
+      sender_id: params.senderId,
+      body: safeBody,
+    };
+    if (safeImageUrl) {
+      payload.image_url = safeImageUrl;
+    }
+
     const { data, error } = await supabase
       .from('messages')
-      .insert({
-        match_id: params.matchId,
-        sender_id: params.senderId,
-        body: params.body,
-      })
+      .insert(payload)
       .select('id')
       .single();
 
     if (error) {
+      console.error('[Karşılaş Supabase] sendMessageToSupabase error:', error);
       return { ok: false, error: error.message };
     }
     return { ok: true, id: data?.id ? String(data.id) : undefined };
   } catch (err) {
+    console.error('[Karşılaş Supabase] sendMessageToSupabase exception:', err);
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Mesaj gönderilemedi.',

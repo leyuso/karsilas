@@ -7,7 +7,7 @@ import type {
 } from '../types/radar';
 import { calculateHaversineDistanceMeters } from './locationService';
 import { getDefaultAvatarForGender } from './complianceService';
-import { resolveAvatarUrl } from './avatarUrlService';
+import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
 
 export { resolveAvatarUrl };
 
@@ -59,13 +59,13 @@ export interface RawSupabaseProfileRow {
  */
 export function isValidPersistablePhotoUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
-  return resolveAvatarUrl(raw) !== null;
+  return resolveUploadedPhotoUrl(raw) !== null;
 }
 
 /**
- * Extracts, resolves via `resolveAvatarUrl`, and deduplicates up to 3 valid permanent
+ * Extracts, resolves via `resolveUploadedPhotoUrl`, and deduplicates up to 3 valid permanent
  * photo URLs from a `photos` array (or JSON-encoded array) and optional `avatar_url`,
- * filtering out dead `blob:`, `data:`, and empty values while repairing relative paths
+ * filtering out dead `blob:`, `data:`, `preset:`, and empty values while repairing relative paths
  * and malformed Supabase Storage domains.
  */
 export function sanitizeProfilePhotoUrls(
@@ -92,7 +92,7 @@ export function sanitizeProfilePhotoUrls(
   const seen = new Set<string>();
   for (const item of orderedCandidates) {
     if (typeof item !== 'string') continue;
-    const resolved = resolveAvatarUrl(item);
+    const resolved = resolveUploadedPhotoUrl(item);
     if (!resolved) continue;
     if (seen.has(resolved)) continue;
     seen.add(resolved);

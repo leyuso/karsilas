@@ -387,20 +387,18 @@ export function ProfileSettingsModals({
                     {user.gender ? GENDER_LABELS[user.gender] : 'Belirtilmedi'}
                   </span>
                 </div>
-                {user.occupation && (
-                  <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                    <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
-                      <Briefcase className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
-                      Meslek
-                    </span>
-                    <span
-                      data-testid="account-modal-profession"
-                      className="text-xs font-semibold text-[#F8FAFC] truncate"
-                    >
-                      {user.occupation}
-                    </span>
-                  </div>
-                )}
+                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
+                    <Briefcase className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                    Meslek
+                  </span>
+                  <span
+                    data-testid="account-modal-profession"
+                    className="text-xs font-semibold text-[#F8FAFC] truncate"
+                  >
+                    {user.occupation?.trim() || 'Belirtilmedi'}
+                  </span>
+                </div>
               </div>
 
               <button

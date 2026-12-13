@@ -339,7 +339,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       {
         visible: true,
         tone: 'active',
-        label: 'Çevrende 4 kişi çevrimiçi',
+        label: 'Çevrende 4 kişi aktif',
       }
     );
 
@@ -348,7 +348,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       {
         visible: true,
         tone: 'empty',
-        label: 'Çevrende şu an aktif kullanıcı yok',
+        label: 'Çevrende 0 kişi aktif',
       }
     );
 
@@ -364,9 +364,9 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.deepEqual(
       formatNearbyActiveCountBadge({ count: null, permissionState: 'unknown' }),
       {
-        visible: false,
-        tone: 'empty',
-        label: '',
+        visible: true,
+        tone: 'prompt',
+        label: 'Çevrendekileri görmek için konum izni ver',
       }
     );
   });

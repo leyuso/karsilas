@@ -617,9 +617,7 @@ export default function App() {
         radiusMeters: activeRadius,
       });
 
-      if (count !== null) {
-        setNearbyActiveCount(count);
-      }
+      setNearbyActiveCount(count);
     },
     [authSession?.userId]
   );
@@ -762,6 +760,14 @@ export default function App() {
     };
   }, [isAuthenticated, authSession?.userId, refreshNearbyActiveCount]);
 
+  // Re-fetch nearby active users count whenever the selected radar radius changes (including profile hydration)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) return;
+    if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
+      void refreshNearbyActiveCount({ radiusOverride: radiusMeters });
+    }
+  }, [isAuthenticated, authSession?.userId, radiusMeters, refreshNearbyActiveCount]);
+
   // Watch GPS & run 30-second location heartbeat (`upsert_user_location`) while visible
   useEffect(() => {
     if (!isVisible) {
@@ -832,7 +838,10 @@ export default function App() {
       const coord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
       if (posRes.ok && posRes.coord) {
         liveCoordsRef.current = posRes.coord;
+        countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+        setNearbyCountPermission('granted');
         setLiveCoords(posRes.coord);
+        void refreshNearbyActiveCount({ coords: posRes.coord });
       }
       await refreshNearbyProfiles({ coords: coord, syncOwnFirst: true });
     };

@@ -541,41 +541,32 @@ export function parseNearbyActiveCountRpcResult(raw: unknown): number | null {
 /**
  * Resolves the Turkish label and visual state for the local-area-only
  * Nearby Active Users Counter pill on the Radar screen.
+ * Always remains visible (including 0 and pre-permission prompt states).
  */
 export function formatNearbyActiveCountBadge(params: {
   count: number | null;
   permissionState: NearbyCountPermissionState;
 }): NearbyCountBadgeState {
-  if (params.permissionState === 'denied' || params.permissionState === 'prompt') {
-    if (params.count === null) {
-      return {
-        visible: true,
-        tone: 'prompt',
-        label: 'Çevrendekileri görmek için konum izni ver',
-      };
-    }
-  }
-
   if (typeof params.count === 'number' && Number.isFinite(params.count)) {
     const safeCount = Math.max(0, Math.floor(params.count));
     if (safeCount > 0) {
       return {
         visible: true,
         tone: 'active',
-        label: `Çevrende ${safeCount} kişi çevrimiçi`,
+        label: `Çevrende ${safeCount} kişi aktif`,
       };
     }
     return {
       visible: true,
       tone: 'empty',
-      label: 'Çevrende şu an aktif kullanıcı yok',
+      label: 'Çevrende 0 kişi aktif',
     };
   }
 
   return {
-    visible: false,
-    tone: 'empty',
-    label: '',
+    visible: true,
+    tone: 'prompt',
+    label: 'Çevrendekileri görmek için konum izni ver',
   };
 }
 

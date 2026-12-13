@@ -101,5 +101,8 @@ describe('complianceService — Closed Beta moderation, invite code & WKT helper
     assert.equal(OFFICIAL_SOCIAL_LINKS[1].url, 'https://instagram.com/karsilasapp');
     assert.equal(OFFICIAL_SOCIAL_LINKS[2].url, 'https://youtube.com/@Karsilasapp');
     assert.equal(OFFICIAL_SOCIAL_LINKS[3].url, 'https://tiktok.com/@karsilasapp');
+    for (const social of OFFICIAL_SOCIAL_LINKS) {
+      assert.equal(social.handle, '@KarsilasApp');
+    }
   });
 });

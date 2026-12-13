@@ -539,9 +539,9 @@ export async function fetchNearbyActiveUsersCountRpc(params: {
   lat: number;
   lng: number;
   radiusMeters: RadiusMeters;
-}): Promise<number | null> {
+}): Promise<number> {
   if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
-    return null;
+    return 0;
   }
 
   const safeRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
@@ -555,13 +555,13 @@ export async function fetchNearbyActiveUsersCountRpc(params: {
 
     if (error) {
       console.error('get_nearby_active_users_count error:', error);
-      return null;
+      return 0;
     }
 
-    return parseNearbyActiveCountRpcResult(data);
+    return parseNearbyActiveCountRpcResult(data) ?? 0;
   } catch (err) {
     console.error('get_nearby_active_users_count error:', err);
-    return null;
+    return 0;
   }
 }
 

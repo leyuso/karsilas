@@ -54,25 +54,25 @@ export const OFFICIAL_SOCIAL_LINKS = [
   {
     id: 'x',
     label: 'X',
-    handle: '@karsilasapp',
+    handle: '@KarsilasApp',
     url: 'https://x.com/karsilasapp',
   },
   {
     id: 'instagram',
     label: 'Instagram',
-    handle: '@karsilasapp',
+    handle: '@KarsilasApp',
     url: 'https://instagram.com/karsilasapp',
   },
   {
     id: 'youtube',
     label: 'YouTube',
-    handle: '@Karsilasapp',
+    handle: '@KarsilasApp',
     url: 'https://youtube.com/@Karsilasapp',
   },
   {
     id: 'tiktok',
     label: 'TikTok',
-    handle: '@karsilasapp',
+    handle: '@KarsilasApp',
     url: 'https://tiktok.com/@karsilasapp',
   },
 ] as const;

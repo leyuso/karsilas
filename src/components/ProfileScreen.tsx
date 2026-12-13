@@ -2,11 +2,9 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bell,
   Briefcase,
-  Check,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Copy,
   EyeOff,
   FileText,
   HelpCircle,
@@ -18,6 +16,7 @@ import {
   Pencil,
   Plus,
   Radio,
+  Send,
   Trash2,
   User,
   UserX,
@@ -147,7 +146,6 @@ export function ProfileScreen({
   const [newZoneLabel, setNewZoneLabel] = useState('');
   const [newZoneRadius, setNewZoneRadius] = useState<number>(250);
   const [savingZone, setSavingZone] = useState(false);
-  const [copiedSupportEmail, setCopiedSupportEmail] = useState(false);
 
   const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
 
@@ -1155,46 +1153,30 @@ export function ProfileScreen({
             İletişim &amp; Destek
           </h2>
 
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2.5">
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2">
             <a
               href={`mailto:${SUPPORT_EMAIL}`}
               data-testid="contact-email-link"
-              className="flex items-center gap-3 min-w-0 flex-1 hover:opacity-90 transition-opacity"
+              className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity"
             >
               <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
                 <Mail className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
               </div>
               <div className="min-w-0">
-                <p className="text-xs text-[#94A3B8]">Destek E-postası</p>
-                <p className="text-sm font-semibold text-[#F8FAFC] truncate">{SUPPORT_EMAIL}</p>
+                <p className="text-[11px] text-[#94A3B8]">Destek E-postası</p>
+                <p className="text-[12.5px] font-semibold text-[#F8FAFC] truncate">{SUPPORT_EMAIL}</p>
               </div>
             </a>
 
-            <button
-              type="button"
-              data-testid="copy-support-email-btn"
-              onClick={() => {
-                if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(SUPPORT_EMAIL).catch(() => {});
-                }
-                setCopiedSupportEmail(true);
-                onNotify('Destek e-postası kopyalandı.');
-                window.setTimeout(() => setCopiedSupportEmail(false), 2200);
-              }}
-              className="min-h-[34px] px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/14 border border-white/12 text-[11px] font-semibold text-[#F8FAFC] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              data-testid="send-support-email-btn"
+              aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
+              className="min-h-[36px] px-2.5 rounded-xl bg-[#00E5FF]/14 hover:bg-[#00E5FF]/22 border border-[#00E5FF]/35 text-[11.5px] font-semibold text-[#F8FAFC] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
-              {copiedSupportEmail ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[#10B981]" strokeWidth={2.4} />
-                  <span className="text-[#6EE7B7]">Kopyalandı</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2} />
-                  <span>Kopyala</span>
-                </>
-              )}
-            </button>
+              <Send className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+              <span>Mail Gönder</span>
+            </a>
           </div>
         </section>
 

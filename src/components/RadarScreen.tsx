@@ -268,10 +268,10 @@ export function RadarScreen({
         aria-live="polite"
         data-testid="radar-nearby-count-pill"
         data-count-state={nearbyCountBadge.tone}
-        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-[#101426]/85 backdrop-blur-md border text-[11.5px] font-semibold max-w-full ${
+        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-[#101426]/90 border text-[11.5px] font-semibold max-w-full opacity-100 ${
           isActive
-            ? 'border-emerald-500/25 text-[#E2E8F0]'
-            : 'border-white/10 text-[#94A3B8]'
+            ? 'border-emerald-500/30 text-[#F1F5F9]'
+            : 'border-white/12 text-[#CBD5E1]'
         } ${extraClassName}`}
       >
         <span
@@ -290,61 +290,71 @@ export function RadarScreen({
 
   return (
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
-      {/* Top Bar: Left (Location Pill) | Center (Enlarged Logo) | Right (Location Status Pill) */}
+      {/* Top Bar: Safe-area cushioned & foreground-crisp (backdrop-blur isolated to background layer) */}
       <header
         data-testid="radar-top-header"
-        className="relative z-[60] min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-3 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 shrink-0"
+        className="relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 border-b border-white/[0.08] shrink-0"
       >
-        {/* Left: Short Location Label */}
-        <div className="flex items-center min-w-0 justify-self-start">
-          <span
-            data-testid="header-location-label"
-            title={liveLocationLabel}
-            className="inline-flex items-center gap-1 max-w-[106px] px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-[11px] font-medium text-[#CBD5E1] min-w-0"
-          >
-            <MapPin className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.2} />
-            <span className="truncate">{shortLocationLabel}</span>
-          </span>
-        </div>
+        {/* Dedicated Frosted Background Layer — never blurs foreground text, logo, or badge */}
+        <div
+          aria-hidden="true"
+          data-testid="radar-header-backdrop"
+          className="pointer-events-none absolute inset-0 bg-[#070913]/92 backdrop-blur-md"
+        />
 
-        {/* Center: Enlarged Logo */}
-        <div className="justify-self-center flex items-center justify-center">
-          <img
-            src="/logo.png"
-            alt="Karşılaş"
-            data-testid="radar-center-logo"
-            className="w-11 h-11 rounded-2xl object-cover shadow-neon-cyan"
-          />
-        </div>
+        {/* Crisp High-Contrast Foreground Row */}
+        <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
+          {/* Left: Short Location Label */}
+          <div className="flex items-center min-w-0 justify-self-start">
+            <span
+              data-testid="header-location-label"
+              title={liveLocationLabel}
+              className="inline-flex items-center gap-1 max-w-[106px] px-2.5 py-1 rounded-full bg-white/[0.07] border border-white/14 text-[11px] font-semibold text-[#F1F5F9] min-w-0 opacity-100"
+            >
+              <MapPin className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.3} />
+              <span className="truncate">{shortLocationLabel}</span>
+            </span>
+          </div>
 
-        {/* Right: Dynamic Location Status Pill ("Konum Kapalı" / "Konum Açık") */}
-        <div className="flex items-center justify-end justify-self-end">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isVisible}
-            aria-label={isVisible ? 'Konum açık, kapat' : 'Konum kapalı, görünür ol'}
-            data-testid="header-visibility-toggle"
-            data-location-active={isVisible ? 'true' : 'false'}
-            onClick={onToggleVisibility}
-            className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 border ${
-              isVisible
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
-                : 'bg-white/[0.05] border-white/12 text-[#94A3B8] hover:text-[#F8FAFC]'
-            }`}
-          >
-            {isVisible ? (
-              <>
-                <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                <span>Konum Açık</span>
-              </>
-            ) : (
-              <>
-                <MapPinOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                <span>Konum Kapalı</span>
-              </>
-            )}
-          </button>
+          {/* Center: Enlarged Crisp Logo */}
+          <div className="justify-self-center flex items-center justify-center">
+            <img
+              src="/logo.png"
+              alt="Karşılaş"
+              data-testid="radar-center-logo"
+              className="w-11 h-11 rounded-2xl object-cover shadow-neon-cyan opacity-100"
+            />
+          </div>
+
+          {/* Right: Dynamic Location Status Pill ("Konum Kapalı" / "Konum Açık") */}
+          <div className="flex items-center justify-end justify-self-end">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isVisible}
+              aria-label={isVisible ? 'Konum açık, kapat' : 'Konum kapalı, görünür ol'}
+              data-testid="header-visibility-toggle"
+              data-location-active={isVisible ? 'true' : 'false'}
+              onClick={onToggleVisibility}
+              className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 border opacity-100 ${
+                isVisible
+                  ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
+                  : 'bg-white/[0.07] border-white/15 text-[#E2E8F0] hover:text-white'
+              }`}
+            >
+              {isVisible ? (
+                <>
+                  <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                  <span>Konum Açık</span>
+                </>
+              ) : (
+                <>
+                  <MapPinOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                  <span>Konum Kapalı</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -424,9 +434,12 @@ export function RadarScreen({
             data-testid="location-permission-fallback"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#00E5FF]/12 border border-[#00E5FF]/30 flex items-center justify-center mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-[#00E5FF]/12 border border-[#00E5FF]/30 flex items-center justify-center mb-3.5">
               <MapPin className="w-7 h-7 text-[#00E5FF]" strokeWidth={2} />
             </div>
+
+            {renderNearbyActiveCounterPill('mb-3.5')}
+
             <h2 className="text-lg font-bold text-[#F8FAFC]">Konum İzni Gerekli</h2>
             <p className="text-sm text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
               Karşılaş yalnızca sen &apos;Görünürüm&apos; modunu açtığında aynı semtteki aktif
@@ -448,9 +461,12 @@ export function RadarScreen({
             data-testid="blind-zone-pause-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#10B981]/12 border border-[#10B981]/30 flex items-center justify-center mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-[#10B981]/12 border border-[#10B981]/30 flex items-center justify-center mb-3.5">
               <ShieldAlert className="w-7 h-7 text-[#10B981]" strokeWidth={2} />
             </div>
+
+            {renderNearbyActiveCounterPill('mb-3.5')}
+
             <h2 className="text-lg font-bold text-[#F8FAFC]">Kör Bölge Koruması Aktif</h2>
             <p className="text-sm text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
               Şu an &apos;<strong className="text-[#F8FAFC]">{activeBlindZoneLabel}</strong>&apos;
@@ -541,11 +557,9 @@ export function RadarScreen({
         ) : (
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
           <div className="relative flex-1 min-h-0 flex flex-col">
-            {nearbyCountBadge.visible && nearbyCountBadge.tone === 'active' && (
-              <div className="flex justify-center pb-2 shrink-0">
-                {renderNearbyActiveCounterPill()}
-              </div>
-            )}
+            <div className="flex justify-center pb-2 shrink-0">
+              {renderNearbyActiveCounterPill()}
+            </div>
             <div className="relative flex-1 min-h-0 flex flex-col">
             {secondCard && (
               <div

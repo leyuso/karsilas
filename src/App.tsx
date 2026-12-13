@@ -54,7 +54,13 @@ import {
 import { resolveUploadedPhotoUrl } from './services/avatarUrlService';
 import { supabase } from './lib/supabase';
 import { auth as firebaseAuth } from './lib/firebase';
-import { toSupabaseUuid } from './utils/userId';
+import {
+  cacheUserNickname,
+  loadPersistedUserPrefs,
+  savePersistedUserPrefs,
+  toSupabaseUuid,
+} from './utils/userId';
+import { isPushSupported } from './utils/pushNotifications';
 import {
   addBlindZoneInSupabase,
   blockAndReportUserInSupabase,
@@ -69,6 +75,8 @@ import {
   fetchMatchMessagesFromSupabase,
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
+  fetchUserProfileFromSupabase,
+  patchUserProfileFieldsInSupabase,
   persistUserLocationToProfiles,
   reportUserInSupabase,
   sendMessageToSupabase,
@@ -88,6 +96,10 @@ import {
   NEARBY_COUNT_POLL_INTERVAL_MS,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   RADAR_POLL_INTERVAL_MS,
+  normalizeProfileGender,
+  normalizeProfileIntent,
+  normalizeRadiusMeters,
+  resolveAvatarUrl,
   sanitizeProfilePhotoUrls,
   type NearbyCountPermissionState,
 } from './services/radarDiscoveryService';
@@ -111,6 +123,10 @@ import {
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
+import {
+  PUSH_OPT_IN_DISMISSED_SESSION_KEY,
+  PushOptInModal,
+} from './components/PushOptInModal';
 import {
   hasCompletedIntroOnboarding,
   markIntroOnboardingDone,
@@ -137,6 +153,10 @@ import {
   type RawNotificationRow,
 } from './services/notificationService';
 import { useTheme } from './hooks/useTheme';
+import {
+  parseThemePreference,
+  type ThemePreference,
+} from './services/themeService';
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -175,7 +195,7 @@ function triggerBrowserNotification(title: string, body: string): void {
 function userProfileFromSession(session: AuthSession): CurrentUserProfile {
   const defaultAvatar = getDefaultAvatarForGender(session.gender);
   const resolvedPhotos = sanitizeProfilePhotoUrls(session.photoUrls, session.avatarUrl, 3);
-  const savedPreset = resolvedPhotos.length === 0 ? findPresetAvatar(session.avatarUrl) : null;
+  const savedPreset = findPresetAvatar(session.avatarUrl);
   const photoSources =
     resolvedPhotos.length > 0 ? resolvedPhotos : [savedPreset?.src ?? defaultAvatar.src];
 
@@ -187,7 +207,11 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
     birthDate: session.birthDate,
     gender: session.gender,
     occupation: session.profession,
-    selectedAvatarId: resolvedPhotos.length === 0 ? (savedPreset?.id ?? null) : null,
+    selectedAvatarId: savedPreset
+      ? savedPreset.id
+      : resolvedPhotos.length === 0
+        ? defaultAvatar.id
+        : null,
     photos: photoSources.map((src, idx) => ({
       id: idx === 0 ? 'primary_avatar' : `user_photo_${idx}`,
       src,
@@ -270,6 +294,10 @@ export default function App() {
   const [passedIds, setPassedIds] = useState<string[]>([]);
   const [wavedIds, setWavedIds] = useState<string[]>([]);
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
+  const blockedIdsRef = useRef<string[]>(blockedIds);
+  blockedIdsRef.current = blockedIds;
+  const [showPushOptInModal, setShowPushOptInModal] = useState<boolean>(false);
+  const [pushSyncVersion, setPushSyncVersion] = useState<number>(0);
 
   const [matches, setMatches] = useState<MatchThread[]>([]);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
@@ -324,6 +352,50 @@ export default function App() {
   const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
+  // Automatic Web Push opt-in modal on app entry when permission is 'default' and not dismissed this session
+  useEffect(() => {
+    if (
+      showLaunchSplash ||
+      !isAuthenticated ||
+      authLoading ||
+      passwordRecoveryMode ||
+      pendingPhotoSetup ||
+      !user.onboardingCompleted
+    ) {
+      setShowPushOptInModal(false);
+      return;
+    }
+
+    if (!isPushSupported() || typeof Notification === 'undefined') {
+      return;
+    }
+
+    if (Notification.permission !== 'default') {
+      setShowPushOptInModal(false);
+      return;
+    }
+
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.sessionStorage.getItem(PUSH_OPT_IN_DISMISSED_SESSION_KEY) === '1'
+      ) {
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    setShowPushOptInModal(true);
+  }, [
+    showLaunchSplash,
+    isAuthenticated,
+    authLoading,
+    passwordRecoveryMode,
+    pendingPhotoSetup,
+    user.onboardingCompleted,
+  ]);
+
   const showToast = useCallback((message: string, durationMs = 3800) => {
     setToastMessage(message);
     if (toastTimerRef.current) {
@@ -366,29 +438,166 @@ export default function App() {
     []
   );
 
-  const hydrateLiveUserData = useCallback(async (session: AuthSession) => {
-    const nextProfile = userProfileFromSession(session);
-    userRef.current = nextProfile;
-    setUser(nextProfile);
-    if (session.radiusMeters) {
-      radiusMetersRef.current = session.radiusMeters;
-      setRadiusMeters(session.radiusMeters);
-    }
+  const hydrateLiveUserData = useCallback(
+    async (session: AuthSession) => {
+      const supabaseUid = toSupabaseUuid(session.userId);
+      cacheUserNickname(supabaseUid, session.nickname);
+      const localPrefs = loadPersistedUserPrefs(supabaseUid);
 
-    setNotificationsLoading(true);
-    const [zones, activeMatches, loadedNotifications, loadedBlockedIds] = await Promise.all([
-      fetchBlindZonesFromSupabase(session.userId),
-      fetchActiveMatchesFromSupabase(session.userId),
-      fetchNotificationsFromSupabase(session.userId),
-      fetchBlockedUserIdsFromSupabase(session.userId),
-    ]);
-    setNotificationsLoading(false);
+      const baseProfile = userProfileFromSession(session);
+      const localPreset = findPresetAvatar(localPrefs.selectedAvatarId);
+      const localGender = normalizeProfileGender(localPrefs.gender);
+      const localIntent = localPrefs.category ? normalizeProfileIntent(localPrefs.category) : undefined;
 
-    if (zones) setBlindZones(zones);
-    if (activeMatches) setMatches(activeMatches);
-    if (loadedNotifications) setNotifications(loadedNotifications);
-    if (loadedBlockedIds) setBlockedIds(loadedBlockedIds);
-  }, []);
+      const initialProfile: CurrentUserProfile = {
+        ...baseProfile,
+        gender: localGender ?? baseProfile.gender,
+        intent: localIntent ?? baseProfile.intent,
+        selectedAvatarId:
+          localPrefs.selectedAvatarId !== undefined
+            ? (localPreset?.id ?? null)
+            : baseProfile.selectedAvatarId,
+      };
+      userRef.current = initialProfile;
+      setUser(initialProfile);
+
+      if (typeof localPrefs.radiusMeters === 'number') {
+        const normalizedLocalRadius = normalizeRadiusMeters(localPrefs.radiusMeters);
+        radiusMetersRef.current = normalizedLocalRadius;
+        setRadiusMeters(normalizedLocalRadius);
+      } else if (session.radiusMeters) {
+        radiusMetersRef.current = session.radiusMeters;
+        setRadiusMeters(session.radiusMeters);
+      }
+
+      if (typeof localPrefs.selectiveVisibilityEnabled === 'boolean') {
+        setSelectiveVisibilityEnabled(localPrefs.selectiveVisibilityEnabled);
+        saveSelectiveVisibilityPref(localPrefs.selectiveVisibilityEnabled);
+      }
+
+      if (typeof localPrefs.themePreference === 'string' && localPrefs.themePreference.trim()) {
+        setThemePreference(parseThemePreference(localPrefs.themePreference));
+      }
+
+      setNotificationsLoading(true);
+      const [profileRow, zones, activeMatches, loadedNotifications, loadedBlockedIds] =
+        await Promise.all([
+          fetchUserProfileFromSupabase(supabaseUid),
+          fetchBlindZonesFromSupabase(supabaseUid),
+          fetchActiveMatchesFromSupabase(supabaseUid),
+          fetchNotificationsFromSupabase(supabaseUid),
+          fetchBlockedUserIdsFromSupabase(supabaseUid),
+        ]);
+      setNotificationsLoading(false);
+
+      if (profileRow) {
+        const dbNickname =
+          (profileRow.nickname ?? '').trim() ||
+          (profileRow.full_name ?? '').trim() ||
+          (profileRow.display_name ?? '').trim() ||
+          initialProfile.firstName;
+        cacheUserNickname(supabaseUid, dbNickname);
+
+        const dbGender = normalizeProfileGender(profileRow.gender) ?? initialProfile.gender;
+        const dbIntent = profileRow.category
+          ? normalizeProfileIntent(profileRow.category)
+          : initialProfile.intent;
+        const dbBio =
+          (profileRow.bio ?? '').trim() ||
+          (profileRow.status_note ?? '').trim() ||
+          initialProfile.liveNote;
+        const dbProfession =
+          typeof profileRow.profession === 'string'
+            ? profileRow.profession.trim() || undefined
+            : initialProfile.occupation;
+        const dbPhotos = sanitizeProfilePhotoUrls(profileRow.photos, profileRow.avatar_url, 3);
+        const dbPreset =
+          findPresetAvatar(profileRow.avatar_id) ?? findPresetAvatar(profileRow.avatar_url);
+        const effectivePreset =
+          dbPreset ??
+          (dbPhotos.length === 0
+            ? findPresetAvatar(initialProfile.selectedAvatarId) ??
+              getDefaultAvatarForGender(dbGender)
+            : null);
+
+        const nextPhotos =
+          dbPhotos.length > 0
+            ? dbPhotos.map((src, idx) => ({
+                id: idx === 0 ? 'primary_avatar' : `user_photo_${idx}`,
+                src,
+                alt: `${dbNickname} profil fotoğrafı ${idx + 1}`,
+                objectPosition: 'center 20%',
+              }))
+            : [
+                {
+                  id: 'primary_avatar',
+                  src: (effectivePreset ?? getDefaultAvatarForGender(dbGender)).src,
+                  alt: `${dbNickname} profil görseli`,
+                  objectPosition: 'center 20%',
+                },
+              ];
+
+        const hydratedProfile: CurrentUserProfile = {
+          ...initialProfile,
+          firstName: dbNickname,
+          age:
+            typeof profileRow.age === 'number' && profileRow.age >= 18 && profileRow.age < 120
+              ? Math.round(profileRow.age)
+              : initialProfile.age,
+          birthDate: profileRow.birth_date ?? initialProfile.birthDate,
+          gender: dbGender,
+          occupation: dbProfession,
+          intent: dbIntent,
+          liveNote: dbBio,
+          selectedAvatarId: effectivePreset?.id ?? null,
+          photos: nextPhotos,
+        };
+        userRef.current = hydratedProfile;
+        setUser(hydratedProfile);
+
+        const rawRadius = profileRow.radius_meters ?? profileRow.radar_radius;
+        if (rawRadius !== undefined && rawRadius !== null) {
+          const normalizedDbRadius = normalizeRadiusMeters(rawRadius);
+          radiusMetersRef.current = normalizedDbRadius;
+          setRadiusMeters(normalizedDbRadius);
+        }
+
+        if (typeof profileRow.selective_visibility === 'boolean') {
+          setSelectiveVisibilityEnabled(profileRow.selective_visibility);
+          saveSelectiveVisibilityPref(profileRow.selective_visibility);
+        }
+
+        if (typeof profileRow.theme === 'string' && profileRow.theme.trim()) {
+          setThemePreference(parseThemePreference(profileRow.theme));
+        }
+
+        savePersistedUserPrefs(supabaseUid, {
+          nickname: dbNickname,
+          gender: dbGender,
+          category: dbIntent,
+          selectedAvatarId: effectivePreset?.id ?? null,
+          ...(rawRadius !== undefined && rawRadius !== null
+            ? { radiusMeters: normalizeRadiusMeters(rawRadius) }
+            : {}),
+          ...(typeof profileRow.selective_visibility === 'boolean'
+            ? { selectiveVisibilityEnabled: profileRow.selective_visibility }
+            : {}),
+          ...(typeof profileRow.theme === 'string' && profileRow.theme.trim()
+            ? { themePreference: parseThemePreference(profileRow.theme) }
+            : {}),
+        });
+      }
+
+      if (zones) setBlindZones(zones);
+      if (activeMatches) setMatches(activeMatches);
+      if (loadedNotifications) setNotifications(loadedNotifications);
+      if (loadedBlockedIds) {
+        blockedIdsRef.current = loadedBlockedIds;
+        setBlockedIds(loadedBlockedIds);
+      }
+    },
+    [setThemePreference]
+  );
 
   // 1. Live Supabase Auth Session Persistence & Password Recovery Flow (`PASSWORD_RECOVERY`, PKCE, Hash)
   useEffect(() => {
@@ -576,31 +785,44 @@ export default function App() {
     setAuthInitialTab('login');
   }, []);
 
-  // 2. Persist Current User Live GPS Coordinates & Active Heartbeat to `public.profiles`
+  // 2. Persist Current User Live GPS Coordinates via Firebase-compatible `upsert_my_location` RPC
   const persistLocationToSupabase = useCallback(
     async (
       coordOverride?: LiveGpsCoordinate,
-      options?: { isVisibleOverride?: boolean }
-    ) => {
-      const uid = userRef.current.id || authSession?.userId;
-      if (!uid) return;
+      options?: { isVisibleOverride?: boolean; silent?: boolean }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+      if (!uid) return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
       const target = coordOverride ?? liveCoordsRef.current;
       const nextVisible = options?.isVisibleOverride ?? isVisibleRef.current;
-      await persistUserLocationToProfiles({
+      const resolvedNickname =
+        userRef.current.firstName?.trim() ||
+        authSession?.nickname?.trim() ||
+        firebaseAuth.currentUser?.displayName?.trim() ||
+        'Kullanıcı';
+
+      const res = await persistUserLocationToProfiles({
         userId: uid,
         lat: target.lat,
         lng: target.lng,
         isVisible: nextVisible,
+        radiusMeters: radiusMetersRef.current,
+        nickname: resolvedNickname,
       });
+
+      if (!res.ok && nextVisible && !options?.silent) {
+        showToast(`Konum sunucuya kaydedilemedi: ${res.error ?? 'Bilinmeyen hata'}`);
+      }
+
+      return res;
     },
-    [authSession?.userId]
+    [authSession?.userId, authSession?.nickname, showToast]
   );
 
-  // 3b. Secure Aggregate Nearby Active Users Count via SECURITY DEFINER RPC (`get_nearby_active_users_count`)
-  // Runs using real browser coordinates even when visibility is OFF (never exposes profiles or coordinates).
+  // 3b. Nearby Active Users Count via Firebase-compatible `get_nearby_profiles` RPC
   const refreshNearbyActiveCount = useCallback(
     async (options?: { coords?: { lat: number; lng: number }; radiusOverride?: RadiusMeters }) => {
-      const uid = userRef.current.id || authSession?.userId;
+      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
       if (!uid) return;
 
       const targetCoords =
@@ -614,9 +836,11 @@ export default function App() {
 
       const activeRadius = options?.radiusOverride ?? radiusMetersRef.current;
       const count = await fetchNearbyActiveUsersCountRpc({
+        currentUserId: uid,
         lat: targetCoords.lat,
         lng: targetCoords.lng,
         radiusMeters: activeRadius,
+        blockedIds: blockedIdsRef.current,
       });
 
       setNearbyActiveCount(count);
@@ -624,43 +848,34 @@ export default function App() {
     [authSession?.userId]
   );
 
-  // 3. Live Nearby User Discovery via updated RPC (`get_nearby_active_users` + `get_nearby_active_users_count`)
+  // 3. Live Nearby User Discovery via Firebase-compatible `get_nearby_profiles` RPC
   const refreshNearbyProfiles = useCallback(
     async (options?: {
       coords?: LiveGpsCoordinate;
       syncOwnFirst?: boolean;
       radiusOverride?: RadiusMeters;
     }) => {
-      const uid = userRef.current.id || authSession?.userId;
+      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
       if (!isVisibleRef.current || !uid) return;
 
       const activeCoords = options?.coords ?? liveCoordsRef.current;
       const activeRadius = options?.radiusOverride ?? radiusMetersRef.current;
 
       if (options?.syncOwnFirst) {
-        await persistUserLocationToProfiles({
-          userId: uid,
-          lat: activeCoords.lat,
-          lng: activeCoords.lng,
-          isVisible: true,
-        });
+        await persistLocationToSupabase(activeCoords, { isVisibleOverride: true, silent: true });
       }
 
-      const [nearby] = await Promise.all([
-        fetchNearbyUsersViaRpc({
-          currentUserId: uid,
-          lat: activeCoords.lat,
-          lng: activeCoords.lng,
-          radiusMeters: activeRadius,
-        }),
-        refreshNearbyActiveCount({
-          coords: activeCoords,
-          radiusOverride: activeRadius,
-        }),
-      ]);
+      const nearby = await fetchNearbyUsersViaRpc({
+        currentUserId: uid,
+        lat: activeCoords.lat,
+        lng: activeCoords.lng,
+        radiusMeters: activeRadius,
+      });
       setProfiles(nearby);
+      const visibleCount = nearby.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
+      setNearbyActiveCount(visibleCount);
     },
-    [authSession?.userId, refreshNearbyActiveCount]
+    [authSession?.userId, persistLocationToSupabase]
   );
 
   const syncGpsCoordinate = useCallback(
@@ -969,46 +1184,103 @@ export default function App() {
     };
   }, [activeMatchId, isAuthenticated]);
 
-  // 5. Supabase Realtime Subscription (`public.user_locations` + `matches` + `messages`)
+  // 5. Supabase Realtime Subscriptions (`radar-profiles-live` + `matches` + `messages` + `notifications`)
   useEffect(() => {
     if (!isAuthenticated || !authSession?.userId) return;
     const currentUid = toSupabaseUuid(authSession.userId);
     if (!currentUid) return;
 
+    const radarProfilesChannel = supabase.channel('radar-profiles-live');
     const channel = supabase.channel('karsilas-live');
 
-    // Subscribe to live presence/location updates on `public.profiles` and `public.user_locations`
+    // Subscribe to live presence/location/profile updates on `public.profiles` and `public.user_locations`
     const handleRemotePresenceChange = (changedUid: string) => {
       if (changedUid && changedUid === currentUid) return;
 
-      // Always update the local-area aggregate count in real time (even while invisible)
+      if (isVisibleRef.current) {
+        if (realtimeRefreshTimerRef.current) {
+          window.clearTimeout(realtimeRefreshTimerRef.current);
+        }
+        realtimeRefreshTimerRef.current = window.setTimeout(() => {
+          void refreshNearbyProfiles({ syncOwnFirst: false });
+        }, 500);
+        return;
+      }
+
+      // Update local-area aggregate count in real time even while visibility is OFF
       if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
         if (countRealtimeTimerRef.current) {
           window.clearTimeout(countRealtimeTimerRef.current);
         }
         countRealtimeTimerRef.current = window.setTimeout(() => {
           void refreshNearbyActiveCount();
-        }, 400);
+        }, 500);
       }
-
-      if (!isVisibleRef.current) return;
-
-      if (realtimeRefreshTimerRef.current) {
-        window.clearTimeout(realtimeRefreshTimerRef.current);
-      }
-      realtimeRefreshTimerRef.current = window.setTimeout(() => {
-        void refreshNearbyProfiles({ syncOwnFirst: false });
-      }, 350);
     };
 
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'profiles' },
-      (payload) => {
-        const changed = (payload.new || payload.old) as { id?: string } | undefined;
-        handleRemotePresenceChange(String(changed?.id ?? ''));
+    const handleLiveProfileRowUpdate = (payload: { new?: Record<string, unknown>; old?: Record<string, unknown> }) => {
+      const changed = (payload.new || payload.old) as
+        | {
+            id?: string;
+            nickname?: string | null;
+            full_name?: string | null;
+            display_name?: string | null;
+            avatar_id?: string | null;
+            avatar_url?: string | null;
+            photos?: string[] | null;
+            category?: string | null;
+            bio?: string | null;
+            status_note?: string | null;
+          }
+        | undefined;
+      const changedUid = String(changed?.id ?? '');
+      if (!changedUid) return;
+
+      // Live-update active Chat match cards when a matched peer updates their profile/avatar/note
+      if (changedUid !== currentUid && payload.new) {
+        const nextName =
+          (changed?.nickname ?? '').trim() ||
+          (changed?.full_name ?? '').trim() ||
+          (changed?.display_name ?? '').trim();
+        const nextPreset =
+          findPresetAvatar(changed?.avatar_id) ?? findPresetAvatar(changed?.avatar_url);
+        const cleanPhotos = sanitizeProfilePhotoUrls(changed?.photos, changed?.avatar_url, 3);
+        const nextAvatar = nextPreset?.src ?? resolveAvatarUrl(cleanPhotos[0]) ?? null;
+        const nextBio = (changed?.bio ?? '').trim() || (changed?.status_note ?? '').trim();
+        const nextIntent = changed?.category ? normalizeProfileIntent(changed.category) : null;
+
+        setMatches((prev) => {
+          if (!prev.some((m) => m.profileId === changedUid)) return prev;
+          return prev.map((match) =>
+            match.profileId !== changedUid
+              ? match
+              : {
+                  ...match,
+                  ...(nextName ? { displayName: nextName } : {}),
+                  ...(nextAvatar ? { avatarSrc: nextAvatar } : {}),
+                  ...(nextBio ? { quotedLiveNote: nextBio } : {}),
+                  ...(nextIntent ? { intent: nextIntent } : {}),
+                }
+          );
+        });
       }
+
+      handleRemotePresenceChange(changedUid);
+    };
+
+    radarProfilesChannel.on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'profiles' },
+      handleLiveProfileRowUpdate
     );
+
+    radarProfilesChannel.on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'profiles' },
+      handleLiveProfileRowUpdate
+    );
+
+    radarProfilesChannel.subscribe();
 
     channel.on(
       'postgres_changes',
@@ -1177,6 +1449,7 @@ export default function App() {
       if (countRealtimeTimerRef.current) {
         window.clearTimeout(countRealtimeTimerRef.current);
       }
+      void supabase.removeChannel(radarProfilesChannel);
       void supabase.removeChannel(channel);
     };
   }, [
@@ -1299,12 +1572,42 @@ export default function App() {
     await hydrateLiveUserData(session);
   };
 
+  const triggerPostSignupLocationSync = useCallback(
+    async (userId: string, nickname: string) => {
+      const posRes = await requestCurrentGpsPosition();
+      if (!posRes.ok || !posRes.coord) return;
+
+      liveCoordsRef.current = posRes.coord;
+      countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+      setLiveCoords(posRes.coord);
+      setNearbyCountPermission('granted');
+      setLocationPermissionDenied(false);
+
+      await persistUserLocationToProfiles({
+        userId,
+        lat: posRes.coord.lat,
+        lng: posRes.coord.lng,
+        isVisible: isVisibleRef.current,
+        radiusMeters: radiusMetersRef.current,
+        nickname,
+      });
+
+      if (isVisibleRef.current) {
+        await refreshNearbyProfiles({ coords: posRes.coord, syncOwnFirst: false });
+      } else {
+        await refreshNearbyActiveCount({ coords: posRes.coord });
+      }
+    },
+    [refreshNearbyProfiles, refreshNearbyActiveCount]
+  );
+
   const handleCompletePhotoSetup = async (updatedSession: AuthSession, uploadedCount: number) => {
     isSigningUpRef.current = false;
     setPendingPhotoSetup(false);
     setAuthSession(updatedSession);
     await hydrateLiveUserData(updatedSession);
     setActiveTab('radar');
+    void triggerPostSignupLocationSync(updatedSession.userId, updatedSession.nickname);
     showToast(
       uploadedCount > 0
         ? `Hoş geldin, ${updatedSession.nickname}! Profil fotoğrafların kaydedildi.`
@@ -1313,8 +1616,11 @@ export default function App() {
   };
 
   const handleCompleteOnboarding = async (completedUser: CurrentUserProfile) => {
+    userRef.current = completedUser;
     setUser(completedUser);
+    cacheUserNickname(completedUser.id, completedUser.firstName);
     if (isAuthenticated) {
+      const chosenPreset = findPresetAvatar(completedUser.selectedAvatarId);
       await ensureUserProfileUpsert({
         userId: completedUser.id,
         nickname: completedUser.firstName,
@@ -1324,9 +1630,13 @@ export default function App() {
         profession: completedUser.occupation,
         category: completedUser.intent,
         statusNote: completedUser.liveNote,
-        avatarUrl: completedUser.photos[0]?.src,
+        avatarId: chosenPreset ? chosenPreset.id : null,
+        avatarUrl: chosenPreset
+          ? formatPresetAvatarValue(chosenPreset.id)
+          : completedUser.photos[0]?.src,
         radiusMeters,
       });
+      void triggerPostSignupLocationSync(completedUser.id, completedUser.firstName);
     }
     setActiveTab('radar');
   };
@@ -1486,7 +1796,11 @@ export default function App() {
   const handlePass = (profileId: string) => {
     setPassedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
     if (isAuthenticated) {
-      void swipeUserRpc({ targetId: profileId, action: 'pass' });
+      void swipeUserRpc({
+        currentUserId: userRef.current.id || authSession?.userId,
+        targetId: profileId,
+        action: 'pass',
+      });
     }
   };
 
@@ -1511,7 +1825,11 @@ export default function App() {
     const targetProfile = profiles.find((p) => p.id === profileId);
     const targetName = targetProfile?.firstName?.trim() || 'Bir kullanıcı';
 
-    const res = await swipeUserRpc({ targetId: profileId, action: 'like' });
+    const res = await swipeUserRpc({
+      currentUserId: userRef.current.id || authSession?.userId,
+      targetId: profileId,
+      action: 'like',
+    });
     if (res.ok && res.matched) {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([40, 30, 60]);
@@ -1883,15 +2201,21 @@ export default function App() {
       .map((photo) => resolveUploadedPhotoUrl(photo.src))
       .filter((url): url is string => Boolean(url));
     const selectedPreset =
-      uploadedPhotoUrls.length === 0
-        ? findPresetAvatar(nextUser.selectedAvatarId) ?? findPresetAvatar(nextUser.photos[0]?.src)
-        : null;
-    const persistedAvatarValue =
-      uploadedPhotoUrls[0] ??
-      (selectedPreset ? formatPresetAvatarValue(selectedPreset.id) : undefined);
+      findPresetAvatar(nextUser.selectedAvatarId) ??
+      (uploadedPhotoUrls.length === 0 ? findPresetAvatar(nextUser.photos[0]?.src) : null);
+    const persistedAvatarValue = selectedPreset
+      ? formatPresetAvatarValue(selectedPreset.id)
+      : uploadedPhotoUrls[0];
 
     userRef.current = nextUser;
     setUser(nextUser);
+    cacheUserNickname(nextUser.id, nextUser.firstName);
+    savePersistedUserPrefs(nextUser.id, {
+      nickname: nextUser.firstName,
+      gender: nextUser.gender,
+      category: nextUser.intent,
+      selectedAvatarId: selectedPreset ? selectedPreset.id : null,
+    });
 
     const sessionPatch: Partial<AuthSession> = {
       userId: nextUser.id,
@@ -1911,6 +2235,69 @@ export default function App() {
     showToast('Profilin güncellendi!');
     return { ok: true };
   };
+
+  const handleInstantProfilePatch = useCallback(
+    async (patch: Partial<CurrentUserProfile>): Promise<{ ok: boolean; error?: string }> => {
+      const resolvedSupabaseUserId = toSupabaseUuid(
+        userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid || ''
+      );
+      const nextUser: CurrentUserProfile = {
+        ...userRef.current,
+        ...patch,
+        id: resolvedSupabaseUserId || userRef.current.id,
+      };
+      userRef.current = nextUser;
+      setUser(nextUser);
+
+      const uploadedPhotoUrls = nextUser.photos
+        .map((photo) => resolveUploadedPhotoUrl(photo.src))
+        .filter((url): url is string => Boolean(url));
+      const explicitPreset = findPresetAvatar(nextUser.selectedAvatarId);
+      const persistedAvatarValue = explicitPreset
+        ? formatPresetAvatarValue(explicitPreset.id)
+        : (uploadedPhotoUrls[0] ?? undefined);
+
+      savePersistedUserPrefs(nextUser.id, {
+        nickname: nextUser.firstName,
+        ...(patch.gender !== undefined ? { gender: patch.gender } : {}),
+        ...(patch.intent !== undefined ? { category: patch.intent } : {}),
+        ...(patch.selectedAvatarId !== undefined
+          ? { selectedAvatarId: explicitPreset ? explicitPreset.id : null }
+          : {}),
+      });
+
+      const sessionPatch: Partial<AuthSession> = {
+        ...(patch.gender !== undefined ? { gender: patch.gender } : {}),
+        ...(patch.intent !== undefined ? { category: patch.intent } : {}),
+        ...(patch.selectedAvatarId !== undefined ? { avatarUrl: persistedAvatarValue } : {}),
+      };
+      if (Object.keys(sessionPatch).length > 0) {
+        setAuthSession((prev) => (prev ? { ...prev, ...sessionPatch } : prev));
+        syncGoogleSessionStorage(sessionPatch);
+      }
+
+      if (!isAuthenticated || !resolvedSupabaseUserId) {
+        return { ok: true };
+      }
+
+      return patchUserProfileFieldsInSupabase({
+        userId: resolvedSupabaseUserId,
+        nickname: nextUser.firstName || authSession?.nickname,
+        ...(patch.gender !== undefined ? { gender: patch.gender ?? null } : {}),
+        ...(patch.intent !== undefined ? { category: patch.intent } : {}),
+        ...(patch.selectedAvatarId !== undefined
+          ? {
+              avatarId: explicitPreset ? explicitPreset.id : null,
+              avatarUrl: explicitPreset
+                ? formatPresetAvatarValue(explicitPreset.id)
+                : (uploadedPhotoUrls[0] ?? null),
+              photos: uploadedPhotoUrls,
+            }
+          : {}),
+      });
+    },
+    [authSession?.userId, authSession?.nickname, isAuthenticated]
+  );
 
   const handleHydrateProfile = useCallback((hydrated: Partial<CurrentUserProfile>) => {
     setUser((prev) => {
@@ -1942,12 +2329,18 @@ export default function App() {
                 objectPosition: 'center 20%',
               },
             ];
+      const nextSelectedAvatarId = cleanPhotoUrls.length > 0 ? null : chosenAvatar.id;
       const next: CurrentUserProfile = {
         ...prev,
-        selectedAvatarId: cleanPhotoUrls.length > 0 ? null : chosenAvatar.id,
+        selectedAvatarId: nextSelectedAvatarId,
         photos: nextPhotos,
       };
       userRef.current = next;
+      if (prev.id) {
+        savePersistedUserPrefs(prev.id, {
+          selectedAvatarId: nextSelectedAvatarId,
+        });
+      }
       return next;
     });
   }, []);
@@ -1955,11 +2348,22 @@ export default function App() {
   const handleChangeRadius = (nextRadius: RadiusMeters) => {
     radiusMetersRef.current = nextRadius;
     setRadiusMeters(nextRadius);
-    if (isAuthenticated) {
-      void updateUserProfileInSupabase(user, nextRadius);
-      void refreshNearbyActiveCount({ radiusOverride: nextRadius });
+    const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+    if (uid) {
+      savePersistedUserPrefs(uid, { radiusMeters: nextRadius });
+      setAuthSession((prev) => (prev ? { ...prev, radiusMeters: nextRadius } : prev));
+      syncGoogleSessionStorage({ radiusMeters: nextRadius });
+    }
+    if (isAuthenticated && uid) {
+      void patchUserProfileFieldsInSupabase({
+        userId: uid,
+        nickname: userRef.current.firstName || authSession?.nickname,
+        radiusMeters: nextRadius,
+      });
       if (isVisibleRef.current) {
         void refreshNearbyProfiles({ radiusOverride: nextRadius, syncOwnFirst: false });
+      } else {
+        void refreshNearbyActiveCount({ radiusOverride: nextRadius });
       }
     }
     const label = nextRadius >= 1000 ? `${nextRadius / 1000} km` : `${nextRadius} m`;
@@ -1970,12 +2374,41 @@ export default function App() {
     const next = !selectiveVisibilityEnabled;
     setSelectiveVisibilityEnabled(next);
     saveSelectiveVisibilityPref(next);
+    const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+    if (uid) {
+      savePersistedUserPrefs(uid, { selectiveVisibilityEnabled: next });
+      if (isAuthenticated) {
+        void patchUserProfileFieldsInSupabase({
+          userId: uid,
+          nickname: userRef.current.firstName || authSession?.nickname,
+          selectiveVisibility: next,
+        });
+      }
+    }
     showToast(
       next
         ? 'Seçici Görünürlük açıldı — Yalnızca Tanışalım dediğin kişiler seni görebilir.'
         : 'Seçici Görünürlük kapatıldı.'
     );
   };
+
+  const handleChangeTheme = useCallback(
+    (next: ThemePreference) => {
+      setThemePreference(next);
+      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+      if (uid) {
+        savePersistedUserPrefs(uid, { themePreference: next });
+        if (isAuthenticated) {
+          void patchUserProfileFieldsInSupabase({
+            userId: uid,
+            nickname: userRef.current.firstName || authSession?.nickname,
+            theme: next,
+          });
+        }
+      }
+    },
+    [setThemePreference, authSession?.userId, authSession?.nickname, isAuthenticated]
+  );
 
   const handleLogout = async () => {
     if (isAuthenticated && user.id) {
@@ -2210,8 +2643,10 @@ export default function App() {
                   blockedUsers={blockedUsersSummary}
                   notificationPrefs={notificationPrefs}
                   themePreference={themePreference}
-                  onChangeTheme={setThemePreference}
+                  pushSyncVersion={pushSyncVersion}
+                  onChangeTheme={handleChangeTheme}
                   onUpdateProfile={handleUpdateProfile}
+                  onInstantPatchProfile={handleInstantProfilePatch}
                   onHydrateProfile={handleHydrateProfile}
                   onSyncProfilePhotos={handleSyncProfilePhotos}
                   onChangeRadius={handleChangeRadius}
@@ -2304,6 +2739,22 @@ export default function App() {
                 targetName={reportTarget.name}
                 onSubmit={(category) => void handleSubmitReport(category)}
                 onClose={() => setReportTarget(null)}
+              />
+            )}
+
+            {showPushOptInModal && authSession?.userId && (
+              <PushOptInModal
+                userId={authSession.userId}
+                onResult={(res) => {
+                  setShowPushOptInModal(false);
+                  setPushSyncVersion((v) => v + 1);
+                  if (res.ok) {
+                    showToast('Anlık bildirimler açıldı.');
+                  } else if (res.error) {
+                    showToast(res.error);
+                  }
+                }}
+                onDismiss={() => setShowPushOptInModal(false)}
               />
             )}
           </>

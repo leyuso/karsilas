@@ -1,10 +1,13 @@
 /**
  * Deterministic, synchronous, dependency-free converter from raw Firebase Auth UIDs
- * (or any non-UUID external user ID) to valid RFC-4122 UUID strings for Supabase `uuid` columns.
+ * (or any non-UUID external user ID) to valid RFC-4122 UUID strings for Supabase `uuid` columns,
+ * plus shared non-empty nickname resolution and local preference persistence helpers.
  */
 
 export const STANDARD_UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const DEFAULT_FALLBACK_NICKNAME = 'Kullanıcı';
 
 /**
  * Checks whether a string is already a valid standard UUID (v1–v5/etc.).
@@ -68,4 +71,111 @@ export function toSupabaseUuid(rawId: string): string {
   const part5 = hex.slice(20, 32);
 
   return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+}
+
+export interface NicknameCandidateInputs {
+  formNickname?: string | null;
+  profileNickname?: string | null;
+  fullName?: string | null;
+  displayName?: string | null;
+  firebaseDisplayName?: string | null;
+  cachedNickname?: string | null;
+}
+
+/**
+ * Resolves a guaranteed non-empty `nickname` string for every `public.profiles`
+ * `upsert` or `update` payload so PostgreSQL NOT NULL constraints on `nickname`
+ * can never be violated.
+ */
+export function resolveNonEmptyNickname(inputs: NicknameCandidateInputs): string {
+  const ordered = [
+    inputs.formNickname,
+    inputs.profileNickname,
+    inputs.fullName,
+    inputs.displayName,
+    inputs.firebaseDisplayName,
+    inputs.cachedNickname,
+  ];
+  for (const candidate of ordered) {
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return DEFAULT_FALLBACK_NICKNAME;
+}
+
+const nicknameMemoryCache = new Map<string, string>();
+const USER_PREFS_PREFIX = 'karsilas_user_prefs_v1_';
+
+export interface PersistedUserPrefs {
+  nickname?: string;
+  gender?: string;
+  category?: string;
+  selectedAvatarId?: string | null;
+  radiusMeters?: number;
+  selectiveVisibilityEnabled?: boolean;
+  themePreference?: string;
+}
+
+export function cacheUserNickname(rawUserId: string, nickname: string | null | undefined): void {
+  const uuid = toSupabaseUuid(rawUserId);
+  const clean = typeof nickname === 'string' ? nickname.trim() : '';
+  if (!uuid || !clean) return;
+  nicknameMemoryCache.set(uuid, clean);
+  savePersistedUserPrefs(uuid, { nickname: clean });
+}
+
+export function getCachedUserNickname(rawUserId: string): string | null {
+  const uuid = toSupabaseUuid(rawUserId);
+  if (!uuid) return null;
+  const fromMem = nicknameMemoryCache.get(uuid);
+  if (fromMem) return fromMem;
+  const prefs = loadPersistedUserPrefs(uuid);
+  if (prefs.nickname && prefs.nickname.trim()) {
+    nicknameMemoryCache.set(uuid, prefs.nickname.trim());
+    return prefs.nickname.trim();
+  }
+  return null;
+}
+
+export function loadPersistedUserPrefs(rawUserId: string): PersistedUserPrefs {
+  const uuid = toSupabaseUuid(rawUserId);
+  if (!uuid || typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(`${USER_PREFS_PREFIX}${uuid}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as PersistedUserPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePersistedUserPrefs(
+  rawUserId: string,
+  patch: Partial<PersistedUserPrefs>
+): PersistedUserPrefs {
+  const uuid = toSupabaseUuid(rawUserId);
+  if (!uuid) return {};
+  const existing = loadPersistedUserPrefs(uuid);
+  const next: PersistedUserPrefs = { ...existing };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) {
+      (next as Record<string, unknown>)[key] = value;
+    }
+  }
+  if (typeof next.nickname === 'string' && next.nickname.trim()) {
+    nicknameMemoryCache.set(uuid, next.nickname.trim());
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(`${USER_PREFS_PREFIX}${uuid}`, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
 }

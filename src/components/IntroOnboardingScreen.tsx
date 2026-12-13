@@ -71,13 +71,34 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
 
   const isLastSlide = activeIndex === INTRO_ONBOARDING_SLIDES.length - 1;
 
+  const triggerGestureNotificationPrompt = () => {
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'default' &&
+        typeof Notification.requestPermission === 'function'
+      ) {
+        void Notification.requestPermission().catch(() => undefined);
+      }
+    } catch {
+      // ignore unsupported notification APIs
+    }
+  };
+
   const handleNext = () => {
     const next = getNextIntroSlideIndex(activeIndex, INTRO_ONBOARDING_SLIDES.length);
     if (next === null) {
+      triggerGestureNotificationPrompt();
       onComplete();
       return;
     }
     setActiveIndex(next);
+  };
+
+  const handleSkip = () => {
+    triggerGestureNotificationPrompt();
+    onComplete();
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -122,7 +143,7 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
           <button
             type="button"
             data-testid="intro-skip-btn"
-            onClick={onComplete}
+            onClick={handleSkip}
             className="min-h-[38px] px-3.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
           >
             Atla

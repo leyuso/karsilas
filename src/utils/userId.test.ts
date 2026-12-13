@@ -1,6 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { STANDARD_UUID_REGEX, isValidUuid, toSupabaseUuid } from './userId';
+import {
+  DEFAULT_FALLBACK_NICKNAME,
+  STANDARD_UUID_REGEX,
+  cacheUserNickname,
+  getCachedUserNickname,
+  isValidUuid,
+  resolveNonEmptyNickname,
+  toSupabaseUuid,
+} from './userId';
 
 describe('toSupabaseUuid — deterministic Firebase UID -> RFC-4122 UUID conversion', () => {
   it('returns existing valid UUIDs lowercased without modification', () => {
@@ -44,3 +52,65 @@ describe('toSupabaseUuid — deterministic Firebase UID -> RFC-4122 UUID convers
     assert.equal(isValidUuid(null), false);
   });
 });
+
+describe('resolveNonEmptyNickname — guaranteed non-null nickname chain', () => {
+  it('respects exact priority order and trims whitespace', () => {
+    assert.equal(
+      resolveNonEmptyNickname({
+        formNickname: '  Deniz  ',
+        profileNickname: 'EskiAd',
+        firebaseDisplayName: 'GoogleAd',
+      }),
+      'Deniz'
+    );
+    assert.equal(
+      resolveNonEmptyNickname({
+        formNickname: '   ',
+        profileNickname: null,
+        fullName: 'Ece Yılmaz',
+        displayName: 'Ece',
+      }),
+      'Ece Yılmaz'
+    );
+    assert.equal(
+      resolveNonEmptyNickname({
+        formNickname: '',
+        profileNickname: undefined,
+        firebaseDisplayName: 'Mert Kaya',
+      }),
+      'Mert Kaya'
+    );
+    assert.equal(
+      resolveNonEmptyNickname({
+        formNickname: null,
+        profileNickname: '',
+        cachedNickname: 'Selin',
+      }),
+      'Selin'
+    );
+  });
+
+  it('always falls back to Kullanıcı when all inputs are empty or null', () => {
+    assert.equal(resolveNonEmptyNickname({}), DEFAULT_FALLBACK_NICKNAME);
+    assert.equal(
+      resolveNonEmptyNickname({
+        formNickname: '   ',
+        profileNickname: null,
+        fullName: '',
+        displayName: null,
+        firebaseDisplayName: ' ',
+        cachedNickname: null,
+      }),
+      'Kullanıcı'
+    );
+  });
+
+  it('caches and retrieves nickname across raw Firebase UID and converted Supabase UUID', () => {
+    const rawUid = 'fb_nick_cache_test_uid_123';
+    const uuid = toSupabaseUuid(rawUid);
+    cacheUserNickname(rawUid, '  Burak  ');
+    assert.equal(getCachedUserNickname(rawUid), 'Burak');
+    assert.equal(getCachedUserNickname(uuid), 'Burak');
+  });
+});
+

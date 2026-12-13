@@ -32,7 +32,7 @@ import {
   RECOVERY_LINK_EXPIRED_ERROR,
   validateRecoveryNewPassword,
 } from './passwordRecoveryService';
-import { toSupabaseUuid } from '../utils/userId';
+import { cacheUserNickname, toSupabaseUuid } from '../utils/userId';
 
 export interface AuthSession {
   userId: string;
@@ -418,20 +418,25 @@ export async function buildSessionFromSupabaseUser(
         : metaPhotoUrls;
 
   const savedPresetAvatar =
-    persistedPhotoUrls.length === 0
-      ? findPresetAvatar(profileRow?.avatar_url) ??
-        findPresetAvatar(
+    findPresetAvatar(profileRow?.avatar_id) ??
+    findPresetAvatar(profileRow?.avatar_url) ??
+    (persistedPhotoUrls.length === 0
+      ? findPresetAvatar(
           typeof user.user_metadata?.avatar_url === 'string'
             ? user.user_metadata.avatar_url
             : null
         )
-      : null;
+      : null);
 
-  const resolvedAvatarUrl =
-    persistedPhotoUrls[0] || savedPresetAvatar?.src || genderDefaultAvatar;
+  const resolvedAvatarUrl = savedPresetAvatar
+    ? formatPresetAvatarValue(savedPresetAvatar.id)
+    : persistedPhotoUrls[0] || genderDefaultAvatar;
   const finalPhotoUrls =
-    persistedPhotoUrls.length > 0 ? persistedPhotoUrls : [resolvedAvatarUrl];
+    persistedPhotoUrls.length > 0
+      ? persistedPhotoUrls
+      : [savedPresetAvatar?.src ?? genderDefaultAvatar];
 
+  cacheUserNickname(user.id, resolvedNickname);
   saveLocalUserPhotoUrls(user.id, persistedPhotoUrls);
 
   // Always sync full profile fields to public.profiles on login / app open so existing
@@ -456,9 +461,10 @@ export async function buildSessionFromSupabaseUser(
       profession: resolvedProfession,
       category: resolvedCategory,
       statusNote: resolvedStatusNote,
-      avatarUrl:
-        persistedPhotoUrls[0] ??
-        (savedPresetAvatar ? formatPresetAvatarValue(savedPresetAvatar.id) : null),
+      avatarId: savedPresetAvatar ? savedPresetAvatar.id : null,
+      avatarUrl: savedPresetAvatar
+        ? formatPresetAvatarValue(savedPresetAvatar.id)
+        : (persistedPhotoUrls[0] ?? null),
       photos: persistedPhotoUrls,
       radiusMeters: resolvedRadius,
     });
@@ -602,7 +608,8 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
       'Şu an yakın çevrede sohbete açığım.';
 
     const dbPhotos = sanitizeProfilePhotoUrls(existingRow?.photos, existingRow?.avatar_url);
-    const savedPreset = dbPhotos.length === 0 ? findPresetAvatar(existingRow?.avatar_url) : null;
+    const savedPreset =
+      findPresetAvatar(existingRow?.avatar_id) ?? findPresetAvatar(existingRow?.avatar_url);
     const mergedPhotos =
       dbPhotos.length > 0
         ? dbPhotos
@@ -610,9 +617,13 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
           ? [photoUrl]
           : [];
     const defaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
-    const resolvedAvatarUrl =
-      mergedPhotos[0] ?? (savedPreset ? formatPresetAvatarValue(savedPreset.id) : defaultAvatar);
-    const finalPhotoUrls = mergedPhotos.length > 0 ? mergedPhotos : [savedPreset?.src ?? defaultAvatar];
+    const resolvedAvatarUrl = savedPreset
+      ? formatPresetAvatarValue(savedPreset.id)
+      : (mergedPhotos[0] ?? defaultAvatar);
+    const finalPhotoUrls =
+      mergedPhotos.length > 0 ? mergedPhotos : [savedPreset?.src ?? defaultAvatar];
+
+    cacheUserNickname(supabaseUserId, resolvedNickname);
 
     const session: AuthSession = {
       userId: supabaseUserId,
@@ -647,7 +658,10 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
       profession: session.profession,
       category: session.category,
       statusNote: session.statusNote,
-      avatarUrl: mergedPhotos[0] ?? (savedPreset ? formatPresetAvatarValue(savedPreset.id) : null),
+      avatarId: savedPreset ? savedPreset.id : null,
+      avatarUrl: savedPreset
+        ? formatPresetAvatarValue(savedPreset.id)
+        : (mergedPhotos[0] ?? null),
       photos: mergedPhotos,
       radiusMeters: session.radiusMeters,
     });

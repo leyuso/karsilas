@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { auth as firebaseAuth } from '../lib/firebase';
 import type {
   BlindZone,
   ChatMessage,
@@ -24,20 +25,49 @@ import {
   normalizeProfileIntent,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
-  parseNearbyActiveCountRpcResult,
+  parseNearbyProfilesRpcData,
   sanitizeProfilePhotoUrls,
-  type NearbyUserRpcRow,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
 import { resolveAvatarUrl } from './avatarUrlService';
 import { sanitizeChatImageUrl } from './chatPhotoService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
-import { toSupabaseUuid } from '../utils/userId';
+import {
+  cacheUserNickname,
+  getCachedUserNickname,
+  resolveNonEmptyNickname,
+  toSupabaseUuid,
+} from '../utils/userId';
 
 const normalizeIntent = normalizeProfileIntent;
 export const normalizeGender = normalizeProfileGender;
 
 export type SupabaseProfileRow = RawSupabaseProfileRow;
+
+/**
+ * Resolves a guaranteed non-empty nickname for a Supabase user UUID, using explicit
+ * form/profile candidates first, then Firebase displayName, then cached nickname, then 'Kullanıcı'.
+ */
+export function resolveProfileNickname(
+  userId: string,
+  candidates?: {
+    formNickname?: string | null;
+    profileNickname?: string | null;
+    fullName?: string | null;
+    displayName?: string | null;
+  }
+): string {
+  const safe = resolveNonEmptyNickname({
+    formNickname: candidates?.formNickname,
+    profileNickname: candidates?.profileNickname,
+    fullName: candidates?.fullName,
+    displayName: candidates?.displayName,
+    firebaseDisplayName: firebaseAuth.currentUser?.displayName,
+    cachedNickname: getCachedUserNickname(userId),
+  });
+  cacheUserNickname(userId, safe);
+  return safe;
+}
 
 /**
  * Executes an upsert/update against `public.profiles`, always logging Supabase errors
@@ -64,6 +94,17 @@ async function executeProfileWrite(
     payload.id = supabaseUserId;
   }
 
+  // Always guarantee a non-empty `nickname` on EVERY profiles upsert or update
+  // so PostgreSQL NOT NULL constraints on `profiles.nickname` can never fail.
+  const rawNickname = typeof payload.nickname === 'string' ? payload.nickname : null;
+  const rawFullName = typeof payload.full_name === 'string' ? payload.full_name : null;
+  const rawDisplayName = typeof payload.display_name === 'string' ? payload.display_name : null;
+  payload.nickname = resolveProfileNickname(supabaseUserId, {
+    formNickname: rawNickname,
+    fullName: rawFullName,
+    displayName: rawDisplayName,
+  });
+
   for (let attempt = 0; attempt < 12; attempt++) {
     const query =
       mode === 'upsert'
@@ -83,7 +124,7 @@ async function executeProfileWrite(
     });
 
     const missingCol = parseMissingColumnFromPostgrestError(error.message);
-    if (missingCol && missingCol in payload && missingCol !== 'id') {
+    if (missingCol && missingCol in payload && missingCol !== 'id' && missingCol !== 'nickname') {
       delete payload[missingCol];
       if (Object.keys(payload).length === 0) {
         return { ok: false, error: error.message };
@@ -107,11 +148,17 @@ export async function ensureUserProfileUpsert(params: {
   category?: IntentId;
   statusNote?: string;
   avatarUrl?: string | null;
+  avatarId?: string | null;
   photos?: string[];
   radiusMeters?: RadiusMeters;
+  selectiveVisibility?: boolean;
+  theme?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
-    const cleanName = params.nickname.trim() || 'Misafir';
+    const supabaseUserId = toSupabaseUuid(params.userId);
+    const cleanName = resolveProfileNickname(supabaseUserId, {
+      formNickname: params.nickname,
+    });
     const cleanNote = params.statusNote?.trim() || null;
     const safeRadius = normalizeRadiusMeters(params.radiusMeters);
     const parsedAge =
@@ -119,16 +166,21 @@ export async function ensureUserProfileUpsert(params: {
         ? Math.round(params.age)
         : (computeAdultAgeFromBirthDate(params.birthDate) ?? null);
 
-    const hasPhotoArgs = params.photos !== undefined || params.avatarUrl !== undefined;
+    const hasPhotoArgs =
+      params.photos !== undefined ||
+      params.avatarUrl !== undefined ||
+      params.avatarId !== undefined;
     const cleanPhotos = hasPhotoArgs
       ? sanitizeProfilePhotoUrls(params.photos ?? [], params.avatarUrl ?? null)
       : undefined;
-    const presetAvatar = findPresetAvatar(params.avatarUrl);
+    const presetAvatar = findPresetAvatar(params.avatarId) ?? findPresetAvatar(params.avatarUrl);
     const persistedAvatarUrl = hasPhotoArgs
-      ? cleanPhotos?.[0] ?? (presetAvatar ? formatPresetAvatarValue(presetAvatar.id) : null)
+      ? presetAvatar
+        ? formatPresetAvatarValue(presetAvatar.id)
+        : cleanPhotos?.[0] ?? null
       : undefined;
+    const persistedAvatarId = hasPhotoArgs ? (presetAvatar ? presetAvatar.id : null) : undefined;
 
-    const supabaseUserId = toSupabaseUuid(params.userId);
     return await executeProfileWrite('upsert', supabaseUserId, {
       id: supabaseUserId,
       nickname: cleanName,
@@ -138,10 +190,13 @@ export async function ensureUserProfileUpsert(params: {
       category: params.category ?? 'coffee',
       bio: cleanNote,
       status_note: cleanNote,
+      avatar_id: persistedAvatarId,
       avatar_url: persistedAvatarUrl,
       photos: cleanPhotos,
       gender: params.gender ?? null,
       radius_meters: safeRadius,
+      selective_visibility: params.selectiveVisibility,
+      theme: params.theme,
       updated_at: new Date().toISOString(),
     });
   } catch (err) {
@@ -154,24 +209,81 @@ export async function ensureUserProfileUpsert(params: {
 }
 
 /**
+ * Instant auto-save helper for individual profile selections (gender, category, preset avatar,
+ * radar radius, selective visibility, theme). Always includes a guaranteed non-empty `nickname`.
+ */
+export async function patchUserProfileFieldsInSupabase(params: {
+  userId: string;
+  nickname?: string | null;
+  gender?: Gender | null;
+  category?: IntentId;
+  avatarId?: string | null;
+  avatarUrl?: string | null;
+  photos?: string[];
+  radiusMeters?: RadiusMeters;
+  selectiveVisibility?: boolean;
+  theme?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(params.userId);
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
+  }
+
+  const safeNickname = resolveProfileNickname(supabaseUserId, {
+    formNickname: params.nickname,
+  });
+
+  const payload: Record<string, unknown> = {
+    id: supabaseUserId,
+    nickname: safeNickname,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (params.gender !== undefined) payload.gender = params.gender;
+  if (params.category !== undefined) payload.category = params.category;
+  if (params.avatarId !== undefined) payload.avatar_id = params.avatarId;
+  if (params.avatarUrl !== undefined) payload.avatar_url = params.avatarUrl;
+  if (params.photos !== undefined) payload.photos = sanitizeProfilePhotoUrls(params.photos);
+  if (params.radiusMeters !== undefined) {
+    payload.radius_meters = normalizeRadiusMeters(params.radiusMeters);
+  }
+  if (params.selectiveVisibility !== undefined) {
+    payload.selective_visibility = params.selectiveVisibility;
+  }
+  if (params.theme !== undefined) {
+    payload.theme = params.theme;
+  }
+
+  return executeProfileWrite('upsert', supabaseUserId, payload);
+}
+
+/**
  * Immediately persists the user's ordered permanent photo URLs (`photos`, max 3)
  * and primary cover (`avatar_url = photos[0] || null`) to `public.profiles`.
- * Never writes temporary `blob:` URLs or base64 data URLs.
+ * Always includes a guaranteed non-empty `nickname`.
  */
 export async function persistUserPhotosInSupabase(
   userId: string,
-  rawPhotoUrls: string[]
+  rawPhotoUrls: string[],
+  options?: { nickname?: string | null; activePresetAvatarId?: string | null }
 ): Promise<{ ok: boolean; avatarUrl: string | null; photos: string[]; error?: string }> {
   const cleanPhotos = sanitizeProfilePhotoUrls(rawPhotoUrls);
-  const avatarUrl = cleanPhotos[0] ?? null;
+  const preset = findPresetAvatar(options?.activePresetAvatarId);
+  const avatarUrl = preset ? formatPresetAvatarValue(preset.id) : cleanPhotos[0] ?? null;
   const supabaseUserId = toSupabaseUuid(userId);
 
   if (!supabaseUserId) {
     return { ok: false, avatarUrl, photos: cleanPhotos, error: 'Kullanıcı oturumu bulunamadı.' };
   }
 
+  const safeNickname = resolveProfileNickname(supabaseUserId, {
+    formNickname: options?.nickname,
+  });
+
   const res = await executeProfileWrite('upsert', supabaseUserId, {
     id: supabaseUserId,
+    nickname: safeNickname,
+    avatar_id: preset ? preset.id : null,
     avatar_url: avatarUrl,
     photos: cleanPhotos,
     updated_at: new Date().toISOString(),
@@ -201,15 +313,18 @@ export async function persistUserPhotosInSupabase(
 }
 
 /**
- * Persists the current user's live GPS coordinates and active heartbeat directly to
- * `public.profiles` (`latitude`, `longitude`, `is_visible`, `last_seen`).
- * Always logs any Supabase update error via `console.error` so failures are never silent.
+ * Persists the current user's live GPS coordinates & Radar visibility directly via the
+ * Firebase-compatible `upsert_my_location` Supabase RPC (`p_user_id`, `p_lat`, `p_lng`,
+ * `p_radius_meters`, `p_nickname`). Does NOT depend on `auth.uid()`.
+ * When `isVisible` is false, persists hidden status with a guaranteed non-empty `nickname`.
  */
 export async function persistUserLocationToProfiles(params: {
   userId: string;
   lat: number;
   lng: number;
   isVisible: boolean;
+  radiusMeters?: RadiusMeters;
+  nickname?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(params.userId);
   if (!supabaseUserId) {
@@ -219,28 +334,40 @@ export async function persistUserLocationToProfiles(params: {
     return { ok: false, error: 'Geçersiz konum koordinatları.' };
   }
 
+  const safeRadius = normalizeRadiusMeters(params.radiusMeters ?? 500);
+  const safeNickname = resolveProfileNickname(supabaseUserId, {
+    formNickname: params.nickname,
+  });
+
+  if (!params.isVisible) {
+    return executeProfileWrite('upsert', supabaseUserId, {
+      id: supabaseUserId,
+      nickname: safeNickname,
+      latitude: params.lat,
+      longitude: params.lng,
+      is_visible: false,
+      radius_meters: safeRadius,
+      last_seen: new Date().toISOString(),
+    });
+  }
+
   try {
-    const { error } = await supabase
-      .from('profiles')
-      .upsert(
-        {
-          id: supabaseUserId,
-          latitude: params.lat,
-          longitude: params.lng,
-          is_visible: params.isVisible,
-          last_seen: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      );
+    const { error } = await supabase.rpc('upsert_my_location', {
+      p_user_id: supabaseUserId,
+      p_lat: params.lat,
+      p_lng: params.lng,
+      p_radius_meters: safeRadius,
+      p_nickname: safeNickname,
+    });
 
     if (error) {
-      console.error('profiles location/heartbeat update error:', error);
+      console.error('[Karşılaş Supabase] upsert_my_location RPC error:', error);
       return { ok: false, error: error.message };
     }
 
     return { ok: true };
   } catch (err) {
-    console.error('profiles location/heartbeat update error:', err);
+    console.error('[Karşılaş Supabase] upsert_my_location exception:', err);
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Konum kaydedilemedi.',
@@ -249,46 +376,30 @@ export async function persistUserLocationToProfiles(params: {
 }
 
 /**
- * Persists the current user's live GPS location via `public.profiles` (primary) and
- * optionally syncs `upsert_user_location` PostGIS RPC when available.
+ * Persists the current user's live GPS location via `upsert_my_location` RPC.
  */
 export async function upsertUserLocationRpc(
   lat: number,
   lng: number,
-  options?: { userId?: string; isVisible?: boolean }
+  options?: { userId?: string; isVisible?: boolean; radiusMeters?: RadiusMeters; nickname?: string | null }
 ): Promise<{ ok: boolean; error?: string }> {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     return { ok: false, error: 'Geçersiz konum koordinatları.' };
   }
 
-  if (options?.userId) {
-    return persistUserLocationToProfiles({
-      userId: options.userId,
-      lat,
-      lng,
-      isVisible: options.isVisible ?? true,
-    });
+  const resolvedId = options?.userId || firebaseAuth.currentUser?.uid || '';
+  if (!resolvedId) {
+    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
   }
 
-  try {
-    const { error } = await supabase.rpc('upsert_user_location', {
-      p_lat: lat,
-      p_lng: lng,
-    });
-
-    if (error) {
-      console.error('upsert_user_location error:', error);
-      return { ok: false, error: error.message };
-    }
-
-    return { ok: true };
-  } catch (err) {
-    console.error('upsert_user_location error:', err);
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Konum kaydedilemedi.',
-    };
-  }
+  return persistUserLocationToProfiles({
+    userId: resolvedId,
+    lat,
+    lng,
+    isVisible: options?.isVisible ?? true,
+    radiusMeters: options?.radiusMeters,
+    nickname: options?.nickname,
+  });
 }
 
 export async function fetchUserProfileFromSupabase(
@@ -344,34 +455,39 @@ export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
   radiusMeters: RadiusMeters
 ): Promise<{ ok: boolean; error?: string }> {
-  const supabaseUserId = toSupabaseUuid(user.id);
+  const supabaseUserId = toSupabaseUuid(user.id || firebaseAuth.currentUser?.uid || '');
   if (!supabaseUserId) {
     return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
   }
 
   const resolvedPhotosArray = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src));
   const selectedPreset =
-    resolvedPhotosArray.length === 0
-      ? findPresetAvatar(user.selectedAvatarId) ?? findPresetAvatar(user.photos[0]?.src)
-      : null;
-  const resolvedPrimaryPhoto =
-    resolvedPhotosArray[0] ?? (selectedPreset ? formatPresetAvatarValue(selectedPreset.id) : null);
+    findPresetAvatar(user.selectedAvatarId) ??
+    (resolvedPhotosArray.length === 0 ? findPresetAvatar(user.photos[0]?.src) : null);
+  const resolvedPrimaryPhoto = selectedPreset
+    ? formatPresetAvatarValue(selectedPreset.id)
+    : resolvedPhotosArray[0] ?? null;
+  const resolvedAvatarId = selectedPreset ? selectedPreset.id : null;
   const parsedAge =
     typeof user.age === 'number' && user.age >= 18 && user.age < 120
       ? Math.round(user.age)
       : (computeAdultAgeFromBirthDate(user.birthDate) ?? null);
   const cleanBio = user.liveNote.trim() || null;
+  const safeNickname = resolveProfileNickname(supabaseUserId, {
+    formNickname: user.firstName,
+  });
 
   // Strictly persist directly to `public.profiles` FIRST so DB errors are never swallowed
   const dbRes = await executeProfileWrite('upsert', supabaseUserId, {
     id: supabaseUserId,
-    nickname: user.firstName.trim(),
+    nickname: safeNickname,
     age: parsedAge,
     birth_date: user.birthDate || null,
     profession: user.occupation?.trim() || null,
     category: user.intent,
     bio: cleanBio,
     status_note: cleanBio,
+    avatar_id: resolvedAvatarId,
     avatar_url: resolvedPrimaryPhoto,
     photos: resolvedPhotosArray,
     gender: user.gender ?? null,
@@ -391,7 +507,7 @@ export async function updateUserProfileInSupabase(
     if (sessionData.session) {
       await supabase.auth.updateUser({
         data: {
-          full_name: user.firstName.trim(),
+          full_name: safeNickname,
           gender: user.gender ?? null,
           profession: user.occupation?.trim() || null,
           birth_date: user.birthDate ?? null,
@@ -545,26 +661,19 @@ export async function uploadCompressedPhotoBlobToSupabase(
 export async function clearMyLocationInSupabase(userId: string): Promise<void> {
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) return;
-  try {
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        is_visible: false,
-        last_seen: new Date().toISOString(),
-      })
-      .eq('id', supabaseUserId);
-    if (error) {
-      console.error('clear profiles visibility error:', error);
-    }
-  } catch (err) {
-    console.error('clear profiles visibility error:', err);
+  const res = await executeProfileWrite('update', supabaseUserId, {
+    is_visible: false,
+    last_seen: new Date().toISOString(),
+  });
+  if (!res.ok) {
+    console.error('clear profiles visibility error:', res.error);
   }
 }
 
 /**
- * Fetches nearby active users via the updated Supabase RPC `get_nearby_active_users`
- * (`{ user_lat, user_lng, radius_meters }`), which returns `SETOF jsonb` containing all
- * columns from `public.profiles` plus computed `distance_meters`.
+ * Fetches nearby active users via the Firebase-compatible `get_nearby_profiles` Supabase RPC
+ * (`{ p_user_id, p_lat, p_lng, p_radius_meters }`), which returns a JSONB array containing all
+ * `public.profiles` columns plus `distance_meters`. Does NOT depend on `auth.uid()`.
  */
 export async function fetchNearbyUsersViaRpc(params: {
   currentUserId: string;
@@ -576,96 +685,178 @@ export async function fetchNearbyUsersViaRpc(params: {
     return [];
   }
 
+  const supabaseUserId = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
+  if (!supabaseUserId) {
+    return [];
+  }
+
   const safeRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
 
   try {
-    const { data, error } = await supabase.rpc('get_nearby_active_users', {
-      user_lat: params.lat,
-      user_lng: params.lng,
-      radius_meters: safeRadiusMeters,
+    const { data, error } = await supabase.rpc('get_nearby_profiles', {
+      p_user_id: supabaseUserId,
+      p_lat: params.lat,
+      p_lng: params.lng,
+      p_radius_meters: safeRadiusMeters,
     });
 
     if (error) {
-      console.error('get_nearby_active_users error:', error);
+      console.error('[Karşılaş Supabase] get_nearby_profiles RPC error:', error);
       return [];
     }
 
-    const rpcRows = Array.isArray(data) ? (data as NearbyUserRpcRow[]) : [];
+    const rpcRows = parseNearbyProfilesRpcData(data);
     if (rpcRows.length === 0) {
       return [];
     }
 
     return mapNearbyUsersRpcRows(rpcRows, {
-      currentUserId: toSupabaseUuid(params.currentUserId),
+      currentUserId: supabaseUserId,
     });
   } catch (err) {
-    console.error('get_nearby_active_users error:', err);
+    console.error('[Karşılaş Supabase] get_nearby_profiles exception:', err);
     return [];
   }
 }
 
 /**
- * Calls the secure SECURITY DEFINER RPC `get_nearby_active_users_count` which returns
- * ONLY a single integer count of active users within `radiusMeters` (excluding the
- * caller and blocked users in both directions). Never fetches profiles or coordinates.
+ * Computes the accurate nearby active users count via `get_nearby_profiles` RPC
+ * (using `toSupabaseUuid`, never relying on `auth.uid()`).
  */
 export async function fetchNearbyActiveUsersCountRpc(params: {
+  currentUserId?: string;
   lat: number;
   lng: number;
   radiusMeters: RadiusMeters;
+  blockedIds?: string[];
 }): Promise<number> {
   if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
     return 0;
   }
 
-  const safeRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
-
-  try {
-    const { data, error } = await supabase.rpc('get_nearby_active_users_count', {
-      user_lat: params.lat,
-      user_lng: params.lng,
-      radius_meters: safeRadiusMeters,
-    });
-
-    if (error) {
-      console.error('get_nearby_active_users_count error:', error);
-      return 0;
-    }
-
-    return parseNearbyActiveCountRpcResult(data) ?? 0;
-  } catch (err) {
-    console.error('get_nearby_active_users_count error:', err);
+  const supabaseUserId = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
+  if (!supabaseUserId) {
     return 0;
   }
+
+  const nearby = await fetchNearbyUsersViaRpc({
+    currentUserId: supabaseUserId,
+    lat: params.lat,
+    lng: params.lng,
+    radiusMeters: params.radiusMeters,
+  });
+
+  if (!params.blockedIds || params.blockedIds.length === 0) {
+    return nearby.length;
+  }
+
+  const blockedSet = new Set(params.blockedIds.map((id) => toSupabaseUuid(id)));
+  return nearby.filter((p) => !blockedSet.has(toSupabaseUuid(p.id))).length;
 }
 
 export async function swipeUserRpc(params: {
+  currentUserId?: string;
   targetId: string;
   action: 'like' | 'pass';
 }): Promise<{ ok: boolean; matched: boolean; matchId?: string }> {
   const targetUuid = toSupabaseUuid(params.targetId);
+  const currentUuid = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
   if (!targetUuid) return { ok: false, matched: false };
+
+  // 1. Try existing RPC first (works for native Supabase Auth users)
   try {
     const { data, error } = await supabase.rpc('swipe_user', {
       p_target_id: targetUuid,
       p_action: params.action,
     });
 
-    if (error) {
+    if (!error) {
+      const payload = (Array.isArray(data) ? data[0] : data) as
+        | { matched?: boolean; match_id?: string }
+        | null
+        | undefined;
+
+      return {
+        ok: true,
+        matched: Boolean(payload?.matched),
+        matchId: payload?.match_id ? String(payload.match_id) : undefined,
+      };
+    }
+  } catch {
+    // Fall through to Firebase-Auth-compatible direct table writes below
+  }
+
+  // 2. Direct table fallback using deterministic `toSupabaseUuid` (no `auth.uid()` required)
+  if (!currentUuid) {
+    return { ok: false, matched: false };
+  }
+
+  try {
+    const { error: swipeErr } = await supabase.from('swipes').upsert(
+      {
+        from_user: currentUuid,
+        to_user: targetUuid,
+        action: params.action,
+      },
+      { onConflict: 'from_user,to_user' }
+    );
+
+    if (swipeErr) {
+      console.error('[Karşılaş Supabase] direct swipes upsert error:', swipeErr);
       return { ok: false, matched: false };
     }
 
-    const payload = (Array.isArray(data) ? data[0] : data) as
-      | { matched?: boolean; match_id?: string }
-      | null
-      | undefined;
+    if (params.action !== 'like') {
+      return { ok: true, matched: false };
+    }
 
-    return {
-      ok: true,
-      matched: Boolean(payload?.matched),
-      matchId: payload?.match_id ? String(payload.match_id) : undefined,
-    };
-  } catch {
+    const { data: reciprocal } = await supabase
+      .from('swipes')
+      .select('from_user')
+      .eq('from_user', targetUuid)
+      .eq('to_user', currentUuid)
+      .eq('action', 'like')
+      .maybeSingle();
+
+    if (!reciprocal) {
+      return { ok: true, matched: false };
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: existingMatches } = await supabase
+      .from('matches')
+      .select('id, user_a, user_b, expires_at')
+      .gt('expires_at', nowIso);
+
+    if (Array.isArray(existingMatches)) {
+      const existing = existingMatches.find(
+        (m) =>
+          (m.user_a === currentUuid && m.user_b === targetUuid) ||
+          (m.user_a === targetUuid && m.user_b === currentUuid)
+      );
+      if (existing?.id) {
+        return { ok: true, matched: true, matchId: String(existing.id) };
+      }
+    }
+
+    const expiresAtIso = new Date(Date.now() + MATCH_TTL_MS).toISOString();
+    const { data: created, error: matchErr } = await supabase
+      .from('matches')
+      .insert({
+        user_a: currentUuid,
+        user_b: targetUuid,
+        expires_at: expiresAtIso,
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (!matchErr && created?.id) {
+      return { ok: true, matched: true, matchId: String(created.id) };
+    }
+
+    return { ok: true, matched: false };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] swipe fallback exception:', err);
     return { ok: false, matched: false };
   }
 }

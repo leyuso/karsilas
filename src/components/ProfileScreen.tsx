@@ -105,9 +105,13 @@ interface ProfileScreenProps {
   blockedUsers: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
+  pushSyncVersion?: number;
   onChangeTheme: (next: ThemePreference) => void;
   onUpdateProfile: (
     updates: Partial<CurrentUserProfile>
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
+  onInstantPatchProfile?: (
+    patch: Partial<CurrentUserProfile>
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
   onSyncProfilePhotos?: (cleanPhotoUrls: string[]) => void;
@@ -136,10 +140,10 @@ function extractValidEditablePhotos(
 }
 
 function resolveInitialPresetAvatarId(user: CurrentUserProfile): string | null {
-  const uploaded = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src), null, MAX_PROFILE_PHOTOS);
-  if (uploaded.length > 0) return null;
   const fromField = findPresetAvatar(user.selectedAvatarId);
   if (fromField) return fromField.id;
+  const uploaded = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src), null, MAX_PROFILE_PHOTOS);
+  if (uploaded.length > 0) return null;
   const fromPrimary = findPresetAvatar(user.photos[0]?.src);
   if (fromPrimary) return fromPrimary.id;
   return getDefaultAvatarForGender(user.gender).id;
@@ -154,8 +158,10 @@ export function ProfileScreen({
   blockedUsers,
   notificationPrefs,
   themePreference,
+  pushSyncVersion = 0,
   onChangeTheme,
   onUpdateProfile,
+  onInstantPatchProfile,
   onHydrateProfile,
   onSyncProfilePhotos,
   onChangeRadius,
@@ -206,7 +212,7 @@ export function ProfileScreen({
     return () => {
       active = false;
     };
-  }, []);
+  }, [pushSyncVersion]);
 
   const resolvedSupabaseUserId = toSupabaseUuid(user.id || firebaseAuth.currentUser?.uid || '');
 
@@ -277,15 +283,15 @@ export function ProfileScreen({
         row.bio?.trim() || row.status_note?.trim() || current.liveNote;
 
       const defaultAvatar = getDefaultAvatarForGender(hydratedGender);
-      const savedPresetAvatar =
-        cleanPhotoUrls.length === 0 ? findPresetAvatar(row.avatar_url) : null;
+      const explicitPresetAvatar =
+        findPresetAvatar(row.avatar_id) ?? findPresetAvatar(row.avatar_url);
       const effectivePresetAvatar =
-        cleanPhotoUrls.length === 0
-          ? savedPresetAvatar ??
-            findPresetAvatar(current.selectedAvatarId) ??
+        explicitPresetAvatar ??
+        (cleanPhotoUrls.length === 0
+          ? findPresetAvatar(current.selectedAvatarId) ??
             findPresetAvatar(current.photos[0]?.src) ??
             defaultAvatar
-          : null;
+          : null);
 
       const displayPhotos =
         cleanPhotoUrls.length > 0
@@ -312,7 +318,7 @@ export function ProfileScreen({
         occupation: hydratedProfession,
         intent: hydratedIntent,
         liveNote: hydratedBio,
-        selectedAvatarId: cleanPhotoUrls.length > 0 ? null : (effectivePresetAvatar?.id ?? null),
+        selectedAvatarId: effectivePresetAvatar?.id ?? null,
         photos: displayPhotos,
       });
 
@@ -330,9 +336,7 @@ export function ProfileScreen({
             alt: `${hydratedNickname} profil fotoğrafı ${idx + 1}`,
           }))
         );
-        setEditSelectedAvatarId(
-          cleanPhotoUrls.length > 0 ? null : (effectivePresetAvatar ?? defaultAvatar).id
-        );
+        setEditSelectedAvatarId(effectivePresetAvatar ? effectivePresetAvatar.id : null);
       }
     },
     [onHydrateProfile]
@@ -363,12 +367,14 @@ export function ProfileScreen({
       .filter((item) => isValidPersistablePhotoUrl(item.src))
       .slice(0, MAX_PROFILE_PHOTOS);
 
+    const fallbackPresetId =
+      validPhotos.length === 0
+        ? (findPresetAvatar(editSelectedAvatarId)?.id ??
+          getDefaultAvatarForGender(editGender || user.gender).id)
+        : null;
+
     setEditPhotos(validPhotos);
-    if (validPhotos.length > 0) {
-      setEditSelectedAvatarId(null);
-    } else {
-      setEditSelectedAvatarId((prev) => prev ?? getDefaultAvatarForGender(editGender || user.gender).id);
-    }
+    setEditSelectedAvatarId(fallbackPresetId);
 
     const cleanUrls = sanitizeProfilePhotoUrls(
       validPhotos.map((p) => p.src),
@@ -378,7 +384,10 @@ export function ProfileScreen({
 
     onSyncProfilePhotos?.(cleanUrls);
 
-    void persistUserPhotosInSupabase(resolvedSupabaseUserId, cleanUrls).then((res) => {
+    void persistUserPhotosInSupabase(resolvedSupabaseUserId, cleanUrls, {
+      nickname: editNickname.trim() || user.firstName,
+      activePresetAvatarId: fallbackPresetId,
+    }).then((res) => {
       if (!res.ok) {
         setEditError(
           res.error
@@ -393,6 +402,22 @@ export function ProfileScreen({
     editDirtyRef.current = true;
     setEditGender(nextGender);
     setEditError(null);
+    void Promise.resolve(onInstantPatchProfile?.({ gender: nextGender })).then((res) => {
+      if (res && res.ok === false && res.error) {
+        setEditError(`Cinsiyet kaydedilemedi: ${res.error}`);
+      }
+    });
+  };
+
+  const handleSelectEditIntent = (nextIntent: IntentId) => {
+    editDirtyRef.current = true;
+    setEditIntent(nextIntent);
+    setEditError(null);
+    void Promise.resolve(onInstantPatchProfile?.({ intent: nextIntent })).then((res) => {
+      if (res && res.ok === false && res.error) {
+        setEditError(`Kategori kaydedilemedi: ${res.error}`);
+      }
+    });
   };
 
   const handleUploadEditPhoto = async (file: File) => {
@@ -409,9 +434,18 @@ export function ProfileScreen({
   const handleSelectAbstractAvatar = (avatar: AbstractAvatarOption) => {
     editDirtyRef.current = true;
     setEditError(null);
-    setEditPhotos([]);
     setEditSelectedAvatarId(avatar.id);
     onNotify(`${avatar.label} avatarı seçildi.`);
+
+    void Promise.resolve(
+      onInstantPatchProfile?.({
+        selectedAvatarId: avatar.id,
+      })
+    ).then((res) => {
+      if (res && res.ok === false && res.error) {
+        setEditError(`Avatar kaydedilemedi: ${res.error}`);
+      }
+    });
   };
 
   const handleSaveProfile = async (e: FormEvent) => {
@@ -456,14 +490,18 @@ export function ProfileScreen({
     }
 
     const resolvedGender: Gender | undefined = editGender || user.gender;
-    const chosenPresetAvatar =
-      findPresetAvatar(editSelectedAvatarId) ?? getDefaultAvatarForGender(resolvedGender);
+    const explicitPresetAvatar = findPresetAvatar(editSelectedAvatarId);
+    const fallbackPresetAvatar = getDefaultAvatarForGender(resolvedGender);
     const cleanUrls = sanitizeProfilePhotoUrls(
       editPhotos.map((item) => item.src),
       null,
       MAX_PROFILE_PHOTOS
     );
-    const resolvedSelectedAvatarId = cleanUrls.length > 0 ? null : chosenPresetAvatar.id;
+    const resolvedSelectedAvatarId = explicitPresetAvatar
+      ? explicitPresetAvatar.id
+      : cleanUrls.length > 0
+        ? null
+        : fallbackPresetAvatar.id;
 
     const normalizedPhotos =
       cleanUrls.length > 0
@@ -476,7 +514,7 @@ export function ProfileScreen({
         : [
             {
               id: 'primary_avatar',
-              src: chosenPresetAvatar.src,
+              src: (explicitPresetAvatar ?? fallbackPresetAvatar).src,
               alt: `${editNickname.trim()} profil görseli`,
               objectPosition: 'center 20%',
             },
@@ -547,14 +585,68 @@ export function ProfileScreen({
           onSubmit={handleSaveProfile}
           className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-8 space-y-4"
         >
-          {/* Up to 3 Profile Photos + Optional Abstract Avatar Picker */}
-          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3.5">
+          {/* Active Profile Visual Preview + Up to 3 Profile Photos + Preset Avatar Picker */}
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3.5 shadow-none">
+            {(() => {
+              const activePreset = findPresetAvatar(editSelectedAvatarId);
+              const primaryUploadedSrc = editPhotos[0]
+                ? (resolveAvatarUrl(editPhotos[0].src) ?? editPhotos[0].src)
+                : null;
+              const activePreviewSrc =
+                activePreset?.src ??
+                primaryUploadedSrc ??
+                getDefaultAvatarForGender(editGender || user.gender).src;
+              const isPresetActive = Boolean(activePreset) || !primaryUploadedSrc;
+
+              return (
+                <div
+                  data-testid="edit-active-avatar-preview"
+                  className="flex items-center gap-3 pb-3 border-b border-slate-200/70 dark:border-white/[0.06]"
+                >
+                  <div className="w-14 h-14 rounded-full p-[2px] border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070913] shrink-0 overflow-hidden shadow-none">
+                    <SafePortrait
+                      src={activePreviewSrc}
+                      fallbackSrc={getDefaultAvatarForGender(editGender || user.gender).src}
+                      alt={editNickname || 'Aktif profil görseli'}
+                      initials={(editNickname || 'K').slice(0, 1)}
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                        Aktif Profil Görselin
+                      </span>
+                      <span
+                        data-testid="active-avatar-badge"
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-none ${
+                          isPresetActive
+                            ? 'bg-neon-gradient border-transparent text-white'
+                            : 'bg-cyan-50 border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:border-[#00E5FF]/35 dark:text-[#00E5FF]'
+                        }`}
+                      >
+                        {isPresetActive ? 'Ana Avatar' : 'Ana Fotoğraf'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">
+                      {activePreset
+                        ? `${activePreset.label} avatarı Radar ve Profil kartında gösteriliyor.`
+                        : primaryUploadedSrc
+                          ? 'İlk yüklediğin fotoğraf profil kapağın olarak kullanılıyor.'
+                          : 'Aşağıdan fotoğraf yükleyebilir veya bir avatar seçebilirsin.'}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
+
             <ProfilePhotoUploader
               photos={editPhotos}
               onChange={handleEditPhotosChange}
               onUploadFile={handleUploadEditPhoto}
+              presetAvatarActive={Boolean(findPresetAvatar(editSelectedAvatarId))}
               label="Profil Fotoğrafları (En fazla 3)"
-              helperText="Fotoğrafların cihazında küçültülüp yüklenir. İlk fotoğraf profil kapağın olur."
+              helperText="Fotoğrafların cihazında küçültülüp yüklenir. Fotoğraf yüklediğinde veya 'Ana yap' dediğinde ana görselin olur."
             />
 
             <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
@@ -563,8 +655,7 @@ export function ProfileScreen({
               </span>
               <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
                 {ABSTRACT_AVATARS.map((avatar) => {
-                  const selected =
-                    editPhotos.length === 0 && editSelectedAvatarId === avatar.id;
+                  const selected = editSelectedAvatarId === avatar.id;
                   return (
                     <button
                       key={avatar.id}
@@ -716,11 +807,10 @@ export function ProfileScreen({
                   <button
                     key={option.id}
                     type="button"
-                    onClick={() => {
-                      editDirtyRef.current = true;
-                      setEditIntent(option.id);
-                    }}
-                    className={`min-h-[48px] px-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    data-testid={`edit-intent-${option.id}`}
+                    aria-pressed={selected}
+                    onClick={() => handleSelectEditIntent(option.id)}
+                    className={`min-h-[48px] px-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer shadow-none ${
                       selected
                         ? 'bg-neon-gradient-subtle border-cyan-500/60 dark:border-[#00E5FF]/60 text-slate-900 dark:text-[#F8FAFC]'
                         : 'bg-white dark:bg-[#101426] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-[#94A3B8]'
@@ -811,8 +901,8 @@ export function ProfileScreen({
               <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
                 <SafePortrait
                   src={
+                    findPresetAvatar(user.selectedAvatarId)?.src ??
                     resolveAvatarUrl(user.photos[0]?.src) ??
-                    resolveAvatarUrl(user.selectedAvatarId) ??
                     undefined
                   }
                   fallbackSrc={getDefaultAvatarForGender(user.gender).src}

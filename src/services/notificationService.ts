@@ -332,8 +332,12 @@ export async function ensureMatchOnAcceptRequest(
   const requesterUuid = toSupabaseUuid(requesterUserId);
   if (!currentUuid || !requesterUuid) return { ok: false };
 
-  // 1. Try existing swipe_user RPC (which creates the mutual match if requester already swiped like)
-  const swipeRes = await swipeUserRpc({ targetId: requesterUuid, action: 'like' });
+  // 1. Try existing swipe_user RPC (or Firebase-safe direct swipes/matches fallback)
+  const swipeRes = await swipeUserRpc({
+    currentUserId: currentUuid,
+    targetId: requesterUuid,
+    action: 'like',
+  });
   if (swipeRes.ok && swipeRes.matched && swipeRes.matchId) {
     return { ok: true, matchId: swipeRes.matchId };
   }

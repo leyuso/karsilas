@@ -17,6 +17,8 @@ interface ProfilePhotoUploaderProps {
   onChange: (nextPhotos: ManagedPhotoItem[]) => void;
   /** Optional async uploader (e.g. Supabase Storage in Edit Profile). If omitted, keeps compressed dataUrl + blob locally until form submit. */
   onUploadFile?: (file: File) => Promise<{ ok: boolean; publicUrl?: string; error?: string }>;
+  /** When true, user currently uses a preset avatar; slot 0 shows "Ana yap" so tapping switches back to the photo. */
+  presetAvatarActive?: boolean;
   compact?: boolean;
   label?: string;
   helperText?: string;
@@ -26,6 +28,7 @@ export function ProfilePhotoUploader({
   photos,
   onChange,
   onUploadFile,
+  presetAvatarActive = false,
   compact = false,
   label = 'Profil Fotoğrafları',
   helperText = 'En fazla 3 fotoğraf ekleyebilirsin. İlk fotoğraf profil kapağın olur.',
@@ -94,7 +97,8 @@ export function ProfilePhotoUploader({
   };
 
   const handleMakePrimary = (index: number) => {
-    if (index <= 0 || index >= photos.length) return;
+    if (index < 0 || index >= photos.length) return;
+    if (index === 0 && !presetAvatarActive) return;
     const picked = photos[index];
     const rest = photos.filter((_, i) => i !== index);
     onChange([picked, ...rest]);
@@ -120,16 +124,16 @@ export function ProfilePhotoUploader({
       <div className="grid grid-cols-3 gap-2.5">
         {slots.map((photo, idx) => {
           const isBusy = busySlot === idx;
-          const isPrimary = idx === 0;
+          const isPrimary = idx === 0 && !presetAvatarActive;
 
           if (photo) {
             return (
               <div
                 key={photo.id}
                 data-testid={`photo-slot-${idx}`}
-                className={`relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#070913] border ${
+                className={`relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#070913] border shadow-none ${
                   isPrimary
-                    ? 'border-cyan-500 dark:border-[#00E5FF]/60 dark:shadow-[0_0_14px_rgba(0,229,255,0.16)]'
+                    ? 'border-cyan-500 dark:border-[#00E5FF]/60'
                     : 'border-slate-200 dark:border-white/12'
                 } ${compact ? 'aspect-square' : 'aspect-[4/5]'}`}
               >

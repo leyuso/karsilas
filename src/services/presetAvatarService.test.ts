@@ -7,7 +7,11 @@ import {
   isPresetAvatarValue,
 } from './complianceService';
 import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
-import { mapNearbyUsersRpcRows, sanitizeProfilePhotoUrls } from './radarDiscoveryService';
+import {
+  mapNearbyUsersRpcRows,
+  parseNearbyProfilesRpcData,
+  sanitizeProfilePhotoUrls,
+} from './radarDiscoveryService';
 
 describe('Preset Avatar Resolution & Persistence', () => {
   it('formats and resolves every built-in preset avatar by token, id, and canonical SVG URI', () => {
@@ -77,4 +81,41 @@ describe('Preset Avatar Resolution & Persistence', () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].photos[0]?.src, femalePreset.src);
   });
+
+  it('prioritizes an explicitly activated preset avatar even when peer also has uploaded photos', () => {
+    const malePreset = ABSTRACT_AVATARS.find((a) => a.id === 'avatar_silhouette_male');
+    assert.ok(malePreset);
+
+    const rows = mapNearbyUsersRpcRows(
+      [
+        {
+          id: 'peer-2',
+          nickname: 'Kaan',
+          category: 'social',
+          bio: 'Sahilde yürüyorum',
+          avatar_id: 'avatar_silhouette_male',
+          avatar_url: formatPresetAvatarValue('avatar_silhouette_male'),
+          photos: ['https://example.supabase.co/storage/v1/object/public/avatars/peer-2/pic1.jpg'],
+          distance_meters: 85,
+          last_seen: new Date().toISOString(),
+        },
+      ],
+      {}
+    );
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].photos[0]?.src, malePreset.src);
+  });
+
+  it('parses get_nearby_profiles JSONB array responses (both direct arrays and JSON strings)', () => {
+    const sample = [
+      { id: 'u1', nickname: 'Ada', distance_meters: 40 },
+      { id: 'u2', nickname: 'Mert', distance_meters: 120 },
+    ];
+    assert.equal(parseNearbyProfilesRpcData(sample).length, 2);
+    assert.equal(parseNearbyProfilesRpcData(JSON.stringify(sample)).length, 2);
+    assert.equal(parseNearbyProfilesRpcData(null).length, 0);
+    assert.equal(parseNearbyProfilesRpcData('invalid-json').length, 0);
+  });
 });
+

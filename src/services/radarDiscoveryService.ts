@@ -6,7 +6,7 @@ import type {
   RadiusMeters,
 } from '../types/radar';
 import { calculateHaversineDistanceMeters } from './locationService';
-import { getDefaultAvatarForGender } from './complianceService';
+import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService';
 import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
 
 export { resolveAvatarUrl };
@@ -30,6 +30,7 @@ export interface RawSupabaseProfileRow {
   id: string;
   full_name?: string | null;
   nickname?: string | null;
+  display_name?: string | null;
   gender?: string | null;
   profession?: string | null;
   birth_date?: string | null;
@@ -37,6 +38,7 @@ export interface RawSupabaseProfileRow {
   category?: string | null;
   bio?: string | null;
   status_note?: string | null;
+  avatar_id?: string | null;
   avatar_url?: string | null;
   photos?: string[] | string | null;
   latitude?: number | string | null;
@@ -44,6 +46,8 @@ export interface RawSupabaseProfileRow {
   location_name?: string | null;
   district?: string | null;
   is_visible?: boolean | null;
+  selective_visibility?: boolean | null;
+  theme?: string | null;
   radar_radius?: number | string | null;
   radius_meters?: number | string | null;
   last_seen?: string | null;
@@ -118,6 +122,7 @@ export interface NearbyUserRpcRow {
   id?: string | null;
   nickname?: string | null;
   full_name?: string | null;
+  display_name?: string | null;
   age?: number | string | null;
   birth_date?: string | null;
   gender?: string | null;
@@ -125,12 +130,43 @@ export interface NearbyUserRpcRow {
   bio?: string | null;
   status_note?: string | null;
   category?: string | null;
+  avatar_id?: string | null;
   avatar_url?: string | null;
   photos?: string[] | string | null;
   distance_meters?: number | string | null;
   last_seen?: string | null;
   updated_at?: string | null;
+  visible_until?: string | null;
+  location_name?: string | null;
+  district?: string | null;
   get_nearby_active_users?: NearbyUserRpcRow | null;
+  get_nearby_profiles?: NearbyUserRpcRow | null;
+}
+
+/**
+ * Safely parses the JSONB array returned by `get_nearby_profiles` (or legacy array rows)
+ * into a flat array of NearbyUserRpcRow objects.
+ */
+export function parseNearbyProfilesRpcData(raw: unknown): NearbyUserRpcRow[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is NearbyUserRpcRow => Boolean(item && typeof item === 'object'));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item): item is NearbyUserRpcRow => Boolean(item && typeof item === 'object')
+        );
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }
 
 export function isValidIntentId(raw?: string | null): raw is IntentId {
@@ -393,10 +429,15 @@ export function mapNearbyUsersRpcRows(
     const row =
       rawEntry &&
       typeof rawEntry === 'object' &&
-      rawEntry.get_nearby_active_users &&
-      typeof rawEntry.get_nearby_active_users === 'object'
-        ? rawEntry.get_nearby_active_users
-        : rawEntry;
+      rawEntry.get_nearby_profiles &&
+      typeof rawEntry.get_nearby_profiles === 'object'
+        ? rawEntry.get_nearby_profiles
+        : rawEntry &&
+            typeof rawEntry === 'object' &&
+            rawEntry.get_nearby_active_users &&
+            typeof rawEntry.get_nearby_active_users === 'object'
+          ? rawEntry.get_nearby_active_users
+          : rawEntry;
     if (!row || typeof row !== 'object') continue;
 
     const uid = String(row.user_id ?? row.id ?? '').trim();
@@ -409,6 +450,7 @@ export function mapNearbyUsersRpcRows(
     const displayName =
       (row.nickname ?? '').trim() ||
       (row.full_name ?? '').trim() ||
+      (row.display_name ?? '').trim() ||
       (enriched?.nickname ?? '').trim() ||
       (enriched?.full_name ?? '').trim() ||
       'Kullanıcı';
@@ -424,7 +466,14 @@ export function mapNearbyUsersRpcRows(
     const gender = normalizeProfileGender(row.gender ?? enriched?.gender);
     const defaultAvatarSrc = getDefaultAvatarForGender(gender).src;
 
-    // Prioritize avatar_url and photos returned directly from get_nearby_users (with profiles fallback)
+    // Check if the user explicitly activated a preset avatar (`avatar_url: 'preset:...'` or `avatar_id`)
+    const activePreset =
+      findPresetAvatar(row.avatar_url) ??
+      findPresetAvatar(row.avatar_id) ??
+      findPresetAvatar(enriched?.avatar_url) ??
+      findPresetAvatar(enriched?.avatar_id);
+
+    // Prioritize active preset avatar if selected, otherwise uploaded avatar_url + photos
     const rpcUrls = sanitizeProfilePhotoUrls(
       row.photos,
       row.avatar_url
@@ -435,12 +484,11 @@ export function mapNearbyUsersRpcRows(
     );
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
-    for (const candidate of [
-      row.avatar_url,
-      ...rpcUrls,
-      enriched?.avatar_url,
-      ...enrichedUrls,
-    ]) {
+    const visualCandidates = activePreset
+      ? [activePreset.src]
+      : [row.avatar_url, ...rpcUrls, enriched?.avatar_url, ...enrichedUrls];
+
+    for (const candidate of visualCandidates) {
       const resolved = resolveAvatarUrl(candidate);
       if (!resolved) continue;
       if (seenUrls.has(resolved)) continue;

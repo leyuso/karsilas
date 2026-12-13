@@ -15,9 +15,14 @@ import {
 import {
   ABSTRACT_AVATARS,
   checkProfanityOrAbuse,
+  findPresetAvatar,
 } from '../services/complianceService';
 import { validateFullName } from '../services/authService';
 import { uploadProfileAvatarToSupabase } from '../services/betaSupabaseService';
+import {
+  isPushSupported,
+  subscribeToPushNotifications,
+} from '../utils/pushNotifications';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
 
@@ -88,12 +93,20 @@ export function OnboardingFlow({
       return;
     }
 
+    // Request Web Push opt-in directly inside the user tap gesture (iOS Safari/PWA compatible)
+    if (isPushSupported() && Notification.permission === 'default') {
+      void subscribeToPushNotifications(initialUser.id);
+    }
+
+    const matchedPreset = findPresetAvatar(avatarSrc);
+
     onComplete(
       {
         ...initialUser,
         firstName: nickname.trim(),
         lastInitial: '',
         occupation: occupation.trim() || undefined,
+        selectedAvatarId: matchedPreset ? matchedPreset.id : null,
         photos: [
           {
             id: `avatar_${Date.now()}`,

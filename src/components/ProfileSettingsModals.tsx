@@ -272,14 +272,14 @@ export function ProfileSettingsModals({
       aria-modal="true"
       aria-labelledby="profile-settings-modal-title"
       data-testid={activeModal === 'privacy' ? 'legal-hub-modal' : `profile-modal-${activeModal}`}
-      className="absolute inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+      className="absolute inset-0 z-[90] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
     >
-      <div className="w-full max-w-[398px] max-h-[86%] rounded-3xl bg-[#0D101D] border border-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden animate-toast-enter">
+      <div className="w-full max-w-[398px] max-h-[86%] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 shadow-[0_20px_50px_rgba(15,23,42,0.18)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden animate-toast-enter">
         {/* Modal Header */}
-        <div className="px-4 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
           <h2
             id="profile-settings-modal-title"
-            className="text-sm font-bold text-[#F8FAFC] tracking-tight truncate"
+            className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] tracking-tight truncate"
           >
             {modalTitle[activeModal]}
           </h2>
@@ -287,7 +287,7 @@ export function ProfileSettingsModals({
             type="button"
             onClick={handleClose}
             aria-label="Kapat"
-            className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/12 text-[#94A3B8] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/12 text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" strokeWidth={2.2} />
           </button>
@@ -299,36 +299,36 @@ export function ProfileSettingsModals({
             <>
               {blockedUsers.length === 0 ? (
                 <div className="py-8 text-center space-y-2.5">
-                  <div className="mx-auto w-12 h-12 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center">
-                    <UserX className="w-5 h-5 text-[#94A3B8]" strokeWidth={2} />
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center justify-center">
+                    <UserX className="w-5 h-5 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
                   </div>
-                  <p className="text-sm font-semibold text-[#F8FAFC]">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
                     Engellenen kullanıcı yok
                   </p>
-                  <p className="text-xs text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
+                  <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
                     Sohbette bildirdiğin veya engellediğin kişiler burada görünür ve radarda bir
                     daha karşına çıkmaz.
                   </p>
                 </div>
               ) : (
-                <div className="divide-y divide-white/[0.07] rounded-2xl bg-[#101426] border border-white/10 overflow-hidden">
+                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
                   {blockedUsers.map((person) => (
                     <div
                       key={person.id}
                       className="px-3.5 py-3 flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[#F8FAFC] truncate">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
                           {person.displayName}
                         </p>
                         {person.areaLabel && (
-                          <p className="text-[11px] text-[#94A3B8] truncate">{person.areaLabel}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">{person.areaLabel}</p>
                         )}
                       </div>
                       <button
                         type="button"
                         onClick={() => onUnblockUser(person.id)}
-                        className="min-h-[34px] px-3 rounded-lg bg-white/[0.07] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                        className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
                       >
                         Engeli Kaldır
                       </button>
@@ -341,60 +341,60 @@ export function ProfileSettingsModals({
 
           {activeModal === 'account' && (
             <div className="space-y-3">
-              <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.06]">
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.06]">
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
-                    <Mail className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                    <Mail className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                     E-posta
                   </span>
-                  <span className="text-xs font-semibold text-[#F8FAFC] truncate">
+                  <span className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
                     {accountEmail}
                   </span>
                 </div>
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
-                    <User className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                    <User className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                     Ad Soyad
                   </span>
                   <span
                     data-testid="account-modal-name"
-                    className="text-xs font-semibold text-[#F8FAFC] truncate"
+                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
                   >
                     {displayName}
                   </span>
                 </div>
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
-                    <Calendar className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                    <Calendar className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                     Yaş
                   </span>
                   <span
                     data-testid="account-modal-age"
-                    className="text-xs font-semibold text-[#F8FAFC] tabular-nums"
+                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] tabular-nums"
                   >
                     {resolveAccountDisplayAge(user.birthDate, user.age)}
                   </span>
                 </div>
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
-                    <Users className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                    <Users className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                     Cinsiyet
                   </span>
                   <span
                     data-testid="account-modal-gender"
-                    className="text-xs font-semibold text-[#F8FAFC]"
+                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC]"
                   >
                     {user.gender ? GENDER_LABELS[user.gender] : 'Belirtilmedi'}
                   </span>
                 </div>
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-[#94A3B8] shrink-0">
-                    <Briefcase className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                    <Briefcase className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                     Meslek
                   </span>
                   <span
                     data-testid="account-modal-profession"
-                    className="text-xs font-semibold text-[#F8FAFC] truncate"
+                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
                   >
                     {user.occupation?.trim() || 'Belirtilmedi'}
                   </span>
@@ -407,7 +407,7 @@ export function ProfileSettingsModals({
                   handleClose();
                   onOpenEditProfile();
                 }}
-                className="w-full min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#F8FAFC] transition-colors cursor-pointer"
+                className="w-full min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.08] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer"
               >
                 Profil Bilgilerini Düzenle
               </button>
@@ -416,17 +416,17 @@ export function ProfileSettingsModals({
 
           {activeModal === 'password' && (
             <form onSubmit={handlePasswordSubmit} className="space-y-3.5">
-              <p className="text-xs text-[#94A3B8] leading-relaxed">
+              <p className="text-xs text-slate-500 dark:text-[#94A3B8] leading-relaxed">
                 Hesap güvenliğin için güçlü bir şifre belirle.
               </p>
 
               <div>
-                <label htmlFor="modal-new-password" className="block text-xs text-[#94A3B8] mb-1.5">
+                <label htmlFor="modal-new-password" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
                   Yeni Şifre
                 </label>
                 <div className="relative">
                   <KeyRound
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -436,13 +436,13 @@ export function ProfileSettingsModals({
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Güçlü bir şifre oluşturun"
                     autoComplete="new-password"
-                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPw((prev) => !prev)}
                     aria-label={showNewPw ? 'Yeni şifreyi gizle' : 'Yeni şifreyi göster'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
                   >
                     {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -467,8 +467,8 @@ export function ProfileSettingsModals({
                             key={rule.label}
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors ${
                               rule.ok
-                                ? 'bg-[#10B981]/12 border-[#10B981]/35 text-[#6EE7B7]'
-                                : 'bg-[#070913] border-white/[0.08] text-[#94A3B8]'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-[#10B981]/12 dark:border-[#10B981]/35 dark:text-[#6EE7B7]'
+                                : 'bg-slate-100 border-slate-200 text-slate-500 dark:bg-[#070913] dark:border-white/[0.08] dark:text-[#94A3B8]'
                             }`}
                           >
                             <CheckCircle2 className="w-3 h-3 shrink-0" strokeWidth={2.2} />
@@ -483,13 +483,13 @@ export function ProfileSettingsModals({
               <div>
                 <label
                   htmlFor="modal-confirm-password"
-                  className="block text-xs text-[#94A3B8] mb-1.5"
+                  className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5"
                 >
                   Yeni Şifre (Tekrar)
                 </label>
                 <div className="relative">
                   <KeyRound
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -498,13 +498,13 @@ export function ProfileSettingsModals({
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     autoComplete="new-password"
-                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPw((prev) => !prev)}
                     aria-label={showConfirmPw ? 'Tekrar şifresini gizle' : 'Tekrar şifresini göster'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
                   >
                     {showConfirmPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -514,7 +514,7 @@ export function ProfileSettingsModals({
               {pwError && (
                 <p
                   role="alert"
-                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/30 rounded-xl px-3 py-2"
+                  className="text-xs font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/30 rounded-xl px-3 py-2"
                 >
                   {pwError}
                 </p>
@@ -523,7 +523,7 @@ export function ProfileSettingsModals({
               {pwSuccess && (
                 <p
                   role="status"
-                  className="text-xs font-medium text-[#6EE7B7] bg-[#10B981]/12 border border-[#10B981]/35 rounded-xl px-3 py-2 flex items-center gap-2"
+                  className="text-xs font-medium text-emerald-700 dark:text-[#6EE7B7] bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/35 rounded-xl px-3 py-2 flex items-center gap-2"
                 >
                   <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={2} />
                   <span>{pwSuccess}</span>
@@ -533,7 +533,7 @@ export function ProfileSettingsModals({
               <button
                 type="submit"
                 disabled={pwLoading}
-                className="w-full min-h-[46px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[46px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60"
               >
                 {pwLoading ? 'Güncelleniyor...' : 'Şifreyi Güncelle'}
               </button>
@@ -542,7 +542,7 @@ export function ProfileSettingsModals({
 
           {activeModal === 'notifications' && (
             <div className="space-y-3" data-testid="notifications-settings-list">
-              <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.06]">
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.06]">
                 {(
                   [
                     {
@@ -589,11 +589,11 @@ export function ProfileSettingsModals({
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-1.5">
-                          <RowIcon className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                        <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] flex items-center gap-1.5">
+                          <RowIcon className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                           <span>{item.title}</span>
                         </p>
-                        <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-snug">
+                        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5 leading-snug">
                           {item.desc}
                         </p>
                       </div>
@@ -606,7 +606,9 @@ export function ProfileSettingsModals({
                         disabled={isSubSettingDisabled}
                         onClick={() => handleToggleNotif(item.key)}
                         className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer disabled:cursor-not-allowed ${
-                          enabled ? 'bg-neon-gradient shadow-neon-cyan' : 'bg-white/15'
+                          enabled
+                            ? 'bg-neon-gradient dark:shadow-neon-cyan'
+                            : 'bg-slate-300 dark:bg-white/15'
                         }`}
                       >
                         <span
@@ -625,14 +627,14 @@ export function ProfileSettingsModals({
                   type="button"
                   data-testid="request-browser-notif-btn"
                   onClick={() => void handleRequestBrowserNotifPermission()}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#00E5FF]/12 hover:bg-[#00E5FF]/20 border border-[#00E5FF]/35 text-xs font-semibold text-[#00E5FF] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/12 dark:hover:bg-[#00E5FF]/20 dark:border-[#00E5FF]/35 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <Bell className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
                   <span>Tarayıcı Bildirimlerine İzin Ver</span>
                 </button>
               )}
 
-              <p className="text-[11px] text-[#94A3B8] leading-relaxed px-1">
+              <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-relaxed px-1">
                 {notifPermission === 'granted'
                   ? 'Tarayıcı bildirim izni açık. Sekme arka plandayken yeni karşılaşma ve mesajlarda anında uyarılırsın.'
                   : notifPermission === 'denied'
@@ -651,15 +653,15 @@ export function ProfileSettingsModals({
               <form
                 onSubmit={handleFeedbackSubmit}
                 data-testid="feedback-form"
-                className="rounded-2xl bg-[#101426] border border-white/10 p-3.5 space-y-3"
+                className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 p-3.5 space-y-3"
               >
-                <div className="flex items-center gap-2 text-[#F8FAFC]">
-                  <Scale className="w-4 h-4 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                <div className="flex items-center gap-2 text-slate-900 dark:text-[#F8FAFC]">
+                  <Scale className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
                   <div>
                     <h3 className="text-xs font-bold">
                       Yardım, Geri Bildirim &amp; Güvenlik Talebi
                     </h3>
-                    <p className="text-[10.5px] text-[#94A3B8]">
+                    <p className="text-[10.5px] text-slate-500 dark:text-[#94A3B8]">
                       Önerilerini, teknik hataları veya güvenlik bildirimlerini ilet.
                     </p>
                   </div>
@@ -668,7 +670,7 @@ export function ProfileSettingsModals({
                 <div>
                   <label
                     htmlFor="feedback-topic-select"
-                    className="block text-[11px] text-[#94A3B8] mb-1"
+                    className="block text-[11px] text-slate-600 dark:text-[#94A3B8] mb-1"
                   >
                     Bildirim Konusu
                   </label>
@@ -677,7 +679,7 @@ export function ProfileSettingsModals({
                     data-testid="feedback-topic-select"
                     value={feedbackTopic}
                     onChange={(e) => setFeedbackTopic(e.target.value as FeedbackTopicId)}
-                    className="w-full min-h-[40px] rounded-xl bg-[#070913] border border-white/12 px-3 text-xs text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/12 px-3 text-xs text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   >
                     {FEEDBACK_TOPICS.map((topic) => (
                       <option key={topic.id} value={topic.id}>
@@ -690,7 +692,7 @@ export function ProfileSettingsModals({
                 <div>
                   <label
                     htmlFor="feedback-email-input"
-                    className="block text-[11px] text-[#94A3B8] mb-1"
+                    className="block text-[11px] text-slate-600 dark:text-[#94A3B8] mb-1"
                   >
                     İletişim E-postası
                   </label>
@@ -701,14 +703,14 @@ export function ProfileSettingsModals({
                     value={feedbackEmail}
                     onChange={(e) => setFeedbackEmail(e.target.value)}
                     placeholder="E-posta adresiniz"
-                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-[#070913] border border-white/12 px-3 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/12 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="feedback-description-input"
-                    className="block text-[11px] text-[#94A3B8] mb-1"
+                    className="block text-[11px] text-slate-600 dark:text-[#94A3B8] mb-1"
                   >
                     Açıklama (en az 10 karakter)
                   </label>
@@ -722,12 +724,12 @@ export function ProfileSettingsModals({
                       setFeedbackError(null);
                     }}
                     placeholder="Gözlemlediğin sorunu, önerini veya güvenlik talebini yaz..."
-                    className="w-full rounded-xl bg-[#070913] border border-white/12 px-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF] resize-none"
+                    className="w-full rounded-xl bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/12 px-3 py-2 text-xs text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
                   />
                 </div>
 
                 {feedbackError && (
-                  <p role="alert" className="text-[11px] font-medium text-[#FCA5A5]">
+                  <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-[#FCA5A5]">
                     {feedbackError}
                   </p>
                 )}
@@ -743,28 +745,28 @@ export function ProfileSettingsModals({
               </form>
 
               {feedbackRecords.length > 0 && (
-                <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
                     Gönderilen Bildirimlerim
                   </p>
                   <div className="space-y-2">
                     {feedbackRecords.map((item) => (
                       <div
                         key={item.id}
-                        className="rounded-xl bg-[#070913] border border-white/[0.07] p-2.5 space-y-1"
+                        className="rounded-xl bg-white dark:bg-[#070913] border border-slate-200/80 dark:border-white/[0.07] p-2.5 space-y-1"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[#00E5FF]">
+                          <span className="font-mono text-[11px] font-bold text-cyan-600 dark:text-[#00E5FF]">
                             {item.referenceCode}
                           </span>
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-semibold text-emerald-300">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-400/30 text-[10px] font-semibold dark:text-emerald-300">
                             {item.status}
                           </span>
                         </div>
-                        <p className="text-[11px] font-semibold text-[#F8FAFC]">
+                        <p className="text-[11px] font-semibold text-slate-900 dark:text-[#F8FAFC]">
                           {item.topicLabel}
                         </p>
-                        <p className="text-[11px] text-[#94A3B8] line-clamp-2">
+                        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] line-clamp-2">
                           {item.description}
                         </p>
                       </div>
@@ -773,16 +775,16 @@ export function ProfileSettingsModals({
                 </div>
               )}
 
-              <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-1 text-[11px] text-[#94A3B8] leading-relaxed">
-                <div className="flex items-center gap-2 text-xs text-[#F8FAFC] font-semibold mb-1">
-                  <HelpCircle className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1 text-[11px] text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                <div className="flex items-center gap-2 text-xs text-slate-900 dark:text-[#F8FAFC] font-semibold mb-1">
+                  <HelpCircle className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                   <span>Doğrudan İletişim</span>
                 </div>
                 <p>
                   Destek ve Güvenlik:{' '}
                   <a
                     href={`mailto:${SUPPORT_EMAIL}`}
-                    className="font-semibold text-[#00E5FF] hover:underline"
+                    className="font-semibold text-cyan-600 dark:text-[#00E5FF] hover:underline"
                   >
                     {SUPPORT_EMAIL}
                   </a>
@@ -793,7 +795,7 @@ export function ProfileSettingsModals({
                     href={OFFICIAL_WEB_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-semibold text-[#F8FAFC] hover:text-[#00E5FF]"
+                    className="font-semibold text-slate-900 dark:text-[#F8FAFC] hover:text-cyan-600 dark:hover:text-[#00E5FF]"
                   >
                     {OFFICIAL_WEB_URL}
                   </a>
@@ -808,7 +810,7 @@ export function ProfileSettingsModals({
               <div
                 role="tablist"
                 aria-label="Yasal bilgi sekmeleri"
-                className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#070913] border border-white/10"
+                className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
               >
                 {(
                   [
@@ -826,10 +828,10 @@ export function ProfileSettingsModals({
                       aria-selected={active}
                       data-testid={`legal-tab-${tab.id}`}
                       onClick={() => setLegalTab(tab.id)}
-                      className={`min-h-[34px] px-1.5 rounded-xl text-[10.5px] font-bold transition-all cursor-pointer ${
+                      className={`min-h-[34px] px-1.5 rounded-xl text-[10.5px] font-bold transition-all cursor-pointer shadow-none transform-gpu ${
                         active
-                          ? 'bg-neon-gradient text-white shadow-neon-cyan'
-                          : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                          ? 'bg-neon-gradient text-white'
+                          : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
                       }`}
                     >
                       {tab.label}
@@ -840,15 +842,15 @@ export function ProfileSettingsModals({
 
               {legalTab === 'kvkk' && (
                 <div data-testid="legal-kvkk-content" className="space-y-2.5">
-                  <div className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
-                      <ShieldCheck className="w-4 h-4 text-[#10B981]" strokeWidth={2} />
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[#F8FAFC]">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
                         KVKK 2026/347 · Takma Ad Minimizasyonu &amp; Sıfır Biyometri
                       </h3>
-                      <p className="text-[11px] text-[#CBD5E1] mt-1 leading-relaxed">
+                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
                         Gerçek ad-soyad, T.C. kimlik numarası, kimlik görseli veya biyometrik yüz
                         verisi toplanmaz. Yalnızca seçtiğin takma ad (nick), e-posta ve isteğe
                         bağlı profil görselin işlenir. Aydınlatma metni açık rızayla hiçbir
@@ -857,15 +859,15 @@ export function ProfileSettingsModals({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/14 border border-[#00E5FF]/30 flex items-center justify-center shrink-0">
-                      <MapPin className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
+                      <MapPin className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[#F8FAFC]">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
                         Yalnızca Aktif Oturum Konumu &amp; 30 dk Sohbet İmhası
                       </h3>
-                      <p className="text-[11px] text-[#CBD5E1] mt-1 leading-relaxed">
+                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
                         Konumun yalnızca sen Görünürüm modunu açık tuttuğun sürece işlenir ve
                         kapattığında anında sıfırlanır. Sohbet içerikleri 30 dakika sonunda
                         otomatik olarak silinir.
@@ -873,19 +875,19 @@ export function ProfileSettingsModals({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[#8B5CF6]/14 border border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
-                      <Server className="w-4 h-4 text-[#A78BFA]" strokeWidth={2} />
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                      <Server className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[#F8FAFC]">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
                         AB (Frankfurt) Şifreli Altyapı &amp; KVKK m.11
                       </h3>
-                      <p className="text-[11px] text-[#CBD5E1] mt-1 leading-relaxed">
+                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
                         Verilerin şifreli AB (Frankfurt) Supabase altyapısında standart sözleşme
                         güvenceleriyle korunur. KVKK m.11 kapsamındaki silme, erişim ve düzeltme
                         haklarını Profil ekranından veya{' '}
-                        <strong className="text-[#F8FAFC]">{SUPPORT_EMAIL}</strong> üzerinden
+                        <strong className="text-slate-900 dark:text-[#F8FAFC]">{SUPPORT_EMAIL}</strong> üzerinden
                         kullanabilirsin.
                       </p>
                     </div>
@@ -896,7 +898,7 @@ export function ProfileSettingsModals({
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="legal-ext-kvkk"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#00E5FF]/10 hover:bg-[#00E5FF]/18 border border-[#00E5FF]/30 text-xs font-semibold text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
                   >
                     <span>KVKK Aydınlatma Metni (Web)</span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
@@ -906,36 +908,36 @@ export function ProfileSettingsModals({
 
               {legalTab === 'policy5651' && (
                 <div data-testid="legal-5651-content" className="space-y-2.5">
-                  <div className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[#EC4899]/14 border border-[#EC4899]/30 flex items-center justify-center shrink-0">
-                      <Clock className="w-4 h-4 text-[#EC4899]" strokeWidth={2} />
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-pink-50 dark:bg-[#EC4899]/14 border border-pink-200 dark:border-[#EC4899]/30 flex items-center justify-center shrink-0">
+                      <Clock className="w-4 h-4 text-pink-600 dark:text-[#EC4899]" strokeWidth={2} />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[#F8FAFC]">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
                         30 dk Sohbet Silme vs. 2 Yıllık İzole 5651 Trafik Logları
                       </h3>
-                      <p className="text-[11px] text-[#CBD5E1] mt-1 leading-relaxed">
+                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
                         Sohbet mesaj içerikleri 30 dakika sonunda otomatik silinir. Buna karşılık
                         5651 sayılı Kanun ve 7590 sayılı düzenlemeler gereği zorunlu olan teknik
                         trafik kayıtları (IP adresi, kaynak/hedef port, zaman damgası ve SHA-256
                         hash bütünlüğü — mesaj içeriği hariç) izole güvenlik ortamında{' '}
-                        <strong className="text-[#F8FAFC]">2 yıl</strong> boyunca saklanır.
+                        <strong className="text-slate-900 dark:text-[#F8FAFC]">2 yıl</strong> boyunca saklanır.
                       </p>
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[#EF4444]/14 border border-[#EF4444]/35 flex items-center justify-center shrink-0">
-                      <ShieldAlert className="w-4 h-4 text-[#EF4444]" strokeWidth={2} />
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-[#EF4444]/14 border border-red-200 dark:border-[#EF4444]/35 flex items-center justify-center shrink-0">
+                      <ShieldAlert className="w-4 h-4 text-red-600 dark:text-[#EF4444]" strokeWidth={2} />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-[#F8FAFC]">
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
                         2–4 Saat Hızlı Kaldırma &amp; 18+ Sıfır Tolerans
                       </h3>
-                      <p className="text-[11px] text-[#CBD5E1] mt-1 leading-relaxed">
+                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
                         Karşılaş yalnızca 18 yaş ve üzeri kullanıcılar içindir. 18 yaş altı
                         şüphesi, taciz, dolandırıcılık ve acil güvenlik ihbarları en geç{' '}
-                        <strong className="text-emerald-300">2–4 saat içinde</strong> incelenir;
+                        <strong className="text-emerald-700 dark:text-emerald-300">2–4 saat içinde</strong> incelenir;
                         ihlal tespitinde hesap derhal kapatılır.
                       </p>
                     </div>
@@ -947,7 +949,7 @@ export function ProfileSettingsModals({
                       target="_blank"
                       rel="noopener noreferrer"
                       data-testid="legal-ext-gizlilik"
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#00E5FF]/10 hover:bg-[#00E5FF]/18 border border-[#00E5FF]/30 text-xs font-semibold text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
                     >
                       <span>Gizlilik &amp; 5651 Politikası (Web)</span>
                       <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
@@ -957,10 +959,10 @@ export function ProfileSettingsModals({
                       target="_blank"
                       rel="noopener noreferrer"
                       data-testid="legal-ext-kosullar"
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/12 text-xs font-semibold text-[#F8FAFC] flex items-center justify-between gap-2 transition-colors"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.05] dark:hover:bg-white/10 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] flex items-center justify-between gap-2 transition-colors"
                     >
                       <span>Kullanım Koşulları (Web)</span>
-                      <ExternalLink className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2.2} />
+                      <ExternalLink className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
                     </a>
                   </div>
                 </div>
@@ -968,9 +970,9 @@ export function ProfileSettingsModals({
 
               {legalTab === 'imprint' && (
                 <div data-testid="legal-imprint-content" className="space-y-2.5">
-                  <div className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 space-y-2.5 text-[11px] text-[#CBD5E1]">
-                    <div className="flex items-center gap-2 text-[#F8FAFC] font-bold text-xs mb-1">
-                      <Building2 className="w-4 h-4 text-[#00E5FF]" />
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 space-y-2.5 text-[11px] text-slate-600 dark:text-[#CBD5E1]">
+                    <div className="flex items-center gap-2 text-slate-900 dark:text-[#F8FAFC] font-bold text-xs mb-1">
+                      <Building2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" />
                       <span>Künye ve İletişim</span>
                     </div>
                     {[
@@ -982,10 +984,10 @@ export function ProfileSettingsModals({
                     ].map(([label, val]) => (
                       <div
                         key={label}
-                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 py-1.5 border-b border-white/[0.06] last:border-b-0"
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 py-1.5 border-b border-slate-200/75 dark:border-white/[0.06] last:border-b-0"
                       >
-                        <span className="text-[#94A3B8]">{label}</span>
-                        <span className="font-semibold text-[#F8FAFC] sm:text-right">{val}</span>
+                        <span className="text-slate-500 dark:text-[#94A3B8]">{label}</span>
+                        <span className="font-semibold text-slate-900 dark:text-[#F8FAFC] sm:text-right">{val}</span>
                       </div>
                     ))}
                   </div>
@@ -995,7 +997,7 @@ export function ProfileSettingsModals({
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="legal-ext-kunye"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#00E5FF]/10 hover:bg-[#00E5FF]/18 border border-[#00E5FF]/30 text-xs font-semibold text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
                   >
                     <span>Künye ve İletişim (Web)</span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
@@ -1010,15 +1012,15 @@ export function ProfileSettingsModals({
               {/* Option 1: Account Freeze */}
               <div
                 data-testid="account-freeze-card"
-                className="rounded-2xl bg-[#101426] border border-white/[0.09] p-3.5 space-y-3"
+                className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 space-y-3"
               >
                 <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                    <PauseCircle className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                  <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                    <PauseCircle className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-[#F8FAFC]">Hesabı Geçici Dondur</h3>
-                    <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-relaxed">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">Hesabı Geçici Dondur</h3>
+                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5 leading-relaxed">
                       Görünürlüğünü ve konum kaydını duraklatır. Hesabın silinmez; dilediğin zaman
                       tekrar giriş yaparak devam edebilirsin.
                     </p>
@@ -1031,7 +1033,7 @@ export function ProfileSettingsModals({
                     handleClose();
                     onDeactivateAccount('freeze');
                   }}
-                  className="w-full min-h-[42px] rounded-xl bg-white/[0.07] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#F8FAFC] transition-colors cursor-pointer"
+                  className="w-full min-h-[42px] rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer"
                 >
                   Hesabı Geçici Dondur
                 </button>
@@ -1040,18 +1042,18 @@ export function ProfileSettingsModals({
               {/* Option 2: Permanent Hard Delete */}
               <div
                 data-testid="account-hard-delete-card"
-                className="rounded-2xl bg-[#EF4444]/10 border border-[#EF4444]/35 p-3.5 space-y-3"
+                className="rounded-2xl bg-red-50/80 dark:bg-[#EF4444]/10 border border-red-200 dark:border-[#EF4444]/35 p-3.5 space-y-3"
               >
                 <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-[#EF4444]/18 border border-[#EF4444]/40 flex items-center justify-center shrink-0">
-                    <AlertTriangle className="w-4 h-4 text-[#EF4444]" strokeWidth={2} />
+                  <div className="w-8 h-8 rounded-xl bg-red-100 dark:bg-[#EF4444]/18 border border-red-200 dark:border-[#EF4444]/40 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4 text-red-600 dark:text-[#EF4444]" strokeWidth={2} />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-[#FCA5A5]">
+                    <h3 className="text-sm font-bold text-red-700 dark:text-[#FCA5A5]">
                       Hesabı Kalıcı Sil (Tüm Verileri Yok Et)
                     </h3>
-                    <p className="text-[11px] text-[#FECACA]/90 mt-0.5 leading-relaxed">
-                      <strong className="text-white">Kalıcı İmha:</strong> Profil kaydın, kör
+                    <p className="text-[11px] text-red-700/85 dark:text-[#FECACA]/90 mt-0.5 leading-relaxed">
+                      <strong className="text-red-900 dark:text-white">Kalıcı İmha:</strong> Profil kaydın, kör
                       bölgelerin, ayarların ve aktif oturumların geri döndürülemez biçimde silinir.
                     </p>
                   </div>
@@ -1060,7 +1062,7 @@ export function ProfileSettingsModals({
                 <div>
                   <label
                     htmlFor="hard-delete-confirm-input"
-                    className="block text-[11px] font-medium text-[#FECACA] mb-1.5"
+                    className="block text-[11px] font-medium text-red-700 dark:text-[#FECACA] mb-1.5"
                   >
                     Kalıcı silmeyi onaylamak için aşağıya <strong>SİL</strong> yaz:
                   </label>
@@ -1072,7 +1074,7 @@ export function ProfileSettingsModals({
                     onChange={(e) => setDeleteConfirmText(e.target.value)}
                     placeholder="SİL"
                     autoComplete="off"
-                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-[#070913] border border-[#EF4444]/40 px-3 text-base font-bold tracking-wider text-[#F8FAFC] placeholder:text-[#94A3B8]/40 focus:outline-none focus:border-[#EF4444]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-white dark:bg-[#070913] border border-red-300 dark:border-[#EF4444]/40 px-3 text-base font-bold tracking-wider text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/40 focus:outline-none focus:border-red-500 dark:focus:border-[#EF4444]"
                   />
                 </div>
 
@@ -1088,7 +1090,7 @@ export function ProfileSettingsModals({
                   className={`w-full min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
                     isHardDeleteConfirmed
                       ? 'bg-[#EF4444] hover:bg-[#DC2626] text-white cursor-pointer'
-                      : 'bg-[#161B2E] border border-white/10 text-[#94A3B8] cursor-not-allowed'
+                      : 'bg-slate-200 dark:bg-[#161B2E] border border-slate-300/70 dark:border-white/10 text-slate-500 dark:text-[#94A3B8] cursor-not-allowed'
                   }`}
                 >
                   <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />

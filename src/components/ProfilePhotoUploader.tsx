@@ -105,13 +105,13 @@ export function ProfilePhotoUploader({
   return (
     <div data-testid="profile-photo-uploader" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-[#CBD5E1] flex items-center gap-1.5">
-          <Camera className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2} />
+        <span className="text-xs font-medium text-slate-700 dark:text-[#CBD5E1] flex items-center gap-1.5">
+          <Camera className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
           <span>{label}</span>
         </span>
         <span
           data-testid="photo-upload-count"
-          className="text-[11px] font-semibold text-[#94A3B8] tabular-nums"
+          className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums"
         >
           {photos.length}/{MAX_PROFILE_PHOTOS}
         </span>
@@ -127,10 +127,10 @@ export function ProfilePhotoUploader({
               <div
                 key={photo.id}
                 data-testid={`photo-slot-${idx}`}
-                className={`relative rounded-2xl overflow-hidden bg-[#070913] border ${
+                className={`relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#070913] border ${
                   isPrimary
-                    ? 'border-[#00E5FF]/60 shadow-[0_0_14px_rgba(0,229,255,0.16)]'
-                    : 'border-white/12'
+                    ? 'border-cyan-500 dark:border-[#00E5FF]/60 dark:shadow-[0_0_14px_rgba(0,229,255,0.16)]'
+                    : 'border-slate-200 dark:border-white/12'
                 } ${compact ? 'aspect-square' : 'aspect-[4/5]'}`}
               >
                 <img
@@ -179,16 +179,16 @@ export function ProfilePhotoUploader({
             <label
               key={`empty_${idx}`}
               data-testid={`photo-slot-empty-${idx}`}
-              className={`relative rounded-2xl border border-dashed border-white/18 hover:border-[#00E5FF]/60 bg-[#070913]/70 hover:bg-[#0D1326] flex flex-col items-center justify-center gap-1 text-[#94A3B8] hover:text-[#F8FAFC] transition-colors cursor-pointer ${
+              className={`relative rounded-2xl border border-dashed border-slate-300 hover:border-cyan-500 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-900 dark:border-white/18 dark:hover:border-[#00E5FF]/60 dark:bg-[#070913]/70 dark:hover:bg-[#0D1326] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                 compact ? 'aspect-square' : 'aspect-[4/5]'
               }`}
             >
               {isBusy ? (
-                <Loader2 className="w-5 h-5 animate-spin text-[#00E5FF]" />
+                <Loader2 className="w-5 h-5 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
               ) : (
                 <>
-                  <div className="w-7 h-7 rounded-full bg-white/[0.06] border border-white/12 flex items-center justify-center">
-                    <Plus className="w-4 h-4 text-[#00E5FF]" strokeWidth={2.3} />
+                  <div className="w-7 h-7 rounded-full bg-white dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 flex items-center justify-center">
+                    <Plus className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.3} />
                   </div>
                   <span className="text-[10.5px] font-medium">
                     {isPrimary ? 'Ana Foto' : `Foto ${idx + 1}`}
@@ -210,11 +210,11 @@ export function ProfilePhotoUploader({
       </div>
 
       {helperText && (
-        <p className="text-[11px] text-[#94A3B8] leading-snug">{helperText}</p>
+        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">{helperText}</p>
       )}
 
       {error && (
-        <p role="alert" className="text-[11px] font-medium text-[#FCA5A5]">
+        <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-[#FCA5A5]">
           {error}
         </p>
       )}

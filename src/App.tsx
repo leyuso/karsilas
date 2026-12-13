@@ -63,12 +63,12 @@ import {
   fetchMatchMessagesFromSupabase,
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
+  persistUserLocationToProfiles,
   reportUserInSupabase,
   sendMessageToSupabase,
   swipeUserRpc,
   undoLastPassInSupabase,
   updateUserProfileInSupabase,
-  upsertUserLocationRpc,
 } from './services/betaSupabaseService';
 import {
   formatReportReasonPayload,
@@ -126,6 +126,7 @@ import {
   truncateNotificationBody,
   type RawNotificationRow,
 } from './services/notificationService';
+import { useTheme } from './hooks/useTheme';
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -189,6 +190,7 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
 }
 
 export default function App() {
+  const { themePreference, setThemePreference } = useTheme();
   const initialRecoveryUrlRef = useRef(
     typeof window !== 'undefined'
       ? parseRecoveryUrlState(window.location.search, window.location.hash)
@@ -240,6 +242,8 @@ export default function App() {
 
   const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
+  const [isRefreshingLocation, setIsRefreshingLocation] = useState<boolean>(false);
+  const [isRefreshingRadar, setIsRefreshingRadar] = useState<boolean>(false);
   const [nearbyActiveCount, setNearbyActiveCount] = useState<number | null>(null);
   const [nearbyCountPermission, setNearbyCountPermission] =
     useState<NearbyCountPermissionState>('unknown');
@@ -555,41 +559,22 @@ export default function App() {
     setAuthInitialTab('login');
   }, []);
 
-  // 2. Persist Current User Live Location exclusively via PostGIS RPC (`upsert_user_location`)
-  const persistLocationViaRpc = useCallback(
-    async (coordOverride?: LiveGpsCoordinate) => {
+  // 2. Persist Current User Live GPS Coordinates & Active Heartbeat to `public.profiles`
+  const persistLocationToSupabase = useCallback(
+    async (
+      coordOverride?: LiveGpsCoordinate,
+      options?: { isVisibleOverride?: boolean }
+    ) => {
       const uid = userRef.current.id || authSession?.userId;
-      if (!uid || !isVisibleRef.current) return;
+      if (!uid) return;
       const target = coordOverride ?? liveCoordsRef.current;
-      await upsertUserLocationRpc(target.lat, target.lng);
-    },
-    [authSession?.userId]
-  );
-
-  // 3. Live Nearby User Discovery exclusively via PostGIS RPC (`get_nearby_users`)
-  const refreshNearbyProfiles = useCallback(
-    async (options?: {
-      coords?: LiveGpsCoordinate;
-      syncOwnFirst?: boolean;
-      radiusOverride?: RadiusMeters;
-    }) => {
-      const uid = userRef.current.id || authSession?.userId;
-      if (!isVisibleRef.current || !uid) return;
-
-      const activeCoords = options?.coords ?? liveCoordsRef.current;
-      const activeRadius = options?.radiusOverride ?? radiusMetersRef.current;
-
-      if (options?.syncOwnFirst) {
-        await upsertUserLocationRpc(activeCoords.lat, activeCoords.lng);
-      }
-
-      const nearby = await fetchNearbyUsersViaRpc({
-        currentUserId: uid,
-        lat: activeCoords.lat,
-        lng: activeCoords.lng,
-        radiusMeters: activeRadius,
+      const nextVisible = options?.isVisibleOverride ?? isVisibleRef.current;
+      await persistUserLocationToProfiles({
+        userId: uid,
+        lat: target.lat,
+        lng: target.lng,
+        isVisible: nextVisible,
       });
-      setProfiles(nearby);
     },
     [authSession?.userId]
   );
@@ -622,8 +607,50 @@ export default function App() {
     [authSession?.userId]
   );
 
+  // 3. Live Nearby User Discovery via updated RPC (`get_nearby_active_users` + `get_nearby_active_users_count`)
+  const refreshNearbyProfiles = useCallback(
+    async (options?: {
+      coords?: LiveGpsCoordinate;
+      syncOwnFirst?: boolean;
+      radiusOverride?: RadiusMeters;
+    }) => {
+      const uid = userRef.current.id || authSession?.userId;
+      if (!isVisibleRef.current || !uid) return;
+
+      const activeCoords = options?.coords ?? liveCoordsRef.current;
+      const activeRadius = options?.radiusOverride ?? radiusMetersRef.current;
+
+      if (options?.syncOwnFirst) {
+        await persistUserLocationToProfiles({
+          userId: uid,
+          lat: activeCoords.lat,
+          lng: activeCoords.lng,
+          isVisible: true,
+        });
+      }
+
+      const [nearby] = await Promise.all([
+        fetchNearbyUsersViaRpc({
+          currentUserId: uid,
+          lat: activeCoords.lat,
+          lng: activeCoords.lng,
+          radiusMeters: activeRadius,
+        }),
+        refreshNearbyActiveCount({
+          coords: activeCoords,
+          radiusOverride: activeRadius,
+        }),
+      ]);
+      setProfiles(nearby);
+    },
+    [authSession?.userId, refreshNearbyActiveCount]
+  );
+
   const syncGpsCoordinate = useCallback(
-    async (coord: LiveGpsCoordinate, options?: { fetchAfter?: boolean }) => {
+    async (
+      coord: LiveGpsCoordinate,
+      options?: { fetchAfter?: boolean; forceGeocode?: boolean }
+    ) => {
       liveCoordsRef.current = coord;
       if (coord.source === 'gps') {
         countCoordsRef.current = { lat: coord.lat, lng: coord.lng };
@@ -634,25 +661,30 @@ export default function App() {
       setLocationPermissionDenied(false);
 
       const prevGeocode = lastGeocodedCoordRef.current;
-      if (!prevGeocode || calculateHaversineDistanceMeters(prevGeocode, coord) > 150) {
+      if (
+        options?.forceGeocode ||
+        !prevGeocode ||
+        calculateHaversineDistanceMeters(prevGeocode, coord) > 150
+      ) {
         lastGeocodedCoordRef.current = { lat: coord.lat, lng: coord.lng };
         const district = await reverseGeocodeCoordinates(coord.lat, coord.lng);
         liveLocationLabelRef.current = district;
         setLiveLocationLabel(district);
       }
 
-      if (isAuthenticated && coord.source === 'gps') {
-        void refreshNearbyActiveCount({ coords: coord });
-      }
-
       if (isAuthenticated && isVisibleRef.current) {
-        await persistLocationViaRpc(coord);
+        await persistLocationToSupabase(coord, { isVisibleOverride: true });
         if (options?.fetchAfter !== false) {
           await refreshNearbyProfiles({ coords: coord, syncOwnFirst: false });
+        } else if (coord.source === 'gps') {
+          await refreshNearbyActiveCount({ coords: coord });
         }
+      } else if (isAuthenticated && coord.source === 'gps') {
+        await persistLocationToSupabase(coord, { isVisibleOverride: false });
+        await refreshNearbyActiveCount({ coords: coord });
       }
     },
-    [isAuthenticated, persistLocationViaRpc, refreshNearbyProfiles, refreshNearbyActiveCount]
+    [isAuthenticated, persistLocationToSupabase, refreshNearbyProfiles, refreshNearbyActiveCount]
   );
 
   // Silent geolocation permission probe & 20s aggregate count polling (active even when visibility is OFF)
@@ -768,7 +800,66 @@ export default function App() {
     }
   }, [isAuthenticated, authSession?.userId, radiusMeters, refreshNearbyActiveCount]);
 
-  // Watch GPS & run 30-second location heartbeat (`upsert_user_location`) while visible
+  // Automatic 60-second location & presence refresh while app is open and location is active
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) return;
+    if (!isVisible && nearbyCountPermission !== 'granted') return;
+
+    let cancelled = false;
+    const autoLocationTimer = window.setInterval(() => {
+      if (cancelled) return;
+      void requestCurrentGpsPosition({ forceFresh: true }).then(async (posRes) => {
+        if (cancelled) return;
+        const coord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
+        if (!Number.isFinite(coord.lat) || !Number.isFinite(coord.lng)) return;
+
+        if (posRes.ok && posRes.coord) {
+          liveCoordsRef.current = posRes.coord;
+          countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+          setLiveCoords(posRes.coord);
+          setNearbyCountPermission('granted');
+
+          const prevGeocode = lastGeocodedCoordRef.current;
+          if (
+            !prevGeocode ||
+            calculateHaversineDistanceMeters(prevGeocode, posRes.coord) > 50
+          ) {
+            lastGeocodedCoordRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+            const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
+            if (!cancelled) {
+              liveLocationLabelRef.current = district;
+              setLiveLocationLabel(district);
+            }
+          }
+        }
+
+        if (cancelled) return;
+        await persistLocationToSupabase(coord, { isVisibleOverride: isVisibleRef.current });
+        if (cancelled) return;
+
+        if (isVisibleRef.current) {
+          await refreshNearbyProfiles({ coords: coord, syncOwnFirst: false });
+        } else {
+          await refreshNearbyActiveCount({ coords: coord });
+        }
+      });
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(autoLocationTimer);
+    };
+  }, [
+    isAuthenticated,
+    authSession?.userId,
+    isVisible,
+    nearbyCountPermission,
+    persistLocationToSupabase,
+    refreshNearbyProfiles,
+    refreshNearbyActiveCount,
+  ]);
+
+  // Watch GPS live updates while visible
   useEffect(() => {
     if (!isVisible) {
       setIsLocating(false);
@@ -806,24 +897,9 @@ export default function App() {
       },
     });
 
-    // 30-second heartbeat: read current GPS (fallback to last known coords) & call upsert_user_location
-    const heartbeatTimer = window.setInterval(() => {
-      if (!isAuthenticated || !isVisibleRef.current) return;
-      void requestCurrentGpsPosition().then((posRes) => {
-        if (cancelled || !isVisibleRef.current) return;
-        const coord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
-        if (posRes.ok && posRes.coord) {
-          liveCoordsRef.current = posRes.coord;
-          setLiveCoords(posRes.coord);
-        }
-        void upsertUserLocationRpc(coord.lat, coord.lng);
-      });
-    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
-
     return () => {
       cancelled = true;
       stopWatch();
-      window.clearInterval(heartbeatTimer);
     };
   }, [isVisible, isAuthenticated, syncGpsCoordinate, refreshNearbyProfiles]);
 
@@ -841,7 +917,6 @@ export default function App() {
         countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
         setNearbyCountPermission('granted');
         setLiveCoords(posRes.coord);
-        void refreshNearbyActiveCount({ coords: posRes.coord });
       }
       await refreshNearbyProfiles({ coords: coord, syncOwnFirst: true });
     };
@@ -884,7 +959,39 @@ export default function App() {
 
     const channel = supabase.channel('karsilas-live');
 
-    // Subscribe to live PostGIS location updates on `public.user_locations`
+    // Subscribe to live presence/location updates on `public.profiles` and `public.user_locations`
+    const handleRemotePresenceChange = (changedUid: string) => {
+      if (changedUid && changedUid === currentUid) return;
+
+      // Always update the local-area aggregate count in real time (even while invisible)
+      if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
+        if (countRealtimeTimerRef.current) {
+          window.clearTimeout(countRealtimeTimerRef.current);
+        }
+        countRealtimeTimerRef.current = window.setTimeout(() => {
+          void refreshNearbyActiveCount();
+        }, 400);
+      }
+
+      if (!isVisibleRef.current) return;
+
+      if (realtimeRefreshTimerRef.current) {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+      }
+      realtimeRefreshTimerRef.current = window.setTimeout(() => {
+        void refreshNearbyProfiles({ syncOwnFirst: false });
+      }, 350);
+    };
+
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'profiles' },
+      (payload) => {
+        const changed = (payload.new || payload.old) as { id?: string } | undefined;
+        handleRemotePresenceChange(String(changed?.id ?? ''));
+      }
+    );
+
     channel.on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'user_locations' },
@@ -892,27 +999,7 @@ export default function App() {
         const changed = (payload.new || payload.old) as
           | { user_id?: string; id?: string }
           | undefined;
-        const changedUid = String(changed?.user_id ?? changed?.id ?? '');
-        if (changedUid && changedUid === currentUid) return;
-
-        // Always update the local-area aggregate count in real time (even while invisible)
-        if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
-          if (countRealtimeTimerRef.current) {
-            window.clearTimeout(countRealtimeTimerRef.current);
-          }
-          countRealtimeTimerRef.current = window.setTimeout(() => {
-            void refreshNearbyActiveCount();
-          }, 400);
-        }
-
-        if (!isVisibleRef.current) return;
-
-        if (realtimeRefreshTimerRef.current) {
-          window.clearTimeout(realtimeRefreshTimerRef.current);
-        }
-        realtimeRefreshTimerRef.current = window.setTimeout(() => {
-          void refreshNearbyProfiles({ syncOwnFirst: false });
-        }, 350);
+        handleRemotePresenceChange(String(changed?.user_id ?? changed?.id ?? ''));
       }
     );
 
@@ -1243,26 +1330,71 @@ export default function App() {
     showToast('Görünürüm modu açıldı · Sen kapatana kadar aktif kalacak.');
   };
 
-  const handleRefreshRadar = async () => {
-    if (!isVisibleRef.current || !isAuthenticated) return;
-    setIsLocating(true);
-    const posRes = await requestCurrentGpsPosition();
-    setIsLocating(false);
+  // Tap-to-Refresh Header Location Pill (inline feedback only — no bottom toast)
+  const handleRefreshLocation = async () => {
+    if (isRefreshingLocation) return;
+    setIsRefreshingLocation(true);
+    const startMs = Date.now();
 
-    if (!posRes.ok && posRes.errorReason === 'permission_denied') {
-      setLocationPermissionDenied(true);
-      isVisibleRef.current = false;
-      setIsVisible(false);
-      savePersistedVisibility(false);
-      if (userRef.current.id) {
-        void clearMyLocationInSupabase(userRef.current.id);
+    try {
+      const posRes = await requestCurrentGpsPosition({ forceFresh: true });
+      if (!posRes.ok && posRes.errorReason === 'permission_denied') {
+        setNearbyCountPermission('denied');
+        if (isVisibleRef.current) {
+          setLocationPermissionDenied(true);
+          isVisibleRef.current = false;
+          setIsVisible(false);
+          savePersistedVisibility(false);
+          if (userRef.current.id) {
+            void clearMyLocationInSupabase(userRef.current.id);
+          }
+        }
+        return;
       }
-      return;
-    }
 
-    const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
-    await syncGpsCoordinate(nextCoord, { fetchAfter: true });
-    showToast('Radar yenilendi.');
+      const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
+      await syncGpsCoordinate(nextCoord, {
+        fetchAfter: isVisibleRef.current,
+        forceGeocode: true,
+      });
+    } finally {
+      const elapsed = Date.now() - startMs;
+      if (elapsed < 500) {
+        await new Promise((resolve) => window.setTimeout(resolve, 500 - elapsed));
+      }
+      setIsRefreshingLocation(false);
+    }
+  };
+
+  // Clean Spin Animation on "Yenile" Button (saves coordinates + last_seen first, then re-fetches both RPCs; NO bottom toast)
+  const handleRefreshRadar = async () => {
+    if (!isVisibleRef.current || !isAuthenticated || isRefreshingRadar) return;
+    setIsRefreshingRadar(true);
+    const startMs = Date.now();
+
+    try {
+      const posRes = await requestCurrentGpsPosition({ forceFresh: true });
+
+      if (!posRes.ok && posRes.errorReason === 'permission_denied') {
+        setLocationPermissionDenied(true);
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        savePersistedVisibility(false);
+        if (userRef.current.id) {
+          void clearMyLocationInSupabase(userRef.current.id);
+        }
+        return;
+      }
+
+      const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
+      await syncGpsCoordinate(nextCoord, { fetchAfter: true });
+    } finally {
+      const elapsed = Date.now() - startMs;
+      if (elapsed < 600) {
+        await new Promise((resolve) => window.setTimeout(resolve, 600 - elapsed));
+      }
+      setIsRefreshingRadar(false);
+    }
   };
 
   const handleToggleVisibility = () => {
@@ -1810,10 +1942,10 @@ export default function App() {
   );
 
   return (
-    <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#070913] sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
+    <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#F5F7FA] dark:bg-[#070913] sm:bg-[#EAEFF5] dark:sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.08),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.08),_transparent_45%)] dark:sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
       {showLaunchSplash && <SplashScreen onFinish={() => setShowLaunchSplash(false)} />}
 
-      <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
+      <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#F5F7FA] dark:bg-[#070913] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
 
         <TopNotificationBanner
@@ -1828,14 +1960,14 @@ export default function App() {
             aria-live="polite"
             className="pointer-events-none absolute bottom-20 inset-x-4 z-50 flex justify-center animate-toast-enter"
           >
-            <div className="rounded-2xl glass-surface border-[#00E5FF]/25 px-4 py-2.5 text-xs font-medium text-[#F8FAFC] shadow-neon-cyan text-center leading-relaxed">
+            <div className="rounded-2xl glass-surface border-slate-200/90 dark:border-[#00E5FF]/25 px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-[#F8FAFC] shadow-lg dark:shadow-neon-cyan text-center leading-relaxed">
               {toastMessage}
             </div>
           </div>
         )}
 
         {authLoading ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3.5 bg-[#070913]">
+          <div className="flex-1 flex flex-col items-center justify-center gap-3.5 bg-[#F5F7FA] dark:bg-[#070913]">
             <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
               <img
                 src="/logo.png"
@@ -1843,7 +1975,7 @@ export default function App() {
                 className="w-full h-full object-cover rounded-[21px]"
               />
             </div>
-            <p className="text-xs text-[#94A3B8]">Oturum kontrol ediliyor...</p>
+            <p className="text-xs text-slate-500 dark:text-[#94A3B8]">Oturum kontrol ediliyor...</p>
           </div>
         ) : passwordRecoveryMode ? (
           <PasswordRecoveryScreen
@@ -1887,6 +2019,8 @@ export default function App() {
                   isVisible={isVisible}
                   liveLocationLabel={liveLocationLabel}
                   isLocating={isLocating}
+                  isRefreshingLocation={isRefreshingLocation}
+                  isRefreshingRadar={isRefreshingRadar}
                   activeBlindZoneLabel={activeBlindZoneLabel}
                   locationPermissionDenied={locationPermissionDenied}
                   nearbyActiveCount={nearbyActiveCount}
@@ -1896,6 +2030,7 @@ export default function App() {
                   canRewind={passedIds.length > 0}
                   proximityToast={proximityToast}
                   onToggleVisibility={handleToggleVisibility}
+                  onRefreshLocation={() => void handleRefreshLocation()}
                   onRetryLocationPermission={handleRetryLocationPermission}
                   onRequestCountLocationPermission={() => void handleRequestCountLocationPermission()}
                   onSelectIntentFilter={(nextCategory) => {
@@ -1907,7 +2042,6 @@ export default function App() {
                   onRewind={handleRewindLastPass}
                   onRefreshQueue={() => {
                     void handleRefreshRadar();
-                    void refreshNearbyActiveCount();
                   }}
                   onOpenBlindZones={() => setActiveTab('profile')}
                   onDismissProximityToast={() => setProximityToast(null)}
@@ -1964,6 +2098,8 @@ export default function App() {
                   blindZones={blindZones}
                   blockedUsers={blockedUsersSummary}
                   notificationPrefs={notificationPrefs}
+                  themePreference={themePreference}
+                  onChangeTheme={setThemePreference}
                   onUpdateProfile={handleUpdateProfile}
                   onHydrateProfile={handleHydrateProfile}
                   onSyncProfilePhotos={handleSyncProfilePhotos}
@@ -1991,7 +2127,7 @@ export default function App() {
             <nav
               aria-label="Ana gezinme"
               data-testid="bottom-nav"
-              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40"
+              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200/85 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/95 backdrop-blur-md px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40"
             >
               {(
                 [
@@ -2010,7 +2146,9 @@ export default function App() {
                     aria-current={active ? 'page' : undefined}
                     onClick={() => setActiveTab(id)}
                     className={`relative min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                      active ? 'text-[#00E5FF]' : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                      active
+                        ? 'text-cyan-600 dark:text-[#00E5FF]'
+                        : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
                     }`}
                   >
                     <div className="relative">
@@ -2026,7 +2164,7 @@ export default function App() {
                       {id === 'notifications' && unreadNotificationsCount > 0 && (
                         <span
                           data-testid="nav-badge-notifications"
-                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-[0_0_8px_rgba(236,72,153,0.6)]"
+                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-[0_0_8px_rgba(236,72,153,0.45)] dark:shadow-[0_0_8px_rgba(236,72,153,0.6)]"
                         >
                           {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                         </span>

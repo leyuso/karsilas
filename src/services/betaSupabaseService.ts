@@ -178,16 +178,69 @@ export async function persistUserPhotosInSupabase(
 }
 
 /**
- * Persists the current user's live GPS location exclusively via the PostGIS RPC
- * `upsert_user_location({ p_lat, p_lng })`. Never writes raw lat/lng columns directly
- * to `public.user_locations`.
+ * Persists the current user's live GPS coordinates and active heartbeat directly to
+ * `public.profiles` (`latitude`, `longitude`, `is_visible`, `last_seen`).
+ * Always logs any Supabase update error via `console.error` so failures are never silent.
+ */
+export async function persistUserLocationToProfiles(params: {
+  userId: string;
+  lat: number;
+  lng: number;
+  isVisible: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!params.userId) {
+    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
+  }
+  if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
+    return { ok: false, error: 'Geçersiz konum koordinatları.' };
+  }
+
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        latitude: params.lat,
+        longitude: params.lng,
+        is_visible: params.isVisible,
+        last_seen: new Date().toISOString(),
+      })
+      .eq('id', params.userId);
+
+    if (error) {
+      console.error('profiles location/heartbeat update error:', error);
+      return { ok: false, error: error.message };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    console.error('profiles location/heartbeat update error:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Konum kaydedilemedi.',
+    };
+  }
+}
+
+/**
+ * Persists the current user's live GPS location via `public.profiles` (primary) and
+ * optionally syncs `upsert_user_location` PostGIS RPC when available.
  */
 export async function upsertUserLocationRpc(
   lat: number,
-  lng: number
+  lng: number,
+  options?: { userId?: string; isVisible?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     return { ok: false, error: 'Geçersiz konum koordinatları.' };
+  }
+
+  if (options?.userId) {
+    return persistUserLocationToProfiles({
+      userId: options.userId,
+      lat,
+      lng,
+      isVisible: options.isVisible ?? true,
+    });
   }
 
   try {
@@ -452,21 +505,24 @@ export async function clearMyLocationInSupabase(userId: string): Promise<void> {
   if (!userId) return;
   try {
     const { error } = await supabase
-      .from('user_locations')
-      .delete()
-      .eq('user_id', userId);
+      .from('profiles')
+      .update({
+        is_visible: false,
+        last_seen: new Date().toISOString(),
+      })
+      .eq('id', userId);
     if (error) {
-      console.error('clear user_locations error:', error);
+      console.error('clear profiles visibility error:', error);
     }
   } catch (err) {
-    console.error('clear user_locations error:', err);
+    console.error('clear profiles visibility error:', err);
   }
 }
 
 /**
- * Fetches nearby users exclusively via the PostGIS RPC `get_nearby_users`.
- * Enriches returned rows with optional `public.profiles` metadata (avatar, gender, category, note)
- * on a best-effort basis without ever dropping any row returned by `get_nearby_users`.
+ * Fetches nearby active users via the updated Supabase RPC `get_nearby_active_users`
+ * (`{ user_lat, user_lng, radius_meters }`), which returns `SETOF jsonb` containing all
+ * columns from `public.profiles` plus computed `distance_meters`.
  */
 export async function fetchNearbyUsersViaRpc(params: {
   currentUserId: string;
@@ -474,17 +530,21 @@ export async function fetchNearbyUsersViaRpc(params: {
   lng: number;
   radiusMeters: RadiusMeters;
 }): Promise<NearbyProfileRecord[]> {
+  if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
+    return [];
+  }
+
   const safeRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
 
   try {
-    const { data, error } = await supabase.rpc('get_nearby_users', {
-      p_lat: params.lat,
-      p_lng: params.lng,
-      p_radius_meters: safeRadiusMeters,
+    const { data, error } = await supabase.rpc('get_nearby_active_users', {
+      user_lat: params.lat,
+      user_lng: params.lng,
+      radius_meters: safeRadiusMeters,
     });
 
     if (error) {
-      console.error('get_nearby_users error:', error);
+      console.error('get_nearby_active_users error:', error);
       return [];
     }
 
@@ -493,39 +553,11 @@ export async function fetchNearbyUsersViaRpc(params: {
       return [];
     }
 
-    const userIds = Array.from(
-      new Set(
-        rpcRows
-          .map((row) => String(row?.user_id ?? row?.id ?? '').trim())
-          .filter((id) => id.length > 0 && id !== params.currentUserId)
-      )
-    );
-
-    const profileMap = new Map<string, RawSupabaseProfileRow>();
-    if (userIds.length > 0) {
-      try {
-        const { data: profileRows } = await supabase
-          .from('profiles')
-          .select('*')
-          .in('id', userIds);
-        if (Array.isArray(profileRows)) {
-          for (const row of profileRows as RawSupabaseProfileRow[]) {
-            if (row?.id) {
-              profileMap.set(String(row.id), row);
-            }
-          }
-        }
-      } catch {
-        // Best-effort enrichment only; render RPC rows even if profiles lookup is restricted
-      }
-    }
-
     return mapNearbyUsersRpcRows(rpcRows, {
       currentUserId: params.currentUserId,
-      profileById: profileMap,
     });
   } catch (err) {
-    console.error('get_nearby_users error:', err);
+    console.error('get_nearby_active_users error:', err);
     return [];
   }
 }

@@ -37,15 +37,52 @@
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('karsilas_theme_preference_v1');
+          var sysDark =
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var resolved =
+            pref === 'light'
+              ? 'light'
+              : pref === 'system'
+                ? sysDark
+                  ? 'dark'
+                  : 'light'
+                : 'dark';
+          var root = document.documentElement;
+          if (resolved === 'dark') {
+            root.classList.add('dark');
+            root.classList.remove('light');
+          } else {
+            root.classList.remove('dark');
+            root.classList.add('light');
+          }
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute('content', resolved === 'dark' ? '#070913' : '#F5F7FA');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <style>
       html,
       body,
       #root {
+        background-color: #f5f7fa;
+      }
+      html.dark,
+      html.dark body,
+      html.dark #root {
         background-color: #070913;
       }
     </style>
   </head>
-  <body class="bg-[#070913] text-[#F8FAFC] antialiased selection:bg-[#00E5FF]/25 selection:text-white">
+  <body class="bg-[#F5F7FA] dark:bg-[#070913] text-slate-900 dark:text-[#F8FAFC] antialiased selection:bg-[#00E5FF]/25 selection:text-slate-900 dark:selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

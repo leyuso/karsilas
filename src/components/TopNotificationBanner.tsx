@@ -19,10 +19,10 @@ export function TopNotificationBanner({
 
   const accentBorder =
     banner.type === 'countdown_warning'
-      ? 'border-[#F59E0B]/55 shadow-[0_12px_36px_rgba(245,158,11,0.28)]'
+      ? 'border-amber-300 shadow-lg dark:border-[#F59E0B]/55 dark:shadow-[0_12px_36px_rgba(245,158,11,0.28)]'
       : banner.type === 'match'
-        ? 'border-[#EC4899]/55 shadow-[0_12px_36px_rgba(236,72,153,0.3)]'
-        : 'border-[#00E5FF]/50 shadow-[0_12px_36px_rgba(0,229,255,0.26)]';
+        ? 'border-pink-300 shadow-lg dark:border-[#EC4899]/55 dark:shadow-[0_12px_36px_rgba(236,72,153,0.3)]'
+        : 'border-cyan-300 shadow-lg dark:border-[#00E5FF]/50 dark:shadow-[0_12px_36px_rgba(0,229,255,0.26)]';
 
   const renderIcon = () => {
     if (resolvedAvatar) {
@@ -30,31 +30,31 @@ export function TopNotificationBanner({
         <img
           src={resolvedAvatar}
           alt=""
-          className="w-9 h-9 rounded-full object-cover border border-white/20 shrink-0"
+          className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-white/20 shrink-0"
         />
       );
     }
 
     if (banner.type === 'match') {
       return (
-        <div className="w-9 h-9 rounded-xl bg-[#EC4899]/20 border border-[#EC4899]/40 flex items-center justify-center shrink-0">
-          <Sparkles className="w-4 h-4 text-[#F472B6]" strokeWidth={2.2} />
+        <div className="w-9 h-9 rounded-xl bg-pink-50 border border-pink-200 dark:bg-[#EC4899]/20 dark:border-[#EC4899]/40 flex items-center justify-center shrink-0">
+          <Sparkles className="w-4 h-4 text-pink-600 dark:text-[#F472B6]" strokeWidth={2.2} />
         </div>
       );
     }
 
     if (banner.type === 'message') {
       return (
-        <div className="w-9 h-9 rounded-xl bg-[#00E5FF]/18 border border-[#00E5FF]/40 flex items-center justify-center shrink-0">
-          <MessageCircle className="w-4 h-4 text-[#00E5FF]" strokeWidth={2.2} />
+        <div className="w-9 h-9 rounded-xl bg-cyan-50 border border-cyan-200 dark:bg-[#00E5FF]/18 dark:border-[#00E5FF]/40 flex items-center justify-center shrink-0">
+          <MessageCircle className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
         </div>
       );
     }
 
     if (banner.type === 'countdown_warning') {
       return (
-        <div className="w-9 h-9 rounded-xl bg-[#F59E0B]/20 border border-[#F59E0B]/45 flex items-center justify-center shrink-0">
-          <Clock className="w-4 h-4 text-[#FBBF24]" strokeWidth={2.2} />
+        <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 dark:bg-[#F59E0B]/20 dark:border-[#F59E0B]/45 flex items-center justify-center shrink-0">
+          <Clock className="w-4 h-4 text-amber-600 dark:text-[#FBBF24]" strokeWidth={2.2} />
         </div>
       );
     }
@@ -68,8 +68,8 @@ export function TopNotificationBanner({
     }
 
     return (
-      <div className="w-9 h-9 rounded-xl bg-[#00E5FF]/15 border border-[#00E5FF]/35 flex items-center justify-center shrink-0">
-        <Bell className="w-4 h-4 text-[#00E5FF]" strokeWidth={2.2} />
+      <div className="w-9 h-9 rounded-xl bg-cyan-50 border border-cyan-200 dark:bg-[#00E5FF]/15 dark:border-[#00E5FF]/35 flex items-center justify-center shrink-0">
+        <Bell className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
       </div>
     );
   };
@@ -82,7 +82,7 @@ export function TopNotificationBanner({
       className="absolute top-[calc(env(safe-area-inset-top)+10px)] inset-x-3 z-[85] animate-toast-enter"
     >
       <div
-        className={`w-full rounded-2xl bg-[#0C1020]/95 backdrop-blur-xl border ${accentBorder} px-3 py-2.5 flex items-center gap-2.5`}
+        className={`w-full rounded-2xl bg-white/95 dark:bg-[#0C1020]/95 backdrop-blur-xl border ${accentBorder} px-3 py-2.5 flex items-center gap-2.5`}
       >
         <button
           type="button"
@@ -92,8 +92,8 @@ export function TopNotificationBanner({
         >
           {renderIcon()}
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-[#F8FAFC] truncate">{banner.title}</p>
-            <p className="text-[11.5px] text-[#CBD5E1] leading-snug line-clamp-2 mt-0.5">
+            <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] truncate">{banner.title}</p>
+            <p className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug line-clamp-2 mt-0.5">
               {banner.body}
             </p>
           </div>
@@ -104,7 +104,7 @@ export function TopNotificationBanner({
           onClick={onDismiss}
           aria-label="Bildirimi kapat"
           data-testid="top-notification-banner-dismiss"
-          className="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/14 text-[#94A3B8] hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+          className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/14 text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" strokeWidth={2.2} />
         </button>

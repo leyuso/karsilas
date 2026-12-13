@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PRESENCE_ACTIVE_WINDOW_MS,
+  PRESENCE_HEARTBEAT_INTERVAL_MS,
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
   formatNearbyActiveCountBadge,
@@ -369,6 +370,69 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         label: 'Çevrendekileri görmek için konum izni ver',
       }
     );
+  });
+
+  test('runs 60-second presence heartbeat and maps SETOF jsonb get_nearby_active_users rows including null/empty categories', () => {
+    assert.equal(PRESENCE_HEARTBEAT_INTERVAL_MS, 60_000);
+
+    const jsonbRows: NearbyUserRpcRow[] = [
+      {
+        id: 'user-null-cat',
+        nickname: 'Deniz',
+        age: 26,
+        profession: 'Mimar',
+        bio: 'Moda sahildeyim.',
+        category: null,
+        avatar_url: null,
+        distance_meters: 34,
+        last_seen: '2026-12-13T09:50:00.000Z',
+      },
+      {
+        get_nearby_active_users: {
+          id: 'user-wrapped-empty-cat',
+          nickname: 'Selin',
+          age: 27,
+          category: '',
+          distance_meters: 112,
+          last_seen: '2026-12-13T09:51:00.000Z',
+        },
+      },
+    ];
+
+    const mapped = mapNearbyUsersRpcRows(jsonbRows, { currentUserId: 'user-a' });
+    assert.equal(mapped.length, 2);
+    assert.equal(mapped[0].id, 'user-null-cat');
+    assert.equal(mapped[0].firstName, 'Deniz');
+    assert.equal(mapped[1].id, 'user-wrapped-empty-cat');
+    assert.equal(mapped[1].firstName, 'Selin');
+
+    // "Tümü" ('all') shows ALL users even with null/empty category
+    const allQueue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: true,
+      blindZones: [],
+      radiusMeters: 5000,
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.equal(allQueue.length, 2);
+
+    // Specific category filter ('coffee') excludes users with null/empty category
+    const coffeeQueue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: true,
+      blindZones: [],
+      radiusMeters: 5000,
+      intentFilter: 'coffee',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.equal(coffeeQueue.length, 0);
   });
 });
 

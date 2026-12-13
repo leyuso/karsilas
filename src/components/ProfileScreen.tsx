@@ -13,10 +13,14 @@ import {
   LogOut,
   Mail,
   MapPin,
+  Monitor,
+  Moon,
+  Palette,
   Pencil,
   Plus,
   Radio,
   Send,
+  Sun,
   Trash2,
   User,
   UserX,
@@ -65,8 +69,19 @@ import {
   type NotificationPrefs,
   type ProfileSettingsModalId,
 } from './ProfileSettingsModals';
+import type { ThemePreference } from '../services/themeService';
 
 const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
+
+const THEME_OPTIONS: ReadonlyArray<{
+  id: ThemePreference;
+  label: string;
+  Icon: typeof Sun;
+}> = [
+  { id: 'light', label: 'Aydınlık', Icon: Sun },
+  { id: 'dark', label: 'Karanlık', Icon: Moon },
+  { id: 'system', label: 'Sistem', Icon: Monitor },
+];
 
 interface ProfileScreenProps {
   user: CurrentUserProfile;
@@ -76,6 +91,8 @@ interface ProfileScreenProps {
   blindZones: BlindZone[];
   blockedUsers: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
+  themePreference: ThemePreference;
+  onChangeTheme: (next: ThemePreference) => void;
   onUpdateProfile: (
     updates: Partial<CurrentUserProfile>
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
@@ -113,6 +130,8 @@ export function ProfileScreen({
   blindZones,
   blockedUsers,
   notificationPrefs,
+  themePreference,
+  onChangeTheme,
   onUpdateProfile,
   onHydrateProfile,
   onSyncProfilePhotos,
@@ -410,17 +429,17 @@ export function ProfileScreen({
   // Profile Edit View (NO Age Input, Nickname-Only + Compressed Photo Upload or 6 Abstract Avatars)
   if (editing) {
     return (
-      <div className="flex flex-col flex-1 min-h-0 bg-[#070913]">
-        <header className="px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-white/10 flex items-center justify-between shrink-0">
+      <div className="flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]">
+        <header className="px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#070913] flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => setEditing(false)}
-            className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 text-sm font-medium text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 text-sm font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" strokeWidth={2} />
             <span>Geri</span>
           </button>
-          <h1 className="text-base font-bold text-[#F8FAFC]">Profili Düzenle</h1>
+          <h1 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Profili Düzenle</h1>
           <div className="w-14" aria-hidden="true" />
         </header>
 
@@ -429,7 +448,7 @@ export function ProfileScreen({
           className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-8 space-y-4"
         >
           {/* Up to 3 Profile Photos + Optional Abstract Avatar Picker */}
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 space-y-3.5">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3.5">
             <ProfilePhotoUploader
               photos={editPhotos}
               onChange={handleEditPhotosChange}
@@ -438,8 +457,8 @@ export function ProfileScreen({
               helperText="Fotoğrafların cihazında küçültülüp yüklenir. İlk fotoğraf profil kapağın olur."
             />
 
-            <div className="pt-2 border-t border-white/[0.06]">
-              <span className="block text-[11px] font-semibold text-[#CBD5E1] mb-2">
+            <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+              <span className="block text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] mb-2">
                 Veya Avatar Kullan
               </span>
               <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
@@ -461,7 +480,9 @@ export function ProfileScreen({
                       onClick={() => handleSelectAbstractAvatar(avatar.src, avatar.label)}
                       aria-label={`${avatar.label} avatarını seç`}
                       className={`aspect-square rounded-xl overflow-hidden border transition-all cursor-pointer ${
-                        selected ? activeRingClass : 'border-white/15 hover:border-[#00E5FF]'
+                        selected
+                          ? activeRingClass
+                          : 'border-slate-200 dark:border-white/15 hover:border-cyan-500 dark:hover:border-[#00E5FF]'
                       }`}
                     >
                       <img
@@ -479,7 +500,7 @@ export function ProfileScreen({
           {/* Ad Soyad & Yaş (bound to profiles.nickname & profiles.age) */}
           <div className="grid grid-cols-[1fr_92px] gap-2.5">
             <div>
-              <label htmlFor="edit-nickname" className="block text-xs text-[#94A3B8] mb-1.5">
+              <label htmlFor="edit-nickname" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
                 Ad Soyad
               </label>
               <input
@@ -493,12 +514,12 @@ export function ProfileScreen({
                   setEditNickname(e.target.value);
                   setEditError(null);
                 }}
-                className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+                className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
               />
             </div>
 
             <div>
-              <label htmlFor="edit-age" className="block text-xs text-[#94A3B8] mb-1.5">
+              <label htmlFor="edit-age" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
                 Yaş
               </label>
               <input
@@ -516,14 +537,14 @@ export function ProfileScreen({
                   setEditAge(digitsOnly);
                   setEditError(null);
                 }}
-                className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3 text-base text-center tabular-nums text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+                className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-center tabular-nums text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
               />
             </div>
           </div>
 
           {/* Gender Segmented Selector */}
           <div>
-            <span className="block text-xs text-[#94A3B8] mb-1.5">Cinsiyet</span>
+            <span className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">Cinsiyet</span>
             <div
               role="radiogroup"
               aria-label="Cinsiyet"
@@ -544,10 +565,10 @@ export function ProfileScreen({
                 const selected = editGender === option.id;
                 const activeClasses =
                   option.id === 'female'
-                    ? 'bg-[#EC4899]/18 border-[#EC4899]/65 text-white shadow-[0_0_16px_rgba(236,72,153,0.18)]'
+                    ? 'bg-pink-50 border-pink-400 text-pink-700 dark:bg-[#EC4899]/18 dark:border-[#EC4899]/65 dark:text-white dark:shadow-[0_0_16px_rgba(236,72,153,0.18)]'
                     : option.id === 'prefer_not_to_say'
-                      ? 'bg-[#8B5CF6]/18 border-[#A78BFA]/70 text-white shadow-[0_0_16px_rgba(139,92,246,0.2)]'
-                      : 'bg-[#10B981]/16 border-[#00E5FF]/60 text-white shadow-[0_0_16px_rgba(0,229,255,0.16)]';
+                      ? 'bg-violet-50 border-violet-400 text-violet-700 dark:bg-[#8B5CF6]/18 dark:border-[#A78BFA]/70 dark:text-white dark:shadow-[0_0_16px_rgba(139,92,246,0.2)]'
+                      : 'bg-cyan-50 border-cyan-500 text-cyan-800 dark:bg-[#10B981]/16 dark:border-[#00E5FF]/60 dark:text-white dark:shadow-[0_0_16px_rgba(0,229,255,0.16)]';
                 return (
                   <button
                     key={option.id}
@@ -559,7 +580,7 @@ export function ProfileScreen({
                     className={`${option.span} min-h-[42px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                       selected
                         ? activeClasses
-                        : 'bg-[#101426] border-white/10 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                        : 'bg-white dark:bg-[#101426] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:border-slate-300 dark:hover:border-white/20'
                     }`}
                   >
                     {option.label}
@@ -571,7 +592,7 @@ export function ProfileScreen({
 
           {/* Profession (Optional) */}
           <div>
-            <label htmlFor="edit-occupation" className="block text-xs text-[#94A3B8] mb-1.5">
+            <label htmlFor="edit-occupation" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
               Meslek (İsteğe bağlı)
             </label>
             <input
@@ -586,13 +607,13 @@ export function ProfileScreen({
                 setEditError(null);
               }}
               placeholder="Mesleğiniz"
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
             />
           </div>
 
           {/* Strictly 4 Neutral Categories */}
           <div>
-            <span className="block text-xs text-[#94A3B8] mb-2">Aktivite Kategorin</span>
+            <span className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-2">Aktivite Kategorin</span>
             <div className="grid grid-cols-2 gap-2">
               {INTENT_OPTIONS.map((option) => {
                 const selected = editIntent === option.id;
@@ -606,8 +627,8 @@ export function ProfileScreen({
                     }}
                     className={`min-h-[48px] px-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-neon-gradient-subtle border-[#00E5FF]/60 text-[#F8FAFC]'
-                        : 'bg-[#101426] border-white/[0.08] text-[#94A3B8]'
+                        ? 'bg-neon-gradient-subtle border-cyan-500/60 dark:border-[#00E5FF]/60 text-slate-900 dark:text-[#F8FAFC]'
+                        : 'bg-white dark:bg-[#101426] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-[#94A3B8]'
                     }`}
                   >
                     <IntentIcon intent={option.id} className="w-4 h-4 shrink-0" />
@@ -621,10 +642,10 @@ export function ProfileScreen({
           {/* Short Status Note */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="edit-live-note" className="text-xs text-[#94A3B8]">
+              <label htmlFor="edit-live-note" className="text-xs text-slate-600 dark:text-[#94A3B8]">
                 Anlık not
               </label>
-              <span className="text-xs text-[#94A3B8] tabular-nums">{editLiveNote.length}/90</span>
+              <span className="text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums">{editLiveNote.length}/90</span>
             </div>
             <input
               id="edit-live-note"
@@ -635,12 +656,12 @@ export function ProfileScreen({
                 setEditLiveNote(e.target.value.slice(0, 90));
                 setEditError(null);
               }}
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
             />
           </div>
 
           {editError && (
-            <p role="alert" className="text-xs text-[#FCA5A5] font-medium">
+            <p role="alert" className="text-xs text-red-600 dark:text-[#FCA5A5] font-medium">
               {editError}
             </p>
           )}
@@ -649,7 +670,7 @@ export function ProfileScreen({
             type="submit"
             disabled={savingProfile}
             data-testid="edit-profile-save-btn"
-            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
@@ -659,11 +680,11 @@ export function ProfileScreen({
   }
 
   return (
-    <div className="relative flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
-      {/* Clean Minimal Header: < Back + "Profil" + BETA pill (NO Crown) */}
+    <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
+      {/* Clean Minimal Header: < Back + "Profil" */}
       <header
         data-testid="profile-header"
-        className="min-h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-white/[0.08] bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
+        className="min-h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#070913]/92 backdrop-blur-md flex items-center justify-between shrink-0"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -671,11 +692,11 @@ export function ProfileScreen({
             data-testid="profile-back-button"
             onClick={onBackToRadar}
             aria-label="Radara dön"
-            className="min-h-[40px] min-w-[40px] -ml-2.5 rounded-xl flex items-center justify-center text-[#CBD5E1] hover:text-[#F8FAFC] hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0 active:scale-95"
+            className="min-h-[40px] min-w-[40px] -ml-2.5 rounded-xl flex items-center justify-center text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0 active:scale-95"
           >
             <ChevronLeft className="w-5 h-5" strokeWidth={2.2} />
           </button>
-          <h1 className="text-[19px] font-bold tracking-tight text-[#F8FAFC] truncate">Profil</h1>
+          <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">Profil</h1>
         </div>
       </header>
 
@@ -684,15 +705,15 @@ export function ProfileScreen({
         data-testid="profile-scroll-container"
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-6"
       >
-        {/* User Identity Card — Nickname ONLY (NO age, NO 18+ badge, NO subscription card) */}
+        {/* User Identity Card */}
         <section
           aria-label="Profil özeti"
           data-testid="profile-identity-card"
-          className="rounded-3xl bg-[#101426] border border-white/[0.09] p-4 space-y-3.5"
+          className="rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-4 space-y-3.5"
         >
           <div className="flex items-center gap-3.5">
             <div className="w-16 h-16 rounded-full p-[1.5px] bg-neon-gradient shrink-0">
-              <div className="w-full h-full rounded-full overflow-hidden bg-[#070913]">
+              <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
                 <SafePortrait
                   src={resolveAvatarUrl(user.photos[0]?.src) ?? undefined}
                   fallbackSrc={getDefaultAvatarForGender(user.gender).src}
@@ -706,26 +727,26 @@ export function ProfileScreen({
             <div className="flex-1 min-w-0">
               <h2
                 data-testid="profile-display-name"
-                className="text-[18px] font-bold tracking-tight text-[#F8FAFC] truncate"
+                className="text-[18px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate"
               >
                 {displayName}
                 {typeof user.age === 'number' && (
-                  <span className="font-normal text-[#CBD5E1]">, {user.age}</span>
+                  <span className="font-normal text-slate-500 dark:text-[#CBD5E1]">, {user.age}</span>
                 )}
               </h2>
 
               {user.occupation && (
                 <p
                   data-testid="profile-occupation"
-                  className="text-xs text-slate-300 font-medium inline-flex items-center gap-1.5 truncate mt-0.5 max-w-full"
+                  className="text-xs text-slate-600 dark:text-slate-300 font-medium inline-flex items-center gap-1.5 truncate mt-0.5 max-w-full"
                 >
-                  <Briefcase className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+                  <Briefcase className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
                   <span className="truncate">{user.occupation}</span>
                 </p>
               )}
 
-              <div className="flex items-center flex-wrap gap-2 text-xs text-[#94A3B8] mt-1">
-                <span className="inline-flex items-center gap-1 text-[#00E5FF] font-medium truncate">
+              <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
+                <span className="inline-flex items-center gap-1 text-cyan-600 dark:text-[#00E5FF] font-medium truncate">
                   <IntentIcon intent={user.intent} className="w-3 h-3 shrink-0" />
                   <span>{getIntentMeta(user.intent).label}</span>
                 </span>
@@ -733,76 +754,76 @@ export function ProfileScreen({
             </div>
           </div>
 
-          <p className="text-[13px] text-slate-200 leading-relaxed">“{user.liveNote}”</p>
+          <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed">“{user.liveNote}”</p>
 
           <button
             type="button"
             data-testid="profile-edit-btn"
             onClick={openEdit}
-            className="w-full min-h-[40px] px-3.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/12 text-xs font-semibold text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="w-full min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-slate-200/90 dark:border-white/12 text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Pencil className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} />
+            <Pencil className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
             <span>Profili Düzenle</span>
           </button>
         </section>
 
         {/* SECTION 1: Hesap ve Güvenlik */}
         <section aria-label="Hesap ve Güvenlik" data-testid="profile-section-account">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Hesap ve Güvenlik
           </h2>
 
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
             <button
               type="button"
               onClick={() => setActiveModal('account')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                  <User className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#F8FAFC]">Hesap Bilgileri</p>
-                  <p className="text-[11px] text-[#94A3B8] truncate">{accountEmail}</p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Hesap Bilgileri</p>
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">{accountEmail}</p>
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
 
             <button
               type="button"
               onClick={() => setActiveModal('password')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#8B5CF6]/14 border border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4 text-[#A78BFA]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
                 </div>
-                <span className="text-sm font-semibold text-[#F8FAFC]">Şifre Değiştir</span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Şifre Değiştir</span>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
           </div>
         </section>
 
         {/* SECTION 2: Radar ve Görünürlük */}
         <section aria-label="Radar ve Görünürlük" data-testid="profile-section-radar">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Radar ve Görünürlük
           </h2>
 
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
             {/* Radar Radius (ALL free) */}
             <div className="px-4 py-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                    <Radio className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                  <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                    <Radio className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                   </div>
-                  <span className="text-sm font-semibold text-[#F8FAFC]">Radar Yarıçapı</span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Radar Yarıçapı</span>
                 </div>
-                <span className="text-[11px] text-[#94A3B8] truncate">
+                <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
                   {RADIUS_OPTIONS.find((r) => r.meters === radiusMeters)?.hint ?? 'Yakın çevre'}
                 </span>
               </div>
@@ -811,7 +832,7 @@ export function ProfileScreen({
                 role="radiogroup"
                 aria-label="Radar mesafe yarıçapı"
                 data-testid="radar-radius-options"
-                className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-[#070913]/85 border border-white/[0.07]"
+                className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-[#070913]/85 border border-slate-200/80 dark:border-white/[0.07]"
               >
                 {RADIUS_OPTIONS.map((option) => {
                   const active = radiusMeters === option.meters;
@@ -823,10 +844,10 @@ export function ProfileScreen({
                       aria-checked={active}
                       data-testid={`radius-option-${option.meters}`}
                       onClick={() => onChangeRadius(option.meters)}
-                      className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-all cursor-pointer ${
+                      className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-all cursor-pointer shadow-none transform-gpu ${
                         active
-                          ? 'bg-neon-gradient text-white shadow-neon-cyan'
-                          : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.04]'
+                          ? 'bg-neon-gradient text-white'
+                          : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
                       }`}
                     >
                       {option.label}
@@ -839,14 +860,14 @@ export function ProfileScreen({
             {/* Selective Visibility (Free for everyone) */}
             <div className="px-4 py-3.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#8B5CF6]/14 border border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
-                  <EyeOff className="w-4 h-4 text-[#A78BFA]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                  <EyeOff className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
-                  <span className="text-sm font-semibold text-[#F8FAFC] block">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] block">
                     Seçici Görünürlük
                   </span>
-                  <p className="text-[11px] text-[#94A3B8] leading-snug">
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">
                     Yalnızca Tanışalım dediğim kişiler beni görsün.
                   </p>
                 </div>
@@ -860,7 +881,7 @@ export function ProfileScreen({
                 aria-label="Seçici Görünürlük"
                 onClick={onToggleSelectiveVisibility}
                 className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
-                  selectiveVisibilityEnabled ? 'bg-neon-gradient' : 'bg-white/15'
+                  selectiveVisibilityEnabled ? 'bg-neon-gradient' : 'bg-slate-300 dark:bg-white/15'
                 }`}
               >
                 <span
@@ -878,15 +899,15 @@ export function ProfileScreen({
                 data-testid="blind-zones-accordion-btn"
                 aria-expanded={blindZonesExpanded}
                 onClick={() => setBlindZonesExpanded((prev) => !prev)}
-                className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+                className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
-                    <Home className="w-4 h-4 text-[#10B981]" strokeWidth={2} />
+                  <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
+                    <Home className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#F8FAFC]">Ev / İş Kör Bölgeleri</p>
-                    <p className="text-[11px] text-[#94A3B8] tabular-nums">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Ev / İş Kör Bölgeleri</p>
+                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">
                       {blindZones.length > 0
                         ? `${blindZones.length} kayıtlı koruma bölgesi`
                         : 'Henüz kör bölge eklenmedi'}
@@ -894,23 +915,23 @@ export function ProfileScreen({
                   </div>
                 </div>
                 {blindZonesExpanded ? (
-                  <ChevronUp className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+                  <ChevronUp className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
                 ) : (
-                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+                  <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
                 )}
               </button>
 
               {blindZonesExpanded && (
-                <div className="px-4 pb-3.5 pt-1 space-y-2.5 bg-[#0A0D18]/65">
+                <div className="px-4 pb-3.5 pt-2 space-y-2.5 bg-slate-50 dark:bg-[#0A0D18]/65">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] text-[#94A3B8] leading-snug">
+                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">
                       Bu alanlara girdiğinde konumun otomatik gizlenir.
                     </p>
                     <button
                       type="button"
                       data-testid="add-blind-zone-toggle"
                       onClick={() => setAddingZone((prev) => !prev)}
-                      className="min-h-[32px] px-2.5 rounded-lg bg-[#10B981]/14 hover:bg-[#10B981]/22 text-[11px] font-semibold text-[#10B981] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[32px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 dark:bg-[#10B981]/14 dark:hover:bg-[#10B981]/22 dark:border-transparent text-[11px] font-semibold text-emerald-700 dark:text-[#10B981] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
                       <span>Kör Bölge Ekle</span>
@@ -921,10 +942,10 @@ export function ProfileScreen({
                     <form
                       onSubmit={handleAddZoneSubmit}
                       data-testid="add-blind-zone-form"
-                      className="rounded-xl bg-[#101426] border border-white/10 p-3 space-y-2.5"
+                      className="rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 p-3 space-y-2.5"
                     >
-                      <p className="text-[11px] font-semibold text-[#CBD5E1] flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#10B981]" />
+                      <p className="text-[11px] font-semibold text-slate-700 dark:text-[#CBD5E1] flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-[#10B981]" />
                         <span>Şu Anki Konumu Kör Bölge Ekle</span>
                       </p>
 
@@ -934,11 +955,11 @@ export function ProfileScreen({
                         onChange={(e) => setNewZoneLabel(e.target.value)}
                         placeholder="Etiket (ör. Ev, İş, Okul)"
                         aria-label="Kör bölge etiketi"
-                        className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-lg bg-[#070913] border border-white/10 px-3 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#10B981]"
+                        className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-lg bg-slate-50 dark:bg-[#070913] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-emerald-500 dark:focus:border-[#10B981]"
                       />
 
                       <div className="space-y-1">
-                        <span className="text-[10.5px] text-[#94A3B8]">Koruma Yarıçapı</span>
+                        <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8]">Koruma Yarıçapı</span>
                         <div className="grid grid-cols-4 gap-1.5">
                           {BLIND_ZONE_RADIUS_OPTIONS.map((r) => (
                             <button
@@ -947,8 +968,8 @@ export function ProfileScreen({
                               onClick={() => setNewZoneRadius(r)}
                               className={`min-h-[32px] rounded-lg text-[11px] font-semibold border cursor-pointer tabular-nums ${
                                 newZoneRadius === r
-                                  ? 'bg-[#10B981]/18 border-[#10B981] text-[#10B981]'
-                                  : 'bg-[#070913] border-white/[0.08] text-[#94A3B8]'
+                                  ? 'bg-emerald-50 border-emerald-500 text-emerald-700 dark:bg-[#10B981]/18 dark:border-[#10B981] dark:text-[#10B981]'
+                                  : 'bg-slate-50 border-slate-200 text-slate-600 dark:bg-[#070913] dark:border-white/[0.08] dark:text-[#94A3B8]'
                               }`}
                             >
                               {r >= 1000 ? '1 km' : `${r} m`}
@@ -960,7 +981,7 @@ export function ProfileScreen({
                       <button
                         type="submit"
                         disabled={savingZone || newZoneLabel.trim().length < 2}
-                        className="w-full min-h-[38px] rounded-lg bg-[#10B981] hover:brightness-105 text-[#070913] text-xs font-bold cursor-pointer disabled:opacity-50"
+                        className="w-full min-h-[38px] rounded-lg bg-emerald-600 dark:bg-[#10B981] hover:brightness-105 text-white dark:text-[#070913] text-xs font-bold cursor-pointer disabled:opacity-50"
                       >
                         {savingZone ? 'Konum kaydediliyor...' : 'Şu Anki Konumu Kaydet'}
                       </button>
@@ -968,7 +989,7 @@ export function ProfileScreen({
                   )}
 
                   {blindZones.length === 0 ? (
-                    <p className="text-[11px] text-[#94A3B8] py-1">
+                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] py-1">
                       Kayıtlı kör bölge yok. Ev veya iş yerindeyken tek tıkla ekleyebilirsin.
                     </p>
                   ) : (
@@ -976,13 +997,13 @@ export function ProfileScreen({
                       {blindZones.map((zone) => (
                         <div
                           key={zone.id}
-                          className="rounded-xl bg-[#101426] border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2"
+                          className="rounded-xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[#F8FAFC] truncate">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
                               {zone.label}
                             </p>
-                            <p className="text-[11px] text-[#94A3B8] tabular-nums">
+                            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">
                               {zone.radiusMeters >= 1000
                                 ? `${zone.radiusMeters / 1000} km yarıçap · Aktif koruma`
                                 : `${zone.radiusMeters} m yarıçap · Aktif koruma`}
@@ -993,7 +1014,7 @@ export function ProfileScreen({
                             type="button"
                             onClick={() => onDeleteBlindZone(zone.id)}
                             aria-label={`${zone.label} kör bölgesini sil`}
-                            className="w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-[#EF4444] transition-colors cursor-pointer shrink-0"
+                            className="w-8 h-8 flex items-center justify-center text-slate-400 dark:text-[#94A3B8] hover:text-red-500 dark:hover:text-[#EF4444] transition-colors cursor-pointer shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
                           </button>
@@ -1009,98 +1030,148 @@ export function ProfileScreen({
             <button
               type="button"
               onClick={() => setActiveModal('blocked')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-                  <UserX className="w-4 h-4 text-slate-300" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                  <UserX className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={2} />
                 </div>
-                <span className="text-sm font-semibold text-[#F8FAFC]">Engellenen Kullanıcılar</span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Engellenen Kullanıcılar</span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 {blockedUsers.length > 0 && (
-                  <span className="text-xs font-semibold text-[#94A3B8] tabular-nums">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums">
                     {blockedUsers.length}
                   </span>
                 )}
-                <ChevronRight className="w-4 h-4 text-[#94A3B8]" strokeWidth={2} />
+                <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" strokeWidth={2} />
               </div>
             </button>
           </div>
         </section>
 
-        {/* SECTION 3: Bildirimler ve Gizlilik */}
+        {/* SECTION 3: Görünüm (Aydınlık / Karanlık / Sistem) */}
+        <section aria-label="Görünüm" data-testid="profile-section-appearance">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
+            Görünüm
+          </h2>
+
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-4 py-3.5 space-y-3 overflow-hidden">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
+                  <Palette className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
+                </div>
+                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Tema</span>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                {THEME_OPTIONS.find((t) => t.id === themePreference)?.label ?? 'Karanlık'}
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Uygulama teması"
+              data-testid="theme-selector-options"
+              className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-[#070913]/85 border border-slate-200/80 dark:border-white/[0.07]"
+            >
+              {THEME_OPTIONS.map(({ id, label, Icon }) => {
+                const active = themePreference === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`theme-option-${id}`}
+                    onClick={() => onChangeTheme(id)}
+                    className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-none transform-gpu ${
+                      active
+                        ? 'bg-neon-gradient text-white'
+                        : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 4: Bildirimler ve Gizlilik */}
         <section aria-label="Bildirimler ve Gizlilik" data-testid="profile-section-privacy">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Bildirimler ve Gizlilik
           </h2>
 
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
             <button
               type="button"
               data-testid="profile-notifications-row"
               onClick={() => setActiveModal('notifications')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#EC4899]/14 border border-[#EC4899]/30 flex items-center justify-center shrink-0">
-                  <Bell className="w-4 h-4 text-[#EC4899]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-pink-50 dark:bg-[#EC4899]/14 border border-pink-200 dark:border-[#EC4899]/30 flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4 text-pink-600 dark:text-[#EC4899]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#F8FAFC]">Bildirim Ayarları</p>
-                  <p className="text-[11px] text-[#94A3B8] truncate">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Bildirim Ayarları</p>
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
                     Karşılaşmalar ve anlık mesaj bildirimleri
                   </p>
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
 
             <button
               type="button"
               data-testid="profile-legal-hub-row"
               onClick={() => setActiveModal('privacy')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
-                  <FileText className="w-4 h-4 text-[#10B981]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#F8FAFC]">Gizlilik ve Şartlar</p>
-                  <p className="text-[11px] text-[#94A3B8] truncate">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Gizlilik ve Şartlar</p>
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
                     KVKK, kullanım koşulları ve künye
                   </p>
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
 
             <button
               type="button"
               data-testid="profile-help-row"
               onClick={() => setActiveModal('help')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                  <HelpCircle className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                  <HelpCircle className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#F8FAFC]">Yardım ve Destek</p>
-                  <p className="text-[11px] text-[#94A3B8] truncate">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Yardım ve Destek</p>
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
                     Sorun bildir, geri bildirim gönder veya güvenlik talebi oluştur
                   </p>
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
           </div>
         </section>
 
-        {/* SECTION 4: Bizi Takip Et */}
+        {/* SECTION 5: Bizi Takip Et */}
         <section aria-label="Bizi Takip Et" data-testid="profile-section-social">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Bizi Takip Et
           </h2>
 
@@ -1112,9 +1183,9 @@ export function ProfileScreen({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid={`social-link-${social.id}`}
-                className="min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-[#101426] hover:bg-[#151B33] border border-white/[0.08] hover:border-[#00E5FF]/40 flex items-center gap-2.5 transition-all"
+                className="min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/80 dark:border-white/[0.08] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center gap-2.5 transition-all"
               >
-                <span className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 text-[#F8FAFC]">
+                <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 text-slate-900 dark:text-[#F8FAFC]">
                   {social.id === 'x' && (
                     <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
@@ -1133,38 +1204,38 @@ export function ProfileScreen({
                     </svg>
                   )}
                   {social.id === 'tiktok' && (
-                    <svg className="w-4 h-4 text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <svg className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
                     </svg>
                   )}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#F8FAFC] truncate">{social.label}</p>
-                  <p className="text-[10.5px] text-[#94A3B8] truncate">{social.handle}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] truncate">{social.label}</p>
+                  <p className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] truncate">{social.handle}</p>
                 </div>
               </a>
             ))}
           </div>
         </section>
 
-        {/* SECTION 5: İletişim & Destek */}
+        {/* SECTION 6: İletişim & Destek */}
         <section aria-label="İletişim ve Destek" data-testid="profile-section-contact">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             İletişim &amp; Destek
           </h2>
 
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2">
             <a
               href={`mailto:${SUPPORT_EMAIL}`}
               data-testid="contact-email-link"
               className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity"
             >
-              <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                <Mail className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+              <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] text-[#94A3B8]">Destek E-postası</p>
-                <p className="text-[12.5px] font-semibold text-[#F8FAFC] truncate">{SUPPORT_EMAIL}</p>
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Destek E-postası</p>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">{SUPPORT_EMAIL}</p>
               </div>
             </a>
 
@@ -1172,51 +1243,51 @@ export function ProfileScreen({
               href={`mailto:${SUPPORT_EMAIL}`}
               data-testid="send-support-email-btn"
               aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
-              className="min-h-[36px] px-2.5 rounded-xl bg-[#00E5FF]/14 hover:bg-[#00E5FF]/22 border border-[#00E5FF]/35 text-[11.5px] font-semibold text-[#F8FAFC] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <Send className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+              <Send className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
               <span>Mail Gönder</span>
             </a>
           </div>
         </section>
 
-        {/* SECTION 6: Oturum */}
+        {/* SECTION 7: Oturum */}
         <section aria-label="Oturum" data-testid="profile-section-session">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Oturum
           </h2>
 
-          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] divide-y divide-white/[0.08] overflow-hidden">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
             <button
               type="button"
               data-testid="profile-delete-row"
               onClick={() => setActiveModal('delete')}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[#EF4444]/[0.06] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-red-50/70 dark:hover:bg-[#EF4444]/[0.06] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-[#EF4444]/12 border border-[#EF4444]/30 flex items-center justify-center shrink-0">
-                  <Trash2 className="w-4 h-4 text-[#EF4444]" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/30 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-4 h-4 text-red-600 dark:text-[#EF4444]" strokeWidth={2} />
                 </div>
-                <span className="text-sm font-semibold text-[#FCA5A5]">
+                <span className="text-sm font-semibold text-red-600 dark:text-[#FCA5A5]">
                   Hesabı Dondur / Kalıcı Sil
                 </span>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#FCA5A5]/70 shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-red-400 dark:text-[#FCA5A5]/70 shrink-0" strokeWidth={2} />
             </button>
 
             <button
               type="button"
               data-testid="profile-logout-btn"
               onClick={onLogout}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-                  <LogOut className="w-4 h-4 text-slate-300" strokeWidth={2} />
+                <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                  <LogOut className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={2} />
                 </div>
-                <span className="text-sm font-semibold text-[#F8FAFC]">Çıkış Yap</span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Çıkış Yap</span>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
           </div>
         </section>

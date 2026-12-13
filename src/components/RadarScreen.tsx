@@ -41,6 +41,8 @@ interface RadarScreenProps {
   isVisible: boolean;
   liveLocationLabel: string;
   isLocating: boolean;
+  isRefreshingLocation: boolean;
+  isRefreshingRadar: boolean;
   activeBlindZoneLabel: string | null;
   locationPermissionDenied: boolean;
   nearbyActiveCount: number | null;
@@ -50,6 +52,7 @@ interface RadarScreenProps {
   canRewind: boolean;
   proximityToast: { id: string; profileName: string } | null;
   onToggleVisibility: () => void;
+  onRefreshLocation: () => void;
   onRetryLocationPermission: () => void;
   onRequestCountLocationPermission: () => void;
   onSelectIntentFilter: (filter: IntentFilter) => void;
@@ -68,6 +71,8 @@ export function RadarScreen({
   isVisible,
   liveLocationLabel,
   isLocating,
+  isRefreshingLocation,
+  isRefreshingRadar,
   activeBlindZoneLabel,
   locationPermissionDenied,
   nearbyActiveCount,
@@ -77,6 +82,7 @@ export function RadarScreen({
   canRewind,
   proximityToast,
   onToggleVisibility,
+  onRefreshLocation,
   onRetryLocationPermission,
   onRequestCountLocationPermission,
   onSelectIntentFilter,
@@ -253,9 +259,9 @@ export function RadarScreen({
           data-testid="radar-nearby-count-pill"
           data-count-state="prompt"
           onClick={onRequestCountLocationPermission}
-          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/12 text-[11.5px] font-medium text-[#CBD5E1] transition-colors cursor-pointer max-w-full ${extraClassName}`}
+          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-700 dark:bg-white/[0.05] dark:hover:bg-white/[0.09] dark:border-white/12 text-[11.5px] font-medium dark:text-[#CBD5E1] transition-colors cursor-pointer max-w-full shadow-none transform-gpu ${extraClassName}`}
         >
-          <MapPin className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" strokeWidth={2.1} />
+          <MapPin className="w-3.5 h-3.5 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2.1} />
           <span className="truncate">{nearbyCountBadge.label}</span>
         </button>
       );
@@ -268,10 +274,10 @@ export function RadarScreen({
         aria-live="polite"
         data-testid="radar-nearby-count-pill"
         data-count-state={nearbyCountBadge.tone}
-        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-[#101426]/90 border text-[11.5px] font-semibold max-w-full opacity-100 ${
+        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#101426]/90 border text-[11.5px] font-semibold max-w-full opacity-100 shadow-none transform-gpu ${
           isActive
-            ? 'border-emerald-500/30 text-[#F1F5F9]'
-            : 'border-white/12 text-[#CBD5E1]'
+            ? 'border-emerald-200 text-slate-900 dark:border-emerald-500/30 dark:text-[#F1F5F9]'
+            : 'border-slate-200/90 text-slate-600 dark:border-white/12 dark:text-[#CBD5E1]'
         } ${extraClassName}`}
       >
         <span
@@ -279,8 +285,8 @@ export function RadarScreen({
           data-testid="radar-nearby-count-dot"
           className={`w-2 h-2 rounded-full shrink-0 ${
             isActive
-              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] animate-pulse'
-              : 'bg-[#64748B]'
+              ? 'bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.55)] dark:shadow-[0_0_8px_rgba(52,211,153,0.85)] animate-pulse'
+              : 'bg-slate-400 dark:bg-[#64748B]'
           }`}
         />
         <span className="truncate">{nearbyCountBadge.label}</span>
@@ -289,40 +295,54 @@ export function RadarScreen({
   };
 
   return (
-    <div className="relative flex flex-col flex-1 min-h-0 bg-[#070913] overflow-hidden">
+    <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
       {/* Top Bar: Safe-area cushioned & foreground-crisp (backdrop-blur isolated to background layer) */}
       <header
         data-testid="radar-top-header"
-        className="relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 border-b border-white/[0.08] shrink-0"
+        className="relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 border-b border-slate-200/80 dark:border-white/[0.08] shrink-0"
       >
         {/* Dedicated Frosted Background Layer — never blurs foreground text, logo, or badge */}
         <div
           aria-hidden="true"
           data-testid="radar-header-backdrop"
-          className="pointer-events-none absolute inset-0 bg-[#070913]/92 backdrop-blur-md"
+          className="pointer-events-none absolute inset-0 bg-white/95 dark:bg-[#070913]/92 backdrop-blur-md"
         />
 
         {/* Crisp High-Contrast Foreground Row */}
-        <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
-          {/* Left: Short Location Label */}
+        <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100 transform-gpu">
+          {/* Left: Interactive Tap-to-Refresh Location Pill */}
           <div className="flex items-center min-w-0 justify-self-start">
-            <span
+            <button
+              type="button"
               data-testid="header-location-label"
+              aria-label="Konumu yenile"
+              aria-busy={isRefreshingLocation}
+              disabled={isRefreshingLocation}
+              onClick={onRefreshLocation}
               title={liveLocationLabel}
-              className="inline-flex items-center gap-1 max-w-[106px] px-2.5 py-1 rounded-full bg-white/[0.07] border border-white/14 text-[11px] font-semibold text-[#F1F5F9] min-w-0 opacity-100"
+              className={`inline-flex items-center gap-1 max-w-[112px] h-8 px-2.5 rounded-full bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.11] active:scale-[0.97] text-[11px] font-semibold text-slate-800 dark:text-[#F1F5F9] min-w-0 opacity-100 shadow-none transform-gpu transition-colors cursor-pointer border ${
+                isRefreshingLocation
+                  ? 'border-cyan-500/60 dark:border-[#00E5FF]/50 animate-pulse'
+                  : 'border-slate-200/90 dark:border-white/10'
+              }`}
             >
-              <MapPin className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.3} />
+              <MapPin
+                className={`w-3 h-3 text-cyan-600 dark:text-[#00E5FF] shrink-0 ${
+                  isRefreshingLocation ? 'animate-pulse' : ''
+                }`}
+                strokeWidth={2.3}
+              />
               <span className="truncate">{shortLocationLabel}</span>
-            </span>
+            </button>
           </div>
 
-          {/* Center: Enlarged Crisp Logo */}
-          <div className="justify-self-center flex items-center justify-center">
+          {/* Center: Enlarged Crisp Logo (zero outer glow/shadow artifacts on iOS WebKit) */}
+          <div className="justify-self-center flex items-center justify-center transform-gpu">
             <img
               src="/logo.png"
               alt="Karşılaş"
               data-testid="radar-center-logo"
-              className="w-11 h-11 rounded-2xl object-cover shadow-neon-cyan opacity-100"
+              className="w-11 h-11 rounded-2xl object-cover border border-slate-200/90 dark:border-white/10 shadow-none opacity-100 transform-gpu"
             />
           </div>
 
@@ -336,10 +356,10 @@ export function RadarScreen({
               data-testid="header-visibility-toggle"
               data-location-active={isVisible ? 'true' : 'false'}
               onClick={onToggleVisibility}
-              className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 border opacity-100 ${
+              className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border shadow-none opacity-100 transform-gpu ${
                 isVisible
-                  ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
-                  : 'bg-white/[0.07] border-white/15 text-[#E2E8F0] hover:text-white'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/12 dark:border-emerald-500/40 dark:text-emerald-400'
+                  : 'bg-slate-100 border-slate-200/90 text-slate-600 hover:text-slate-900 dark:bg-white/[0.07] dark:border-white/10 dark:text-[#E2E8F0] dark:hover:text-white'
               }`}
             >
               {isVisible ? (
@@ -362,15 +382,15 @@ export function RadarScreen({
       <main className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2.5 pb-2.5 overflow-hidden">
         {/* Proximity Micro-Toast */}
         {proximityToast && isVisible && (
-          <div className="mb-2 rounded-2xl glass-surface border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 shadow-neon-cyan animate-toast-enter shrink-0">
+          <div className="mb-2 rounded-2xl glass-surface border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 shadow-sm dark:shadow-neon-cyan animate-toast-enter shrink-0">
             <button
               type="button"
               onClick={onClickProximityToast}
               className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
             >
-              <span className="w-2 h-2 rounded-full bg-[#00E5FF] shadow-[0_0_10px_#00E5FF] shrink-0" />
-              <p className="text-xs text-[#F8FAFC] leading-snug truncate">
-                <strong className="text-[#00E5FF]">{proximityToast.profileName}</strong> yakınlarda
+              <span className="w-2 h-2 rounded-full bg-cyan-500 dark:bg-[#00E5FF] dark:shadow-[0_0_10px_#00E5FF] shrink-0" />
+              <p className="text-xs text-slate-800 dark:text-[#F8FAFC] leading-snug truncate">
+                <strong className="text-cyan-700 dark:text-[#00E5FF]">{proximityToast.profileName}</strong> yakınlarda
                 görünür oldu
               </p>
             </button>
@@ -378,29 +398,31 @@ export function RadarScreen({
               type="button"
               onClick={onDismissProximityToast}
               aria-label="Bildirimi kapat"
-              className="text-xs text-[#94A3B8] hover:text-[#F8FAFC] px-2 py-1 cursor-pointer"
+              className="text-xs text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] px-2 py-1 cursor-pointer"
             >
               Kapat
             </button>
           </div>
         )}
 
-        {/* Slim Horizontal 4-Category Filter Chips */}
+        {/* Slim Horizontal 4-Category Filter Chips (crisp borders & py-2 prevent iOS Safari clipping/haze) */}
         {isVisible && !activeBlindZoneLabel && !locationPermissionDenied && (
           <div
             role="tablist"
             aria-label="Aktivite filtresi"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2 shrink-0"
+            data-testid="radar-category-bar"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-2 shrink-0 transform-gpu"
           >
             <button
               type="button"
               role="tab"
               aria-selected={intentFilter === 'all'}
+              data-testid="radar-category-all"
               onClick={() => onSelectIntentFilter('all')}
-              className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+              className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap border shadow-none transition-colors cursor-pointer transform-gpu ${
                 intentFilter === 'all'
-                  ? 'bg-neon-gradient border-transparent text-white shadow-neon-cyan'
-                  : 'bg-[#101426] border-white/[0.08] text-[#94A3B8] hover:text-[#F8FAFC]'
+                  ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
+                  : 'bg-white border-slate-200/90 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/10 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
               }`}
             >
               Tümü
@@ -413,11 +435,12 @@ export function RadarScreen({
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  data-testid={`radar-category-${option.id}`}
                   onClick={() => onSelectIntentFilter(option.id)}
-                  className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap border shadow-none transition-colors inline-flex items-center gap-1.5 cursor-pointer transform-gpu ${
                     selected
-                      ? 'bg-neon-gradient-subtle border-[#00E5FF]/60 text-[#F8FAFC]'
-                      : 'bg-[#101426] border-white/[0.08] text-[#94A3B8] hover:text-[#F8FAFC]'
+                      ? 'bg-neon-gradient-subtle border-cyan-500/60 dark:border-[#00E5FF]/60 text-slate-900 dark:text-[#F8FAFC]'
+                      : 'bg-white border-slate-200/90 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/10 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
                   }`}
                 >
                   <IntentIcon intent={option.id} className="w-3.5 h-3.5 shrink-0" />
@@ -434,14 +457,14 @@ export function RadarScreen({
             data-testid="location-permission-fallback"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#00E5FF]/12 border border-[#00E5FF]/30 flex items-center justify-center mb-3.5">
-              <MapPin className="w-7 h-7 text-[#00E5FF]" strokeWidth={2} />
+            <div className="w-14 h-14 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center mb-3.5">
+              <MapPin className="w-7 h-7 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
 
             {renderNearbyActiveCounterPill('mb-3.5')}
 
-            <h2 className="text-lg font-bold text-[#F8FAFC]">Konum İzni Gerekli</h2>
-            <p className="text-sm text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">Konum İzni Gerekli</h2>
+            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
               Karşılaş yalnızca sen &apos;Görünürüm&apos; modunu açtığında aynı semtteki aktif
               kullanıcıları göstermek için konumunu kullanır. Arka planda sürekli izleme yapmaz.
             </p>
@@ -449,7 +472,7 @@ export function RadarScreen({
               type="button"
               data-testid="retry-location-btn"
               onClick={onRetryLocationPermission}
-              className="mt-5 min-h-[46px] px-5 rounded-2xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
+              className="mt-5 min-h-[46px] px-5 rounded-2xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
             >
               <MapPin className="w-4 h-4" />
               <span>Konum İznini Tekrar Dene</span>
@@ -461,21 +484,21 @@ export function RadarScreen({
             data-testid="blind-zone-pause-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#10B981]/12 border border-[#10B981]/30 flex items-center justify-center mb-3.5">
-              <ShieldAlert className="w-7 h-7 text-[#10B981]" strokeWidth={2} />
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center mb-3.5">
+              <ShieldAlert className="w-7 h-7 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
             </div>
 
             {renderNearbyActiveCounterPill('mb-3.5')}
 
-            <h2 className="text-lg font-bold text-[#F8FAFC]">Kör Bölge Koruması Aktif</h2>
-            <p className="text-sm text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
-              Şu an &apos;<strong className="text-[#F8FAFC]">{activeBlindZoneLabel}</strong>&apos;
+            <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">Kör Bölge Koruması Aktif</h2>
+            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
+              Şu an &apos;<strong className="text-slate-900 dark:text-[#F8FAFC]">{activeBlindZoneLabel}</strong>&apos;
               kör bölgesi içindesin, konumun gizli tutuluyor.
             </p>
             <button
               type="button"
               onClick={onOpenBlindZones}
-              className="mt-5 min-h-[44px] px-4 rounded-xl bg-[#101426] border border-white/10 text-xs font-semibold text-[#F8FAFC] hover:bg-white/10 transition-colors cursor-pointer"
+              className="mt-5 min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/10 text-xs font-semibold dark:text-[#F8FAFC] dark:hover:bg-white/10 transition-colors cursor-pointer"
             >
               Kör Bölgeleri Yönet
             </button>
@@ -484,20 +507,20 @@ export function RadarScreen({
           /* State 3: Invisible Mode */
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-4">
             <div className="relative w-24 h-24 flex items-center justify-center mb-4">
-              <span className="absolute inset-0 rounded-full border border-[#00E5FF]/25" />
-              <span className="absolute inset-3 rounded-full border border-[#EC4899]/25" />
-              <div className="w-12 h-12 rounded-2xl bg-[#101426] border border-white/10 flex items-center justify-center">
-                <Radio className="w-6 h-6 text-[#94A3B8]" strokeWidth={2} />
+              <span className="absolute inset-0 rounded-full border border-cyan-500/30 dark:border-[#00E5FF]/25" />
+              <span className="absolute inset-3 rounded-full border border-pink-500/30 dark:border-[#EC4899]/25" />
+              <div className="w-12 h-12 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 flex items-center justify-center">
+                <Radio className="w-6 h-6 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
               </div>
             </div>
 
             {/* Subtle Local-Area Nearby Active Users Counter Pill */}
             {renderNearbyActiveCounterPill('mb-4')}
 
-            <h2 className="text-xl font-bold tracking-tight text-[#F8FAFC]">
+            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
               Şu an görünmezsin
             </h2>
-            <p className="text-sm text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
+            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
               Görünürüm modunu açtığında yalnızca şu an aynı çevrede görünür olan kişileri
               görebilirsin.
             </p>
@@ -505,12 +528,12 @@ export function RadarScreen({
               type="button"
               data-testid="radar-go-visible-btn"
               onClick={onToggleVisibility}
-              className="mt-5 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-bold text-sm inline-flex items-center gap-2 transition-all cursor-pointer"
+              className="mt-5 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-bold text-sm inline-flex items-center gap-2 transition-all cursor-pointer"
             >
               <Sparkles className="w-4 h-4" strokeWidth={2.2} />
               <span>Görünürüm Modunu Aç</span>
             </button>
-            <p className="mt-3 text-xs text-[#94A3B8] max-w-[280px] leading-relaxed">
+            <p className="mt-3 text-xs text-slate-500 dark:text-[#94A3B8] max-w-[280px] leading-relaxed">
               Sen kapatana kadar görünür kalırsın; dilediğin an tek dokunuşla gizlenebilirsin.
             </p>
           </div>
@@ -520,16 +543,16 @@ export function RadarScreen({
             data-testid="radar-empty-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-14 h-14 rounded-2xl bg-[#101426] border border-white/10 flex items-center justify-center mb-3.5">
-              <Radio className="w-6 h-6 text-[#00E5FF]" strokeWidth={2} />
+            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 flex items-center justify-center mb-3.5">
+              <Radio className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
 
             {renderNearbyActiveCounterPill('mb-3.5')}
 
-            <h2 className="text-lg font-bold text-[#F8FAFC]">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">
               Yakında şu an görünür kimse yok
             </h2>
-            <p className="text-sm text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
+            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
               Biraz sonra tekrar kontrol edebilir, kategoriyi genişletebilir veya Profil&apos;den
               Radar Yarıçapını artırabilirsin.
             </p>
@@ -538,7 +561,7 @@ export function RadarScreen({
                 <button
                   type="button"
                   onClick={() => onSelectIntentFilter('all')}
-                  className="min-h-[44px] px-4 rounded-xl bg-neon-gradient text-white font-semibold text-xs shadow-neon-cyan cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl bg-neon-gradient border border-transparent dark:border-white/15 shadow-none text-white font-semibold text-xs cursor-pointer transform-gpu"
                 >
                   Tüm Kategoriler
                 </button>
@@ -546,10 +569,16 @@ export function RadarScreen({
               <button
                 type="button"
                 data-testid="radar-refresh-btn"
+                aria-busy={isRefreshingRadar}
+                disabled={isRefreshingRadar}
                 onClick={onRefreshQueue}
-                className="min-h-[44px] px-4 rounded-xl bg-[#101426] border border-white/10 text-[#F8FAFC] hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-800 dark:bg-[#101426] dark:border-white/10 dark:text-[#F8FAFC] dark:hover:bg-white/10 disabled:opacity-80 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
+                <RefreshCw
+                  data-testid="radar-refresh-icon"
+                  className={`w-3.5 h-3.5 ${isRefreshingRadar ? 'animate-spin text-cyan-600 dark:text-[#00E5FF]' : ''}`}
+                  strokeWidth={2}
+                />
                 <span>Yenile</span>
               </button>
             </div>
@@ -564,7 +593,7 @@ export function RadarScreen({
             {secondCard && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-[28px] overflow-hidden bg-[#101426] border border-white/[0.07]"
+                className="pointer-events-none absolute inset-0 rounded-[28px] overflow-hidden bg-slate-200 dark:bg-[#101426] border border-slate-200/90 dark:border-white/[0.07]"
                 style={{
                   transform: `translate3d(0, ${secondCardTranslateY}px, 0) scale(${secondCardScale})`,
                   transition: isDragging ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
@@ -593,7 +622,7 @@ export function RadarScreen({
               onPointerMove={handleCardPointerMove}
               onPointerUp={handleCardPointerEnd}
               onPointerCancel={handleCardPointerEnd}
-              className="relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-[#101426] border border-white/12 shadow-[0_20px_54px_rgba(0,0,0,0.68)] select-none touch-none cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-[#00E5FF]/50 animate-card-enter"
+              className="relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-200/90 dark:border-white/12 shadow-[0_14px_34px_rgba(15,23,42,0.14)] dark:shadow-[0_20px_54px_rgba(0,0,0,0.68)] select-none touch-none cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-[#00E5FF]/50 animate-card-enter"
               style={{
                 transform: `translate3d(${effectiveTranslateX}px, 0, 0) rotate(${effectiveRotateDeg}deg)`,
                 opacity: exitDirection === 'right' ? 0 : cardPhysics.opacity,

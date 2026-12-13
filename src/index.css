@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   *,
@@ -8,14 +9,25 @@
   }
 
   :root {
-    color-scheme: dark;
-    --bg-primary: #070913;
-    --bg-card: #101426;
-    --bg-elevated: #171D35;
+    color-scheme: light;
+    --bg-primary: #F5F7FA;
+    --bg-card: #FFFFFF;
+    --bg-elevated: #F1F5F9;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
     --neon-cyan: #00E5FF;
     --neon-violet: #8B5CF6;
     --neon-magenta: #EC4899;
     --trust-emerald: #10B981;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-primary: #070913;
+    --bg-card: #101426;
+    --bg-elevated: #171D35;
+    --text-primary: #F8FAFC;
+    --text-secondary: #94A3B8;
   }
 
   html,
@@ -31,8 +43,8 @@
     touch-action: pan-y;
     overscroll-behavior-x: none;
     overscroll-behavior-y: none;
-    background-color: #070913;
-    color: #F8FAFC;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }
@@ -66,6 +78,15 @@
 .bg-neon-gradient-subtle {
   background-image: linear-gradient(
     135deg,
+    rgba(0, 229, 255, 0.14) 0%,
+    rgba(139, 92, 246, 0.12) 52%,
+    rgba(236, 72, 153, 0.14) 100%
+  );
+}
+
+.dark .bg-neon-gradient-subtle {
+  background-image: linear-gradient(
+    135deg,
     rgba(0, 229, 255, 0.16) 0%,
     rgba(139, 92, 246, 0.14) 52%,
     rgba(236, 72, 153, 0.16) 100%
@@ -80,6 +101,13 @@
 }
 
 .glass-surface {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-surface {
   background: rgba(16, 20, 38, 0.78);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);

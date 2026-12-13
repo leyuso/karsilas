@@ -117,7 +117,9 @@ export interface CurrentPositionResult {
   errorReason?: 'unsupported' | 'permission_denied' | 'timeout_or_unavailable';
 }
 
-export function requestCurrentGpsPosition(): Promise<CurrentPositionResult> {
+export function requestCurrentGpsPosition(
+  options: { forceFresh?: boolean } = {}
+): Promise<CurrentPositionResult> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     return Promise.resolve({ ok: false, errorReason: 'unsupported' });
   }
@@ -146,7 +148,7 @@ export function requestCurrentGpsPosition(): Promise<CurrentPositionResult> {
       {
         enableHighAccuracy: true,
         timeout: 10_000,
-        maximumAge: 10_000,
+        maximumAge: options.forceFresh ? 0 : 10_000,
       }
     );
   });

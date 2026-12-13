@@ -55,7 +55,7 @@ export function SplashScreen({ onFinish }: SplashScreenProps) {
           complete();
         }
       }}
-      className={`fixed inset-0 z-[9999] w-screen h-[100dvh] bg-[#070913] flex items-center justify-center overflow-hidden select-none splash-overlay-animate ${
+      className={`fixed inset-0 z-[9999] w-screen h-[100dvh] bg-[#F5F7FA] dark:bg-[#070913] flex items-center justify-center overflow-hidden select-none splash-overlay-animate ${
         isFadingOut ? 'pointer-events-none' : ''
       }`}
     >

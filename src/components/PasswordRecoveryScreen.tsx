@@ -54,14 +54,14 @@ export function PasswordRecoveryScreen({
   return (
     <div
       data-testid="password-recovery-screen"
-      className="relative flex-1 w-full max-w-full min-h-0 bg-[#070913] text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
+      className="relative flex-1 w-full max-w-full min-h-0 bg-[#F5F7FA] dark:bg-[#070913] text-slate-900 dark:text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
     >
       {/* Subtle Top Ambient Neon Glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-[280px] overflow-hidden"
       >
-        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-28 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-15 dark:opacity-28 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
       </div>
 
       <div
@@ -71,7 +71,7 @@ export function PasswordRecoveryScreen({
         <div className="my-auto w-full min-w-0 flex flex-col">
           {/* Enlarged Sharp Brand Logo */}
           <div className="flex flex-col items-center text-center">
-            <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+            <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient dark:shadow-neon-dual overflow-hidden">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
@@ -81,25 +81,25 @@ export function PasswordRecoveryScreen({
 
             <h1
               data-testid="recovery-heading"
-              className="mt-3.5 text-[23px] font-extrabold tracking-tight text-[#F8FAFC]"
+              className="mt-3.5 text-[23px] font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
             >
               Yeni Şifre Belirle
             </h1>
-            <p className="mt-1 text-xs text-[#94A3B8] max-w-[300px] leading-snug">
+            <p className="mt-1 text-xs text-slate-600 dark:text-[#94A3B8] max-w-[300px] leading-snug">
               Hesabın için yeni ve güvenli bir şifre oluştur.
             </p>
           </div>
 
-          {/* Dark Glassmorphic Form Card */}
+          {/* Glassmorphic Form Card */}
           <div className="mt-5 w-full max-w-full min-w-0 rounded-3xl glass-surface p-5 overflow-hidden">
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-              <div className="flex items-center gap-2.5 pb-1 border-b border-white/[0.06]">
-                <div className="w-9 h-9 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/30 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4 text-[#00E5FF]" strokeWidth={2.2} />
+              <div className="flex items-center gap-2.5 pb-1 border-b border-slate-200/80 dark:border-white/[0.06]">
+                <div className="w-9 h-9 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#F8FAFC]">Şifre Sıfırlama</p>
-                  <p className="text-[11px] text-[#94A3B8]">
+                  <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">Şifre Sıfırlama</p>
+                  <p className="text-[11px] text-slate-600 dark:text-[#94A3B8]">
                     En az {MIN_RECOVERY_PASSWORD_LENGTH} karakterden oluşan yeni şifreni gir.
                   </p>
                 </div>
@@ -109,13 +109,13 @@ export function PasswordRecoveryScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="recovery-new-password"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   Yeni Şifre
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Lock
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -129,14 +129,14 @@ export function PasswordRecoveryScreen({
                       setError(null);
                     }}
                     autoComplete="new-password"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                   <button
                     type="button"
                     data-testid="recovery-toggle-new-pw"
                     onClick={() => setShowNewPw((prev) => !prev)}
                     aria-label={showNewPw ? 'Yeni şifreyi gizle' : 'Yeni şifreyi göster'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
                   >
                     {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -144,10 +144,10 @@ export function PasswordRecoveryScreen({
                 <p
                   className={`text-[11px] px-0.5 transition-colors ${
                     newPassword.length === 0
-                      ? 'text-[#94A3B8]'
+                      ? 'text-slate-500 dark:text-[#94A3B8]'
                       : lengthSatisfied
-                        ? 'text-[#34D399]'
-                        : 'text-[#FCA5A5]'
+                        ? 'text-emerald-600 dark:text-[#34D399]'
+                        : 'text-red-600 dark:text-[#FCA5A5]'
                   }`}
                 >
                   En az {MIN_RECOVERY_PASSWORD_LENGTH} karakter olmalıdır.
@@ -158,13 +158,13 @@ export function PasswordRecoveryScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="recovery-confirm-password"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   Yeni Şifre Tekrar
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Lock
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -178,7 +178,7 @@ export function PasswordRecoveryScreen({
                       setError(null);
                     }}
                     autoComplete="new-password"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                   <button
                     type="button"
@@ -187,7 +187,7 @@ export function PasswordRecoveryScreen({
                     aria-label={
                       showConfirmPw ? 'Tekrar şifresini gizle' : 'Tekrar şifresini göster'
                     }
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
                   >
                     {showConfirmPw ? (
                       <EyeOff className="w-4 h-4" />
@@ -199,7 +199,7 @@ export function PasswordRecoveryScreen({
                 {confirmPassword.length > 0 && (
                   <p
                     className={`text-[11px] px-0.5 ${
-                      passwordsMatch ? 'text-[#34D399]' : 'text-[#FCA5A5]'
+                      passwordsMatch ? 'text-emerald-600 dark:text-[#34D399]' : 'text-red-600 dark:text-[#FCA5A5]'
                     }`}
                   >
                     {passwordsMatch
@@ -213,7 +213,7 @@ export function PasswordRecoveryScreen({
                 <p
                   role="alert"
                   data-testid="recovery-error-banner"
-                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="text-xs font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
                 >
                   {error}
                 </p>
@@ -223,9 +223,9 @@ export function PasswordRecoveryScreen({
                 <p
                   role="status"
                   data-testid="recovery-success-banner"
-                  className="flex items-center gap-2 text-xs font-medium text-[#A7F3D0] bg-[#10B981]/12 border border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-[#A7F3D0] bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
                 >
-                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#10B981] shrink-0" />
                   <span>{successMessage}</span>
                 </p>
               )}
@@ -234,7 +234,7 @@ export function PasswordRecoveryScreen({
                 type="submit"
                 disabled={submitting}
                 data-testid="recovery-submit-btn"
-                className="w-full min-h-[50px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[50px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] dark:shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <>
@@ -253,7 +253,7 @@ export function PasswordRecoveryScreen({
               type="button"
               data-testid="recovery-back-login-btn"
               onClick={onCancelToLogin}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.2} />
               <span>Giriş Ekranına Dön</span>

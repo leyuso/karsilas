@@ -14,8 +14,8 @@ export { resolveAvatarUrl };
 /** Generous UTC recency window (30 minutes) so active users never miss each other */
 export const PRESENCE_ACTIVE_WINDOW_MS = 30 * 60 * 1000;
 
-/** Lightweight presence heartbeat interval while visible */
-export const PRESENCE_HEARTBEAT_INTERVAL_MS = 30 * 1000;
+/** Automatic GPS & presence heartbeat interval (60 seconds while app is open and location is active) */
+export const PRESENCE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
 
 /** Live Radar discovery polling interval while visible */
 export const RADAR_POLL_INTERVAL_MS = 15 * 1000;
@@ -46,6 +46,7 @@ export interface RawSupabaseProfileRow {
   is_visible?: boolean | null;
   radar_radius?: number | string | null;
   radius_meters?: number | string | null;
+  last_seen?: string | null;
   last_seen_at?: string | null;
   visible_until?: string | null;
   distance_meters?: number | string | null;
@@ -127,7 +128,9 @@ export interface NearbyUserRpcRow {
   avatar_url?: string | null;
   photos?: string[] | string | null;
   distance_meters?: number | string | null;
+  last_seen?: string | null;
   updated_at?: string | null;
+  get_nearby_active_users?: NearbyUserRpcRow | null;
 }
 
 export function isValidIntentId(raw?: string | null): raw is IntentId {
@@ -386,8 +389,17 @@ export function mapNearbyUsersRpcRows(
   const seenIds = new Set<string>();
   const mapped: NearbyProfileRecord[] = [];
 
-  for (const row of rows) {
-    const uid = String(row?.user_id ?? row?.id ?? '').trim();
+  for (const rawEntry of rows) {
+    const row =
+      rawEntry &&
+      typeof rawEntry === 'object' &&
+      rawEntry.get_nearby_active_users &&
+      typeof rawEntry.get_nearby_active_users === 'object'
+        ? rawEntry.get_nearby_active_users
+        : rawEntry;
+    if (!row || typeof row !== 'object') continue;
+
+    const uid = String(row.user_id ?? row.id ?? '').trim();
     if (!uid) continue;
     if (options.currentUserId && uid === options.currentUserId) continue;
     if (seenIds.has(uid)) continue;
@@ -474,7 +486,8 @@ export function mapNearbyUsersRpcRows(
       (enriched?.status_note ?? '').trim() ||
       '';
 
-    const updatedMs = row.updated_at ? Date.parse(row.updated_at) : NaN;
+    const recencyIso = row.last_seen ?? row.updated_at;
+    const updatedMs = recencyIso ? Date.parse(recencyIso) : NaN;
     const sessionExpiresAt = Number.isFinite(updatedMs)
       ? updatedMs + PRESENCE_ACTIVE_WINDOW_MS
       : nowMs + PRESENCE_ACTIVE_WINDOW_MS;

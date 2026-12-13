@@ -245,9 +245,9 @@ export function AuthScreen({
   const renderGoogleSignInSection = (mode: 'signup' | 'login') => (
     <div className="pt-1 space-y-3" data-testid={`google-auth-section-${mode}`}>
       <div className="flex items-center gap-3">
-        <span className="h-px flex-1 bg-white/10" aria-hidden="true" />
-        <span className="text-[11px] font-medium text-[#94A3B8]">veya</span>
-        <span className="h-px flex-1 bg-white/10" aria-hidden="true" />
+        <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
+        <span className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">veya</span>
+        <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
       </div>
 
       <button
@@ -255,11 +255,11 @@ export function AuthScreen({
         disabled={submitting || googleLoading}
         data-testid={`google-signin-btn-${mode}`}
         onClick={() => void handleGoogleSignIn()}
-        className="w-full min-h-[48px] px-4 rounded-2xl bg-[#101426] hover:bg-[#161C34] active:scale-[0.99] border border-white/15 hover:border-[#00E5FF]/45 text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+        className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#161C34] active:scale-[0.99] border border-slate-200 hover:border-cyan-500/50 dark:border-white/15 dark:hover:border-[#00E5FF]/45 text-slate-900 dark:text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
       >
         {googleLoading ? (
           <>
-            <Loader2 className="w-4 h-4 animate-spin text-[#00E5FF]" />
+            <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
             <span>Google ile bağlanılıyor...</span>
           </>
         ) : (
@@ -275,14 +275,14 @@ export function AuthScreen({
   return (
     <div
       data-testid="auth-screen"
-      className="relative flex-1 w-full max-w-full min-h-0 bg-[#070913] text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
+      className="relative flex-1 w-full max-w-full min-h-0 bg-[#F5F7FA] dark:bg-[#070913] text-slate-900 dark:text-[#F8FAFC] overflow-x-hidden overflow-y-auto overscroll-contain"
     >
       {/* Subtle Top Ambient Neon Glow (clipped strictly inside viewport) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-[260px] overflow-hidden"
       >
-        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[320px] h-[240px] rounded-full opacity-15 dark:opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
       </div>
 
       <div
@@ -292,7 +292,7 @@ export function AuthScreen({
         <div className="my-auto w-full min-w-0 flex flex-col">
         {/* Centered Enlarged Logo & Clean Title */}
         <div className="flex flex-col items-center text-center">
-          <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+          <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient dark:shadow-neon-dual overflow-hidden">
             <img
               src="/logo.png"
               alt="Karşılaş"
@@ -303,11 +303,11 @@ export function AuthScreen({
 
           <h1
             data-testid="auth-heading"
-            className="mt-3.5 text-[23px] font-extrabold tracking-tight text-[#F8FAFC]"
+            className="mt-3.5 text-[23px] font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
           >
             Karşılaş
           </h1>
-          <p className="mt-1 text-xs text-[#94A3B8] max-w-[300px] leading-snug">
+          <p className="mt-1 text-xs text-slate-600 dark:text-[#94A3B8] max-w-[300px] leading-snug">
             Aynı anda, aynı ortamda bulunanlarla anlık karşılaş ve sosyalleş.
           </p>
         </div>
@@ -316,7 +316,7 @@ export function AuthScreen({
         <div
           role="tablist"
           aria-label="Hesap işlemleri"
-          className="mt-3.5 w-full grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#101426] border border-white/[0.08]"
+          className="mt-3.5 w-full grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-[#101426] border border-slate-200 dark:border-white/[0.08]"
         >
           <button
             type="button"
@@ -326,8 +326,8 @@ export function AuthScreen({
             onClick={() => switchTab('signup')}
             className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
               tab === 'signup'
-                ? 'bg-neon-gradient text-white shadow-neon-cyan'
-                : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                ? 'bg-neon-gradient text-white shadow-none dark:shadow-neon-cyan'
+                : 'text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
             }`}
           >
             Katıl
@@ -340,8 +340,8 @@ export function AuthScreen({
             onClick={() => switchTab('login')}
             className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
               tab === 'login'
-                ? 'bg-neon-gradient text-white shadow-neon-cyan'
-                : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                ? 'bg-neon-gradient text-white shadow-none dark:shadow-neon-cyan'
+                : 'text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
             }`}
           >
             Giriş Yap
@@ -355,19 +355,19 @@ export function AuthScreen({
               {/* Subtle Step 1/2 Header */}
               <div className="space-y-1.5 pb-0.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-semibold text-[#E2E8F0]">
+                  <span className="text-[11.5px] font-semibold text-slate-800 dark:text-[#E2E8F0]">
                     Hesap Bilgileri
                   </span>
                   <span
                     data-testid="signup-step-indicator"
-                    className="text-[11px] font-semibold text-[#94A3B8] tabular-nums"
+                    className="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums"
                   >
                     Adım 1 / 2
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5" aria-hidden="true">
                   <div className="h-1 rounded-full bg-neon-gradient" />
-                  <div className="h-1 rounded-full bg-white/10" />
+                  <div className="h-1 rounded-full bg-slate-200 dark:bg-white/10" />
                 </div>
               </div>
 
@@ -375,13 +375,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="signup-full-name"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   Ad Soyad
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <User
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -397,13 +397,13 @@ export function AuthScreen({
                     }}
                     aria-describedby="signup-fullname-helper"
                     autoComplete="name"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
                   id="signup-fullname-helper"
                   data-testid="signup-fullname-helper"
-                  className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
                 >
                   Profilinde görünecek adın · en az 2 karakter
                 </p>
@@ -411,7 +411,7 @@ export function AuthScreen({
 
               {/* 2. Cinsiyet (Erkek / Kadın / Belirtmek istemiyorum) */}
               <div className="space-y-1.5">
-                <span className="block text-xs font-semibold text-[#E2E8F0]">Cinsiyet</span>
+                <span className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">Cinsiyet</span>
                 <div
                   role="radiogroup"
                   aria-label="Cinsiyet"
@@ -429,8 +429,8 @@ export function AuthScreen({
                     }}
                     className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                       gender === 'male'
-                        ? 'bg-[#00E5FF]/14 border-[#00E5FF]/75 text-[#F8FAFC] shadow-[0_0_14px_rgba(0,229,255,0.2)]'
-                        : 'bg-[#070913]/90 border-white/12 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                        ? 'bg-cyan-50 border-cyan-500 text-cyan-800 dark:bg-[#00E5FF]/14 dark:border-[#00E5FF]/75 dark:text-[#F8FAFC] dark:shadow-[0_0_14px_rgba(0,229,255,0.2)]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#070913]/90 dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] dark:hover:border-white/20'
                     }`}
                   >
                     Erkek
@@ -446,8 +446,8 @@ export function AuthScreen({
                     }}
                     className={`min-h-[42px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                       gender === 'female'
-                        ? 'bg-[#EC4899]/16 border-[#EC4899]/75 text-[#F8FAFC] shadow-[0_0_14px_rgba(236,72,153,0.22)]'
-                        : 'bg-[#070913]/90 border-white/12 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                        ? 'bg-pink-50 border-pink-500 text-pink-800 dark:bg-[#EC4899]/16 dark:border-[#EC4899]/75 dark:text-[#F8FAFC] dark:shadow-[0_0_14px_rgba(236,72,153,0.22)]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#070913]/90 dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] dark:hover:border-white/20'
                     }`}
                   >
                     Kadın
@@ -463,8 +463,8 @@ export function AuthScreen({
                     }}
                     className={`col-span-2 min-h-[40px] rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                       gender === 'prefer_not_to_say'
-                        ? 'bg-[#8B5CF6]/18 border-[#A78BFA]/70 text-[#F8FAFC] shadow-[0_0_14px_rgba(139,92,246,0.22)]'
-                        : 'bg-[#070913]/90 border-white/12 text-[#94A3B8] hover:text-[#F8FAFC] hover:border-white/20'
+                        ? 'bg-violet-50 border-violet-500 text-violet-800 dark:bg-[#8B5CF6]/18 dark:border-[#A78BFA]/70 dark:text-[#F8FAFC] dark:shadow-[0_0_14px_rgba(139,92,246,0.22)]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#070913]/90 dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] dark:hover:border-white/20'
                     }`}
                   >
                     Belirtmek istemiyorum
@@ -476,13 +476,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="signup-birth-date"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   Doğum Tarihi
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Calendar
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10"
                     strokeWidth={2}
                   />
                   <input
@@ -499,10 +499,10 @@ export function AuthScreen({
                     aria-invalid={birthDateStatus.isUnderage || birthDateStatus.isFuture}
                     aria-describedby="signup-birthdate-helper"
                     autoComplete="bday"
-                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border pl-10 pr-3.5 text-base text-[#F8FAFC] [color-scheme:dark] focus:outline-none transition-colors ${
+                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] dark:[color-scheme:dark] focus:outline-none transition-colors ${
                       birthDateStatus.isUnderage || birthDateStatus.isFuture
-                        ? 'border-[#EF4444]/75 focus:border-[#EF4444]'
-                        : 'border-white/12 focus:border-[#00E5FF]'
+                        ? 'border-red-500/75 focus:border-red-500'
+                        : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
                     }`}
                   />
                 </div>
@@ -510,25 +510,25 @@ export function AuthScreen({
                   <p
                     role="alert"
                     data-testid="signup-age-warning"
-                    className="flex items-start gap-1.5 text-[11.5px] font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
+                    className="flex items-start gap-1.5 text-[11.5px] font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
                   >
-                    <AlertCircle className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mt-0.5" />
+                    <AlertCircle className="w-3.5 h-3.5 text-red-600 dark:text-[#EF4444] shrink-0 mt-0.5" />
                     <span>{UNDERAGE_WARNING_MESSAGE}</span>
                   </p>
                 ) : birthDateStatus.isFuture ? (
                   <p
                     role="alert"
                     data-testid="signup-age-warning"
-                    className="flex items-start gap-1.5 text-[11.5px] font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
+                    className="flex items-start gap-1.5 text-[11.5px] font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
                   >
-                    <AlertCircle className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mt-0.5" />
+                    <AlertCircle className="w-3.5 h-3.5 text-red-600 dark:text-[#EF4444] shrink-0 mt-0.5" />
                     <span>Doğum tarihi ileri bir tarih olamaz.</span>
                   </p>
                 ) : (
                   <p
                     id="signup-birthdate-helper"
                     data-testid="signup-birthdate-helper"
-                    className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                    className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
                   >
                     Yaş doğrulaması için gereklidir; kartında yalnızca yaşın görünür.
                   </p>
@@ -539,13 +539,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="signup-email"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   E-posta
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Mail
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -560,13 +560,13 @@ export function AuthScreen({
                     }}
                     aria-describedby="signup-email-helper"
                     autoComplete="email"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
                   id="signup-email-helper"
                   data-testid="signup-email-helper"
-                  className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
                 >
                   Hesabına giriş yapmak için geçerli e-posta adresin.
                 </p>
@@ -576,13 +576,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="signup-password"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   Şifre
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <KeyRound
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -597,13 +597,13 @@ export function AuthScreen({
                     }}
                     aria-describedby={signupPassword.length > 0 ? 'signup-password-rules' : undefined}
                     autoComplete="new-password"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSignupPw((prev) => !prev)}
                     aria-label={showSignupPw ? 'Şifreyi gizle' : 'Şifreyi göster'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
                   >
                     {showSignupPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -622,14 +622,14 @@ export function AuthScreen({
                         data-satisfied={rule.satisfied ? 'true' : 'false'}
                         className={`flex items-center gap-1.5 text-[11px] leading-snug transition-colors ${
                           rule.key === 'hasSpecial' ? 'col-span-2' : ''
-                        } ${rule.satisfied ? 'text-[#10B981]' : 'text-[#94A3B8]'}`}
+                        } ${rule.satisfied ? 'text-emerald-600 dark:text-[#10B981]' : 'text-slate-500 dark:text-[#94A3B8]'}`}
                       >
                         {rule.satisfied ? (
-                          <Check className="w-3 h-3 shrink-0 text-[#10B981]" strokeWidth={2.8} />
+                          <Check className="w-3 h-3 shrink-0 text-emerald-600 dark:text-[#10B981]" strokeWidth={2.8} />
                         ) : (
                           <span
                             aria-hidden="true"
-                            className="w-1.5 h-1.5 mx-[3px] rounded-full bg-[#94A3B8]/45 shrink-0"
+                            className="w-1.5 h-1.5 mx-[3px] rounded-full bg-slate-400/60 dark:bg-[#94A3B8]/45 shrink-0"
                           />
                         )}
                         <span>{rule.label}</span>
@@ -643,7 +643,7 @@ export function AuthScreen({
                 <p
                   role="alert"
                   data-testid="auth-error-banner"
-                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="text-xs font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
                 >
                   {error}
                 </p>
@@ -682,15 +682,15 @@ export function AuthScreen({
                   setError(null);
                   setResetSuccess(null);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.2} />
                 <span>Giriş ekranına dön</span>
               </button>
 
               <div className="space-y-1">
-                <h2 className="text-sm font-bold text-[#F8FAFC]">Şifre Sıfırlama</h2>
-                <p className="text-[11.5px] text-[#94A3B8] leading-relaxed">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">Şifre Sıfırlama</h2>
+                <p className="text-[11.5px] text-slate-600 dark:text-[#94A3B8] leading-relaxed">
                   Kayıtlı e-posta adresini gir; şifreni yenilemen için güvenli bağlantı gönderelim.
                 </p>
               </div>
@@ -698,13 +698,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="reset-email"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   E-posta
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Mail
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -719,7 +719,7 @@ export function AuthScreen({
                       setResetSuccess(null);
                     }}
                     autoComplete="email"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
               </div>
@@ -728,7 +728,7 @@ export function AuthScreen({
                 <p
                   role="alert"
                   data-testid="auth-error-banner"
-                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="text-xs font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
                 >
                   {error}
                 </p>
@@ -738,9 +738,9 @@ export function AuthScreen({
                 <p
                   role="status"
                   data-testid="forgot-success-banner"
-                  className="flex items-start gap-2 text-xs font-medium text-[#A7F3D0] bg-[#10B981]/12 border border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="flex items-start gap-2 text-xs font-medium text-emerald-700 dark:text-[#A7F3D0] bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
                 >
-                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#10B981] shrink-0 mt-0.5" />
                   <span>{resetSuccess}</span>
                 </p>
               )}
@@ -749,7 +749,7 @@ export function AuthScreen({
                 type="submit"
                 disabled={submitting}
                 data-testid="forgot-submit-btn"
-                className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] dark:shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <>
@@ -766,13 +766,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="login-email"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   E-posta
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Mail
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -787,12 +787,12 @@ export function AuthScreen({
                     }}
                     aria-describedby="login-email-helper"
                     autoComplete="email"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-3.5 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
                   id="login-email-helper"
-                  className="text-[11px] text-[#94A3B8] leading-snug px-0.5"
+                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
                 >
                   Kayıt sırasında kullandığın e-posta adresi.
                 </p>
@@ -801,13 +801,13 @@ export function AuthScreen({
               <div className="space-y-1.5">
                 <label
                   htmlFor="login-password"
-                  className="block text-xs font-semibold text-[#E2E8F0]"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
                   Şifre
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <Lock
-                    className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
@@ -821,13 +821,13 @@ export function AuthScreen({
                       setError(null);
                     }}
                     autoComplete="current-password"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-[#070913]/90 border border-white/12 pl-10 pr-11 text-base text-[#F8FAFC] placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowLoginPw((prev) => !prev)}
                     aria-label={showLoginPw ? 'Şifreyi gizle' : 'Şifreyi göster'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
                   >
                     {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -842,7 +842,7 @@ export function AuthScreen({
                       setResetSuccess(null);
                       setForgotMode(true);
                     }}
-                    className="text-[11.5px] font-semibold text-[#00E5FF] hover:text-[#7CF0FF] transition-colors cursor-pointer"
+                    className="text-[11.5px] font-semibold text-cyan-700 hover:text-cyan-800 dark:text-[#00E5FF] dark:hover:text-[#7CF0FF] transition-colors cursor-pointer"
                   >
                     Şifremi Unuttum?
                   </button>
@@ -853,7 +853,7 @@ export function AuthScreen({
                 <p
                   role="alert"
                   data-testid="auth-error-banner"
-                  className="text-xs font-medium text-[#FCA5A5] bg-[#EF4444]/12 border border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="text-xs font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-3 py-2 leading-relaxed"
                 >
                   {error}
                 </p>
@@ -863,7 +863,7 @@ export function AuthScreen({
                 type="submit"
                 disabled={submitting || googleLoading}
                 data-testid="login-submit-btn"
-                className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
+                className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] dark:shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
               >
                 {submitting ? (
                   <>
@@ -882,14 +882,14 @@ export function AuthScreen({
 
         {/* Clean Minimal Footer: Standalone KVKK link without bundled checkboxes */}
         <div className="mt-4 flex flex-col items-center gap-1.5 text-center">
-          <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+          <p className="text-[11px] text-slate-600 dark:text-[#94A3B8] leading-relaxed">
             Devam ederek{' '}
             <a
               href={LEGAL_HUB_URLS.kvkk}
               target="_blank"
               rel="noopener noreferrer"
               data-testid="auth-kvkk-link"
-              className="no-underline text-[#00E5FF] font-semibold hover:text-[#7CF0FF] transition-colors"
+              className="no-underline text-cyan-700 dark:text-[#00E5FF] font-semibold hover:text-cyan-800 dark:hover:text-[#7CF0FF] transition-colors"
             >
               KVKK Aydınlatma Metni
             </a>

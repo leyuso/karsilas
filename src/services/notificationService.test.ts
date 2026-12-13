@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  computeUnreadNotificationCount,
+  dedupeAndPrependNotification,
+  formatRelativeTurkishTime,
+  getCountdownWarningThreshold,
+  mapNotificationRowWithProfile,
+  truncateNotificationBody,
+} from './notificationService';
+import { mapFirebaseGoogleAuthError } from './authService';
+import type { AppNotification } from '../types/radar';
+
+describe('notificationService — real-time notifications, Turkish timestamps & countdown thresholds', () => {
+  it('formats Turkish relative timestamps cleanly', () => {
+    const now = Date.parse('2026-06-01T12:00:00.000Z');
+    assert.equal(formatRelativeTurkishTime(now - 10_000, now), 'Az önce');
+    assert.equal(formatRelativeTurkishTime(now - 2 * 60_000, now), '2 dk önce');
+    assert.equal(formatRelativeTurkishTime(now - 65 * 60_000, now), '1 sa önce');
+    assert.equal(formatRelativeTurkishTime(now - 3 * 24 * 3600_000, now), '3 gün önce');
+    assert.equal(formatRelativeTurkishTime(now - 14 * 24 * 3600_000, now), '2 hf önce');
+  });
+
+  it('truncates long message notification bodies to 80 characters cleanly', () => {
+    const shortMsg = 'Selam, kahve içelim mi?';
+    assert.equal(truncateNotificationBody(shortMsg, 80), shortMsg);
+
+    const longMsg = 'A'.repeat(120);
+    const truncated = truncateNotificationBody(longMsg, 80);
+    assert.equal(truncated.length, 80);
+    assert.ok(truncated.endsWith('…'));
+  });
+
+  it('deduplicates incoming realtime notifications by id and computes unread count accurately', () => {
+    const n1: AppNotification = {
+      id: 'n1',
+      userId: 'u1',
+      type: 'meetup_request',
+      title: 'Yeni Tanışma İsteği',
+      body: 'Selin seninle tanışmak istedi.',
+      status: 'pending',
+      isRead: false,
+      createdAt: '2026-06-01T11:58:00.000Z',
+    };
+    const n2: AppNotification = {
+      id: 'n2',
+      userId: 'u1',
+      type: 'message',
+      title: 'Kaan mesaj gönderdi',
+      body: 'Merhaba!',
+      status: 'info',
+      isRead: true,
+      createdAt: '2026-06-01T11:55:00.000Z',
+    };
+
+    const prepended = dedupeAndPrependNotification([n2, n1], { ...n1, body: 'Güncel metin' });
+    assert.equal(prepended.length, 2);
+    assert.equal(prepended[0].id, 'n1');
+    assert.equal(prepended[0].body, 'Güncel metin');
+    assert.equal(computeUnreadNotificationCount(prepended), 1);
+  });
+
+  it('detects 5-minute and 1-minute countdown warning thresholds for 30-min chats', () => {
+    assert.equal(getCountdownWarningThreshold(20 * 60_000), null);
+    assert.equal(getCountdownWarningThreshold(5 * 60_000), 5);
+    assert.equal(getCountdownWarningThreshold(2 * 60_000), 5);
+    assert.equal(getCountdownWarningThreshold(60_000), 1);
+    assert.equal(getCountdownWarningThreshold(15_000), 1);
+    assert.equal(getCountdownWarningThreshold(0), null);
+    assert.equal(getCountdownWarningThreshold(-5_000), null);
+  });
+
+  it('enriches notification rows with actor profile name, age, profession, and resolved avatar URL', () => {
+    const mapped = mapNotificationRowWithProfile(
+      {
+        id: 'notif-42',
+        user_id: 'u-me',
+        actor_id: 'u-selin',
+        type: 'meetup_request',
+        title: 'Yeni Tanışma İsteği',
+        body: 'Selin seninle tanışmak istedi.',
+        status: 'pending',
+        is_read: false,
+        created_at: '2026-06-01T11:59:00.000Z',
+      },
+      {
+        id: 'u-selin',
+        nickname: 'Selin Kaya',
+        age: 26,
+        profession: 'Ürün Tasarımcısı',
+        gender: 'female',
+        avatar_url: 'u-selin/avatar-123.jpg',
+      }
+    );
+
+    assert.equal(mapped.actorName, 'Selin Kaya');
+    assert.equal(mapped.actorAge, 26);
+    assert.equal(mapped.actorProfession, 'Ürün Tasarımcısı');
+    assert.ok(
+      mapped.actorAvatarUrl?.includes(
+        '/storage/v1/object/public/avatars/u-selin/avatar-123.jpg'
+      )
+    );
+  });
+
+  it('maps Firebase Google Auth error codes to friendly Turkish messages', () => {
+    assert.equal(
+      mapFirebaseGoogleAuthError('auth/popup-closed-by-user'),
+      'Google giriş penceresi kapatıldı.'
+    );
+    assert.ok(
+      mapFirebaseGoogleAuthError('auth/popup-blocked').includes('açılır pencere')
+    );
+    assert.ok(
+      mapFirebaseGoogleAuthError('auth/unauthorized-domain').includes('yetkilendirilmemiş')
+    );
+    assert.ok(mapFirebaseGoogleAuthError('unknown-error').includes('tekrar dene'));
+  });
+});

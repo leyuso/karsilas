@@ -4,7 +4,39 @@ export type IntentFilter = 'all' | IntentId;
 
 export type RadiusMeters = 50 | 150 | 300 | 500 | 1000 | 5000;
 
-export type AppTab = 'radar' | 'chat' | 'profile';
+export type AppTab = 'radar' | 'chat' | 'notifications' | 'profile';
+
+export type NotificationType = 'meetup_request' | 'match' | 'message' | 'countdown_warning';
+
+export type NotificationStatus = 'pending' | 'accepted' | 'rejected' | 'info';
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  actorId?: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  status: NotificationStatus;
+  referenceId?: string | null;
+  isRead: boolean;
+  createdAt: string;
+  actorName?: string;
+  actorAge?: number;
+  actorProfession?: string;
+  actorGender?: Gender;
+  actorAvatarUrl?: string | null;
+}
+
+export interface TopBannerNotification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  avatarUrl?: string | null;
+  referenceId?: string | null;
+  notificationId?: string;
+}
 
 export type Gender = 'male' | 'female' | 'prefer_not_to_say';
 

@@ -6,6 +6,9 @@ import {
   LEGAL_HUB_URLS,
   MALE_SILHOUETTE_AVATAR,
   NEUTRAL_SILHOUETTE_AVATAR,
+  OFFICIAL_SOCIAL_LINKS,
+  OFFICIAL_WEB_URL,
+  SUPPORT_EMAIL,
   checkProfanityOrAbuse,
   formatPostgisPointWkt,
   getDefaultAvatarForGender,
@@ -86,10 +89,17 @@ describe('complianceService — Closed Beta moderation, invite code & WKT helper
     );
   });
 
-  it('exposes canonical external legal hub anchor URLs', () => {
-    assert.equal(LEGAL_HUB_URLS.kvkk, 'https://leyuso.github.io/Karsilas-yasal/#kvkk');
-    assert.equal(LEGAL_HUB_URLS.privacy5651, 'https://leyuso.github.io/Karsilas-yasal/#gizlilik');
-    assert.equal(LEGAL_HUB_URLS.terms, 'https://leyuso.github.io/Karsilas-yasal/#kosullar');
-    assert.equal(LEGAL_HUB_URLS.imprint, 'https://leyuso.github.io/Karsilas-yasal/#kunye');
+  it('exposes official karsilas.vercel.app legal URLs, contact email, and social links', () => {
+    assert.equal(OFFICIAL_WEB_URL, 'https://karsilas.vercel.app');
+    assert.equal(SUPPORT_EMAIL, 'karsilasapp@gmail.com');
+    assert.equal(LEGAL_HUB_URLS.kvkk, 'https://karsilas.vercel.app/#kvkk');
+    assert.equal(LEGAL_HUB_URLS.privacy5651, 'https://karsilas.vercel.app/#gizlilik');
+    assert.equal(LEGAL_HUB_URLS.terms, 'https://karsilas.vercel.app/#kosullar');
+    assert.equal(LEGAL_HUB_URLS.imprint, 'https://karsilas.vercel.app/#kunye');
+    assert.equal(OFFICIAL_SOCIAL_LINKS.length, 4);
+    assert.equal(OFFICIAL_SOCIAL_LINKS[0].url, 'https://x.com/karsilasapp');
+    assert.equal(OFFICIAL_SOCIAL_LINKS[1].url, 'https://instagram.com/karsilasapp');
+    assert.equal(OFFICIAL_SOCIAL_LINKS[2].url, 'https://youtube.com/@Karsilasapp');
+    assert.equal(OFFICIAL_SOCIAL_LINKS[3].url, 'https://tiktok.com/@karsilasapp');
   });
 });

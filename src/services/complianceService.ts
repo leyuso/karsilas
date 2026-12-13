@@ -37,15 +37,45 @@ export const SELECTIVE_VISIBILITY_STORAGE_KEY = 'karsilas_selective_visibility_v
 
 export const DEFAULT_BETA_INVITE_CODE = 'KARSILAS2026';
 
-export const LEGAL_HUB_BASE_URL = 'https://leyuso.github.io/Karsilas-yasal/';
+export const OFFICIAL_WEB_URL = 'https://karsilas.vercel.app';
+export const SUPPORT_EMAIL = 'karsilasapp@gmail.com';
+
+export const LEGAL_HUB_BASE_URL = OFFICIAL_WEB_URL;
 
 export const LEGAL_HUB_URLS = {
   base: LEGAL_HUB_BASE_URL,
-  kvkk: `${LEGAL_HUB_BASE_URL}#kvkk`,
-  privacy5651: `${LEGAL_HUB_BASE_URL}#gizlilik`,
-  terms: `${LEGAL_HUB_BASE_URL}#kosullar`,
-  imprint: `${LEGAL_HUB_BASE_URL}#kunye`,
+  kvkk: `${LEGAL_HUB_BASE_URL}/#kvkk`,
+  privacy5651: `${LEGAL_HUB_BASE_URL}/#gizlilik`,
+  terms: `${LEGAL_HUB_BASE_URL}/#kosullar`,
+  imprint: `${LEGAL_HUB_BASE_URL}/#kunye`,
 } as const;
+
+export const OFFICIAL_SOCIAL_LINKS = [
+  {
+    id: 'x',
+    label: 'X',
+    handle: '@karsilasapp',
+    url: 'https://x.com/karsilasapp',
+  },
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    handle: '@karsilasapp',
+    url: 'https://instagram.com/karsilasapp',
+  },
+  {
+    id: 'youtube',
+    label: 'YouTube',
+    handle: '@Karsilasapp',
+    url: 'https://youtube.com/@Karsilasapp',
+  },
+  {
+    id: 'tiktok',
+    label: 'TikTok',
+    handle: '@karsilasapp',
+    url: 'https://tiktok.com/@karsilasapp',
+  },
+] as const;
 
 export const FEEDBACK_TOPICS: readonly { id: FeedbackTopicId; label: string }[] = [
   { id: 'beta_feedback', label: 'Geri Bildirim / Öneri' },

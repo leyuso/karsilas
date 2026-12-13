@@ -6,6 +6,8 @@
  * - Two-step registration: Step 1 Account Details -> Step 2 Profile Photos (up to 3)
  */
 
+import { signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
+import { auth as firebaseAuth, googleProvider } from '../lib/firebase';
 import { supabase } from '../lib/supabase';
 import {
   checkProfanityOrAbuse,
@@ -44,8 +46,11 @@ export interface AuthSession {
   radiusMeters?: RadiusMeters;
   isNewAccount: boolean;
   isDemoSession: boolean;
+  provider?: 'email' | 'google';
   signedInAt: number;
 }
+
+export const GOOGLE_SESSION_STORAGE_KEY = 'karsilas_google_session_v1';
 
 export interface SignUpPhotoInput {
   id: string;
@@ -462,14 +467,183 @@ export async function buildSessionFromSupabaseUser(
   };
 }
 
-export async function restoreSupabaseSession(): Promise<AuthSession | null> {
+export function mapFirebaseGoogleAuthError(code?: string): string {
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+      return 'Google giriş penceresi kapatıldı.';
+    case 'auth/cancelled-popup-request':
+      return 'Google giriş işlemi iptal edildi.';
+    case 'auth/popup-blocked':
+      return 'Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencerelere izin verip tekrar dene.';
+    case 'auth/unauthorized-domain':
+      return 'Bu alan adı Google ile giriş için yetkilendirilmemiş.';
+    case 'auth/network-request-failed':
+      return 'Ağ bağlantısı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Bu e-posta adresi farklı bir giriş yöntemiyle zaten kayıtlı.';
+    default:
+      return 'Google ile giriş yapılamadı. Lütfen tekrar dene.';
+  }
+}
+
+function saveGoogleSessionToStorage(session: AuthSession): void {
   try {
-    const { data, error } = await supabase.auth.getSession();
-    if (error || !data.session?.user) return null;
-    return await buildSessionFromSupabaseUser(data.session.user);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(GOOGLE_SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function loadGoogleSessionFromStorage(): AuthSession | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(GOOGLE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AuthSession>;
+    if (!parsed.userId || !parsed.nickname) return null;
+    return {
+      userId: parsed.userId,
+      email: parsed.email ?? '',
+      nickname: parsed.nickname,
+      age: parsed.age,
+      birthDate: parsed.birthDate,
+      gender: parsed.gender,
+      profession: parsed.profession,
+      category: parsed.category ?? 'coffee',
+      statusNote: parsed.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
+      avatarUrl: parsed.avatarUrl,
+      photoUrls: parsed.photoUrls,
+      radiusMeters: parsed.radiusMeters ?? 500,
+      isNewAccount: false,
+      isDemoSession: false,
+      provider: 'google',
+      signedInAt: parsed.signedInAt ?? Date.now(),
+    };
   } catch {
     return null;
   }
+}
+
+function clearGoogleSessionFromStorage(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(GOOGLE_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
+  try {
+    const credential = await signInWithPopup(firebaseAuth, googleProvider);
+    const fbUser = credential.user;
+
+    if (!fbUser?.uid) {
+      return { ok: false, error: 'Google hesabı doğrulanamadı. Lütfen tekrar dene.' };
+    }
+
+    const email = (fbUser.email ?? '').trim();
+    const displayName =
+      (fbUser.displayName ?? '').trim() ||
+      (email ? email.split('@')[0].slice(0, 30) : 'Karşılaş Kullanıcısı');
+    const photoUrl = fbUser.photoURL?.trim() || undefined;
+
+    const existingRow = await fetchUserProfileFromSupabase(fbUser.uid).catch(() => null);
+    const resolvedNickname =
+      (existingRow?.nickname ?? '').trim() ||
+      (existingRow?.full_name ?? '').trim() ||
+      displayName;
+    const resolvedGender = normalizeGender(existingRow?.gender);
+    const resolvedProfession = existingRow?.profession?.trim() || undefined;
+    const resolvedBirthDate = existingRow?.birth_date || undefined;
+    const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
+    const resolvedAge =
+      computedAge !== null && computedAge >= 18
+        ? computedAge
+        : typeof existingRow?.age === 'number' && existingRow.age >= 18
+          ? Math.round(existingRow.age)
+          : undefined;
+    const resolvedCategory = normalizeIntent(existingRow?.category);
+    const resolvedStatusNote =
+      (existingRow?.bio ?? '').trim() ||
+      (existingRow?.status_note ?? '').trim() ||
+      'Şu an yakın çevrede sohbete açığım.';
+
+    const dbPhotos = sanitizeProfilePhotoUrls(existingRow?.photos, existingRow?.avatar_url);
+    const mergedPhotos =
+      dbPhotos.length > 0
+        ? dbPhotos
+        : photoUrl && isValidPersistablePhotoUrl(photoUrl)
+          ? [photoUrl]
+          : [];
+    const defaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
+    const finalPhotoUrls = mergedPhotos.length > 0 ? mergedPhotos : [defaultAvatar];
+
+    const session: AuthSession = {
+      userId: fbUser.uid,
+      email,
+      nickname: resolvedNickname,
+      age: resolvedAge,
+      birthDate: resolvedBirthDate,
+      gender: resolvedGender,
+      profession: resolvedProfession,
+      category: resolvedCategory,
+      statusNote: resolvedStatusNote,
+      avatarUrl: finalPhotoUrls[0],
+      photoUrls: finalPhotoUrls,
+      radiusMeters: normalizeRadius(
+        typeof existingRow?.radius_meters === 'number' ? existingRow.radius_meters : 500
+      ),
+      isNewAccount: false,
+      isDemoSession: false,
+      provider: 'google',
+      signedInAt: Date.now(),
+    };
+
+    saveGoogleSessionToStorage(session);
+
+    // Best-effort profile sync to Supabase public.profiles
+    void ensureUserProfileUpsert({
+      userId: session.userId,
+      nickname: session.nickname,
+      birthDate: session.birthDate,
+      age: session.age,
+      gender: session.gender,
+      profession: session.profession,
+      category: session.category,
+      statusNote: session.statusNote,
+      avatarUrl: mergedPhotos[0] ?? null,
+      photos: mergedPhotos,
+      radiusMeters: session.radiusMeters,
+    });
+
+    return { ok: true, session };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : undefined;
+    return {
+      ok: false,
+      error: mapFirebaseGoogleAuthError(code),
+    };
+  }
+}
+
+export async function restoreSupabaseSession(): Promise<AuthSession | null> {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (!error && data.session?.user) {
+      return await buildSessionFromSupabaseUser(data.session.user);
+    }
+  } catch {
+    // fall through to check persisted Google session
+  }
+
+  return loadGoogleSessionFromStorage();
 }
 
 export async function signInWithSupabase(
@@ -834,9 +1008,15 @@ export async function completePasswordRecovery(
 }
 
 export async function signOutAccount(): Promise<void> {
+  clearGoogleSessionFromStorage();
   try {
     await supabase.auth.signOut();
   } catch {
     // ignore transient signOut errors
+  }
+  try {
+    await firebaseSignOut(firebaseAuth);
+  } catch {
+    // ignore transient Firebase signOut errors
   }
 }

@@ -19,12 +19,36 @@ import {
   calculateAgeFromBirthDate,
   checkPasswordStrength,
   requestPasswordReset,
+  signInWithFirebaseGoogle,
   signInWithSupabase,
   signUpWithSupabase,
   validateBetaSignUp,
   type AuthSession,
 } from '../services/authService';
 import { LEGAL_HUB_URLS } from '../services/complianceService';
+
+function GoogleBrandIcon() {
+  return (
+    <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3a7.2 7.2 0 0 1-10.72-3.78H1.34v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.34 14.31a7.22 7.22 0 0 1 0-4.62V6.6H1.34a12 12 0 0 0 0 10.8l4-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.34 6.6l4 3.09A7.18 7.18 0 0 1 12 4.77Z"
+      />
+    </svg>
+  );
+}
 
 interface AuthScreenProps {
   onAuthenticated: (session: AuthSession) => void;
@@ -66,6 +90,7 @@ export function AuthScreen({
   const [showSignupPw, setShowSignupPw] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
 
   useEffect(() => {
@@ -197,8 +222,55 @@ export function AuthScreen({
     onSignedUp(res.session);
   };
 
+  const handleGoogleSignIn = async () => {
+    if (submitting || googleLoading) return;
+    setError(null);
+    setResetSuccess(null);
+    setGoogleLoading(true);
+
+    const res = await signInWithFirebaseGoogle();
+    setGoogleLoading(false);
+
+    if (!res.ok || !res.session) {
+      setError(res.error ?? 'Google ile giriş yapılamadı. Lütfen tekrar dene.');
+      return;
+    }
+
+    onAuthenticated(res.session);
+  };
+
   const isSignupBlocked =
-    submitting || !gender || !birthDateStatus.isAdult || !passwordStrength.valid;
+    submitting || googleLoading || !gender || !birthDateStatus.isAdult || !passwordStrength.valid;
+
+  const renderGoogleSignInSection = (mode: 'signup' | 'login') => (
+    <div className="pt-1 space-y-3" data-testid={`google-auth-section-${mode}`}>
+      <div className="flex items-center gap-3">
+        <span className="h-px flex-1 bg-white/10" aria-hidden="true" />
+        <span className="text-[11px] font-medium text-[#94A3B8]">veya</span>
+        <span className="h-px flex-1 bg-white/10" aria-hidden="true" />
+      </div>
+
+      <button
+        type="button"
+        disabled={submitting || googleLoading}
+        data-testid={`google-signin-btn-${mode}`}
+        onClick={() => void handleGoogleSignIn()}
+        className="w-full min-h-[48px] px-4 rounded-2xl bg-[#101426] hover:bg-[#161C34] active:scale-[0.99] border border-white/15 hover:border-[#00E5FF]/45 text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+      >
+        {googleLoading ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin text-[#00E5FF]" />
+            <span>Google ile bağlanılıyor...</span>
+          </>
+        ) : (
+          <>
+            <GoogleBrandIcon />
+            <span>Google ile Devam Et</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
 
   return (
     <div
@@ -592,6 +664,8 @@ export function AuthScreen({
                   <span>Katıl</span>
                 )}
               </button>
+
+              {renderGoogleSignInSection('signup')}
             </form>
           ) : forgotMode ? (
             <form
@@ -787,7 +861,7 @@ export function AuthScreen({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || googleLoading}
                 data-testid="login-submit-btn"
                 className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
               >
@@ -800,6 +874,8 @@ export function AuthScreen({
                   <span>Giriş Yap</span>
                 )}
               </button>
+
+              {renderGoogleSignInSection('login')}
             </form>
           )}
         </div>

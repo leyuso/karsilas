@@ -6,6 +6,7 @@ import {
   useState,
 } from 'react';
 import {
+  Briefcase,
   Eye,
   EyeOff,
   Hand,
@@ -605,29 +606,33 @@ export function RadarScreen({
                     </h2>
                   </div>
 
-                  {/* Profession Subtitle + Tinted Glass Category Pill */}
-                  {(topCard.occupation || topCard.hasExplicitCategory !== false) && (
+                  {/* Profession Subtitle with Briefcase Icon (omitted if empty) */}
+                  {topCard.occupation && (
                     <div
-                      data-testid="radar-card-meta"
-                      className="flex items-center flex-wrap gap-2 text-xs text-white/85"
+                      data-testid="radar-card-profession"
+                      className="flex items-center gap-1.5 text-[13px] font-medium text-slate-200/95 min-w-0"
                     >
-                      {topCard.occupation && (
-                        <span
-                          data-testid="radar-card-profession"
-                          className="text-[13px] font-medium text-slate-200/95 truncate"
-                        >
-                          {topCard.occupation}
-                        </span>
-                      )}
-                      {topCard.hasExplicitCategory !== false && (
-                        <span
-                          data-testid="radar-card-category"
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#00E5FF]/20 via-[#8B5CF6]/20 to-[#EC4899]/22 backdrop-blur-md border border-[#00E5FF]/35 text-[11px] font-semibold text-[#F8FAFC] shrink-0"
-                        >
-                          <IntentIcon intent={topCard.intent} className="w-3 h-3 text-[#00E5FF] shrink-0" />
-                          <span>{getIntentMeta(topCard.intent).label}</span>
-                        </span>
-                      )}
+                      <Briefcase
+                        className="w-3.5 h-3.5 text-[#00E5FF] shrink-0"
+                        strokeWidth={2.2}
+                      />
+                      <span className="truncate">{topCard.occupation}</span>
+                    </div>
+                  )}
+
+                  {/* Tinted Glass Category Pill */}
+                  {topCard.hasExplicitCategory !== false && (
+                    <div data-testid="radar-card-meta" className="flex items-center flex-wrap gap-2">
+                      <span
+                        data-testid="radar-card-category"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#00E5FF]/20 via-[#8B5CF6]/20 to-[#EC4899]/22 backdrop-blur-md border border-[#00E5FF]/35 text-[11px] font-semibold text-[#F8FAFC] shrink-0"
+                      >
+                        <IntentIcon
+                          intent={topCard.intent}
+                          className="w-3 h-3 text-[#00E5FF] shrink-0"
+                        />
+                        <span>{getIntentMeta(topCard.intent).label}</span>
+                      </span>
                     </div>
                   )}
 

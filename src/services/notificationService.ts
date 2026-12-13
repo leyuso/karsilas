@@ -1,0 +1,370 @@
+/**
+ * Karşılaş Real-Time Notifications Service (`public.notifications`)
+ * - Pure formatting, deduplication, unread badge & 30-min countdown warning helpers
+ * - Live Supabase CRUD & actor profile enrichment with `resolveAvatarUrl`
+ */
+
+import { supabase } from '../lib/supabase';
+import type {
+  AppNotification,
+  Gender,
+  NotificationStatus,
+  NotificationType,
+} from '../types/radar';
+import { resolveAvatarUrl } from './avatarUrlService';
+import { getDefaultAvatarForGender } from './complianceService';
+import {
+  computeAdultAgeFromBirthDate,
+  normalizeProfileGender,
+  sanitizeProfilePhotoUrls,
+  type RawSupabaseProfileRow,
+} from './radarDiscoveryService';
+import { MATCH_TTL_MS } from './radarService';
+import { swipeUserRpc } from './betaSupabaseService';
+
+export interface RawNotificationRow {
+  id: string;
+  user_id: string;
+  actor_id?: string | null;
+  type?: string | null;
+  title?: string | null;
+  body?: string | null;
+  status?: string | null;
+  reference_id?: string | null;
+  is_read?: boolean | null;
+  created_at?: string | null;
+}
+
+export const FIVE_MINUTES_MS = 5 * 60 * 1000;
+export const ONE_MINUTE_MS = 60 * 1000;
+
+export function normalizeNotificationType(raw?: string | null): NotificationType {
+  if (raw === 'meetup_request' || raw === 'match' || raw === 'message' || raw === 'countdown_warning') {
+    return raw;
+  }
+  return 'meetup_request';
+}
+
+export function normalizeNotificationStatus(raw?: string | null): NotificationStatus {
+  if (raw === 'pending' || raw === 'accepted' || raw === 'rejected' || raw === 'info') {
+    return raw;
+  }
+  return 'info';
+}
+
+export function truncateNotificationBody(text: string, maxLength = 80): string {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (clean.length <= maxLength) return clean;
+  return `${clean.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+}
+
+export function formatRelativeTurkishTime(
+  isoOrMs: string | number,
+  nowMs: number = Date.now()
+): string {
+  const timestamp = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+  if (!Number.isFinite(timestamp)) return 'Az önce';
+
+  const diffSec = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
+  if (diffSec < 45) return 'Az önce';
+
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} dk önce`;
+
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} sa önce`;
+
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 7) return `${diffDay} gün önce`;
+
+  const diffWeek = Math.floor(diffDay / 7);
+  return `${diffWeek} hf önce`;
+}
+
+export function dedupeAndPrependNotification(
+  existing: readonly AppNotification[],
+  incoming: AppNotification
+): AppNotification[] {
+  const withoutDup = existing.filter((item) => item.id !== incoming.id);
+  return [incoming, ...withoutDup];
+}
+
+export function computeUnreadNotificationCount(list: readonly AppNotification[]): number {
+  return list.reduce((count, item) => (item.isRead ? count : count + 1), 0);
+}
+
+/**
+ * Returns critical countdown warning threshold for 30-minute ephemeral chats:
+ * - `1` when <= 1 minute remaining (> 0)
+ * - `5` when <= 5 minutes remaining (> 1 min)
+ * - `null` otherwise
+ */
+export function getCountdownWarningThreshold(remainingMs: number): 5 | 1 | null {
+  if (remainingMs <= 0) return null;
+  if (remainingMs <= ONE_MINUTE_MS) return 1;
+  if (remainingMs <= FIVE_MINUTES_MS) return 5;
+  return null;
+}
+
+export function mapNotificationRowWithProfile(
+  row: RawNotificationRow,
+  actorProfile?: RawSupabaseProfileRow | null
+): AppNotification {
+  const actorGender: Gender | undefined = normalizeProfileGender(actorProfile?.gender);
+  const actorName =
+    (actorProfile?.nickname ?? '').trim() ||
+    (actorProfile?.full_name ?? '').trim() ||
+    undefined;
+  const actorAge =
+    typeof actorProfile?.age === 'number' && actorProfile.age >= 18 && actorProfile.age < 120
+      ? Math.round(actorProfile.age)
+      : (computeAdultAgeFromBirthDate(actorProfile?.birth_date) ?? undefined);
+  const actorProfession = actorProfile?.profession?.trim() || undefined;
+  const cleanPhotos = sanitizeProfilePhotoUrls(actorProfile?.photos, actorProfile?.avatar_url, 1);
+  const resolvedAvatar =
+    resolveAvatarUrl(cleanPhotos[0] ?? actorProfile?.avatar_url) ??
+    (actorProfile ? getDefaultAvatarForGender(actorGender).src : null);
+
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    actorId: row.actor_id ? String(row.actor_id) : null,
+    type: normalizeNotificationType(row.type),
+    title: (row.title ?? '').trim() || 'Bildirim',
+    body: (row.body ?? '').trim(),
+    status: normalizeNotificationStatus(row.status),
+    referenceId: row.reference_id ? String(row.reference_id) : null,
+    isRead: Boolean(row.is_read),
+    createdAt: row.created_at || new Date().toISOString(),
+    actorName,
+    actorAge,
+    actorProfession,
+    actorGender,
+    actorAvatarUrl: resolvedAvatar,
+  };
+}
+
+export async function fetchNotificationsFromSupabase(
+  userId: string
+): Promise<AppNotification[] | null> {
+  if (!userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('id, user_id, actor_id, type, title, body, status, reference_id, is_read, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(60);
+
+    if (error) {
+      console.error('[Karşılaş Supabase] fetchNotificationsFromSupabase error:', error);
+      return null;
+    }
+
+    const rows = Array.isArray(data) ? (data as RawNotificationRow[]) : [];
+    if (rows.length === 0) return [];
+
+    const actorIds = Array.from(
+      new Set(
+        rows
+          .map((r) => (r.actor_id ? String(r.actor_id) : ''))
+          .filter((id) => id.length > 0)
+      )
+    );
+
+    const profileMap = new Map<string, RawSupabaseProfileRow>();
+    if (actorIds.length > 0) {
+      try {
+        const { data: profilesData } = await supabase
+          .from('profiles')
+          .select('id, nickname, full_name, age, birth_date, profession, gender, avatar_url, photos')
+          .in('id', actorIds);
+
+        if (Array.isArray(profilesData)) {
+          for (const profile of profilesData as RawSupabaseProfileRow[]) {
+            if (profile?.id) {
+              profileMap.set(String(profile.id), profile);
+            }
+          }
+        }
+      } catch {
+        // Best-effort profile enrichment
+      }
+    }
+
+    return rows.map((row) =>
+      mapNotificationRowWithProfile(
+        row,
+        row.actor_id ? profileMap.get(String(row.actor_id)) ?? null : null
+      )
+    );
+  } catch (err) {
+    console.error('[Karşılaş Supabase] fetchNotificationsFromSupabase exception:', err);
+    return null;
+  }
+}
+
+export async function enrichSingleNotificationRow(
+  row: RawNotificationRow
+): Promise<AppNotification> {
+  let actorProfile: RawSupabaseProfileRow | null = null;
+  if (row.actor_id) {
+    try {
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, nickname, full_name, age, birth_date, profession, gender, avatar_url, photos')
+        .eq('id', row.actor_id)
+        .maybeSingle();
+      if (data) {
+        actorProfile = data as RawSupabaseProfileRow;
+      }
+    } catch {
+      // ignore enrichment error
+    }
+  }
+  return mapNotificationRowWithProfile(row, actorProfile);
+}
+
+export async function createNotificationInSupabase(params: {
+  userId: string;
+  actorId?: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  status?: NotificationStatus;
+  referenceId?: string | null;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  if (!params.userId) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
+  try {
+    const { data, error } = await supabase
+      .from('notifications')
+      .insert({
+        user_id: params.userId,
+        actor_id: params.actorId ?? null,
+        type: params.type,
+        title: params.title,
+        body: params.body,
+        status: params.status ?? 'info',
+        reference_id: params.referenceId ?? null,
+        is_read: false,
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (error) {
+      console.error('[Karşılaş Supabase] createNotificationInSupabase error:', error);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true, id: data?.id ? String(data.id) : undefined };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] createNotificationInSupabase exception:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Bildirim oluşturulamadı.',
+    };
+  }
+}
+
+export async function markNotificationReadInSupabase(notificationId: string): Promise<void> {
+  if (!notificationId) return;
+  try {
+    await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('id', notificationId);
+  } catch {
+    // ignore transient update failure
+  }
+}
+
+export async function markAllNotificationsReadInSupabase(userId: string): Promise<void> {
+  if (!userId) return;
+  try {
+    await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', userId)
+      .eq('is_read', false);
+  } catch {
+    // ignore transient update failure
+  }
+}
+
+export async function respondToMeetupRequestInSupabase(
+  notificationId: string,
+  status: 'accepted' | 'rejected'
+): Promise<{ ok: boolean; error?: string }> {
+  if (!notificationId) return { ok: false, error: 'Bildirim kimliği eksik.' };
+  try {
+    const { error } = await supabase
+      .from('notifications')
+      .update({ status, is_read: true })
+      .eq('id', notificationId);
+    if (error) {
+      console.error('[Karşılaş Supabase] respondToMeetupRequestInSupabase error:', error);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'İstek güncellenemedi.',
+    };
+  }
+}
+
+/**
+ * Ensures an active 30-minute match exists in `public.matches` when accepting an incoming
+ * meetup request. Uses `swipe_user` RPC first and falls back to checking/inserting directly
+ * into `public.matches` so accepting a request always unlocks the 30-min chat cleanly.
+ */
+export async function ensureMatchOnAcceptRequest(
+  currentUserId: string,
+  requesterUserId: string
+): Promise<{ ok: boolean; matchId?: string }> {
+  // 1. Try existing swipe_user RPC (which creates the mutual match if requester already swiped like)
+  const swipeRes = await swipeUserRpc({ targetId: requesterUserId, action: 'like' });
+  if (swipeRes.ok && swipeRes.matched && swipeRes.matchId) {
+    return { ok: true, matchId: swipeRes.matchId };
+  }
+
+  // 2. Check if an active match already exists between the two users
+  try {
+    const nowIso = new Date().toISOString();
+    const { data: existingRows } = await supabase
+      .from('matches')
+      .select('id, user_a, user_b, expires_at')
+      .gt('expires_at', nowIso);
+
+    if (Array.isArray(existingRows)) {
+      const existing = existingRows.find(
+        (r) =>
+          (r.user_a === currentUserId && r.user_b === requesterUserId) ||
+          (r.user_a === requesterUserId && r.user_b === currentUserId)
+      );
+      if (existing?.id) {
+        return { ok: true, matchId: String(existing.id) };
+      }
+    }
+
+    // 3. Insert a fresh 30-minute match row
+    const expiresAtIso = new Date(Date.now() + MATCH_TTL_MS).toISOString();
+    const { data: inserted, error } = await supabase
+      .from('matches')
+      .insert({
+        user_a: requesterUserId,
+        user_b: currentUserId,
+        expires_at: expiresAtIso,
+      })
+      .select('id')
+      .maybeSingle();
+
+    if (!error && inserted?.id) {
+      return { ok: true, matchId: String(inserted.id) };
+    }
+  } catch (err) {
+    console.error('[Karşılaş Supabase] ensureMatchOnAcceptRequest error:', err);
+  }
+
+  return { ok: false };
+}

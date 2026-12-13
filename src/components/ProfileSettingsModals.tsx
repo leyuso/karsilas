@@ -21,6 +21,7 @@ import {
   Trash2,
   User,
   UserX,
+  Volume2,
   X,
 } from 'lucide-react';
 import { GENDER_LABELS, type CurrentUserProfile } from '../types/radar';
@@ -28,11 +29,14 @@ import { checkPasswordStrength, updateAccountPassword } from '../services/authSe
 import {
   FEEDBACK_TOPICS,
   LEGAL_HUB_URLS,
+  OFFICIAL_WEB_URL,
+  SUPPORT_EMAIL,
   loadFeedbackRecords,
   submitFeedbackRecord,
   type FeedbackRecord,
   type FeedbackTopicId,
 } from '../services/complianceService';
+import { playNotificationChime } from '../services/notificationSoundService';
 import { SafetyPillarsCard } from './TrustGuardModals';
 
 export type ProfileSettingsModalId =
@@ -52,6 +56,8 @@ export interface BlockedUserSummary {
 }
 
 export interface NotificationPrefs {
+  enabled: boolean;
+  soundEnabled: boolean;
   newMatches: boolean;
   messages: boolean;
   radarTimerReminder: boolean;
@@ -61,6 +67,8 @@ export const NOTIF_STORAGE_KEY = 'karsilas_notif_prefs_v2';
 
 export function loadNotificationPrefs(): NotificationPrefs {
   const defaults: NotificationPrefs = {
+    enabled: true,
+    soundEnabled: true,
     newMatches: true,
     messages: true,
     radarTimerReminder: true,
@@ -71,6 +79,8 @@ export function loadNotificationPrefs(): NotificationPrefs {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
     return {
+      enabled: parsed.enabled ?? true,
+      soundEnabled: parsed.soundEnabled ?? true,
       newMatches: parsed.newMatches ?? true,
       messages: parsed.messages ?? true,
       radarTimerReminder: parsed.radarTimerReminder ?? true,
@@ -200,23 +210,26 @@ export function ProfileSettingsModals({
     onNotify(msg);
   };
 
-  const handleToggleNotif = async (key: keyof NotificationPrefs) => {
+  const handleToggleNotif = (key: keyof NotificationPrefs) => {
     const turningOn = !notificationPrefs[key];
     const next = { ...notificationPrefs, [key]: turningOn };
     onUpdateNotificationPrefs(next);
 
-    if (
-      turningOn &&
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      Notification.permission === 'default'
-    ) {
-      try {
-        const perm = await Notification.requestPermission();
-        setNotifPermission(perm);
-      } catch {
-        // ignore browser permission dialog errors
+    if (key === 'soundEnabled' && turningOn) {
+      playNotificationChime('default');
+    }
+  };
+
+  const handleRequestBrowserNotifPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        onNotify('Tarayıcı bildirim izni açıldı.');
       }
+    } catch {
+      // ignore browser permission dialog errors
     }
   };
 
@@ -511,26 +524,51 @@ export function ProfileSettingsModals({
                 {(
                   [
                     {
+                      key: 'enabled',
+                      title: 'Bildirimler',
+                      desc: 'Uygulama içi ve tarayıcı bildirimlerini aç veya kapat.',
+                      Icon: Bell,
+                    },
+                    {
+                      key: 'soundEnabled',
+                      title: 'Bildirim Sesi',
+                      desc: 'Yeni istek, eşleşme ve mesaj geldiğinde hafif bildirim sesi çal.',
+                      Icon: Volume2,
+                    },
+                    {
                       key: 'newMatches',
-                      title: 'Yeni Karşılaşmalar',
-                      desc: 'Karşılıklı onay gerçekleştiğinde anında tarayıcı bildirimi al.',
+                      title: 'Tanışma İstekleri ve Eşleşmeler',
+                      desc: 'Yeni tanışma isteği veya karşılıklı eşleşme olduğunda anında uyar.',
+                      Icon: Bell,
                     },
                     {
                       key: 'messages',
                       title: 'Mesajlar',
                       desc: 'Aktif 30 dakikalık sohbetlerden yeni mesaj geldiğinde uyar.',
+                      Icon: Bell,
+                    },
+                    {
+                      key: 'radarTimerReminder',
+                      title: 'Sohbet Süre Uyarıları',
+                      desc: '30 dakikalık sohbette son 5 dakika ve son 1 dakika kaldığında hatırlat.',
+                      Icon: Clock,
                     },
                   ] as const
                 ).map((item) => {
                   const enabled = notificationPrefs[item.key];
+                  const isSubSettingDisabled =
+                    item.key !== 'enabled' && !notificationPrefs.enabled;
+                  const RowIcon = item.Icon;
                   return (
                     <div
                       key={item.key}
-                      className="px-3.5 py-3 flex items-center justify-between gap-3"
+                      className={`px-3.5 py-3 flex items-center justify-between gap-3 transition-opacity ${
+                        isSubSettingDisabled ? 'opacity-50' : ''
+                      }`}
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-1.5">
-                          <Bell className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
+                          <RowIcon className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2} />
                           <span>{item.title}</span>
                         </p>
                         <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-snug">
@@ -540,10 +578,12 @@ export function ProfileSettingsModals({
                       <button
                         type="button"
                         role="switch"
+                        data-testid={`notif-toggle-${item.key}`}
                         aria-checked={enabled}
                         aria-label={item.title}
-                        onClick={() => void handleToggleNotif(item.key)}
-                        className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        disabled={isSubSettingDisabled}
+                        onClick={() => handleToggleNotif(item.key)}
+                        className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer disabled:cursor-not-allowed ${
                           enabled ? 'bg-neon-gradient shadow-neon-cyan' : 'bg-white/15'
                         }`}
                       >
@@ -558,12 +598,26 @@ export function ProfileSettingsModals({
                 })}
               </div>
 
+              {notifPermission === 'default' && (
+                <button
+                  type="button"
+                  data-testid="request-browser-notif-btn"
+                  onClick={() => void handleRequestBrowserNotifPermission()}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#00E5FF]/12 hover:bg-[#00E5FF]/20 border border-[#00E5FF]/35 text-xs font-semibold text-[#00E5FF] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  <span>Tarayıcı Bildirimlerine İzin Ver</span>
+                </button>
+              )}
+
               <p className="text-[11px] text-[#94A3B8] leading-relaxed px-1">
                 {notifPermission === 'granted'
                   ? 'Tarayıcı bildirim izni açık. Sekme arka plandayken yeni karşılaşma ve mesajlarda anında uyarılırsın.'
                   : notifPermission === 'denied'
                     ? 'Tarayıcı bildirim izni engellenmiş görünüyor. Bildirim almak için tarayıcı site ayarlarından izin verebilirsin.'
-                    : 'Bir bildirimi açtığında tarayıcın anlık bildirim izni isteyebilir.'}
+                    : notifPermission === 'unsupported'
+                      ? 'Bu tarayıcı arka plan web bildirimlerini desteklemiyor; uygulama içi bildirimlerin aktif.'
+                      : 'Arka plan bildirimleri almak istersen yukarıdaki düğmeden tarayıcı izni verebilirsin.'}
               </p>
             </div>
           )}
@@ -703,11 +757,24 @@ export function ProfileSettingsModals({
                   <span>Doğrudan İletişim</span>
                 </div>
                 <p>
-                  Destek: <strong className="text-[#F8FAFC]">destek@karsilas.com</strong>
+                  Destek ve Güvenlik:{' '}
+                  <a
+                    href={`mailto:${SUPPORT_EMAIL}`}
+                    className="font-semibold text-[#00E5FF] hover:underline"
+                  >
+                    {SUPPORT_EMAIL}
+                  </a>
                 </p>
                 <p>
-                  Acil Güvenlik / İhbar:{' '}
-                  <strong className="text-[#FCA5A5]">guvenlik@karsilas.com</strong>
+                  Web:{' '}
+                  <a
+                    href={OFFICIAL_WEB_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#F8FAFC] hover:text-[#00E5FF]"
+                  >
+                    {OFFICIAL_WEB_URL}
+                  </a>
                 </p>
               </div>
             </div>
@@ -795,7 +862,8 @@ export function ProfileSettingsModals({
                       <p className="text-[11px] text-[#CBD5E1] mt-1 leading-relaxed">
                         Verilerin şifreli AB (Frankfurt) Supabase altyapısında standart sözleşme
                         güvenceleriyle korunur. KVKK m.11 kapsamındaki silme, erişim ve düzeltme
-                        haklarını Profil ekranından veya destek@karsilas.com üzerinden
+                        haklarını Profil ekranından veya{' '}
+                        <strong className="text-[#F8FAFC]">{SUPPORT_EMAIL}</strong> üzerinden
                         kullanabilirsin.
                       </p>
                     </div>
@@ -885,8 +953,8 @@ export function ProfileSettingsModals({
                     </div>
                     {[
                       ['Platform', 'Karşılaş'],
-                      ['Destek', 'destek@karsilas.com'],
-                      ['Acil Güvenlik / İhbar', 'guvenlik@karsilas.com'],
+                      ['Web', OFFICIAL_WEB_URL],
+                      ['İletişim & Destek', SUPPORT_EMAIL],
                       ['Acil Kaldırma Süresi', 'Usule uygun ihbarlarda en geç 2–4 saat'],
                       ['Yaş Sınırı', 'Yalnızca 18 yaş ve üzeri'],
                     ].map(([label, val]) => (

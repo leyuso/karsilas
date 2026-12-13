@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, Radio, User } from 'lucide-react';
+import { Bell, MessageCircle, Radio, User } from 'lucide-react';
 import type {
+  AppNotification,
   AppTab,
   BlindZone,
   ChatMessage,
@@ -11,6 +12,7 @@ import type {
   NearbyProfileRecord,
   RadiusMeters,
   ReportCategoryId,
+  TopBannerNotification,
 } from './types/radar';
 import {
   canActivateVisibility,
@@ -76,6 +78,8 @@ import { ProfilePhotoSetupScreen } from './components/ProfilePhotoSetupScreen';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { RadarScreen } from './components/RadarScreen';
 import { CHAT_SAFETY_ACK_STORAGE_KEY, ChatScreen } from './components/ChatScreen';
+import { NotificationsScreen } from './components/NotificationsScreen';
+import { TopNotificationBanner } from './components/TopNotificationBanner';
 import { ProfileScreen } from './components/ProfileScreen';
 import {
   NOTIF_STORAGE_KEY,
@@ -96,6 +100,21 @@ import {
   cleanAuthUrlParams,
   parseRecoveryUrlState,
 } from './services/passwordRecoveryService';
+import { playNotificationChime } from './services/notificationSoundService';
+import {
+  computeUnreadNotificationCount,
+  createNotificationInSupabase,
+  dedupeAndPrependNotification,
+  enrichSingleNotificationRow,
+  ensureMatchOnAcceptRequest,
+  fetchNotificationsFromSupabase,
+  getCountdownWarningThreshold,
+  markAllNotificationsReadInSupabase,
+  markNotificationReadInSupabase,
+  respondToMeetupRequestInSupabase,
+  truncateNotificationBody,
+  type RawNotificationRow,
+} from './services/notificationService';
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -115,11 +134,11 @@ function createEmptyUserProfile(): CurrentUserProfile {
 function triggerBrowserNotification(title: string, body: string): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(40);
+      navigator.vibrate(100);
     }
     if (
       typeof document !== 'undefined' &&
-      document.hidden &&
+      document.visibilityState === 'hidden' &&
       typeof window !== 'undefined' &&
       'Notification' in window &&
       Notification.permission === 'granted'
@@ -225,6 +244,12 @@ export default function App() {
     matchId?: string;
   } | null>(null);
 
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState<boolean>(false);
+  const [topBanner, setTopBanner] = useState<TopBannerNotification | null>(null);
+  const topBannerTimerRef = useRef<number | null>(null);
+  const firedCountdownWarningsRef = useRef<Set<string>>(new Set());
+
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() =>
     loadNotificationPrefs()
   );
@@ -257,6 +282,8 @@ export default function App() {
   intentFilterRef.current = intentFilter;
   const isVisibleRef = useRef<boolean>(isVisible);
   isVisibleRef.current = isVisible;
+  const matchesRef = useRef<MatchThread[]>(matches);
+  matchesRef.current = matches;
   const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
@@ -270,6 +297,37 @@ export default function App() {
     }, 3800);
   }, []);
 
+  const presentInAppNotification = useCallback(
+    (
+      banner: TopBannerNotification,
+      options?: {
+        category?: 'match' | 'message' | 'countdown';
+        soundVariant?: 'default' | 'urgent';
+      }
+    ) => {
+      const prefs = notifPrefsRef.current;
+      if (!prefs.enabled) return;
+      if (options?.category === 'match' && !prefs.newMatches) return;
+      if (options?.category === 'message' && !prefs.messages) return;
+      if (options?.category === 'countdown' && !prefs.radarTimerReminder) return;
+
+      setTopBanner(banner);
+      if (topBannerTimerRef.current) {
+        window.clearTimeout(topBannerTimerRef.current);
+      }
+      topBannerTimerRef.current = window.setTimeout(() => {
+        setTopBanner(null);
+      }, 5000);
+
+      if (prefs.soundEnabled) {
+        playNotificationChime(options?.soundVariant ?? 'default');
+      }
+
+      triggerBrowserNotification(banner.title, banner.body);
+    },
+    []
+  );
+
   const hydrateLiveUserData = useCallback(async (session: AuthSession) => {
     const nextProfile = userProfileFromSession(session);
     userRef.current = nextProfile;
@@ -279,13 +337,17 @@ export default function App() {
       setRadiusMeters(session.radiusMeters);
     }
 
-    const [zones, activeMatches] = await Promise.all([
+    setNotificationsLoading(true);
+    const [zones, activeMatches, loadedNotifications] = await Promise.all([
       fetchBlindZonesFromSupabase(session.userId),
       fetchActiveMatchesFromSupabase(session.userId),
+      fetchNotificationsFromSupabase(session.userId),
     ]);
+    setNotificationsLoading(false);
 
     if (zones) setBlindZones(zones);
     if (activeMatches) setMatches(activeMatches);
+    if (loadedNotifications) setNotifications(loadedNotifications);
   }, []);
 
   // 1. Live Supabase Auth Session Persistence & Password Recovery Flow (`PASSWORD_RECOVERY`, PKCE, Hash)
@@ -326,6 +388,8 @@ export default function App() {
         savePersistedVisibility(false);
         setProfiles([]);
         setMatches([]);
+        setNotifications([]);
+        setTopBanner(null);
         setActiveMatchId(null);
         return;
       }
@@ -749,6 +813,58 @@ export default function App() {
       );
     }
 
+    // Global Real-Time Notifications subscription (`public.notifications` INSERT for current user)
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${currentUid}`,
+      },
+      (payload) => {
+        const raw = payload.new as RawNotificationRow | undefined;
+        if (!raw?.id || raw.user_id !== currentUid) return;
+
+        void enrichSingleNotificationRow(raw).then((enriched) => {
+          setNotifications((prev) => dedupeAndPrependNotification(prev, enriched));
+
+          const category =
+            enriched.type === 'message'
+              ? 'message'
+              : enriched.type === 'countdown_warning'
+                ? 'countdown'
+                : 'match';
+
+          presentInAppNotification(
+            {
+              id: `banner_${enriched.id}`,
+              type: enriched.type,
+              title: enriched.title,
+              body: enriched.body,
+              avatarUrl: enriched.actorAvatarUrl,
+              referenceId: enriched.referenceId,
+              notificationId: enriched.id,
+            },
+            { category }
+          );
+
+          if (enriched.type === 'match') {
+            void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
+              if (!fresh) return;
+              setMatches((prev) => {
+                const msgByMatch = new Map(prev.map((m) => [m.id, m.messages]));
+                return fresh.map((item) => ({
+                  ...item,
+                  messages: msgByMatch.get(item.id) ?? item.messages,
+                }));
+              });
+            });
+          }
+        });
+      }
+    );
+
     channel.subscribe();
 
     return () => {
@@ -757,13 +873,47 @@ export default function App() {
       }
       void supabase.removeChannel(channel);
     };
-  }, [isAuthenticated, authSession?.userId, activeMatchId, refreshNearbyProfiles]);
+  }, [
+    isAuthenticated,
+    authSession?.userId,
+    activeMatchId,
+    refreshNearbyProfiles,
+    presentInAppNotification,
+  ]);
 
-  // 6. 1-Second Clock Strictly for 30-Minute Ephemeral Chat Auto-Purge (Radar visibility is unlimited)
+  // 6. 1-Second Clock for 30-Minute Ephemeral Chat Auto-Purge & 5m / 1m Critical Countdown Warnings
   useEffect(() => {
     const interval = window.setInterval(() => {
       const tick = Date.now();
       setNow(tick);
+
+      for (const match of matchesRef.current) {
+        const remainingMs = match.expiresAt - tick;
+        const threshold = getCountdownWarningThreshold(remainingMs);
+        if (threshold !== null) {
+          const warnKey = `${match.id}:${threshold}`;
+          if (!firedCountdownWarningsRef.current.has(warnKey)) {
+            firedCountdownWarningsRef.current.add(warnKey);
+            presentInAppNotification(
+              {
+                id: `countdown_${warnKey}`,
+                type: 'countdown_warning',
+                title: threshold === 1 ? 'Son 1 dakika!' : 'Sohbet süresi azalıyor',
+                body:
+                  threshold === 1
+                    ? `${match.displayName} ile sohbetinin bitmesine 1 dakika kaldı.`
+                    : `${match.displayName} ile sohbetinin bitmesine 5 dakika kaldı.`,
+                avatarUrl: match.avatarSrc,
+                referenceId: match.id,
+              },
+              {
+                category: 'countdown',
+                soundVariant: threshold === 1 ? 'urgent' : 'default',
+              }
+            );
+          }
+        }
+      }
 
       setMatches((prev) => {
         const { activeMatches, purgedMatchIds } = purgeExpiredMatches(prev, tick);
@@ -778,7 +928,7 @@ export default function App() {
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [activeMatchId]);
+  }, [activeMatchId, presentInAppNotification]);
 
   const localTriggeredBlindZone = useMemo(
     () => getActiveTriggeredBlindZone(blindZones),
@@ -819,6 +969,11 @@ export default function App() {
   const totalUnreadCount = useMemo(
     () => matches.reduce((sum, match) => sum + match.unreadCount, 0),
     [matches]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => computeUnreadNotificationCount(notifications),
+    [notifications]
   );
 
   // Handlers
@@ -971,11 +1126,36 @@ export default function App() {
     setWavedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
     if (!isAuthenticated) return;
 
+    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+    const targetProfile = profiles.find((p) => p.id === profileId);
+    const targetName = targetProfile?.firstName?.trim() || 'Bir kullanıcı';
+
     const res = await swipeUserRpc({ targetId: profileId, action: 'like' });
     if (res.ok && res.matched) {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([40, 30, 60]);
       }
+
+      // Notify both users of the mutual match
+      void createNotificationInSupabase({
+        userId: profileId,
+        actorId: user.id,
+        type: 'match',
+        title: 'Eşleştiniz!',
+        body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
+        status: 'info',
+        referenceId: res.matchId ?? null,
+      });
+      void createNotificationInSupabase({
+        userId: user.id,
+        actorId: profileId,
+        type: 'match',
+        title: 'Eşleştiniz!',
+        body: `${targetName} ile eşleştin! 30 dakikalık sohbet başladı.`,
+        status: 'info',
+        referenceId: res.matchId ?? null,
+      });
+
       const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
       if (freshMatches) {
         setMatches(freshMatches);
@@ -987,7 +1167,152 @@ export default function App() {
       }
       return;
     }
+
+    // Insert pending meetup_request notification for the target user
+    void createNotificationInSupabase({
+      userId: profileId,
+      actorId: user.id,
+      type: 'meetup_request',
+      title: 'Yeni Tanışma İsteği',
+      body: `${myName} seninle tanışmak istedi.`,
+      status: 'pending',
+    });
+
     showToast('Tanışalım isteğin iletildi. Karşılıklı onay olduğunda sohbet açılacak.');
+  };
+
+  const handleAcceptMeetupRequest = async (notification: AppNotification) => {
+    if (!isAuthenticated || !user.id) return;
+    const requesterId = notification.actorId;
+    if (!requesterId) {
+      await respondToMeetupRequestInSupabase(notification.id, 'accepted');
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === notification.id ? { ...item, status: 'accepted', isRead: true } : item
+        )
+      );
+      return;
+    }
+
+    const matchRes = await ensureMatchOnAcceptRequest(user.id, requesterId);
+    await respondToMeetupRequestInSupabase(notification.id, 'accepted');
+
+    setNotifications((prev) =>
+      prev.map((item) =>
+        item.id === notification.id
+          ? {
+              ...item,
+              status: 'accepted',
+              isRead: true,
+              referenceId: matchRes.matchId ?? item.referenceId,
+            }
+          : item
+      )
+    );
+
+    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+    void createNotificationInSupabase({
+      userId: requesterId,
+      actorId: user.id,
+      type: 'match',
+      title: 'Eşleştiniz!',
+      body: `${myName} tanışma isteğini kabul etti! 30 dakikalık sohbet başladı.`,
+      status: 'info',
+      referenceId: matchRes.matchId ?? null,
+    });
+
+    const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
+    if (freshMatches) {
+      setMatches(freshMatches);
+      const targetMatch =
+        freshMatches.find(
+          (m) => (matchRes.matchId && m.id === matchRes.matchId) || m.profileId === requesterId
+        ) ?? null;
+      if (targetMatch) {
+        setActiveTab('chat');
+        setActiveMatchId(targetMatch.id);
+        showToast(`${targetMatch.displayName} ile 30 dakikalık sohbet başladı!`);
+        return;
+      }
+    }
+
+    setActiveTab('chat');
+    if (matchRes.matchId) {
+      setActiveMatchId(matchRes.matchId);
+    }
+    showToast('Tanışma isteği kabul edildi! Sohbet açıldı.');
+  };
+
+  const handleRejectMeetupRequest = async (notification: AppNotification) => {
+    await respondToMeetupRequestInSupabase(notification.id, 'rejected');
+    setNotifications((prev) =>
+      prev.map((item) =>
+        item.id === notification.id ? { ...item, status: 'rejected', isRead: true } : item
+      )
+    );
+    showToast('Tanışma isteği reddedildi.');
+  };
+
+  const handleOpenNotification = (notification: AppNotification) => {
+    if (!notification.isRead) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === notification.id ? { ...item, isRead: true } : item))
+      );
+      void markNotificationReadInSupabase(notification.id);
+    }
+
+    if (
+      notification.type === 'match' ||
+      notification.type === 'message' ||
+      notification.type === 'countdown_warning' ||
+      notification.status === 'accepted'
+    ) {
+      const targetMatch = matchesRef.current.find(
+        (m) =>
+          (notification.referenceId && m.id === notification.referenceId) ||
+          (notification.actorId && m.profileId === notification.actorId)
+      );
+      setActiveTab('chat');
+      if (targetMatch) {
+        setActiveMatchId(targetMatch.id);
+      } else if (notification.referenceId) {
+        setActiveMatchId(notification.referenceId);
+      }
+    }
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    if (isAuthenticated && user.id) {
+      void markAllNotificationsReadInSupabase(user.id);
+    }
+  };
+
+  const handleClickTopBanner = (banner: TopBannerNotification) => {
+    setTopBanner(null);
+    if (topBannerTimerRef.current) {
+      window.clearTimeout(topBannerTimerRef.current);
+    }
+
+    if (banner.notificationId) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === banner.notificationId ? { ...item, isRead: true } : item))
+      );
+      void markNotificationReadInSupabase(banner.notificationId);
+    }
+
+    if (
+      (banner.type === 'message' ||
+        banner.type === 'match' ||
+        banner.type === 'countdown_warning') &&
+      banner.referenceId
+    ) {
+      setActiveTab('chat');
+      setActiveMatchId(banner.referenceId);
+      return;
+    }
+
+    setActiveTab('notifications');
   };
 
   const handleSendMessage = async (matchId: string, text: string) => {
@@ -1006,6 +1331,17 @@ export default function App() {
       showToast('Mesaj gönderilemedi. Bağlantını kontrol et.');
       return;
     }
+
+    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+    void createNotificationInSupabase({
+      userId: targetMatch.profileId,
+      actorId: user.id,
+      type: 'message',
+      title: `${myName} mesaj gönderdi`,
+      body: truncateNotificationBody(text, 80),
+      status: 'info',
+      referenceId: matchId,
+    });
 
     const persistedMsg: ChatMessage = {
       id: sent.id ?? `msg_out_${ts}`,
@@ -1168,6 +1504,9 @@ export default function App() {
     isVisibleRef.current = false;
     setIsVisible(false);
     setProfiles([]);
+    setMatches([]);
+    setNotifications([]);
+    setTopBanner(null);
     savePersistedVisibility(false);
     setActiveMatchId(null);
     setCelebrationMatch(null);
@@ -1203,6 +1542,8 @@ export default function App() {
     setIsVisible(false);
     savePersistedVisibility(false);
     setMatches([]);
+    setNotifications([]);
+    setTopBanner(null);
     setBlindZones([]);
     setActiveMatchId(null);
     setActiveTab('radar');
@@ -1226,6 +1567,12 @@ export default function App() {
     <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#070913] sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
       <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#070913] sm:border sm:border-white/10 sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
+
+        <TopNotificationBanner
+          banner={topBanner}
+          onClick={handleClickTopBanner}
+          onDismiss={() => setTopBanner(null)}
+        />
 
         {toastMessage && (
           <div
@@ -1349,6 +1696,18 @@ export default function App() {
                 />
               )}
 
+              {activeTab === 'notifications' && (
+                <NotificationsScreen
+                  notifications={notifications}
+                  now={now}
+                  loading={notificationsLoading}
+                  onAcceptRequest={handleAcceptMeetupRequest}
+                  onRejectRequest={handleRejectMeetupRequest}
+                  onOpenNotification={handleOpenNotification}
+                  onMarkAllRead={handleMarkAllNotificationsRead}
+                />
+              )}
+
               {activeTab === 'profile' && (
                 <ProfileScreen
                   user={user}
@@ -1381,16 +1740,17 @@ export default function App() {
               )}
             </div>
 
-            {/* Pinned 3-Tab Bottom Navigation — flush to bottom edge with compact iOS safe-area padding */}
+            {/* Pinned 4-Tab Bottom Navigation — flush to bottom edge with compact iOS safe-area padding */}
             <nav
               aria-label="Ana gezinme"
               data-testid="bottom-nav"
-              className="w-full border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] grid grid-cols-3 shrink-0 z-30"
+              className="w-full border-t border-white/[0.08] bg-[#070913]/95 backdrop-blur-md px-2 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] grid grid-cols-4 shrink-0 z-30"
             >
               {(
                 [
                   { id: 'radar', label: 'Radar', Icon: Radio },
                   { id: 'chat', label: 'Sohbet', Icon: MessageCircle },
+                  { id: 'notifications', label: 'Bildirimler', Icon: Bell },
                   { id: 'profile', label: 'Profil', Icon: User },
                 ] as const
               ).map(({ id, label, Icon }) => {
@@ -1409,12 +1769,23 @@ export default function App() {
                     <div className="relative">
                       <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
                       {id === 'chat' && totalUnreadCount > 0 && (
-                        <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                          {totalUnreadCount}
+                        <span
+                          data-testid="nav-badge-chat"
+                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums"
+                        >
+                          {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                        </span>
+                      )}
+                      {id === 'notifications' && unreadNotificationsCount > 0 && (
+                        <span
+                          data-testid="nav-badge-notifications"
+                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-[0_0_8px_rgba(236,72,153,0.6)]"
+                        >
+                          {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] font-semibold">{label}</span>
+                    <span className="text-[10.5px] font-semibold truncate max-w-full">{label}</span>
                   </button>
                 );
               })}

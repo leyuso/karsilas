@@ -1,15 +1,19 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Briefcase,
+  Check,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   EyeOff,
   FileText,
   HelpCircle,
   Home,
   KeyRound,
   LogOut,
+  Mail,
   MapPin,
   Pencil,
   Plus,
@@ -30,6 +34,8 @@ import {
 import { RADIUS_OPTIONS, formatDisplayName } from '../services/radarService';
 import {
   ABSTRACT_AVATARS,
+  OFFICIAL_SOCIAL_LINKS,
+  SUPPORT_EMAIL,
   checkProfanityOrAbuse,
   getDefaultAvatarForGender,
 } from '../services/complianceService';
@@ -124,6 +130,7 @@ export function ProfileScreen({
 }: ProfileScreenProps) {
   const [editing, setEditing] = useState(false);
   const [editNickname, setEditNickname] = useState(user.firstName);
+  const [editAge, setEditAge] = useState<string>(typeof user.age === 'number' ? String(user.age) : '');
   const [editGender, setEditGender] = useState<Gender | ''>(user.gender ?? '');
   const [editOccupation, setEditOccupation] = useState(user.occupation ?? '');
   const [editIntent, setEditIntent] = useState<IntentId>(user.intent);
@@ -140,6 +147,7 @@ export function ProfileScreen({
   const [newZoneLabel, setNewZoneLabel] = useState('');
   const [newZoneRadius, setNewZoneRadius] = useState<number>(250);
   const [savingZone, setSavingZone] = useState(false);
+  const [copiedSupportEmail, setCopiedSupportEmail] = useState(false);
 
   const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
 
@@ -210,6 +218,7 @@ export function ProfileScreen({
 
       if (options?.populateEditForm && !editDirtyRef.current) {
         setEditNickname(hydratedNickname);
+        setEditAge(typeof hydratedAge === 'number' ? String(hydratedAge) : '');
         setEditGender(hydratedGender ?? '');
         setEditOccupation(hydratedProfession ?? '');
         setEditIntent(hydratedIntent);
@@ -233,6 +242,7 @@ export function ProfileScreen({
   const openEdit = () => {
     editDirtyRef.current = false;
     setEditNickname(user.firstName);
+    setEditAge(typeof user.age === 'number' ? String(user.age) : '');
     setEditGender(user.gender ?? '');
     setEditOccupation(user.occupation ?? '');
     setEditIntent(user.intent);
@@ -303,6 +313,19 @@ export function ProfileScreen({
       return;
     }
 
+    const trimmedAge = editAge.trim();
+    let parsedAge: number | undefined = user.age;
+    if (trimmedAge.length > 0) {
+      const numericAge = Number(trimmedAge);
+      if (!Number.isInteger(numericAge) || numericAge < 18 || numericAge > 99) {
+        setEditError('Yaş 18 ile 99 arasında bir tam sayı olmalıdır.');
+        return;
+      }
+      parsedAge = numericAge;
+    } else {
+      parsedAge = undefined;
+    }
+
     const profCheck = validateProfession(editOccupation);
     if (!profCheck.valid) {
       setEditError(profCheck.error ?? 'Geçerli bir meslek giriniz.');
@@ -352,6 +375,7 @@ export function ProfileScreen({
       const result = await onUpdateProfile({
         firstName: editNickname.trim(),
         lastInitial: '',
+        age: parsedAge,
         gender: resolvedGender,
         occupation: editOccupation.trim() || undefined,
         intent: editIntent,
@@ -454,24 +478,49 @@ export function ProfileScreen({
             </div>
           </div>
 
-          {/* Ad Soyad Field (bound to profiles.nickname) */}
-          <div>
-            <label htmlFor="edit-nickname" className="block text-xs text-[#94A3B8] mb-1.5">
-              Ad Soyad
-            </label>
-            <input
-              id="edit-nickname"
-              data-testid="edit-nickname-input"
-              type="text"
-              maxLength={50}
-              value={editNickname}
-              onChange={(e) => {
-                editDirtyRef.current = true;
-                setEditNickname(e.target.value);
-                setEditError(null);
-              }}
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
-            />
+          {/* Ad Soyad & Yaş (bound to profiles.nickname & profiles.age) */}
+          <div className="grid grid-cols-[1fr_92px] gap-2.5">
+            <div>
+              <label htmlFor="edit-nickname" className="block text-xs text-[#94A3B8] mb-1.5">
+                Ad Soyad
+              </label>
+              <input
+                id="edit-nickname"
+                data-testid="edit-nickname-input"
+                type="text"
+                maxLength={50}
+                value={editNickname}
+                onChange={(e) => {
+                  editDirtyRef.current = true;
+                  setEditNickname(e.target.value);
+                  setEditError(null);
+                }}
+                className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-base text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-age" className="block text-xs text-[#94A3B8] mb-1.5">
+                Yaş
+              </label>
+              <input
+                id="edit-age"
+                data-testid="edit-age-input"
+                type="number"
+                inputMode="numeric"
+                min={18}
+                max={99}
+                placeholder="18+"
+                value={editAge}
+                onChange={(e) => {
+                  editDirtyRef.current = true;
+                  const digitsOnly = e.target.value.replace(/[^\d]/g, '').slice(0, 2);
+                  setEditAge(digitsOnly);
+                  setEditError(null);
+                }}
+                className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3 text-base text-center tabular-nums text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
+              />
+            </div>
           </div>
 
           {/* Gender Segmented Selector */}
@@ -670,9 +719,10 @@ export function ProfileScreen({
               {user.occupation && (
                 <p
                   data-testid="profile-occupation"
-                  className="text-xs text-slate-300 font-medium truncate mt-0.5"
+                  className="text-xs text-slate-300 font-medium inline-flex items-center gap-1.5 truncate mt-0.5 max-w-full"
                 >
-                  {user.occupation}
+                  <Briefcase className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+                  <span className="truncate">{user.occupation}</span>
                 </p>
               )}
 
@@ -1050,7 +1100,105 @@ export function ProfileScreen({
           </div>
         </section>
 
-        {/* SECTION 4: Oturum */}
+        {/* SECTION 4: Bizi Takip Et */}
+        <section aria-label="Bizi Takip Et" data-testid="profile-section-social">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+            Bizi Takip Et
+          </h2>
+
+          <div className="grid grid-cols-2 gap-2">
+            {OFFICIAL_SOCIAL_LINKS.map((social) => (
+              <a
+                key={social.id}
+                href={social.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={`social-link-${social.id}`}
+                className="min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-[#101426] hover:bg-[#151B33] border border-white/[0.08] hover:border-[#00E5FF]/40 flex items-center gap-2.5 transition-all"
+              >
+                <span className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0 text-[#F8FAFC]">
+                  {social.id === 'x' && (
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                    </svg>
+                  )}
+                  {social.id === 'instagram' && (
+                    <svg className="w-4 h-4 text-[#EC4899]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                    </svg>
+                  )}
+                  {social.id === 'youtube' && (
+                    <svg className="w-4 h-4 text-[#EF4444]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.5 3.56 12 3.56 12 3.56s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.6V8.4l6.27 3.6-6.27 3.6Z" />
+                    </svg>
+                  )}
+                  {social.id === 'tiktok' && (
+                    <svg className="w-4 h-4 text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+                    </svg>
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#F8FAFC] truncate">{social.label}</p>
+                  <p className="text-[10.5px] text-[#94A3B8] truncate">{social.handle}</p>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+
+        {/* SECTION 5: İletişim & Destek */}
+        <section aria-label="İletişim ve Destek" data-testid="profile-section-contact">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
+            İletişim &amp; Destek
+          </h2>
+
+          <div className="rounded-2xl bg-[#101426] border border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2.5">
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              data-testid="contact-email-link"
+              className="flex items-center gap-3 min-w-0 flex-1 hover:opacity-90 transition-opacity"
+            >
+              <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/12 border border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4 text-[#00E5FF]" strokeWidth={2} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-[#94A3B8]">Destek E-postası</p>
+                <p className="text-sm font-semibold text-[#F8FAFC] truncate">{SUPPORT_EMAIL}</p>
+              </div>
+            </a>
+
+            <button
+              type="button"
+              data-testid="copy-support-email-btn"
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(SUPPORT_EMAIL).catch(() => {});
+                }
+                setCopiedSupportEmail(true);
+                onNotify('Destek e-postası kopyalandı.');
+                window.setTimeout(() => setCopiedSupportEmail(false), 2200);
+              }}
+              className="min-h-[34px] px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/14 border border-white/12 text-[11px] font-semibold text-[#F8FAFC] inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              {copiedSupportEmail ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#10B981]" strokeWidth={2.4} />
+                  <span className="text-[#6EE7B7]">Kopyalandı</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2} />
+                  <span>Kopyala</span>
+                </>
+              )}
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 6: Oturum */}
         <section aria-label="Oturum" data-testid="profile-section-session">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] mb-2.5 px-1">
             Oturum

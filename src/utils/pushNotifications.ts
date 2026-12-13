@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
+import { auth as firebaseAuth } from '../lib/firebase';
 import { parseMissingColumnFromPostgrestError } from '../services/radarDiscoveryService';
+import { toSupabaseUuid } from './userId';
 
 export type PushSubscriptionStatus =
   | 'loading'
@@ -170,12 +172,25 @@ export async function getCurrentPushState(): Promise<PushSubscriptionStatus> {
   }
 }
 
+function resolvePushSupabaseUserId(explicitUserId?: string | null): string {
+  const raw =
+    (typeof explicitUserId === 'string' && explicitUserId.trim()) ||
+    firebaseAuth.currentUser?.uid ||
+    '';
+  return toSupabaseUuid(raw);
+}
+
 async function upsertPushSubscriptionRecord(
   userId: string,
   serialized: SerializedPushSubscription
 ): Promise<{ ok: boolean; error?: string }> {
+  const supabaseUserId = resolvePushSupabaseUserId(userId);
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Bildirim aboneliği için kullanıcı kimliği bulunamadı.' };
+  }
+
   const payload: Record<string, unknown> = {
-    user_id: userId,
+    user_id: supabaseUserId,
     endpoint: serialized.endpoint,
     p256dh: serialized.p256dh,
     auth: serialized.auth,
@@ -195,7 +210,7 @@ async function upsertPushSubscriptionRecord(
     console.error('[Karşılaş Push] push_subscriptions upsert error:', error);
 
     const missingCol = parseMissingColumnFromPostgrestError(error.message);
-    if (missingCol && missingCol in payload && missingCol !== 'endpoint') {
+    if (missingCol && missingCol in payload && missingCol !== 'endpoint' && missingCol !== 'user_id') {
       delete payload[missingCol];
       continue;
     }
@@ -210,7 +225,7 @@ async function upsertPushSubscriptionRecord(
  * Requests permission, subscribes via PushManager with `VITE_VAPID_PUBLIC_KEY`,
  * and upserts the subscription into Supabase `push_subscriptions` (keyed on `endpoint`).
  */
-export async function subscribeToPushNotifications(userId: string): Promise<PushActionResult> {
+export async function subscribeToPushNotifications(userId?: string): Promise<PushActionResult> {
   if (!isPushSupported()) {
     return {
       ok: false,
@@ -229,7 +244,8 @@ export async function subscribeToPushNotifications(userId: string): Promise<Push
     };
   }
 
-  if (!userId) {
+  const supabaseUserId = resolvePushSupabaseUserId(userId);
+  if (!supabaseUserId) {
     return {
       ok: false,
       status: 'unsubscribed',
@@ -286,12 +302,14 @@ export async function subscribeToPushNotifications(userId: string): Promise<Push
       };
     }
 
-    const dbRes = await upsertPushSubscriptionRecord(userId, serialized);
+    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized);
     if (!dbRes.ok) {
       return {
         ok: false,
         status: 'unsubscribed',
-        error: 'Bildirim aboneliği sunucuya kaydedilemedi. Lütfen tekrar dene.',
+        error: dbRes.error
+          ? `Bildirim aboneliği kaydedilemedi: ${dbRes.error}`
+          : 'Bildirim aboneliği sunucuya kaydedilemedi. Lütfen tekrar dene.',
       };
     }
 
@@ -324,6 +342,7 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
       await subscription.unsubscribe();
     }
 
+    const supabaseUserId = resolvePushSupabaseUserId(userId);
     if (endpoint) {
       const { error } = await supabase
         .from('push_subscriptions')
@@ -332,11 +351,11 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
       if (error) {
         console.error('[Karşılaş Push] push_subscriptions delete error:', error);
       }
-    } else if (userId) {
+    } else if (supabaseUserId) {
       const { error } = await supabase
         .from('push_subscriptions')
         .delete()
-        .eq('user_id', userId);
+        .eq('user_id', supabaseUserId);
       if (error) {
         console.error('[Karşılaş Push] push_subscriptions user delete error:', error);
       }

@@ -32,6 +32,7 @@ import {
 import { resolveAvatarUrl } from './avatarUrlService';
 import { sanitizeChatImageUrl } from './chatPhotoService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
+import { toSupabaseUuid } from '../utils/userId';
 
 const normalizeIntent = normalizeProfileIntent;
 export const normalizeGender = normalizeProfileGender;
@@ -48,18 +49,26 @@ async function executeProfileWrite(
   userId: string,
   initialPayload: Record<string, unknown>
 ): Promise<{ ok: boolean; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Geçerli kullanıcı kimliği bulunamadı.' };
+  }
+
   const payload: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(initialPayload)) {
     if (value !== undefined) {
-      payload[key] = value;
+      payload[key] = key === 'id' ? supabaseUserId : value;
     }
+  }
+  if (mode === 'upsert') {
+    payload.id = supabaseUserId;
   }
 
   for (let attempt = 0; attempt < 12; attempt++) {
     const query =
       mode === 'upsert'
         ? supabase.from('profiles').upsert(payload, { onConflict: 'id' })
-        : supabase.from('profiles').update(payload).eq('id', userId);
+        : supabase.from('profiles').update(payload).eq('id', supabaseUserId);
 
     const { error } = await query;
     if (!error) {
@@ -119,8 +128,9 @@ export async function ensureUserProfileUpsert(params: {
       ? cleanPhotos?.[0] ?? (presetAvatar ? formatPresetAvatarValue(presetAvatar.id) : null)
       : undefined;
 
-    return await executeProfileWrite('upsert', params.userId, {
-      id: params.userId,
+    const supabaseUserId = toSupabaseUuid(params.userId);
+    return await executeProfileWrite('upsert', supabaseUserId, {
+      id: supabaseUserId,
       nickname: cleanName,
       age: parsedAge,
       birth_date: params.birthDate || null,
@@ -154,13 +164,14 @@ export async function persistUserPhotosInSupabase(
 ): Promise<{ ok: boolean; avatarUrl: string | null; photos: string[]; error?: string }> {
   const cleanPhotos = sanitizeProfilePhotoUrls(rawPhotoUrls);
   const avatarUrl = cleanPhotos[0] ?? null;
+  const supabaseUserId = toSupabaseUuid(userId);
 
-  if (!userId) {
+  if (!supabaseUserId) {
     return { ok: false, avatarUrl, photos: cleanPhotos, error: 'Kullanıcı oturumu bulunamadı.' };
   }
 
-  const res = await executeProfileWrite('upsert', userId, {
-    id: userId,
+  const res = await executeProfileWrite('upsert', supabaseUserId, {
+    id: supabaseUserId,
     avatar_url: avatarUrl,
     photos: cleanPhotos,
     updated_at: new Date().toISOString(),
@@ -171,14 +182,17 @@ export async function persistUserPhotosInSupabase(
     return { ok: false, avatarUrl, photos: cleanPhotos, error: res.error };
   }
 
-  saveLocalUserPhotoUrls(userId, cleanPhotos);
+  saveLocalUserPhotoUrls(supabaseUserId, cleanPhotos);
 
   try {
-    await supabase.auth.updateUser({
-      data: {
-        photo_urls: cleanPhotos,
-      },
-    });
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData.session) {
+      await supabase.auth.updateUser({
+        data: {
+          photo_urls: cleanPhotos,
+        },
+      });
+    }
   } catch {
     // non-fatal metadata sync
   }
@@ -197,7 +211,8 @@ export async function persistUserLocationToProfiles(params: {
   lng: number;
   isVisible: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
-  if (!params.userId) {
+  const supabaseUserId = toSupabaseUuid(params.userId);
+  if (!supabaseUserId) {
     return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
   }
   if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
@@ -207,13 +222,16 @@ export async function persistUserLocationToProfiles(params: {
   try {
     const { error } = await supabase
       .from('profiles')
-      .update({
-        latitude: params.lat,
-        longitude: params.lng,
-        is_visible: params.isVisible,
-        last_seen: new Date().toISOString(),
-      })
-      .eq('id', params.userId);
+      .upsert(
+        {
+          id: supabaseUserId,
+          latitude: params.lat,
+          longitude: params.lng,
+          is_visible: params.isVisible,
+          last_seen: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
 
     if (error) {
       console.error('profiles location/heartbeat update error:', error);
@@ -276,11 +294,13 @@ export async function upsertUserLocationRpc(
 export async function fetchUserProfileFromSupabase(
   userId: string
 ): Promise<SupabaseProfileRow | null> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return null;
   try {
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
-      .eq('id', userId)
+      .eq('id', supabaseUserId)
       .maybeSingle();
 
     if (error) {
@@ -324,7 +344,8 @@ export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
   radiusMeters: RadiusMeters
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!user.id) {
+  const supabaseUserId = toSupabaseUuid(user.id);
+  if (!supabaseUserId) {
     return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
   }
 
@@ -342,8 +363,8 @@ export async function updateUserProfileInSupabase(
   const cleanBio = user.liveNote.trim() || null;
 
   // Strictly persist directly to `public.profiles` FIRST so DB errors are never swallowed
-  const dbRes = await executeProfileWrite('upsert', user.id, {
-    id: user.id,
+  const dbRes = await executeProfileWrite('upsert', supabaseUserId, {
+    id: supabaseUserId,
     nickname: user.firstName.trim(),
     age: parsedAge,
     birth_date: user.birthDate || null,
@@ -363,19 +384,22 @@ export async function updateUserProfileInSupabase(
     return dbRes;
   }
 
-  saveLocalUserPhotoUrls(user.id, resolvedPhotosArray);
+  saveLocalUserPhotoUrls(supabaseUserId, resolvedPhotosArray);
 
   try {
-    await supabase.auth.updateUser({
-      data: {
-        full_name: user.firstName.trim(),
-        gender: user.gender ?? null,
-        profession: user.occupation?.trim() || null,
-        birth_date: user.birthDate ?? null,
-        avatar_url: resolvedPrimaryPhoto,
-        photo_urls: resolvedPhotosArray,
-      },
-    });
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData.session) {
+      await supabase.auth.updateUser({
+        data: {
+          full_name: user.firstName.trim(),
+          gender: user.gender ?? null,
+          profession: user.occupation?.trim() || null,
+          birth_date: user.birthDate ?? null,
+          avatar_url: resolvedPrimaryPhoto,
+          photo_urls: resolvedPhotosArray,
+        },
+      });
+    }
   } catch {
     // non-fatal auth metadata mirror
   }
@@ -447,13 +471,14 @@ export async function uploadProfileAvatarToSupabase(
   file: File,
   _useSupabaseStorage = true
 ): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
-  if (!userId) {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) {
     return { ok: false, error: 'Fotoğraf yüklemek için oturum açık olmalıdır.' };
   }
 
   try {
     const { blob } = await compressImageFileToJpeg(file);
-    const filePath = `${userId}/avatar-${Date.now()}.jpg`;
+    const filePath = `${supabaseUserId}/avatar-${Date.now()}.jpg`;
 
     const { error: uploadError } = await supabase.storage
       .from('avatars')
@@ -493,9 +518,10 @@ export async function uploadCompressedPhotoBlobToSupabase(
   _fallbackDataUrl: string,
   slotIndex = 0
 ): Promise<string | null> {
-  if (!userId) return null;
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return null;
   try {
-    const filePath = `${userId}/avatar-${Date.now()}-${slotIndex}.jpg`;
+    const filePath = `${supabaseUserId}/avatar-${Date.now()}-${slotIndex}.jpg`;
     const { error: uploadError } = await supabase.storage
       .from('avatars')
       .upload(filePath, blob, {
@@ -517,7 +543,8 @@ export async function uploadCompressedPhotoBlobToSupabase(
 }
 
 export async function clearMyLocationInSupabase(userId: string): Promise<void> {
-  if (!userId) return;
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return;
   try {
     const { error } = await supabase
       .from('profiles')
@@ -525,7 +552,7 @@ export async function clearMyLocationInSupabase(userId: string): Promise<void> {
         is_visible: false,
         last_seen: new Date().toISOString(),
       })
-      .eq('id', userId);
+      .eq('id', supabaseUserId);
     if (error) {
       console.error('clear profiles visibility error:', error);
     }
@@ -569,7 +596,7 @@ export async function fetchNearbyUsersViaRpc(params: {
     }
 
     return mapNearbyUsersRpcRows(rpcRows, {
-      currentUserId: params.currentUserId,
+      currentUserId: toSupabaseUuid(params.currentUserId),
     });
   } catch (err) {
     console.error('get_nearby_active_users error:', err);
@@ -616,9 +643,11 @@ export async function swipeUserRpc(params: {
   targetId: string;
   action: 'like' | 'pass';
 }): Promise<{ ok: boolean; matched: boolean; matchId?: string }> {
+  const targetUuid = toSupabaseUuid(params.targetId);
+  if (!targetUuid) return { ok: false, matched: false };
   try {
     const { data, error } = await supabase.rpc('swipe_user', {
-      p_target_id: params.targetId,
+      p_target_id: targetUuid,
       p_action: params.action,
     });
 
@@ -645,12 +674,15 @@ export async function undoLastPassInSupabase(
   currentUserId: string,
   targetUserId: string
 ): Promise<void> {
+  const fromUuid = toSupabaseUuid(currentUserId);
+  const toUuid = toSupabaseUuid(targetUserId);
+  if (!fromUuid || !toUuid) return;
   try {
     await supabase
       .from('swipes')
       .delete()
-      .eq('from_user', currentUserId)
-      .eq('to_user', targetUserId)
+      .eq('from_user', fromUuid)
+      .eq('to_user', toUuid)
       .eq('action', 'pass');
   } catch {
     // ignore transient error
@@ -660,11 +692,13 @@ export async function undoLastPassInSupabase(
 export async function fetchBlindZonesFromSupabase(
   userId: string
 ): Promise<BlindZone[] | null> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return null;
   try {
     const { data, error } = await supabase
       .from('blind_zones')
       .select('id, label, radius_meters')
-      .eq('user_id', userId)
+      .eq('user_id', supabaseUserId)
       .order('created_at', { ascending: false });
 
     if (error || !Array.isArray(data)) return null;
@@ -699,12 +733,16 @@ export async function addBlindZoneInSupabase(params: {
   lat: number;
   lng: number;
 }): Promise<{ ok: boolean; zone?: BlindZone; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(params.userId);
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
+  }
   const centerWkt = formatPostgisPointWkt(params.lat, params.lng);
   try {
     const { data, error } = await supabase
       .from('blind_zones')
       .insert({
-        user_id: params.userId,
+        user_id: supabaseUserId,
         label: params.label.trim(),
         radius_meters: params.radiusMeters,
         center: centerWkt,
@@ -748,6 +786,8 @@ export async function deleteBlindZoneInSupabase(zoneId: string): Promise<void> {
 export async function fetchActiveMatchesFromSupabase(
   currentUserId: string
 ): Promise<MatchThread[] | null> {
+  const supabaseUserId = toSupabaseUuid(currentUserId);
+  if (!supabaseUserId) return null;
   try {
     const nowIso = new Date().toISOString();
     const { data: matchRows, error } = await supabase
@@ -759,14 +799,14 @@ export async function fetchActiveMatchesFromSupabase(
     if (error || !Array.isArray(matchRows)) return null;
 
     const myMatches = matchRows.filter(
-      (row) => row.user_a === currentUserId || row.user_b === currentUserId
+      (row) => row.user_a === supabaseUserId || row.user_b === supabaseUserId
     );
     if (myMatches.length === 0) return [];
 
     const peerIds = Array.from(
       new Set(
         myMatches.map((row) =>
-          row.user_a === currentUserId ? String(row.user_b) : String(row.user_a)
+          row.user_a === supabaseUserId ? String(row.user_b) : String(row.user_a)
         )
       )
     );
@@ -830,7 +870,7 @@ export async function fetchActiveMatchesFromSupabase(
 
     return myMatches.map((row) => {
       const matchId = String(row.id);
-      const peerId = row.user_a === currentUserId ? String(row.user_b) : String(row.user_a);
+      const peerId = row.user_a === supabaseUserId ? String(row.user_b) : String(row.user_a);
       const peer = peerMap.get(peerId);
       const peerGender = normalizeGender(peer?.gender);
       const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
@@ -930,12 +970,14 @@ export async function sendMessageToSupabase(params: {
   body: string;
   imageUrl?: string | null;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
+  const senderUuid = toSupabaseUuid(params.senderId);
+  if (!senderUuid) return { ok: false, error: 'Oturum bilgisi bulunamadı.' };
   try {
     const safeBody = typeof params.body === 'string' ? params.body : '';
     const safeImageUrl = sanitizeChatImageUrl(params.imageUrl);
     const payload: Record<string, unknown> = {
       match_id: params.matchId,
-      sender_id: params.senderId,
+      sender_id: senderUuid,
       body: safeBody,
     };
     if (safeImageUrl) {
@@ -967,10 +1009,13 @@ export async function reportUserInSupabase(params: {
   targetId: string;
   reason: string;
 }): Promise<{ ok: boolean; error?: string }> {
+  const reporterUuid = toSupabaseUuid(params.reporterId);
+  const targetUuid = toSupabaseUuid(params.targetId);
+  if (!reporterUuid || !targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
     const { error } = await supabase.from('blocks_reports').insert({
-      reporter_id: params.reporterId,
-      target_id: params.targetId,
+      reporter_id: reporterUuid,
+      target_id: targetUuid,
       reason: params.reason,
     });
     if (error) {
@@ -990,10 +1035,13 @@ export async function blockUserInSupabase(params: {
   targetId: string;
   matchId?: string;
 }): Promise<{ ok: boolean; error?: string }> {
+  const reporterUuid = toSupabaseUuid(params.reporterId);
+  const targetUuid = toSupabaseUuid(params.targetId);
+  if (!reporterUuid || !targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
     const { error: blockErr } = await supabase.from('blocks_reports').insert({
-      reporter_id: params.reporterId,
-      target_id: params.targetId,
+      reporter_id: reporterUuid,
+      target_id: targetUuid,
       reason: 'blocked',
     });
 
@@ -1003,13 +1051,13 @@ export async function blockUserInSupabase(params: {
       await supabase
         .from('matches')
         .delete()
-        .eq('user_a', params.reporterId)
-        .eq('user_b', params.targetId);
+        .eq('user_a', reporterUuid)
+        .eq('user_b', targetUuid);
       await supabase
         .from('matches')
         .delete()
-        .eq('user_a', params.targetId)
-        .eq('user_b', params.reporterId);
+        .eq('user_a', targetUuid)
+        .eq('user_b', reporterUuid);
     }
 
     if (blockErr) {
@@ -1025,11 +1073,13 @@ export async function blockUserInSupabase(params: {
 }
 
 export async function fetchBlockedUserIdsFromSupabase(userId: string): Promise<string[] | null> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return null;
   try {
     const { data, error } = await supabase
       .from('blocks_reports')
       .select('target_id, reason')
-      .eq('reporter_id', userId);
+      .eq('reporter_id', supabaseUserId);
 
     if (error || !Array.isArray(data)) return null;
 
@@ -1061,10 +1111,13 @@ export async function blockAndReportUserInSupabase(params: {
   reason: ReportCategoryId;
   matchId?: string;
 }): Promise<void> {
+  const reporterUuid = toSupabaseUuid(params.reporterId);
+  const targetUuid = toSupabaseUuid(params.targetId);
+  if (!reporterUuid || !targetUuid) return;
   try {
     await supabase.from('blocks_reports').insert({
-      reporter_id: params.reporterId,
-      target_id: params.targetId,
+      reporter_id: reporterUuid,
+      target_id: targetUuid,
       reason: params.reason,
     });
 
@@ -1074,13 +1127,13 @@ export async function blockAndReportUserInSupabase(params: {
       await supabase
         .from('matches')
         .delete()
-        .eq('user_a', params.reporterId)
-        .eq('user_b', params.targetId);
+        .eq('user_a', reporterUuid)
+        .eq('user_b', targetUuid);
       await supabase
         .from('matches')
         .delete()
-        .eq('user_a', params.targetId)
-        .eq('user_b', params.reporterId);
+        .eq('user_a', targetUuid)
+        .eq('user_b', reporterUuid);
     }
   } catch {
     // ignore transient failure
@@ -1088,10 +1141,13 @@ export async function blockAndReportUserInSupabase(params: {
 }
 
 export async function deleteAccountProfileAndSignOut(userId: string): Promise<void> {
-  try {
-    await supabase.from('profiles').delete().eq('id', userId);
-  } catch {
-    // ignore
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (supabaseUserId) {
+    try {
+      await supabase.from('profiles').delete().eq('id', supabaseUserId);
+    } catch {
+      // ignore
+    }
   }
   try {
     await supabase.auth.signOut();

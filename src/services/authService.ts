@@ -32,6 +32,7 @@ import {
   RECOVERY_LINK_EXPIRED_ERROR,
   validateRecoveryNewPassword,
 } from './passwordRecoveryService';
+import { toSupabaseUuid } from '../utils/userId';
 
 export interface AuthSession {
   userId: string;
@@ -518,8 +519,10 @@ function loadGoogleSessionFromStorage(): AuthSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthSession>;
     if (!parsed.userId || !parsed.nickname) return null;
-    return {
-      userId: parsed.userId,
+    const normalizedUserId = toSupabaseUuid(parsed.userId);
+    if (!normalizedUserId) return null;
+    const session: AuthSession = {
+      userId: normalizedUserId,
       email: parsed.email ?? '',
       nickname: parsed.nickname,
       age: parsed.age,
@@ -536,6 +539,10 @@ function loadGoogleSessionFromStorage(): AuthSession | null {
       provider: 'google',
       signedInAt: parsed.signedInAt ?? Date.now(),
     };
+    if (parsed.userId !== normalizedUserId) {
+      saveGoogleSessionToStorage(session);
+    }
+    return session;
   } catch {
     return null;
   }
@@ -566,13 +573,14 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
       return { ok: false, error: 'Google hesabı doğrulanamadı. Lütfen tekrar dene.' };
     }
 
+    const supabaseUserId = toSupabaseUuid(fbUser.uid);
     const email = (fbUser.email ?? '').trim();
     const displayName =
       (fbUser.displayName ?? '').trim() ||
       (email ? email.split('@')[0].slice(0, 30) : 'Karşılaş Kullanıcısı');
     const photoUrl = fbUser.photoURL?.trim() || undefined;
 
-    const existingRow = await fetchUserProfileFromSupabase(fbUser.uid).catch(() => null);
+    const existingRow = await fetchUserProfileFromSupabase(supabaseUserId).catch(() => null);
     const resolvedNickname =
       (existingRow?.nickname ?? '').trim() ||
       (existingRow?.full_name ?? '').trim() ||
@@ -594,17 +602,20 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
       'Şu an yakın çevrede sohbete açığım.';
 
     const dbPhotos = sanitizeProfilePhotoUrls(existingRow?.photos, existingRow?.avatar_url);
+    const savedPreset = dbPhotos.length === 0 ? findPresetAvatar(existingRow?.avatar_url) : null;
     const mergedPhotos =
       dbPhotos.length > 0
         ? dbPhotos
-        : photoUrl && isValidPersistablePhotoUrl(photoUrl)
+        : !savedPreset && photoUrl && isValidPersistablePhotoUrl(photoUrl)
           ? [photoUrl]
           : [];
     const defaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
-    const finalPhotoUrls = mergedPhotos.length > 0 ? mergedPhotos : [defaultAvatar];
+    const resolvedAvatarUrl =
+      mergedPhotos[0] ?? (savedPreset ? formatPresetAvatarValue(savedPreset.id) : defaultAvatar);
+    const finalPhotoUrls = mergedPhotos.length > 0 ? mergedPhotos : [savedPreset?.src ?? defaultAvatar];
 
     const session: AuthSession = {
-      userId: fbUser.uid,
+      userId: supabaseUserId,
       email,
       nickname: resolvedNickname,
       age: resolvedAge,
@@ -613,7 +624,7 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
       profession: resolvedProfession,
       category: resolvedCategory,
       statusNote: resolvedStatusNote,
-      avatarUrl: finalPhotoUrls[0],
+      avatarUrl: resolvedAvatarUrl,
       photoUrls: finalPhotoUrls,
       radiusMeters: normalizeRadius(
         typeof existingRow?.radius_meters === 'number' ? existingRow.radius_meters : 500
@@ -626,9 +637,9 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
 
     saveGoogleSessionToStorage(session);
 
-    // Best-effort profile sync to Supabase public.profiles
+    // Best-effort profile sync to Supabase public.profiles using deterministic UUID
     void ensureUserProfileUpsert({
-      userId: session.userId,
+      userId: supabaseUserId,
       nickname: session.nickname,
       birthDate: session.birthDate,
       age: session.age,
@@ -636,7 +647,7 @@ export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
       profession: session.profession,
       category: session.category,
       statusNote: session.statusNote,
-      avatarUrl: mergedPhotos[0] ?? null,
+      avatarUrl: mergedPhotos[0] ?? (savedPreset ? formatPresetAvatarValue(savedPreset.id) : null),
       photos: mergedPhotos,
       radiusMeters: session.radiusMeters,
     });
@@ -664,7 +675,37 @@ export async function restoreSupabaseSession(): Promise<AuthSession | null> {
     // fall through to check persisted Google session
   }
 
-  return loadGoogleSessionFromStorage();
+  const storedGoogle = loadGoogleSessionFromStorage();
+  if (storedGoogle) {
+    return storedGoogle;
+  }
+
+  const activeFbUser = firebaseAuth.currentUser;
+  if (activeFbUser?.uid) {
+    const supabaseUserId = toSupabaseUuid(activeFbUser.uid);
+    const email = (activeFbUser.email ?? '').trim();
+    const nickname =
+      (activeFbUser.displayName ?? '').trim() ||
+      (email ? email.split('@')[0].slice(0, 30) : 'Karşılaş Kullanıcısı');
+    const session: AuthSession = {
+      userId: supabaseUserId,
+      email,
+      nickname,
+      category: 'coffee',
+      statusNote: 'Şu an yakın çevrede sohbete açığım.',
+      avatarUrl: activeFbUser.photoURL?.trim() || getDefaultAvatarForGender(undefined).src,
+      photoUrls: activeFbUser.photoURL?.trim() ? [activeFbUser.photoURL.trim()] : [],
+      radiusMeters: 500,
+      isNewAccount: false,
+      isDemoSession: false,
+      provider: 'google',
+      signedInAt: Date.now(),
+    };
+    saveGoogleSessionToStorage(session);
+    return session;
+  }
+
+  return null;
 }
 
 export async function signInWithSupabase(

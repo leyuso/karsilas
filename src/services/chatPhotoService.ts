@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { toSupabaseUuid } from '../utils/userId';
 
 export const CHAT_PHOTO_BUCKET = 'chat-photos';
 export const CHAT_PHOTO_MAX_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -201,12 +202,13 @@ export async function uploadChatPhotoToSupabase(params: {
   currentUserId: string;
   blob: Blob;
 }): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
-  if (!params.chatId || !params.currentUserId) {
+  const supabaseUserId = toSupabaseUuid(params.currentUserId);
+  if (!params.chatId || !supabaseUserId) {
     return { ok: false, error: 'Oturum veya sohbet bilgisi eksik.' };
   }
 
   try {
-    const filePath = buildChatPhotoStoragePath(params.chatId, params.currentUserId);
+    const filePath = buildChatPhotoStoragePath(params.chatId, supabaseUserId);
     const { error: uploadError } = await supabase.storage
       .from(CHAT_PHOTO_BUCKET)
       .upload(filePath, params.blob, {

@@ -53,6 +53,8 @@ import {
 } from './services/complianceService';
 import { resolveUploadedPhotoUrl } from './services/avatarUrlService';
 import { supabase } from './lib/supabase';
+import { auth as firebaseAuth } from './lib/firebase';
+import { toSupabaseUuid } from './utils/userId';
 import {
   addBlindZoneInSupabase,
   blockAndReportUserInSupabase,
@@ -178,7 +180,7 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
     resolvedPhotos.length > 0 ? resolvedPhotos : [savedPreset?.src ?? defaultAvatar.src];
 
   return {
-    id: session.userId,
+    id: toSupabaseUuid(session.userId),
     firstName: session.nickname,
     lastInitial: '',
     age: session.age,
@@ -970,7 +972,8 @@ export default function App() {
   // 5. Supabase Realtime Subscription (`public.user_locations` + `matches` + `messages`)
   useEffect(() => {
     if (!isAuthenticated || !authSession?.userId) return;
-    const currentUid = authSession.userId;
+    const currentUid = toSupabaseUuid(authSession.userId);
+    if (!currentUid) return;
 
     const channel = supabase.channel('karsilas-live');
 
@@ -1857,13 +1860,22 @@ export default function App() {
   const handleUpdateProfile = async (
     updates: Partial<CurrentUserProfile>
   ): Promise<{ ok: boolean; error?: string }> => {
-    const nextUser = { ...userRef.current, ...updates };
+    const resolvedSupabaseUserId = toSupabaseUuid(
+      userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid || ''
+    );
+    const nextUser: CurrentUserProfile = {
+      ...userRef.current,
+      ...updates,
+      id: resolvedSupabaseUserId || userRef.current.id,
+    };
+
     if (isAuthenticated) {
       const res = await updateUserProfileInSupabase(nextUser, radiusMetersRef.current);
       if (!res.ok) {
-        console.error('[Karşılaş] Profil Supabase kaydı başarısız:', res.error);
-        showToast('Profil kaydedilemedi. Bağlantını kontrol edip tekrar dene.');
-        return { ok: false, error: res.error ?? 'Profil kaydedilemedi.' };
+        const errMsg = res.error ?? 'Bilinmeyen veritabanı hatası.';
+        console.error('[Karşılaş] Profil Supabase kaydı başarısız:', errMsg);
+        showToast(`Değişiklikler kaydedilemedi: ${errMsg}`);
+        return { ok: false, error: errMsg };
       }
     }
 
@@ -1882,6 +1894,7 @@ export default function App() {
     setUser(nextUser);
 
     const sessionPatch: Partial<AuthSession> = {
+      userId: nextUser.id,
       nickname: nextUser.firstName,
       age: nextUser.age,
       birthDate: nextUser.birthDate,
@@ -1895,7 +1908,7 @@ export default function App() {
     setAuthSession((prev) => (prev ? { ...prev, ...sessionPatch } : prev));
     syncGoogleSessionStorage(sessionPatch);
 
-    showToast('Profil bilgilerin güncellendi.');
+    showToast('Profilin güncellendi!');
     return { ok: true };
   };
 

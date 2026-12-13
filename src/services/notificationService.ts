@@ -21,6 +21,7 @@ import {
 } from './radarDiscoveryService';
 import { MATCH_TTL_MS } from './radarService';
 import { swipeUserRpc } from './betaSupabaseService';
+import { toSupabaseUuid } from '../utils/userId';
 
 export interface RawNotificationRow {
   id: string;
@@ -147,12 +148,13 @@ export function mapNotificationRowWithProfile(
 export async function fetchNotificationsFromSupabase(
   userId: string
 ): Promise<AppNotification[] | null> {
-  if (!userId) return null;
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return null;
   try {
     const { data, error } = await supabase
       .from('notifications')
       .select('id, user_id, actor_id, type, title, body, status, reference_id, is_read, created_at')
-      .eq('user_id', userId)
+      .eq('user_id', supabaseUserId)
       .order('created_at', { ascending: false })
       .limit(60);
 
@@ -208,12 +210,13 @@ export async function enrichSingleNotificationRow(
   row: RawNotificationRow
 ): Promise<AppNotification> {
   let actorProfile: RawSupabaseProfileRow | null = null;
-  if (row.actor_id) {
+  const actorUuid = row.actor_id ? toSupabaseUuid(row.actor_id) : '';
+  if (actorUuid) {
     try {
       const { data } = await supabase
         .from('profiles')
         .select('id, nickname, full_name, age, birth_date, profession, gender, avatar_url, photos')
-        .eq('id', row.actor_id)
+        .eq('id', actorUuid)
         .maybeSingle();
       if (data) {
         actorProfile = data as RawSupabaseProfileRow;
@@ -234,13 +237,15 @@ export async function createNotificationInSupabase(params: {
   status?: NotificationStatus;
   referenceId?: string | null;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
-  if (!params.userId) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
+  const targetUuid = toSupabaseUuid(params.userId);
+  if (!targetUuid) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
+  const actorUuid = params.actorId ? toSupabaseUuid(params.actorId) || null : null;
   try {
     const { data, error } = await supabase
       .from('notifications')
       .insert({
-        user_id: params.userId,
-        actor_id: params.actorId ?? null,
+        user_id: targetUuid,
+        actor_id: actorUuid,
         type: params.type,
         title: params.title,
         body: params.body,
@@ -278,12 +283,13 @@ export async function markNotificationReadInSupabase(notificationId: string): Pr
 }
 
 export async function markAllNotificationsReadInSupabase(userId: string): Promise<void> {
-  if (!userId) return;
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return;
   try {
     await supabase
       .from('notifications')
       .update({ is_read: true })
-      .eq('user_id', userId)
+      .eq('user_id', supabaseUserId)
       .eq('is_read', false);
   } catch {
     // ignore transient update failure
@@ -322,8 +328,12 @@ export async function ensureMatchOnAcceptRequest(
   currentUserId: string,
   requesterUserId: string
 ): Promise<{ ok: boolean; matchId?: string }> {
+  const currentUuid = toSupabaseUuid(currentUserId);
+  const requesterUuid = toSupabaseUuid(requesterUserId);
+  if (!currentUuid || !requesterUuid) return { ok: false };
+
   // 1. Try existing swipe_user RPC (which creates the mutual match if requester already swiped like)
-  const swipeRes = await swipeUserRpc({ targetId: requesterUserId, action: 'like' });
+  const swipeRes = await swipeUserRpc({ targetId: requesterUuid, action: 'like' });
   if (swipeRes.ok && swipeRes.matched && swipeRes.matchId) {
     return { ok: true, matchId: swipeRes.matchId };
   }
@@ -339,8 +349,8 @@ export async function ensureMatchOnAcceptRequest(
     if (Array.isArray(existingRows)) {
       const existing = existingRows.find(
         (r) =>
-          (r.user_a === currentUserId && r.user_b === requesterUserId) ||
-          (r.user_a === requesterUserId && r.user_b === currentUserId)
+          (r.user_a === currentUuid && r.user_b === requesterUuid) ||
+          (r.user_a === requesterUuid && r.user_b === currentUuid)
       );
       if (existing?.id) {
         return { ok: true, matchId: String(existing.id) };
@@ -352,8 +362,8 @@ export async function ensureMatchOnAcceptRequest(
     const { data: inserted, error } = await supabase
       .from('matches')
       .insert({
-        user_a: requesterUserId,
-        user_b: currentUserId,
+        user_a: requesterUuid,
+        user_b: currentUuid,
         expires_at: expiresAtIso,
       })
       .select('id')

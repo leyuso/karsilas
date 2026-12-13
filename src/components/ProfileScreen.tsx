@@ -81,6 +81,8 @@ import {
   unsubscribeFromPushNotifications,
   type PushSubscriptionStatus,
 } from '../utils/pushNotifications';
+import { auth as firebaseAuth } from '../lib/firebase';
+import { toSupabaseUuid } from '../utils/userId';
 
 const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
 
@@ -206,6 +208,8 @@ export function ProfileScreen({
     };
   }, []);
 
+  const resolvedSupabaseUserId = toSupabaseUuid(user.id || firebaseAuth.currentUser?.uid || '');
+
   const handleToggleWebPush = async () => {
     if (pushBusy) return;
     if (pushStatus === 'unsupported' || pushStatus === 'denied' || pushStatus === 'loading') return;
@@ -213,7 +217,7 @@ export function ProfileScreen({
     setPushBusy(true);
     try {
       if (pushStatus === 'subscribed') {
-        const res = await unsubscribeFromPushNotifications(user.id);
+        const res = await unsubscribeFromPushNotifications(resolvedSupabaseUserId);
         setPushStatus(res.status);
         if (res.ok) {
           onNotify('Anlık bildirimler kapatıldı.');
@@ -221,7 +225,7 @@ export function ProfileScreen({
           onNotify(res.error);
         }
       } else {
-        const res = await subscribeToPushNotifications(user.id);
+        const res = await subscribeToPushNotifications(resolvedSupabaseUserId);
         setPushStatus(res.status);
         if (res.ok) {
           onNotify('Anlık bildirimler açıldı.');
@@ -374,9 +378,13 @@ export function ProfileScreen({
 
     onSyncProfilePhotos?.(cleanUrls);
 
-    void persistUserPhotosInSupabase(user.id, cleanUrls).then((res) => {
+    void persistUserPhotosInSupabase(resolvedSupabaseUserId, cleanUrls).then((res) => {
       if (!res.ok) {
-        setEditError(res.error ?? 'Fotoğraflar Supabase profiline kaydedilemedi.');
+        setEditError(
+          res.error
+            ? `Değişiklikler kaydedilemedi: ${res.error}`
+            : 'Fotoğraflar Supabase profiline kaydedilemedi.'
+        );
       }
     });
   };
@@ -390,7 +398,7 @@ export function ProfileScreen({
   const handleUploadEditPhoto = async (file: File) => {
     editDirtyRef.current = true;
     setEditError(null);
-    const res = await uploadProfileAvatarToSupabase(user.id, file, true);
+    const res = await uploadProfileAvatarToSupabase(resolvedSupabaseUserId, file, true);
     if (res.ok && res.publicUrl) {
       setEditSelectedAvatarId(null);
       onNotify('Profil fotoğrafın yüklendi ve kaydedildi.');
@@ -490,9 +498,12 @@ export function ProfileScreen({
       });
 
       if (result && result.ok === false) {
+        const rawErr = result.error?.trim();
         setEditError(
-          result.error
-            ? `Değişiklikler kaydedilemedi: ${result.error}`
+          rawErr
+            ? rawErr.startsWith('Değişiklikler kaydedilemedi:')
+              ? rawErr
+              : `Değişiklikler kaydedilemedi: ${rawErr}`
             : 'Değişiklikler kaydedilemedi. Lütfen tekrar dene.'
         );
         return;

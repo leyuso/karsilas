@@ -63,7 +63,7 @@ export function NotificationsScreen({
       {/* Header */}
       <header
         data-testid="notifications-header"
-        className="min-h-[calc(3.25rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070913] shadow-none flex items-center justify-between gap-2 shrink-0"
+        className="pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-2 shrink-0"
       >
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">

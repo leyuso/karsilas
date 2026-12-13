@@ -130,7 +130,7 @@ export function OnboardingFlow({
 
   return (
     <div className="flex flex-col flex-1 bg-[#070913] text-[#F8FAFC] overflow-y-auto">
-      <header className="sticky top-0 z-20 bg-[#070913]/95 backdrop-blur-md border-b border-white/10 px-4 pt-safe pb-3">
+      <header className="sticky top-0 z-20 bg-[#0b0d17] border-b border-white/10 px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 shadow-none">
         <div className="flex items-center justify-between gap-2 min-h-[44px]">
           {step === 2 ? (
             <button

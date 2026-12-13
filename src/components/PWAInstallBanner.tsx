@@ -39,7 +39,7 @@ export function PWAInstallBanner({ hasBottomNav = false }: PWAInstallBannerProps
           : 'bottom-[calc(max(env(safe-area-inset-bottom),16px)+4px)]'
       }`}
     >
-      <div className="relative overflow-hidden rounded-2xl bg-white/95 dark:bg-[#0D1120]/95 backdrop-blur-xl border border-slate-200/90 dark:border-white/15 shadow-[0_14px_34px_rgba(15,23,42,0.16)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.72),0_0_24px_rgba(0,229,255,0.14)] p-3.5">
+      <div className="relative overflow-hidden rounded-2xl bg-white dark:bg-[#0b0d17] border border-slate-200 dark:border-white/15 shadow-none p-3.5">
         {/* Subtle Pink-Cyan Neon Accent Hairline */}
         <div
           aria-hidden="true"

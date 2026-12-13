@@ -76,14 +76,26 @@ import {
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
   fetchUserProfileFromSupabase,
+  markIncomingMessagesReadInSupabase,
   patchUserProfileFieldsInSupabase,
   persistUserLocationToProfiles,
   reportUserInSupabase,
   sendMessageToSupabase,
   swipeUserRpc,
   undoLastPassInSupabase,
+  updateUserOnlinePresenceInSupabase,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
+import {
+  GLOBAL_PRESENCE_CHANNEL_NAME,
+  PRESENCE_DB_HEARTBEAT_INTERVAL_MS,
+  TYPING_BROADCAST_THROTTLE_MS,
+  TYPING_INACTIVITY_STOP_MS,
+  TYPING_PARTNER_STALE_MS,
+  extractOnlineUserIdsFromPresenceState,
+  markIncomingMessagesReadLocally,
+  mergeRealtimeMessageRow,
+} from './services/chatRealtimeService';
 import {
   formatChatListLastMessagePreview,
   sanitizeChatImageUrl,
@@ -333,6 +345,8 @@ export default function App() {
     profileName: string;
   } | null>(null);
 
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
+  const [partnerTypingByMatch, setPartnerTypingByMatch] = useState<Record<string, boolean>>({});
   const toastTimerRef = useRef<number | null>(null);
   const lastGeocodedCoordRef = useRef<{ lat: number; lng: number } | null>(null);
   const liveLocationLabelRef = useRef<string>(DEFAULT_DEMO_AREA);
@@ -349,6 +363,14 @@ export default function App() {
   isVisibleRef.current = isVisible;
   const matchesRef = useRef<MatchThread[]>(matches);
   matchesRef.current = matches;
+  const activeTabRef = useRef<AppTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const activeMatchIdRef = useRef<string | null>(activeMatchId);
+  activeMatchIdRef.current = activeMatchId;
+  const activeChatRoomChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const typingLastSentRef = useRef<number>(0);
+  const typingStopTimerRef = useRef<number | null>(null);
+  const partnerTypingTimerRef = useRef<number | null>(null);
   const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
@@ -1165,10 +1187,35 @@ export default function App() {
     };
   }, [isVisible, isAuthenticated, authSession?.userId, refreshNearbyProfiles]);
 
-  // 4. Load messages from `public.messages` whenever a Supabase match is opened
+  const markMatchIncomingMessagesRead = useCallback(
+    (matchId: string) => {
+      const uid = toSupabaseUuid(
+        authSession?.userId || userRef.current.id || firebaseAuth.currentUser?.uid || ''
+      );
+      if (!uid || !matchId) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+
+      const readAtIso = new Date().toISOString();
+      setMatches((prev) =>
+        prev.map((m) =>
+          m.id === matchId
+            ? {
+                ...m,
+                unreadCount: 0,
+                messages: markIncomingMessagesReadLocally(m.messages, uid, readAtIso),
+              }
+            : m
+        )
+      );
+      void markIncomingMessagesReadInSupabase(matchId, uid);
+    },
+    [authSession?.userId]
+  );
+
+  // 4. Load messages from `public.messages` whenever a Supabase match is opened & mark incoming read
   useEffect(() => {
     if (!activeMatchId || !isAuthenticated) return;
-    const activeMatch = matches.find((m) => m.id === activeMatchId);
+    const activeMatch = matchesRef.current.find((m) => m.id === activeMatchId);
     if (!activeMatch) return;
 
     let cancelled = false;
@@ -1177,12 +1224,239 @@ export default function App() {
       setMatches((prev) =>
         prev.map((m) => (m.id === activeMatchId ? { ...m, messages: loaded, unreadCount: 0 } : m))
       );
+      if (
+        activeTabRef.current === 'chat' &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible')
+      ) {
+        markMatchIncomingMessagesRead(activeMatchId);
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [activeMatchId, isAuthenticated]);
+  }, [activeMatchId, isAuthenticated, markMatchIncomingMessagesRead]);
+
+  // 4b. Global Online/Offline Presence (`kar-presence-global` Realtime Presence + 30s DB heartbeat)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) {
+      setOnlineUserIds(new Set());
+      return;
+    }
+    const currentUid = toSupabaseUuid(
+      authSession.userId || firebaseAuth.currentUser?.uid || ''
+    );
+    if (!currentUid) return;
+
+    let cancelled = false;
+    const presenceChannel = supabase.channel(GLOBAL_PRESENCE_CHANNEL_NAME, {
+      config: { presence: { key: currentUid } },
+    });
+
+    const syncPresenceSet = () => {
+      if (cancelled) return;
+      const next = extractOnlineUserIdsFromPresenceState(
+        presenceChannel.presenceState() as Record<string, unknown>
+      );
+      setOnlineUserIds(next);
+    };
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, syncPresenceSet)
+      .on('presence', { event: 'join' }, syncPresenceSet)
+      .on('presence', { event: 'leave' }, syncPresenceSet)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && !cancelled) {
+          void presenceChannel.track({
+            user_id: currentUid,
+            online_at: new Date().toISOString(),
+          });
+        }
+      });
+
+    const pushPresenceDb = (online: boolean) => {
+      void updateUserOnlinePresenceInSupabase(currentUid, online, userRef.current.firstName);
+    };
+
+    pushPresenceDb(true);
+
+    const heartbeatTimer = window.setInterval(() => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      pushPresenceDb(true);
+      void presenceChannel.track({
+        user_id: currentUid,
+        online_at: new Date().toISOString(),
+      });
+    }, PRESENCE_DB_HEARTBEAT_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden') {
+        pushPresenceDb(false);
+        void presenceChannel.untrack();
+      } else {
+        pushPresenceDb(true);
+        void presenceChannel.track({
+          user_id: currentUid,
+          online_at: new Date().toISOString(),
+        });
+        if (activeTabRef.current === 'chat' && activeMatchIdRef.current) {
+          markMatchIncomingMessagesRead(activeMatchIdRef.current);
+        }
+      }
+    };
+
+    const handleWindowFocus = () => {
+      if (cancelled) return;
+      pushPresenceDb(true);
+      if (activeTabRef.current === 'chat' && activeMatchIdRef.current) {
+        markMatchIncomingMessagesRead(activeMatchIdRef.current);
+      }
+    };
+
+    const handleBeforeUnload = () => {
+      pushPresenceDb(false);
+      void presenceChannel.untrack();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(heartbeatTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      pushPresenceDb(false);
+      void presenceChannel.untrack();
+      void supabase.removeChannel(presenceChannel);
+    };
+  }, [isAuthenticated, authSession?.userId, markMatchIncomingMessagesRead]);
+
+  // 4c. Active Chat Room Typing Broadcast Channel (`chat-room:<matchId>`)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId || !activeMatchId) {
+      activeChatRoomChannelRef.current = null;
+      return;
+    }
+    const currentUid = toSupabaseUuid(
+      authSession.userId || firebaseAuth.currentUser?.uid || ''
+    );
+    if (!currentUid) return;
+
+    const roomChannel = supabase.channel(`chat-room:${activeMatchId}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    roomChannel.on('broadcast', { event: 'typing' }, (msg) => {
+      const payload = (msg as { payload?: { user_id?: string; is_typing?: boolean } })?.payload;
+      if (!payload || !payload.user_id || payload.user_id === currentUid) return;
+
+      if (partnerTypingTimerRef.current) {
+        window.clearTimeout(partnerTypingTimerRef.current);
+        partnerTypingTimerRef.current = null;
+      }
+
+      if (payload.is_typing) {
+        setPartnerTypingByMatch((prev) =>
+          prev[activeMatchId] ? prev : { ...prev, [activeMatchId]: true }
+        );
+        partnerTypingTimerRef.current = window.setTimeout(() => {
+          setPartnerTypingByMatch((prev) =>
+            prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
+          );
+        }, TYPING_PARTNER_STALE_MS);
+      } else {
+        setPartnerTypingByMatch((prev) =>
+          prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
+        );
+      }
+    });
+
+    roomChannel.subscribe();
+    activeChatRoomChannelRef.current = roomChannel;
+
+    return () => {
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      if (partnerTypingTimerRef.current) {
+        window.clearTimeout(partnerTypingTimerRef.current);
+        partnerTypingTimerRef.current = null;
+      }
+      void roomChannel.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: { user_id: currentUid, is_typing: false },
+      });
+      activeChatRoomChannelRef.current = null;
+      setPartnerTypingByMatch((prev) =>
+        prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
+      );
+      void supabase.removeChannel(roomChannel);
+    };
+  }, [isAuthenticated, authSession?.userId, activeMatchId]);
+
+  const handleStopTyping = useCallback(
+    (matchId: string) => {
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      typingLastSentRef.current = 0;
+      const roomChannel = activeChatRoomChannelRef.current;
+      const currentUid = toSupabaseUuid(
+        authSession?.userId || userRef.current.id || firebaseAuth.currentUser?.uid || ''
+      );
+      if (!roomChannel || !currentUid || activeMatchIdRef.current !== matchId) return;
+      void roomChannel.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: { user_id: currentUid, is_typing: false },
+      });
+    },
+    [authSession?.userId]
+  );
+
+  const handleUserTyping = useCallback(
+    (matchId: string) => {
+      const roomChannel = activeChatRoomChannelRef.current;
+      const currentUid = toSupabaseUuid(
+        authSession?.userId || userRef.current.id || firebaseAuth.currentUser?.uid || ''
+      );
+      if (!roomChannel || !currentUid || activeMatchIdRef.current !== matchId) return;
+
+      const nowMs = Date.now();
+      if (nowMs - typingLastSentRef.current >= TYPING_BROADCAST_THROTTLE_MS) {
+        typingLastSentRef.current = nowMs;
+        void roomChannel.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { user_id: currentUid, is_typing: true },
+        });
+      }
+
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+      typingStopTimerRef.current = window.setTimeout(() => {
+        typingStopTimerRef.current = null;
+        typingLastSentRef.current = 0;
+        const ch = activeChatRoomChannelRef.current;
+        if (!ch || activeMatchIdRef.current !== matchId) return;
+        void ch.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { user_id: currentUid, is_typing: false },
+        });
+      }, TYPING_INACTIVITY_STOP_MS);
+    },
+    [authSession?.userId]
+  );
 
   // 5. Supabase Realtime Subscriptions (`radar-profiles-live` + `matches` + `messages` + `notifications`)
   useEffect(() => {
@@ -1231,12 +1505,15 @@ export default function App() {
             category?: string | null;
             bio?: string | null;
             status_note?: string | null;
+            is_online?: boolean | null;
+            last_seen_at?: string | null;
+            last_seen?: string | null;
           }
         | undefined;
       const changedUid = String(changed?.id ?? '');
       if (!changedUid) return;
 
-      // Live-update active Chat match cards when a matched peer updates their profile/avatar/note
+      // Live-update active Chat match cards when a matched peer updates their profile/avatar/note/presence
       if (changedUid !== currentUid && payload.new) {
         const nextName =
           (changed?.nickname ?? '').trim() ||
@@ -1248,6 +1525,8 @@ export default function App() {
         const nextAvatar = nextPreset?.src ?? resolveAvatarUrl(cleanPhotos[0]) ?? null;
         const nextBio = (changed?.bio ?? '').trim() || (changed?.status_note ?? '').trim();
         const nextIntent = changed?.category ? normalizeProfileIntent(changed.category) : null;
+        const hasOnlineField = typeof changed?.is_online === 'boolean';
+        const nextLastSeen = changed?.last_seen_at ?? changed?.last_seen ?? undefined;
 
         setMatches((prev) => {
           if (!prev.some((m) => m.profileId === changedUid)) return prev;
@@ -1260,6 +1539,8 @@ export default function App() {
                   ...(nextAvatar ? { avatarSrc: nextAvatar } : {}),
                   ...(nextBio ? { quotedLiveNote: nextBio } : {}),
                   ...(nextIntent ? { intent: nextIntent } : {}),
+                  ...(hasOnlineField ? { partnerIsOnline: Boolean(changed?.is_online) } : {}),
+                  ...(nextLastSeen !== undefined ? { partnerLastSeenAt: nextLastSeen } : {}),
                 }
           );
         });
@@ -1318,65 +1599,81 @@ export default function App() {
       }
     );
 
-    // Listen to incoming messages for the active match (deduplicated by `id`)
+    // Listen to incoming messages AND read-receipt updates for the active match
     if (activeMatchId) {
-      channel.on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages',
-          filter: `match_id=eq.${activeMatchId}`,
-        },
-        (payload) => {
-          const row = payload.new as
-            | {
-                id?: string;
-                match_id?: string;
-                sender_id?: string;
-                body?: string | null;
-                image_url?: string | null;
-                created_at?: string;
-              }
-            | undefined;
-          if (!row?.id || !row.match_id) return;
+      const handleRealtimeMessageEvent = (
+        payload: { new?: Record<string, unknown> },
+        eventType: 'INSERT' | 'UPDATE'
+      ) => {
+        const row = payload.new as
+          | {
+              id?: string;
+              match_id?: string;
+              sender_id?: string;
+              body?: string | null;
+              image_url?: string | null;
+              created_at?: string;
+              delivered_at?: string | null;
+              is_read?: boolean | null;
+              read_at?: string | null;
+            }
+          | undefined;
+        if (!row?.id || !row.match_id) return;
 
-          const body = String(row.body ?? '');
-          const imageUrl = sanitizeChatImageUrl(row.image_url);
-          const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
-          const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
+        const body = String(row.body ?? '');
+        const imageUrl = sanitizeChatImageUrl(row.image_url);
+        const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
+        const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
+        const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
 
-          setMatches((prev) =>
-            prev.map((match) => {
-              if (match.id !== row.match_id) return match;
-              if (match.messages.some((m) => m.id === String(row.id))) {
-                return match;
-              }
-              const anomalyScan = body
-                ? scanMessageForAnomaly(body, match.createdAt, createdAt)
-                : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
-              const incoming: ChatMessage = {
-                id: String(row.id),
-                senderId: String(row.sender_id ?? ''),
-                text: body,
-                imageUrl,
-                createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
-                anomalyTriggered: anomalyScan.triggered,
-                anomalyTriggers: anomalyScan.matchedTriggers,
-                scamWarningTriggered: scamScan.detected,
-              };
-              return {
-                ...match,
-                messages: [...match.messages, incoming],
-                anomalyWarningActive: match.anomalyWarningActive || anomalyScan.triggered,
-                anomalyWarningText: anomalyScan.triggered
-                  ? anomalyScan.warningText
-                  : match.anomalyWarningText,
-              };
-            })
+        setMatches((prev) =>
+          prev.map((match) => {
+            if (match.id !== row.match_id) return match;
+            const anomalyScan = body
+              ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
+              : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
+            const incoming: ChatMessage = {
+              id: String(row.id),
+              senderId: String(row.sender_id ?? ''),
+              text: body,
+              imageUrl,
+              createdAt: safeCreatedAt,
+              deliveredAt:
+                row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
+              isRead: Boolean(row.is_read || row.read_at),
+              readAt: row.read_at ?? null,
+              anomalyTriggered: anomalyScan.triggered,
+              anomalyTriggers: anomalyScan.matchedTriggers,
+              scamWarningTriggered: scamScan.detected,
+            };
+            const nextMessages = mergeRealtimeMessageRow(match.messages, incoming);
+            return {
+              ...match,
+              messages: nextMessages,
+              anomalyWarningActive: match.anomalyWarningActive || anomalyScan.triggered,
+              anomalyWarningText: anomalyScan.triggered
+                ? anomalyScan.warningText
+                : match.anomalyWarningText,
+            };
+          })
+        );
+
+        if (eventType === 'INSERT' && row.sender_id && row.sender_id !== currentUid) {
+          // Clear partner typing indicator once their message arrives
+          setPartnerTypingByMatch((prev) =>
+            prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
           );
 
-          if (row.sender_id !== currentUid && notifPrefsRef.current.messages) {
+          // Automatically mark incoming message read if this chat is currently open & visible
+          if (
+            activeTabRef.current === 'chat' &&
+            activeMatchIdRef.current === activeMatchId &&
+            (typeof document === 'undefined' || document.visibilityState === 'visible')
+          ) {
+            markMatchIncomingMessagesRead(activeMatchId);
+          }
+
+          if (notifPrefsRef.current.messages) {
             triggerBrowserNotification(
               'Karşılaş',
               imageUrl
@@ -1385,6 +1682,28 @@ export default function App() {
             );
           }
         }
+      };
+
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `match_id=eq.${activeMatchId}`,
+        },
+        (payload) => handleRealtimeMessageEvent(payload, 'INSERT')
+      );
+
+      channel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `match_id=eq.${activeMatchId}`,
+        },
+        (payload) => handleRealtimeMessageEvent(payload, 'UPDATE')
       );
     }
 
@@ -1459,6 +1778,7 @@ export default function App() {
     refreshNearbyProfiles,
     refreshNearbyActiveCount,
     presentInAppNotification,
+    markMatchIncomingMessagesRead,
   ]);
 
   // 6. 1-Second Clock for 30-Minute Ephemeral Chat Auto-Purge & 5m / 1m Critical Countdown Warnings
@@ -2029,6 +2349,29 @@ export default function App() {
     const safeImageUrl = sanitizeChatImageUrl(imageUrl);
     const scamScan = safeText ? detectScamOrOffPlatformContent(safeText) : { detected: false };
 
+    handleStopTyping(matchId);
+
+    const tempId = `temp_out_${ts}`;
+    const optimisticMsg: ChatMessage = {
+      id: tempId,
+      senderId: user.id,
+      text: safeText,
+      imageUrl: safeImageUrl,
+      createdAt: ts,
+      deliveredAt: null,
+      isRead: false,
+      readAt: null,
+      scamWarningTriggered: scamScan.detected,
+    };
+
+    setMatches((prev) =>
+      prev.map((match) =>
+        match.id === matchId
+          ? { ...match, unreadCount: 0, messages: [...match.messages, optimisticMsg] }
+          : match
+      )
+    );
+
     const sent = await sendMessageToSupabase({
       matchId,
       senderId: user.id,
@@ -2037,6 +2380,13 @@ export default function App() {
     });
 
     if (!sent.ok) {
+      setMatches((prev) =>
+        prev.map((match) =>
+          match.id === matchId
+            ? { ...match, messages: match.messages.filter((m) => m.id !== tempId) }
+            : match
+        )
+      );
       showToast(
         safeImageUrl
           ? 'Fotoğraf gönderilemedi. Bağlantını kontrol et.'
@@ -2060,20 +2410,39 @@ export default function App() {
       referenceId: matchId,
     });
 
-    const persistedMsg: ChatMessage = {
-      id: sent.id ?? `msg_out_${ts}`,
-      senderId: user.id,
-      text: safeText,
-      imageUrl: safeImageUrl,
-      createdAt: ts,
-      scamWarningTriggered: scamScan.detected,
-    };
+    const finalId = sent.id ?? `msg_out_${ts}`;
+    const deliveredAt = sent.deliveredAt ?? new Date().toISOString();
 
     setMatches((prev) =>
       prev.map((match) => {
         if (match.id !== matchId) return match;
-        if (match.messages.some((m) => m.id === persistedMsg.id)) return match;
-        return { ...match, unreadCount: 0, messages: [...match.messages, persistedMsg] };
+        const alreadyHasFinal = match.messages.some((m) => m.id === finalId);
+        if (alreadyHasFinal) {
+          return {
+            ...match,
+            unreadCount: 0,
+            messages: match.messages
+              .filter((m) => m.id !== tempId)
+              .map((m) =>
+                m.id === finalId ? { ...m, deliveredAt: m.deliveredAt ?? deliveredAt } : m
+              ),
+          };
+        }
+        return {
+          ...match,
+          unreadCount: 0,
+          messages: match.messages.map((m) =>
+            m.id === tempId
+              ? {
+                  ...m,
+                  id: finalId,
+                  deliveredAt,
+                  isRead: false,
+                  readAt: null,
+                }
+              : m
+          ),
+        };
       })
     );
 
@@ -2602,6 +2971,10 @@ export default function App() {
                   expiredPurgedMatchName={expiredPurgedMatchName}
                   currentUserId={user.id}
                   now={now}
+                  onlineUserIds={onlineUserIds}
+                  isPartnerTyping={Boolean(activeMatchId && partnerTypingByMatch[activeMatchId])}
+                  onUserTyping={handleUserTyping}
+                  onStopTyping={handleStopTyping}
                   onSelectMatch={(matchId) => {
                     setExpiredPurgedMatchName(null);
                     setActiveMatchId(matchId);
@@ -2673,7 +3046,7 @@ export default function App() {
             <nav
               aria-label="Ana gezinme"
               data-testid="bottom-nav"
-              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#070913] px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
+              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0d17] px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
             >
               {(
                 [

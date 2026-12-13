@@ -568,7 +568,7 @@ export function ProfileScreen({
   if (editing) {
     return (
       <div className="flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]">
-        <header className="px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#070913] flex items-center justify-between shrink-0">
+        <header className="px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => setEditing(false)}
@@ -869,7 +869,7 @@ export function ProfileScreen({
       {/* Clean Minimal Header: < Back + "Profil" (solid crisp surface, zero blur/shadow) */}
       <header
         data-testid="profile-header"
-        className="min-h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070913] shadow-none flex items-center justify-between shrink-0"
+        className="pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <button

@@ -169,6 +169,9 @@ export interface ChatMessage {
   text: string;
   imageUrl?: string | null;
   createdAt: number;
+  deliveredAt?: string | null;
+  isRead?: boolean;
+  readAt?: string | null;
   anomalyTriggered?: boolean;
   anomalyTriggers?: string[];
   scamWarningTriggered?: boolean;
@@ -188,6 +191,8 @@ export interface MatchThread {
   anomalyWarningActive: boolean;
   anomalyWarningText?: string;
   isSupabaseMatch?: boolean;
+  partnerIsOnline?: boolean;
+  partnerLastSeenAt?: string | null;
 }
 
 export interface IntentMeta {

@@ -23,7 +23,7 @@
 
   .dark {
     color-scheme: dark;
-    --bg-primary: #070913;
+    --bg-primary: #0b0d17;
     --bg-card: #101426;
     --bg-elevated: #171D35;
     --text-primary: #F8FAFC;
@@ -101,16 +101,12 @@
 }
 
 .glass-surface {
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: #ffffff;
   border: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .dark .glass-surface {
-  background: rgba(16, 20, 38, 0.78);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: #101426;
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
 

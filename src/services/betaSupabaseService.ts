@@ -974,6 +974,45 @@ export async function deleteBlindZoneInSupabase(zoneId: string): Promise<void> {
   }
 }
 
+export async function updateUserOnlinePresenceInSupabase(
+  userId: string,
+  isOnline: boolean,
+  nickname?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return { ok: false, error: 'Geçerli kullanıcı kimliği bulunamadı.' };
+  const nowIso = new Date().toISOString();
+  return executeProfileWrite('update', supabaseUserId, {
+    ...(nickname && nickname.trim() ? { nickname: nickname.trim() } : {}),
+    is_online: isOnline,
+    last_seen_at: nowIso,
+    last_seen: nowIso,
+  });
+}
+
+async function selectRowsWithMissingColumnFallback<T>(
+  table: string,
+  initialColumns: string[],
+  buildQuery: (columnsCsv: string) => PromiseLike<{ data: unknown; error: { message?: string } | null }>
+): Promise<{ rows: T[] | null; error: { message?: string } | null }> {
+  const cols = [...initialColumns];
+  for (let attempt = 0; attempt < initialColumns.length; attempt++) {
+    const res = await buildQuery(cols.join(', '));
+    if (!res.error) {
+      return { rows: (res.data as T[] | null) ?? [], error: null };
+    }
+    const missingCol = parseMissingColumnFromPostgrestError(res.error.message ?? '');
+    if (missingCol && cols.includes(missingCol)) {
+      const idx = cols.indexOf(missingCol);
+      cols.splice(idx, 1);
+      if (cols.length === 0) return { rows: null, error: res.error };
+      continue;
+    }
+    return { rows: null, error: res.error };
+  }
+  return { rows: null, error: { message: `${table} sorgulanamadı.` } };
+}
+
 export async function fetchActiveMatchesFromSupabase(
   currentUserId: string
 ): Promise<MatchThread[] | null> {
@@ -1002,13 +1041,20 @@ export async function fetchActiveMatchesFromSupabase(
       )
     );
 
-    const { data: peerProfiles } = await supabase
-      .from('profiles')
-      .select('id, nickname, gender, category, status_note, avatar_url')
-      .in('id', peerIds);
+    type PeerProfilePresenceRow = SupabaseProfileRow & {
+      is_online?: boolean | null;
+      last_seen_at?: string | null;
+      last_seen?: string | null;
+    };
 
-    const peerMap = new Map<string, SupabaseProfileRow>();
-    for (const row of (peerProfiles ?? []) as SupabaseProfileRow[]) {
+    const { rows: peerProfiles } = await selectRowsWithMissingColumnFallback<PeerProfilePresenceRow>(
+      'profiles',
+      ['id', 'nickname', 'gender', 'category', 'status_note', 'avatar_url', 'is_online', 'last_seen_at', 'last_seen'],
+      (cols) => supabase.from('profiles').select(cols).in('id', peerIds)
+    );
+
+    const peerMap = new Map<string, PeerProfilePresenceRow>();
+    for (const row of peerProfiles ?? []) {
       peerMap.set(String(row.id), row);
     }
 
@@ -1023,37 +1069,36 @@ export async function fetchActiveMatchesFromSupabase(
         body?: string | null;
         image_url?: string | null;
         created_at?: string | null;
+        delivered_at?: string | null;
+        is_read?: boolean | null;
+        read_at?: string | null;
       };
 
-      const initialQuery = await supabase
-        .from('messages')
-        .select('id, match_id, sender_id, body, image_url, created_at')
-        .in('match_id', matchIds)
-        .order('created_at', { ascending: true });
-
-      let rows: RawMessageRow[] | null = initialQuery.data as RawMessageRow[] | null;
-      let queryError = initialQuery.error;
-
-      if (queryError && parseMissingColumnFromPostgrestError(queryError.message) === 'image_url') {
-        const fallbackQuery = await supabase
-          .from('messages')
-          .select('id, match_id, sender_id, body, created_at')
-          .in('match_id', matchIds)
-          .order('created_at', { ascending: true });
-        rows = fallbackQuery.data as RawMessageRow[] | null;
-        queryError = fallbackQuery.error;
-      }
+      const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMessageRow>(
+        'messages',
+        ['id', 'match_id', 'sender_id', 'body', 'image_url', 'created_at', 'delivered_at', 'is_read', 'read_at'],
+        (cols) =>
+          supabase
+            .from('messages')
+            .select(cols)
+            .in('match_id', matchIds)
+            .order('created_at', { ascending: true })
+      );
 
       if (!queryError && Array.isArray(rows)) {
         for (const raw of rows) {
           if (!raw.id || !raw.match_id) continue;
           const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
+          const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
           latestMsgByMatch.set(String(raw.match_id), {
             id: String(raw.id),
             senderId: String(raw.sender_id ?? ''),
             text: String(raw.body ?? ''),
             imageUrl: sanitizeChatImageUrl(raw.image_url),
-            createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+            createdAt: safeCreatedAt,
+            deliveredAt: raw.delivered_at ?? raw.created_at ?? new Date(safeCreatedAt).toISOString(),
+            isRead: Boolean(raw.is_read || raw.read_at),
+            readAt: raw.read_at ?? null,
           });
         }
       }
@@ -1082,6 +1127,8 @@ export async function fetchActiveMatchesFromSupabase(
         messages: latestMsg ? [latestMsg] : [],
         anomalyWarningActive: false,
         isSupabaseMatch: true,
+        partnerIsOnline: typeof peer?.is_online === 'boolean' ? peer.is_online : undefined,
+        partnerLastSeenAt: peer?.last_seen_at ?? peer?.last_seen ?? null,
       };
     });
   } catch {
@@ -1101,26 +1148,21 @@ export async function fetchMatchMessagesFromSupabase(
       body?: string | null;
       image_url?: string | null;
       created_at?: string | null;
+      delivered_at?: string | null;
+      is_read?: boolean | null;
+      read_at?: string | null;
     };
 
-    const initialQuery = await supabase
-      .from('messages')
-      .select('id, match_id, sender_id, body, image_url, created_at')
-      .eq('match_id', matchId)
-      .order('created_at', { ascending: true });
-
-    let rows: RawMatchMessageRow[] | null = initialQuery.data as RawMatchMessageRow[] | null;
-    let queryError = initialQuery.error;
-
-    if (queryError && parseMissingColumnFromPostgrestError(queryError.message) === 'image_url') {
-      const fallbackQuery = await supabase
-        .from('messages')
-        .select('id, match_id, sender_id, body, created_at')
-        .eq('match_id', matchId)
-        .order('created_at', { ascending: true });
-      rows = fallbackQuery.data as RawMatchMessageRow[] | null;
-      queryError = fallbackQuery.error;
-    }
+    const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMatchMessageRow>(
+      'messages',
+      ['id', 'match_id', 'sender_id', 'body', 'image_url', 'created_at', 'delivered_at', 'is_read', 'read_at'],
+      (cols) =>
+        supabase
+          .from('messages')
+          .select(cols)
+          .eq('match_id', matchId)
+          .order('created_at', { ascending: true })
+    );
 
     if (queryError || !Array.isArray(rows)) {
       if (queryError) {
@@ -1133,9 +1175,10 @@ export async function fetchMatchMessagesFromSupabase(
       const text = String(row.body ?? '');
       const imageUrl = sanitizeChatImageUrl(row.image_url);
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
+      const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
       const scamScan = text ? detectScamOrOffPlatformContent(text) : { detected: false };
       const anomalyScan = text
-        ? scanMessageForAnomaly(text, matchCreatedAt, createdAt)
+        ? scanMessageForAnomaly(text, matchCreatedAt, safeCreatedAt)
         : { triggered: false, matchedTriggers: [] as string[] };
 
       return {
@@ -1143,7 +1186,10 @@ export async function fetchMatchMessagesFromSupabase(
         senderId: String(row.sender_id),
         text,
         imageUrl,
-        createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
+        createdAt: safeCreatedAt,
+        deliveredAt: row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
+        isRead: Boolean(row.is_read || row.read_at),
+        readAt: row.read_at ?? null,
         anomalyTriggered: anomalyScan.triggered,
         anomalyTriggers: anomalyScan.matchedTriggers,
         scamWarningTriggered: scamScan.detected,
@@ -1160,37 +1206,114 @@ export async function sendMessageToSupabase(params: {
   senderId: string;
   body: string;
   imageUrl?: string | null;
-}): Promise<{ ok: boolean; id?: string; error?: string }> {
+}): Promise<{ ok: boolean; id?: string; deliveredAt?: string; error?: string }> {
   const senderUuid = toSupabaseUuid(params.senderId);
   if (!senderUuid) return { ok: false, error: 'Oturum bilgisi bulunamadı.' };
   try {
+    const nowIso = new Date().toISOString();
     const safeBody = typeof params.body === 'string' ? params.body : '';
     const safeImageUrl = sanitizeChatImageUrl(params.imageUrl);
     const payload: Record<string, unknown> = {
       match_id: params.matchId,
       sender_id: senderUuid,
       body: safeBody,
+      delivered_at: nowIso,
+      is_read: false,
+      read_at: null,
     };
     if (safeImageUrl) {
       payload.image_url = safeImageUrl;
     }
 
-    const { data, error } = await supabase
-      .from('messages')
-      .insert(payload)
-      .select('id')
-      .single();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const { data, error } = await supabase
+        .from('messages')
+        .insert(payload)
+        .select('id')
+        .single();
 
-    if (error) {
+      if (!error) {
+        return {
+          ok: true,
+          id: data?.id ? String(data.id) : undefined,
+          deliveredAt: nowIso,
+        };
+      }
+
+      const missingCol = parseMissingColumnFromPostgrestError(error.message);
+      if (
+        missingCol &&
+        missingCol in payload &&
+        missingCol !== 'match_id' &&
+        missingCol !== 'sender_id' &&
+        missingCol !== 'body'
+      ) {
+        delete payload[missingCol];
+        continue;
+      }
+
       console.error('[Karşılaş Supabase] sendMessageToSupabase error:', error);
       return { ok: false, error: error.message };
     }
-    return { ok: true, id: data?.id ? String(data.id) : undefined };
+
+    return { ok: false, error: 'Mesaj gönderilemedi.' };
   } catch (err) {
     console.error('[Karşılaş Supabase] sendMessageToSupabase exception:', err);
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Mesaj gönderilemedi.',
+    };
+  }
+}
+
+export async function markIncomingMessagesReadInSupabase(
+  matchId: string,
+  currentUserId: string
+): Promise<{ ok: boolean; readAt?: string; error?: string }> {
+  const currentUuid = toSupabaseUuid(currentUserId);
+  if (!currentUuid || !matchId) return { ok: false, error: 'Eksik oturum veya sohbet bilgisi.' };
+  try {
+    const nowIso = new Date().toISOString();
+    const payload: Record<string, unknown> = {
+      is_read: true,
+      read_at: nowIso,
+    };
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let query = supabase
+        .from('messages')
+        .update(payload)
+        .eq('match_id', matchId)
+        .neq('sender_id', currentUuid);
+
+      if ('is_read' in payload) {
+        query = query.eq('is_read', false);
+      }
+
+      const { error } = await query;
+      if (!error) {
+        return { ok: true, readAt: nowIso };
+      }
+
+      const missingCol = parseMissingColumnFromPostgrestError(error.message);
+      if (missingCol && missingCol in payload) {
+        delete payload[missingCol];
+        if (Object.keys(payload).length === 0) {
+          return { ok: true, readAt: nowIso };
+        }
+        continue;
+      }
+
+      console.error('[Karşılaş Supabase] markIncomingMessagesReadInSupabase error:', error);
+      return { ok: false, error: error.message };
+    }
+
+    return { ok: true, readAt: nowIso };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] markIncomingMessagesReadInSupabase exception:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Okundu bilgisi güncellenemedi.',
     };
   }
 }

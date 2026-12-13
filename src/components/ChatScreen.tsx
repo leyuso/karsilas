@@ -35,7 +35,64 @@ import {
   validateChatImageFile,
   type CompressedChatPhoto,
 } from '../services/chatPhotoService';
+import {
+  isPartnerOnline,
+  resolveMessageReceiptStatus,
+  type MessageReceiptStatus,
+} from '../services/chatRealtimeService';
 import { SafePortrait } from './SafePortrait';
+
+function MessageReceiptTicks({ status }: { status: MessageReceiptStatus }) {
+  if (status === 'pending') {
+    return (
+      <svg
+        viewBox="0 0 16 12"
+        fill="none"
+        aria-label="Gönderildi"
+        data-testid="chat-receipt-ticks"
+        data-receipt-status="pending"
+        className="w-3.5 h-3 inline-block shrink-0 text-white/65"
+      >
+        <path
+          d="M2.5 6.3L6 9.6L13.2 2.4"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  const isRead = status === 'read';
+  return (
+    <svg
+      viewBox="0 0 20 12"
+      fill="none"
+      aria-label={isRead ? 'Okundu' : 'İletildi'}
+      data-testid="chat-receipt-ticks"
+      data-receipt-status={status}
+      className={`w-[17px] h-3 inline-block shrink-0 ${
+        isRead ? 'text-[#38BDF8]' : 'text-white/75'
+      }`}
+    >
+      <path
+        d="M1.8 6.4L5.1 9.6L11.8 2.5"
+        stroke="currentColor"
+        strokeWidth={isRead ? '2.1' : '1.8'}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7.2 6.4L10.5 9.6L17.4 2.5"
+        stroke="currentColor"
+        strokeWidth={isRead ? '2.1' : '1.8'}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export const CHAT_SAFETY_ACK_STORAGE_KEY = 'karsilas_chat_safety_ack_v1';
 
@@ -138,6 +195,10 @@ interface ChatScreenProps {
   expiredPurgedMatchName: string | null;
   currentUserId: string;
   now: number;
+  onlineUserIds?: ReadonlySet<string>;
+  isPartnerTyping?: boolean;
+  onUserTyping?: (matchId: string) => void;
+  onStopTyping?: (matchId: string) => void;
   onSelectMatch: (matchId: string | null) => void;
   onDismissExpiredNotice: () => void;
   onSendMessage: (
@@ -161,6 +222,10 @@ export function ChatScreen({
   expiredPurgedMatchName,
   currentUserId,
   now,
+  onlineUserIds,
+  isPartnerTyping = false,
+  onUserTyping,
+  onStopTyping,
   onSelectMatch,
   onDismissExpiredNotice,
   onSendMessage,
@@ -236,7 +301,7 @@ export function ChatScreen({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeMatch?.messages.length, activeMatchId]);
+  }, [activeMatch?.messages.length, activeMatchId, isPartnerTyping]);
 
   useEffect(() => {
     setModerationError(null);
@@ -447,6 +512,7 @@ export function ChatScreen({
     }
 
     // Standard text-only message flow
+    onStopTyping?.(activeMatch.id);
     await onSendMessage(activeMatch.id, trimmed, null);
     setDraft('');
   };
@@ -459,13 +525,27 @@ export function ChatScreen({
       isLastFiveMinutes && !dismissedFiveMinBanners[activeMatch.id];
     const safetyCardDismissed = Boolean(dismissedSafetyCards[activeMatch.id]);
 
+    const activePartnerOnline = isPartnerOnline({
+      partnerId: activeMatch.profileId,
+      onlineUserIds,
+      isOnlineFlag: activeMatch.partnerIsOnline,
+      lastSeenAt: activeMatch.partnerLastSeenAt,
+      nowMs: now,
+    });
+
     return (
-      <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
-        {/* Clean Active Chat Header: < Geri | Avatar + Name + MM:SS | Three-Dot Menu */}
-        <header className="relative z-40 px-3.5 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#070913] flex items-center justify-between gap-2 shrink-0 shadow-none">
+      <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#0b0d17] overflow-hidden">
+        {/* Clean Active Chat Header: < Geri | Avatar + Name + Live Status + MM:SS | Three-Dot Menu */}
+        <header
+          data-testid="active-chat-header"
+          className="relative z-40 px-3.5 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0d17] flex items-center justify-between gap-2 shrink-0 shadow-none"
+        >
           <button
             type="button"
-            onClick={() => onSelectMatch(null)}
+            onClick={() => {
+              onStopTyping?.(activeMatch.id);
+              onSelectMatch(null);
+            }}
             aria-label="Sohbet listesine dön"
             className="inline-flex items-center gap-0.5 min-h-[40px] px-1.5 -ml-1.5 text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer shrink-0"
           >
@@ -474,12 +554,20 @@ export function ChatScreen({
           </button>
 
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/12 shrink-0">
-              <SafePortrait
-                src={activeMatch.avatarSrc}
-                alt={activeMatch.displayName}
-                initials={activeMatch.displayName.slice(0, 1)}
-              />
+            <div className="relative shrink-0">
+              <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/12">
+                <SafePortrait
+                  src={activeMatch.avatarSrc}
+                  alt={activeMatch.displayName}
+                  initials={activeMatch.displayName.slice(0, 1)}
+                />
+              </div>
+              {activePartnerOnline && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0b0d17]"
+                />
+              )}
             </div>
             <div className="min-w-0">
               <h1
@@ -488,18 +576,55 @@ export function ChatScreen({
               >
                 {activeMatch.displayName}
               </h1>
-              <span
-                data-testid="chat-ttl-countdown"
-                data-urgent={isLastFiveMinutes ? 'true' : 'false'}
-                className={`inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums mt-0.5 transition-colors ${
-                  isLastFiveMinutes
-                    ? 'text-amber-700 bg-amber-50 border border-amber-300 dark:text-[#FBBF24] dark:bg-[#EF4444]/18 dark:border-[#F59E0B]/45 px-2 py-0.5 rounded-full animate-pulse'
-                    : 'text-cyan-600 dark:text-[#00E5FF]'
-                }`}
-              >
-                <Clock className="w-3 h-3 shrink-0" strokeWidth={2.2} />
-                <span>{formatChatCountdown(remainingMs)}</span>
-              </span>
+              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                {isPartnerTyping ? (
+                  <span
+                    data-testid="chat-partner-status"
+                    data-status="typing"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-600 dark:text-[#00E5FF] leading-none"
+                  >
+                    Yazıyor...
+                  </span>
+                ) : activePartnerOnline ? (
+                  <span
+                    data-testid="chat-partner-status"
+                    data-status="online"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-none"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span>Çevrimiçi</span>
+                  </span>
+                ) : (
+                  <span
+                    data-testid="chat-partner-status"
+                    data-status="offline"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-[#94A3B8] leading-none"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0" />
+                    <span>Çevrimdışı</span>
+                  </span>
+                )}
+
+                <span
+                  aria-hidden="true"
+                  className="text-[10px] text-slate-300 dark:text-white/20 leading-none"
+                >
+                  •
+                </span>
+
+                <span
+                  data-testid="chat-ttl-countdown"
+                  data-urgent={isLastFiveMinutes ? 'true' : 'false'}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums leading-none transition-colors ${
+                    isLastFiveMinutes
+                      ? 'text-amber-700 bg-amber-50 border border-amber-300 dark:text-[#FBBF24] dark:bg-[#EF4444]/18 dark:border-[#F59E0B]/45 px-2 py-0.5 rounded-full animate-pulse'
+                      : 'text-cyan-600 dark:text-[#00E5FF]'
+                  }`}
+                >
+                  <Clock className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                  <span>{formatChatCountdown(remainingMs)}</span>
+                </span>
+              </div>
             </div>
           </div>
 
@@ -665,16 +790,21 @@ export function ChatScreen({
                         {msg.text}
                       </p>
                     )}
-                    <span
-                      className={`block text-[10px] tabular-nums text-right ${
+                    <div
+                      className={`flex items-center justify-end gap-1 text-[10px] tabular-nums ${
                         hasImage ? 'px-2 pt-1 pb-0.5' : 'mt-1'
-                      } ${isMine ? 'text-white/80' : 'text-slate-400 dark:text-[#94A3B8]'}`}
+                      } ${isMine ? 'text-white/85' : 'text-slate-400 dark:text-[#94A3B8]'}`}
                     >
-                      {new Date(msg.createdAt).toLocaleTimeString('tr-TR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
+                      <span>
+                        {new Date(msg.createdAt).toLocaleTimeString('tr-TR', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                      {isMine && (
+                        <MessageReceiptTicks status={resolveMessageReceiptStatus(msg)} />
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -707,6 +837,21 @@ export function ChatScreen({
             );
           })}
 
+          {isPartnerTyping && !isChatLocked && (
+            <div className="flex justify-start" data-testid="chat-typing-bubble">
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl rounded-bl-sm bg-white dark:bg-[#101426] border border-slate-200/85 dark:border-white/[0.08] shadow-none">
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 dark:bg-[#00E5FF] animate-bounce [animation-delay:-0.2s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-violet-500 dark:bg-[#A78BFA] animate-bounce [animation-delay:-0.1s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-pink-500 dark:bg-[#EC4899] animate-bounce" />
+                </span>
+                <span className="text-xs font-medium text-slate-600 dark:text-[#CBD5E1]">
+                  Yazıyor...
+                </span>
+              </div>
+            </div>
+          )}
+
           {isPeerSuspended && (
             <div
               role="alert"
@@ -724,7 +869,7 @@ export function ChatScreen({
         </div>
 
         {/* Message Composer with Native Camera / Gallery Attachment + Pre-Send Preview */}
-        <footer className="relative px-3.5 py-2.5 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#070913] shrink-0 space-y-2">
+        <footer className="relative px-3.5 py-2.5 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0b0d17] shrink-0 space-y-2 shadow-none">
           {/* Hidden native inputs: camera (capture="environment") & gallery (no capture) */}
           <input
             ref={cameraInputRef}
@@ -897,9 +1042,16 @@ export function ChatScreen({
               data-testid="chat-message-input"
               value={draft}
               onChange={(e) => {
-                setDraft(e.target.value.slice(0, 320));
+                const nextVal = e.target.value.slice(0, 320);
+                setDraft(nextVal);
                 if (moderationError) setModerationError(null);
+                if (nextVal.trim().length > 0) {
+                  onUserTyping?.(activeMatch.id);
+                } else {
+                  onStopTyping?.(activeMatch.id);
+                }
               }}
+              onBlur={() => onStopTyping?.(activeMatch.id)}
               disabled={isChatLocked || uploadingPhoto}
               placeholder={
                 isChatExpired
@@ -1217,10 +1369,10 @@ export function ChatScreen({
 
   // Chats List ("Sohbetler") — Clean Header with Right-Aligned Safety Shield Button
   return (
-    <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
+    <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#0b0d17] overflow-hidden">
       <header
         data-testid="chats-list-header"
-        className="min-h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#070913] shadow-none flex items-center justify-between gap-3 shrink-0"
+        className="pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0"
       >
         <h1 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">Sohbetler</h1>
 
@@ -1282,6 +1434,13 @@ export function ChatScreen({
               const lastMsg = match.messages[match.messages.length - 1];
               const peer = profiles.find((p) => p.id === match.profileId);
               const suspended = peer?.status === 'suspended';
+              const partnerOnline = isPartnerOnline({
+                partnerId: match.profileId,
+                onlineUserIds,
+                isOnlineFlag: match.partnerIsOnline,
+                lastSeenAt: match.partnerLastSeenAt,
+                nowMs: now,
+              });
 
               return (
                 <button
@@ -1291,12 +1450,21 @@ export function ChatScreen({
                   onClick={() => onSelectMatch(match.id)}
                   className="w-full rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151A30] border border-slate-200/80 dark:border-white/[0.08] p-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
                 >
-                  <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12 shrink-0">
-                    <SafePortrait
-                      src={match.avatarSrc}
-                      alt={match.displayName}
-                      initials={match.displayName.slice(0, 1)}
-                    />
+                  <div className="relative shrink-0">
+                    <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
+                      <SafePortrait
+                        src={match.avatarSrc}
+                        alt={match.displayName}
+                        initials={match.displayName.slice(0, 1)}
+                      />
+                    </div>
+                    {partnerOnline && (
+                      <span
+                        data-testid={`chat-list-online-dot-${match.id}`}
+                        aria-label="Çevrimiçi"
+                        className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#101426]"
+                      />
+                    )}
                   </div>
 
                   <div className="flex-1 min-w-0">

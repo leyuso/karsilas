@@ -51,7 +51,7 @@ describe('themeService — Light, Dark, and System theme persistence & resolutio
   test('maps resolved theme to exact status bar theme-color hex values', () => {
     assert.equal(getThemeColorForResolvedTheme('dark'), THEME_COLOR_HEX.dark);
     assert.equal(getThemeColorForResolvedTheme('light'), THEME_COLOR_HEX.light);
-    assert.equal(THEME_COLOR_HEX.dark, '#070913');
-    assert.equal(THEME_COLOR_HEX.light, '#F5F7FA');
+    assert.equal(THEME_COLOR_HEX.dark, '#0b0d17');
+    assert.equal(THEME_COLOR_HEX.light, '#ffffff');
   });
 });

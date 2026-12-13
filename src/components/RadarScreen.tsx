@@ -16,6 +16,7 @@ import {
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   INTENT_OPTIONS,
@@ -305,7 +306,7 @@ export function RadarScreen({
       {/* Top Bar: Crisp solid surface with 1px hairline border — zero shadows, glow, or backdrop-blur */}
       <header
         data-testid="radar-top-header"
-        className="relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 bg-white dark:bg-[#070913] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
+        className="relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
       >
         {/* Crisp High-Contrast Foreground Row */}
         <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
@@ -341,9 +342,9 @@ export function RadarScreen({
             </button>
           </div>
 
-          {/* Center: Permanently Crisp Logo (zero shadow, filter, blur, or GPU transform) */}
+          {/* Center: Permanently Crisp Logo on solid obsidian backing for high contrast in Light & Dark modes */}
           <div className="justify-self-center flex items-center justify-center">
-            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-white dark:bg-[#0B0F1E] border border-slate-200 dark:border-white/15 shadow-none flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-[#0b0d17] border border-slate-300/80 dark:border-white/15 shadow-none flex items-center justify-center shrink-0">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
@@ -687,11 +688,33 @@ export function RadarScreen({
                 </div>
               )}
 
+              {/* Top-Left Subtle Rewind Pill — rendered ONLY when a previous card can be undone */}
+              {canRewind && (
+                <button
+                  type="button"
+                  data-testid="radar-rewind-btn"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRewind();
+                  }}
+                  aria-label="Son geçilen kartı geri al"
+                  className={`absolute ${
+                    topCard.photos.length > 1 ? 'top-5' : 'top-3.5'
+                  } left-3.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 hover:bg-[#101426] active:scale-95 border border-white/15 shadow-none text-[11px] font-semibold text-[#F8FAFC] transition-colors cursor-pointer`}
+                >
+                  <RotateCcw className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.3} />
+                  <span>Geri Al</span>
+                </button>
+              )}
+
               {/* Top-Right Crisp Distance Badge with Vibrant Green Location Pin */}
               {topCard.distanceLabel && (
                 <div
                   data-testid="radar-card-distance"
-                  className="pointer-events-none absolute top-3.5 right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#070913]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC]"
+                  className={`pointer-events-none absolute ${
+                    topCard.photos.length > 1 ? 'top-5' : 'top-3.5'
+                  } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC]`}
                 >
                   <MapPin
                     data-testid="radar-card-distance-pin"
@@ -790,39 +813,36 @@ export function RadarScreen({
                   )}
                 </div>
 
-                {/* Free Geri Al + Primary Tanışalım Bar */}
-                <div className="flex items-center gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    data-testid="radar-rewind-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRewind();
-                    }}
-                    disabled={!canRewind}
-                    aria-label="Son geçilen kartı geri al"
-                    className={`min-h-[44px] px-3.5 rounded-2xl border shadow-none text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shrink-0 ${
-                      canRewind
-                        ? 'bg-[#070913]/85 hover:bg-[#101426] border-white/20 text-[#F8FAFC] cursor-pointer active:scale-95'
-                        : 'bg-[#070913]/55 border-white/10 text-white/40 cursor-not-allowed'
-                    }`}
-                  >
-                    <RotateCcw className="w-4 h-4" strokeWidth={2.2} />
-                    <span>Geri Al</span>
-                  </button>
-
+                {/* Primary Left ("Tanışmak İstiyorum") + Secondary Right ("Geç") Action Bar */}
+                <div className="flex items-center gap-2.5 pt-0.5">
                   <button
                     type="button"
                     data-testid="radar-wave-btn"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
                       triggerCardExit('right');
                     }}
-                    aria-label={`${topCard.displayName} ile tanışmak için tıkla`}
-                    className="flex-1 min-h-[44px] px-4 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.98] border border-transparent dark:border-white/15 shadow-none text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    aria-label={`${topCard.displayName} ile tanışmak istiyorum`}
+                    className="flex-[1.55] min-w-0 min-h-[46px] px-3 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.98] border border-transparent dark:border-white/15 shadow-none text-white font-bold text-[13px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Hand className="w-4 h-4 shrink-0" strokeWidth={2.3} />
-                    <span>Tanışalım</span>
+                    <span>Tanışmak İstiyorum</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="radar-pass-btn"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerCardExit('left');
+                    }}
+                    aria-label={`${topCard.displayName} profilini geç`}
+                    className="flex-1 min-w-0 min-h-[46px] px-3 rounded-2xl bg-[#0b0d17]/90 hover:bg-[#161C34] active:scale-[0.98] border border-white/20 shadow-none text-[#F8FAFC] font-bold text-[13px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                    <span>Geç</span>
                   </button>
                 </div>
               </div>

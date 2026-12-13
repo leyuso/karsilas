@@ -4,8 +4,8 @@ export type ResolvedTheme = 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'karsilas_theme_preference_v1';
 
 export const THEME_COLOR_HEX: Record<ResolvedTheme, string> = {
-  dark: '#070913',
-  light: '#F5F7FA',
+  dark: '#0b0d17',
+  light: '#ffffff',
 };
 
 export function parseThemePreference(raw: string | null | undefined): ThemePreference {

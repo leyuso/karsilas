@@ -10,7 +10,6 @@ import type {
   NearbyProfileRecord,
   RadiusMeters,
   ReportCategoryId,
-  VisibilityDurationHours,
 } from '../types/radar';
 import {
   findPresetAvatar,
@@ -20,8 +19,8 @@ import {
 import { MATCH_TTL_MS } from './radarService';
 import {
   computeAdultAgeFromBirthDate,
+  isLocationRpcThrottled,
   isRadarClosedError,
-  isRateLimitOrSpeedError,
   mapNearbyUsersRpcRows,
   normalizeDistanceBand,
   normalizeProfileGender,
@@ -291,49 +290,30 @@ export async function persistUserPhotosInSupabase(
 }
 
 /**
- * Hardened V2 RPC: `set_radar_visibility`
- * Turns radar visibility ON for a chosen duration (1 | 2 | 4 hours) or permanently OFF.
+ * Hardened V2 RPC: `set_radar_visibility({ p_visible })`
+ * Indefinite On/Off toggle — stays ON until the user explicitly turns it OFF.
  */
 export async function setRadarVisibilityRpc(params: {
   visible: boolean;
-  durationHours?: VisibilityDurationHours;
-}): Promise<{ ok: boolean; visibleUntil?: number | null; rateLimited?: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string }> {
   try {
-    const rpcArgs = params.visible
-      ? { p_visible: true, p_duration_hours: params.durationHours ?? 2 }
-      : { p_visible: false };
-
-    const { data, error } = await supabase.rpc('set_radar_visibility', rpcArgs);
+    const { error } = await supabase.rpc('set_radar_visibility', {
+      p_visible: params.visible,
+    });
 
     if (error) {
       console.error('[Karşılaş Supabase] set_radar_visibility RPC error:', error.message);
       return {
         ok: false,
-        rateLimited: isRateLimitOrSpeedError(error.message),
         error: error.message,
       };
     }
 
-    const row = (Array.isArray(data) ? data[0] : data) as
-      | { visible_until?: string | null; expires_at?: string | null }
-      | null
-      | undefined;
-
-    let visibleUntil: number | null = null;
-    if (params.visible) {
-      const rawUntil = row?.visible_until ?? row?.expires_at ?? null;
-      const parsed = rawUntil ? Date.parse(rawUntil) : NaN;
-      visibleUntil = Number.isFinite(parsed)
-        ? parsed
-        : Date.now() + (params.durationHours ?? 2) * 60 * 60 * 1000;
-    }
-
-    return { ok: true, visibleUntil };
+    return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Görünürlük durumu güncellenemedi.';
     return {
       ok: false,
-      rateLimited: isRateLimitOrSpeedError(msg),
       error: msg,
     };
   }
@@ -342,43 +322,42 @@ export async function setRadarVisibilityRpc(params: {
 /**
  * Hardened V2 RPC: `update_user_location({ p_lat, p_lng })`
  * Only updates coordinates server-side when radar visibility is ON.
+ * Silently treats `{ ok: true, throttled: true }` (15s server window) as success.
  * Never re-enables radar if the server responds with "Radar kapalı".
  */
 export async function updateUserLocationRpc(params: {
   lat: number;
   lng: number;
-}): Promise<{ ok: boolean; radarClosed?: boolean; rateLimited?: boolean; error?: string }> {
+}): Promise<{ ok: boolean; throttled?: boolean; radarClosed?: boolean; error?: string }> {
   if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
     return { ok: false, error: 'Geçersiz konum koordinatları.' };
   }
 
   try {
-    const { error } = await supabase.rpc('update_user_location', {
+    const { data, error } = await supabase.rpc('update_user_location', {
       p_lat: params.lat,
       p_lng: params.lng,
     });
 
     if (error) {
       const closed = isRadarClosedError(error.message);
-      const rateLimited = isRateLimitOrSpeedError(error.message);
       if (!closed) {
         console.error('[Karşılaş Supabase] update_user_location RPC error:', error.message);
       }
       return {
         ok: false,
         radarClosed: closed,
-        rateLimited,
         error: error.message,
       };
     }
 
-    return { ok: true };
+    const throttled = isLocationRpcThrottled(data);
+    return { ok: true, throttled };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Konum güncellenemedi.';
     return {
       ok: false,
       radarClosed: isRadarClosedError(msg),
-      rateLimited: isRateLimitOrSpeedError(msg),
       error: msg,
     };
   }
@@ -698,7 +677,6 @@ export async function fetchNearbyUsersViaRpc(params: {
 }): Promise<{
   profiles: NearbyProfileRecord[];
   radarClosed?: boolean;
-  rateLimited?: boolean;
   error?: string;
 }> {
   const supabaseUserId = toSupabaseUuid(params.currentUserId || '');
@@ -715,14 +693,12 @@ export async function fetchNearbyUsersViaRpc(params: {
 
     if (error) {
       const closed = isRadarClosedError(error.message);
-      const rateLimited = isRateLimitOrSpeedError(error.message);
       if (!closed) {
         console.error('[Karşılaş Supabase] get_nearby_profiles RPC error:', error.message);
       }
       return {
         profiles: [],
         radarClosed: closed,
-        rateLimited,
         error: error.message,
       };
     }
@@ -743,7 +719,6 @@ export async function fetchNearbyUsersViaRpc(params: {
     return {
       profiles: [],
       radarClosed: isRadarClosedError(msg),
-      rateLimited: isRateLimitOrSpeedError(msg),
       error: msg,
     };
   }
@@ -753,7 +728,7 @@ export async function fetchNearbyActiveUsersCountRpc(params: {
   currentUserId?: string;
   band: DistanceBand;
   blockedIds?: string[];
-}): Promise<{ count: number | null; radarClosed?: boolean; rateLimited?: boolean }> {
+}): Promise<{ count: number | null; radarClosed?: boolean }> {
   const supabaseUserId = toSupabaseUuid(params.currentUserId || '');
   if (!supabaseUserId) {
     return { count: 0 };
@@ -764,8 +739,8 @@ export async function fetchNearbyActiveUsersCountRpc(params: {
     band: params.band,
   });
 
-  if (res.radarClosed || res.rateLimited) {
-    return { count: null, radarClosed: res.radarClosed, rateLimited: res.rateLimited };
+  if (res.radarClosed || res.error) {
+    return { count: null, radarClosed: res.radarClosed };
   }
 
   if (!params.blockedIds || params.blockedIds.length === 0) {
@@ -1056,6 +1031,10 @@ export async function deleteBlindZoneInSupabase(zoneId: string): Promise<{ ok: b
   }
 }
 
+const PRESENCE_WRITE_COOLDOWN_MS = 15_000;
+let lastPresenceWrite: { uid: string; online: boolean; at: number } | null = null;
+let presenceWriteInFlight: Promise<{ ok: boolean; error?: string }> | null = null;
+
 export async function updateUserOnlinePresenceInSupabase(
   userId: string,
   isOnline: boolean,
@@ -1063,13 +1042,36 @@ export async function updateUserOnlinePresenceInSupabase(
 ): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) return { ok: false, error: 'Geçerli kullanıcı kimliği bulunamadı.' };
-  const nowIso = new Date().toISOString();
-  return executeProfileWrite('update', supabaseUserId, {
+
+  const nowMs = Date.now();
+  if (
+    lastPresenceWrite &&
+    lastPresenceWrite.uid === supabaseUserId &&
+    lastPresenceWrite.online === isOnline &&
+    nowMs - lastPresenceWrite.at < PRESENCE_WRITE_COOLDOWN_MS
+  ) {
+    return { ok: true };
+  }
+
+  if (presenceWriteInFlight && isOnline && lastPresenceWrite?.online === true) {
+    return presenceWriteInFlight;
+  }
+
+  lastPresenceWrite = { uid: supabaseUserId, online: isOnline, at: nowMs };
+  const nowIso = new Date(nowMs).toISOString();
+  const req = executeProfileWrite('update', supabaseUserId, {
     ...(nickname && nickname.trim() ? { nickname: nickname.trim() } : {}),
     is_online: isOnline,
     last_seen_at: nowIso,
     last_seen: nowIso,
+  }).finally(() => {
+    if (presenceWriteInFlight === req) {
+      presenceWriteInFlight = null;
+    }
   });
+
+  presenceWriteInFlight = req;
+  return req;
 }
 
 async function selectRowsWithMissingColumnFallback<T>(

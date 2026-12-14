@@ -27,19 +27,9 @@ export function formatDisplayName(nickname: string, _legacyInitial?: string): st
 export function loadPersistedVisibility(defaultValue = false): boolean {
   try {
     if (typeof window === 'undefined') return defaultValue;
+    window.localStorage.removeItem(VISIBILITY_UNTIL_STORAGE_KEY);
     const raw = window.localStorage.getItem(VISIBILITY_PERSIST_STORAGE_KEY);
-    if (raw === '1') {
-      const untilRaw = window.localStorage.getItem(VISIBILITY_UNTIL_STORAGE_KEY);
-      if (untilRaw) {
-        const untilMs = Number(untilRaw);
-        if (Number.isFinite(untilMs) && untilMs <= Date.now()) {
-          window.localStorage.setItem(VISIBILITY_PERSIST_STORAGE_KEY, '0');
-          window.localStorage.removeItem(VISIBILITY_UNTIL_STORAGE_KEY);
-          return false;
-        }
-      }
-      return true;
-    }
+    if (raw === '1') return true;
     if (raw === '0') return false;
     return defaultValue;
   } catch {
@@ -47,46 +37,15 @@ export function loadPersistedVisibility(defaultValue = false): boolean {
   }
 }
 
-export function loadPersistedVisibleUntil(): number | null {
-  try {
-    if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(VISIBILITY_UNTIL_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > Date.now() ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function savePersistedVisibility(visible: boolean, visibleUntilMs?: number | null): void {
+export function savePersistedVisibility(visible: boolean): void {
   try {
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(VISIBILITY_PERSIST_STORAGE_KEY, visible ? '1' : '0');
-      if (visible && typeof visibleUntilMs === 'number' && Number.isFinite(visibleUntilMs)) {
-        window.localStorage.setItem(VISIBILITY_UNTIL_STORAGE_KEY, String(visibleUntilMs));
-      } else if (!visible) {
-        window.localStorage.removeItem(VISIBILITY_UNTIL_STORAGE_KEY);
-      }
+      window.localStorage.removeItem(VISIBILITY_UNTIL_STORAGE_KEY);
     }
   } catch {
     // ignore storage errors
   }
-}
-
-export function formatRemainingVisibilityLabel(
-  visibleUntilMs: number | null | undefined,
-  nowMs = Date.now()
-): string | null {
-  if (typeof visibleUntilMs !== 'number' || !Number.isFinite(visibleUntilMs)) return null;
-  const remainingMs = visibleUntilMs - nowMs;
-  if (remainingMs <= 0) return null;
-  const totalMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
-  const hours = Math.floor(totalMinutes / 60);
-  const mins = totalMinutes % 60;
-  if (hours > 0 && mins > 0) return `${hours}s ${mins}dk`;
-  if (hours > 0) return `${hours}s`;
-  return `${mins}dk`;
 }
 
 export function getActiveTriggeredBlindZone(blindZones: BlindZone[]): BlindZone | null {

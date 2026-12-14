@@ -13,14 +13,12 @@ import type {
   NearbyProfileRecord,
   ReportCategoryId,
   TopBannerNotification,
-  VisibilityDurationHours,
 } from './types/radar';
 import {
   canActivateVisibility,
   getActiveTriggeredBlindZone,
   getDiscoveryQueue,
   loadPersistedVisibility,
-  loadPersistedVisibleUntil,
   purgeExpiredMatches,
   savePersistedVisibility,
 } from './services/radarService';
@@ -114,7 +112,6 @@ import {
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   RADAR_POLL_INTERVAL_MS,
   distanceBandToLegacyMeters,
-  formatRateLimitToast,
   getDistanceBandLabel,
   normalizeDistanceBand,
   normalizeProfileGender,
@@ -182,6 +179,10 @@ import {
 
 const LOCATION_DRIFT_THRESHOLD_METERS = 20;
 const LOCATION_UPLOAD_THROTTLE_MS = 2 * 60 * 1000;
+const LOCATION_MIN_INTERVAL_MS = 15 * 1000;
+const NEARBY_REFRESH_DEBOUNCE_MS = 3500;
+const RESUME_SYNC_COOLDOWN_MS = 10 * 1000;
+const REALTIME_RADAR_DEBOUNCE_MS = 2500;
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -296,7 +297,6 @@ export default function App() {
   const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
-  const [visibleUntil, setVisibleUntil] = useState<number | null>(() => loadPersistedVisibleUntil());
   const [distanceBand, setDistanceBand] = useState<DistanceBand>('nearby');
   const [selectiveVisibilityEnabled, setSelectiveVisibilityEnabled] = useState<boolean>(() =>
     loadSelectiveVisibilityPref()
@@ -312,7 +312,6 @@ export default function App() {
   const [nearbyCountPermission, setNearbyCountPermission] =
     useState<NearbyCountPermissionState>('unknown');
   const countCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
-  const countRealtimeTimerRef = useRef<number | null>(null);
 
   const [profiles, setProfiles] = useState<NearbyProfileRecord[]>([]);
   const [passedIds, setPassedIds] = useState<string[]>([]);
@@ -383,8 +382,18 @@ export default function App() {
   intentFilterRef.current = intentFilter;
   const isVisibleRef = useRef<boolean>(isVisible);
   isVisibleRef.current = isVisible;
-  const visibleUntilRef = useRef<number | null>(visibleUntil);
-  visibleUntilRef.current = visibleUntil;
+  const locationUploadInFlightRef = useRef<Promise<{
+    ok: boolean;
+    throttled?: boolean;
+    radarClosed?: boolean;
+    error?: string;
+  }> | null>(null);
+  const nearbyRefreshInFlightRef = useRef<Promise<void> | null>(null);
+  const lastNearbyRefreshAtRef = useRef<number>(0);
+  const lastAuthHydratedRef = useRef<{ uid: string; at: number } | null>(null);
+  const lastActivatedAtRef = useRef<number>(0);
+  const lastResumeSyncAtRef = useRef<number>(0);
+  const acceptingNotifIdsRef = useRef<Set<string>>(new Set());
   const matchesRef = useRef<MatchThread[]>(matches);
   matchesRef.current = matches;
   const activeTabRef = useRef<AppTab>(activeTab);
@@ -606,19 +615,11 @@ export default function App() {
         userRef.current = hydratedProfile;
         setUser(hydratedProfile);
 
-        // Hydrate server visibility state cleanly (Permanent OFF guarantee if server says OFF or expired)
+        // Hydrate server visibility state cleanly (indefinite On/Off toggle)
         if (typeof profileRow.is_visible === 'boolean') {
-          const parsedUntil =
-            profileRow.visible_until && Number.isFinite(Date.parse(profileRow.visible_until))
-              ? Date.parse(profileRow.visible_until)
-              : null;
-          const serverStillActive =
-            profileRow.is_visible && (parsedUntil === null || parsedUntil > Date.now());
-          isVisibleRef.current = serverStillActive;
-          setIsVisible(serverStillActive);
-          visibleUntilRef.current = serverStillActive ? parsedUntil : null;
-          setVisibleUntil(serverStillActive ? parsedUntil : null);
-          savePersistedVisibility(serverStillActive, serverStillActive ? parsedUntil : null);
+          isVisibleRef.current = profileRow.is_visible;
+          setIsVisible(profileRow.is_visible);
+          savePersistedVisibility(profileRow.is_visible);
         }
 
         const rawBand = profileRow.radius_meters ?? profileRow.radar_radius;
@@ -691,13 +692,27 @@ export default function App() {
       if (!cancelled) setAuthLoading(false);
     };
 
-    const applyAuthenticatedUser = (sbUser: {
-      id: string;
-      email?: string | null;
-      app_metadata?: Record<string, unknown>;
-      user_metadata?: Record<string, unknown>;
-    }) => {
+    const applyAuthenticatedUser = (
+      sbUser: {
+        id: string;
+        email?: string | null;
+        app_metadata?: Record<string, unknown>;
+        user_metadata?: Record<string, unknown>;
+      },
+      options?: { skipIfRecentlyHydrated?: boolean }
+    ) => {
       if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
+      const nowMs = Date.now();
+      if (
+        options?.skipIfRecentlyHydrated !== false &&
+        lastAuthHydratedRef.current &&
+        lastAuthHydratedRef.current.uid === sbUser.id &&
+        nowMs - lastAuthHydratedRef.current.at < 8000
+      ) {
+        finishAuthLoading();
+        return;
+      }
+      lastAuthHydratedRef.current = { uid: sbUser.id, at: nowMs };
       void buildSessionFromSupabaseUser(sbUser).then(async (built) => {
         if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
         setAuthSession(built);
@@ -718,6 +733,7 @@ export default function App() {
       if (event === 'SIGNED_OUT') {
         isSigningUpRef.current = false;
         isPasswordRecoveryRef.current = false;
+        lastAuthHydratedRef.current = null;
         setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
         setAuthSession(null);
@@ -742,13 +758,20 @@ export default function App() {
         return;
       }
 
-      if (
-        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') &&
-        sbSession?.user
-      ) {
+      if (event === 'TOKEN_REFRESHED') {
+        // Silent JWT refresh does not require re-hydrating profile/matches/radar when already active
+        if (sbSession?.user && !lastAuthHydratedRef.current) {
+          applyAuthenticatedUser(sbSession.user);
+        }
+        return;
+      }
+
+      if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && sbSession?.user) {
         if (isPasswordRecoveryRef.current) return;
         if (isSigningUpRef.current) return;
-        applyAuthenticatedUser(sbSession.user);
+        applyAuthenticatedUser(sbSession.user, {
+          skipIfRecentlyHydrated: event !== 'USER_UPDATED',
+        });
       }
     });
 
@@ -900,14 +923,12 @@ export default function App() {
     setAuthInitialTab('login');
   }, []);
 
-  // Permanent OFF Guarantee Helper: immediately turns radar OFF locally when server says "Radar kapalı" or timer expires
+  // Permanent OFF Guarantee Helper: immediately turns radar OFF locally when server says "Radar kapalı"
   const forceRadarOffFromServer = useCallback(
     (toastText?: string) => {
       isVisibleRef.current = false;
       setIsVisible(false);
-      visibleUntilRef.current = null;
-      setVisibleUntil(null);
-      savePersistedVisibility(false, null);
+      savePersistedVisibility(false);
       setProfiles([]);
       setNearbyActiveCount(null);
       lastLocationUploadRef.current = null;
@@ -919,12 +940,13 @@ export default function App() {
   );
 
   // 2. Hardened V2 Location Upload via `update_user_location({ p_lat, p_lng })`
-  // Strictly gated on isVisibleRef.current (NEVER writes when radar is OFF) + 20m / 2-min drift throttle
+  // Strictly gated on isVisibleRef.current (NEVER writes when radar is OFF), deduped with in-flight lock,
+  // and silently accepts `{ ok: true, throttled: true }` as success.
   const pushUserLocationToServer = useCallback(
     async (
       coordOverride?: LiveGpsCoordinate,
       options?: { force?: boolean; silent?: boolean }
-    ): Promise<{ ok: boolean; radarClosed?: boolean; rateLimited?: boolean; error?: string }> => {
+    ): Promise<{ ok: boolean; throttled?: boolean; radarClosed?: boolean; error?: string }> => {
       if (!isVisibleRef.current) {
         return { ok: false, radarClosed: true };
       }
@@ -933,31 +955,41 @@ export default function App() {
         return { ok: false, error: 'Geçersiz konum bilgisi.' };
       }
 
+      if (locationUploadInFlightRef.current) {
+        return locationUploadInFlightRef.current;
+      }
+
       if (!options?.force && lastLocationUploadRef.current) {
         const movedMeters = calculateHaversineDistanceMeters(lastLocationUploadRef.current, target);
         const elapsedMs = Date.now() - lastLocationUploadRef.current.at;
-        if (movedMeters < LOCATION_DRIFT_THRESHOLD_METERS && elapsedMs < LOCATION_UPLOAD_THROTTLE_MS) {
-          return { ok: true };
+        if (
+          elapsedMs < LOCATION_MIN_INTERVAL_MS ||
+          (movedMeters < LOCATION_DRIFT_THRESHOLD_METERS && elapsedMs < LOCATION_UPLOAD_THROTTLE_MS)
+        ) {
+          return { ok: true, throttled: true };
         }
       }
 
-      const res = await updateUserLocationRpc({ lat: target.lat, lng: target.lng });
-      if (res.radarClosed) {
-        forceRadarOffFromServer(options?.silent ? undefined : 'Radar kapalı · Konumun gizli tutuluyor.');
-        return res;
-      }
-      if (res.rateLimited) {
-        if (!options?.silent) {
-          showToast(formatRateLimitToast(res.error));
+      const task = (async () => {
+        const res = await updateUserLocationRpc({ lat: target.lat, lng: target.lng });
+        if (res.radarClosed) {
+          forceRadarOffFromServer(
+            options?.silent ? undefined : 'Radar kapalı · Konumun gizli tutuluyor.'
+          );
+          return res;
+        }
+        if (res.ok) {
+          lastLocationUploadRef.current = { lat: target.lat, lng: target.lng, at: Date.now() };
+        } else if (!options?.silent && res.error) {
+          showToast(`Konum güncellenemedi: ${res.error}`);
         }
         return res;
-      }
-      if (res.ok) {
-        lastLocationUploadRef.current = { lat: target.lat, lng: target.lng, at: Date.now() };
-      } else if (!options?.silent && res.error) {
-        showToast(`Konum güncellenemedi: ${res.error}`);
-      }
-      return res;
+      })().finally(() => {
+        locationUploadInFlightRef.current = null;
+      });
+
+      locationUploadInFlightRef.current = task;
+      return task;
     },
     [forceRadarOffFromServer, showToast]
   );
@@ -986,46 +1018,66 @@ export default function App() {
     [authSession?.userId, forceRadarOffFromServer]
   );
 
-  // 3. Live Nearby User Discovery via hardened `get_nearby_profiles({ p_band })` (zero client coords)
+  // 3. Live Nearby User Discovery via hardened `get_nearby_profiles({ p_band })` (deduped + debounced)
   const refreshNearbyProfiles = useCallback(
     async (options?: {
       coords?: LiveGpsCoordinate;
       syncOwnFirst?: boolean;
       forceLocationUpload?: boolean;
+      force?: boolean;
       bandOverride?: DistanceBand;
     }) => {
       const uid = userRef.current.id || authSession?.userId;
       if (!isVisibleRef.current || !uid) return;
 
+      if (nearbyRefreshInFlightRef.current && !options?.force) {
+        return nearbyRefreshInFlightRef.current;
+      }
+
+      const nowMs = Date.now();
+      if (!options?.force && nowMs - lastNearbyRefreshAtRef.current < NEARBY_REFRESH_DEBOUNCE_MS) {
+        return;
+      }
+
       const activeBand = options?.bandOverride ?? distanceBandRef.current;
 
-      if (options?.syncOwnFirst) {
-        const locRes = await pushUserLocationToServer(options?.coords, {
-          force: options?.forceLocationUpload,
-          silent: true,
-        });
-        if (locRes.radarClosed) return;
-      }
+      const task = (async () => {
+        if (options?.syncOwnFirst) {
+          const locRes = await pushUserLocationToServer(options?.coords, {
+            force: options?.forceLocationUpload,
+            silent: true,
+          });
+          if (locRes.radarClosed) return;
+        }
 
-      const res = await fetchNearbyUsersViaRpc({
-        currentUserId: uid,
-        band: activeBand,
+        const res = await fetchNearbyUsersViaRpc({
+          currentUserId: uid,
+          band: activeBand,
+        });
+
+        lastNearbyRefreshAtRef.current = Date.now();
+
+        if (res.radarClosed) {
+          forceRadarOffFromServer();
+          return;
+        }
+        if (res.error) {
+          return;
+        }
+
+        setProfiles(res.profiles);
+        const visibleCount = res.profiles.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
+        setNearbyActiveCount(visibleCount);
+      })().finally(() => {
+        if (nearbyRefreshInFlightRef.current === task) {
+          nearbyRefreshInFlightRef.current = null;
+        }
       });
 
-      if (res.radarClosed) {
-        forceRadarOffFromServer();
-        return;
-      }
-      if (res.rateLimited) {
-        showToast(formatRateLimitToast(res.error));
-        return;
-      }
-
-      setProfiles(res.profiles);
-      const visibleCount = res.profiles.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
-      setNearbyActiveCount(visibleCount);
+      nearbyRefreshInFlightRef.current = task;
+      return task;
     },
-    [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer, showToast]
+    [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer]
   );
 
   const syncGpsCoordinate = useCallback(
@@ -1256,6 +1308,10 @@ export default function App() {
     let cancelled = false;
 
     const runInitialMountSync = async () => {
+      // Skip duplicate RPC burst when handleActivateVisibility just synced location & radar
+      if (Date.now() - lastActivatedAtRef.current < 4000) {
+        return;
+      }
       const posRes = await requestCurrentGpsPosition();
       if (cancelled || !isVisibleRef.current) return;
       const coord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
@@ -1277,6 +1333,7 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (!isVisibleRef.current) return;
+      if (activeTabRef.current !== 'radar') return;
       void refreshNearbyProfiles({ syncOwnFirst: false });
     }, RADAR_POLL_INTERVAL_MS);
 
@@ -1294,6 +1351,10 @@ export default function App() {
 
     const handleResumeSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const nowMs = Date.now();
+      if (nowMs - lastResumeSyncAtRef.current < RESUME_SYNC_COOLDOWN_MS) return;
+      lastResumeSyncAtRef.current = nowMs;
+
       setRealtimeReconnectKey((prev) => prev + 1);
 
       void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
@@ -1311,7 +1372,7 @@ export default function App() {
         if (freshNotifs) setNotifications(freshNotifs);
       });
 
-      if (isVisibleRef.current) {
+      if (isVisibleRef.current && activeTabRef.current === 'radar') {
         void refreshNearbyProfiles({ syncOwnFirst: true, forceLocationUpload: false });
       }
     };
@@ -1625,29 +1686,21 @@ export default function App() {
     const radarProfilesChannel = supabase.channel('radar-profiles-live');
     const channel = supabase.channel('karsilas-live');
 
-    // Subscribe to live presence/location/profile updates on `public.profiles` and `public.user_locations`
+    // Subscribe to live presence/location/profile updates on `public.profiles`
+    // Strictly debounced and active only while Radar is ON and user is viewing Radar tab
     const handleRemotePresenceChange = (changedUid: string) => {
       if (changedUid && changedUid === currentUid) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!isVisibleRef.current || activeTabRef.current !== 'radar') return;
 
-      if (isVisibleRef.current) {
-        if (realtimeRefreshTimerRef.current) {
-          window.clearTimeout(realtimeRefreshTimerRef.current);
-        }
-        realtimeRefreshTimerRef.current = window.setTimeout(() => {
+      if (realtimeRefreshTimerRef.current) {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+      }
+      realtimeRefreshTimerRef.current = window.setTimeout(() => {
+        if (isVisibleRef.current && activeTabRef.current === 'radar') {
           void refreshNearbyProfiles({ syncOwnFirst: false });
-        }, 500);
-        return;
-      }
-
-      // Update local-area aggregate count in real time even while visibility is OFF
-      if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
-        if (countRealtimeTimerRef.current) {
-          window.clearTimeout(countRealtimeTimerRef.current);
         }
-        countRealtimeTimerRef.current = window.setTimeout(() => {
-          void refreshNearbyActiveCount();
-        }, 500);
-      }
+      }, REALTIME_RADAR_DEBOUNCE_MS);
     };
 
     const handleLiveProfileRowUpdate = (payload: { new?: Record<string, unknown>; old?: Record<string, unknown> }) => {
@@ -1975,9 +2028,6 @@ export default function App() {
       if (realtimeRefreshTimerRef.current) {
         window.clearTimeout(realtimeRefreshTimerRef.current);
       }
-      if (countRealtimeTimerRef.current) {
-        window.clearTimeout(countRealtimeTimerRef.current);
-      }
       void supabase.removeChannel(radarProfilesChannel);
       void supabase.removeChannel(channel);
     };
@@ -1987,23 +2037,16 @@ export default function App() {
     activeMatchId,
     realtimeReconnectKey,
     refreshNearbyProfiles,
-    refreshNearbyActiveCount,
     presentInAppNotification,
     markMatchIncomingMessagesRead,
     showToast,
   ]);
 
-  // 6. 1-Second Clock for Timed Visibility Expiry, Ephemeral Chat Auto-Purge & 5m / 1m Critical Countdown Warnings
+  // 6. 1-Second Clock for Ephemeral Chat Auto-Purge & 5m / 1m Critical Countdown Warnings
   useEffect(() => {
     const interval = window.setInterval(() => {
       const tick = Date.now();
       setNow(tick);
-
-      // Auto-turn off timed visibility when duration expires
-      if (isVisibleRef.current && visibleUntilRef.current !== null && tick >= visibleUntilRef.current) {
-        forceRadarOffFromServer('Görünürlük süren doldu · Konumun otomatik kapatıldı.');
-        void setRadarVisibilityRpc({ visible: false });
-      }
 
       for (const match of matchesRef.current) {
         // Don't warn on chats whose server timer hasn't started yet
@@ -2172,7 +2215,7 @@ export default function App() {
     setActiveTab('radar');
   };
 
-  const handleActivateVisibility = async (durationHours: VisibilityDurationHours = 2) => {
+  const handleActivateVisibility = async () => {
     const check = canActivateVisibility(user, blindZones);
     if (!check.allowed && check.reason === 'blind_zone') {
       showToast(
@@ -2192,44 +2235,26 @@ export default function App() {
       return;
     }
 
-    const visRes = await setRadarVisibilityRpc({ visible: true, durationHours });
+    const visRes = await setRadarVisibilityRpc({ visible: true });
     if (!visRes.ok) {
       showToast(visRes.error ?? 'Görünürlük açılamadı. Lütfen tekrar dene.');
       return;
     }
 
-    const nextUntil = visRes.visibleUntil ?? Date.now() + durationHours * 60 * 60 * 1000;
+    lastActivatedAtRef.current = Date.now();
     setLocationPermissionDenied(false);
     isVisibleRef.current = true;
     setIsVisible(true);
-    visibleUntilRef.current = nextUntil;
-    setVisibleUntil(nextUntil);
-    savePersistedVisibility(true, nextUntil);
+    savePersistedVisibility(true);
 
     const activeCoord = posRes.ok && posRes.coord ? posRes.coord : createFallbackCoordinate();
     await syncGpsCoordinate(activeCoord, { fetchAfter: true, forceUpload: true, forceGeocode: true });
 
-    showToast(`Görünürüm modu ${durationHours} saatliğine açıldı.`);
-  };
-
-  const handleExtendVisibility = async (durationHours: VisibilityDurationHours) => {
-    const visRes = await setRadarVisibilityRpc({ visible: true, durationHours });
-    if (!visRes.ok) {
-      showToast(visRes.error ?? 'Süre uzatılamadı. Lütfen tekrar dene.');
-      return;
-    }
-
-    const nextUntil = visRes.visibleUntil ?? Date.now() + durationHours * 60 * 60 * 1000;
-    isVisibleRef.current = true;
-    setIsVisible(true);
-    visibleUntilRef.current = nextUntil;
-    setVisibleUntil(nextUntil);
-    savePersistedVisibility(true, nextUntil);
-    showToast(`Görünürlük süren ${durationHours} saat olarak uzatıldı.`);
+    showToast('Konumun açıldı · Yakındaki kişiler listeleniyor.');
   };
 
   const handleDeactivateVisibility = async () => {
-    forceRadarOffFromServer('Görünürlük kapandı · Konumun gizlendi.');
+    forceRadarOffFromServer('Konumun kapatıldı · Artık görünmezsin.');
     setPassedIds([]);
     setWavedIds([]);
     if (isAuthenticated) {
@@ -2308,7 +2333,7 @@ export default function App() {
 
   const handleRetryLocationPermission = () => {
     setLocationPermissionDenied(false);
-    void handleActivateVisibility(2);
+    void handleActivateVisibility();
   };
 
   const handleRequestCountLocationPermission = async () => {
@@ -2438,64 +2463,71 @@ export default function App() {
 
   const handleAcceptMeetupRequest = async (notification: AppNotification) => {
     if (!isAuthenticated || !user.id) return;
-    const requesterId = notification.actorId;
-    if (!requesterId) {
-      await respondToMeetupRequestInSupabase(notification.id, 'accepted');
-      setNotifications((prev) =>
-        prev.map((item) =>
-          item.id === notification.id ? { ...item, status: 'accepted', isRead: true } : item
-        )
-      );
-      return;
-    }
+    if (acceptingNotifIdsRef.current.has(notification.id)) return;
+    acceptingNotifIdsRef.current.add(notification.id);
 
-    const matchRes = await ensureMatchOnAcceptRequest(user.id, requesterId);
-    await respondToMeetupRequestInSupabase(notification.id, 'accepted');
-
-    setNotifications((prev) =>
-      prev.map((item) =>
-        item.id === notification.id
-          ? {
-              ...item,
-              status: 'accepted',
-              isRead: true,
-              referenceId: matchRes.matchId ?? item.referenceId,
-            }
-          : item
-      )
-    );
-
-    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
-    void createNotificationInSupabase({
-      userId: requesterId,
-      actorId: user.id,
-      type: 'match',
-      title: 'Eşleştiniz!',
-      body: `${myName} tanışma isteğini kabul etti! 30 dakikalık sohbet başladı.`,
-      status: 'info',
-      referenceId: matchRes.matchId ?? null,
-    });
-
-    const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
-    if (freshMatches) {
-      setMatches(freshMatches);
-      const targetMatch =
-        freshMatches.find(
-          (m) => (matchRes.matchId && m.id === matchRes.matchId) || m.profileId === requesterId
-        ) ?? null;
-      if (targetMatch) {
-        setActiveTab('chat');
-        setActiveMatchId(targetMatch.id);
-        showToast(`${targetMatch.displayName} ile 30 dakikalık sohbet başladı!`);
+    try {
+      const requesterId = notification.actorId;
+      if (!requesterId) {
+        await respondToMeetupRequestInSupabase(notification.id, 'accepted');
+        setNotifications((prev) =>
+          prev.map((item) =>
+            item.id === notification.id ? { ...item, status: 'accepted', isRead: true } : item
+          )
+        );
         return;
       }
-    }
 
-    setActiveTab('chat');
-    if (matchRes.matchId) {
-      setActiveMatchId(matchRes.matchId);
+      const matchRes = await ensureMatchOnAcceptRequest(user.id, requesterId);
+      await respondToMeetupRequestInSupabase(notification.id, 'accepted');
+
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === notification.id
+            ? {
+                ...item,
+                status: 'accepted',
+                isRead: true,
+                referenceId: matchRes.matchId ?? item.referenceId,
+              }
+            : item
+        )
+      );
+
+      const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+      void createNotificationInSupabase({
+        userId: requesterId,
+        actorId: user.id,
+        type: 'match',
+        title: 'Eşleştiniz!',
+        body: `${myName} tanışma isteğini kabul etti! 30 dakikalık sohbet başladı.`,
+        status: 'info',
+        referenceId: matchRes.matchId ?? null,
+      });
+
+      const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
+      if (freshMatches) {
+        setMatches(freshMatches);
+        const targetMatch =
+          freshMatches.find(
+            (m) => (matchRes.matchId && m.id === matchRes.matchId) || m.profileId === requesterId
+          ) ?? null;
+        if (targetMatch) {
+          setActiveTab('chat');
+          setActiveMatchId(targetMatch.id);
+          showToast(`${targetMatch.displayName} ile 30 dakikalık sohbet başladı!`);
+          return;
+        }
+      }
+
+      setActiveTab('chat');
+      if (matchRes.matchId) {
+        setActiveMatchId(matchRes.matchId);
+      }
+      showToast('Tanışma isteği kabul edildi! Sohbet açıldı.');
+    } finally {
+      acceptingNotifIdsRef.current.delete(notification.id);
     }
-    showToast('Tanışma isteği kabul edildi! Sohbet açıldı.');
   };
 
   const handleRejectMeetupRequest = async (notification: AppNotification) => {
@@ -2914,7 +2946,7 @@ export default function App() {
       setAuthSession((prev) => (prev ? { ...prev, radiusMeters: legacyMeters } : prev));
     }
     if (isAuthenticated && uid && isVisibleRef.current) {
-      void refreshNearbyProfiles({ bandOverride: nextBand, syncOwnFirst: false });
+      void refreshNearbyProfiles({ bandOverride: nextBand, syncOwnFirst: false, force: true });
     }
     showToast(`Mesafe bandı "${getDistanceBandLabel(nextBand)}" olarak ayarlandı.`);
   };
@@ -3175,8 +3207,6 @@ export default function App() {
               {activeTab === 'radar' && (
                 <RadarScreen
                   isVisible={isVisible}
-                  visibleUntil={visibleUntil}
-                  now={now}
                   liveLocationLabel={liveLocationLabel}
                   isLocating={isLocating}
                   isRefreshingLocation={isRefreshingLocation}
@@ -3189,8 +3219,7 @@ export default function App() {
                   queue={discoveryQueue}
                   canRewind={passedIds.length > 0}
                   proximityToast={proximityToast}
-                  onActivateVisibility={(hours) => handleActivateVisibility(hours)}
-                  onExtendVisibility={(hours) => handleExtendVisibility(hours)}
+                  onActivateVisibility={() => handleActivateVisibility()}
                   onDeactivateVisibility={() => handleDeactivateVisibility()}
                   onRefreshLocation={() => void handleRefreshLocation()}
                   onRetryLocationPermission={handleRetryLocationPermission}

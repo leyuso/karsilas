@@ -6,11 +6,10 @@ import {
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
   formatNearbyActiveCountBadge,
-  formatRateLimitToast,
   getDistanceBandLabel,
+  isLocationRpcThrottled,
   isPresenceRecentlyActive,
   isRadarClosedError,
-  isRateLimitOrSpeedError,
   isValidPersistablePhotoUrl,
   mapNearbyUsersRpcRows,
   normalizeDistanceBand,
@@ -71,15 +70,16 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(formatApproximateDistanceLabel('area'), 'Aynı semtte');
   });
 
-  test('detects server Radar closed and rate-limit/speed errors cleanly', () => {
+  test('detects server Radar closed and silent update_user_location throttle responses cleanly', () => {
     assert.equal(isRadarClosedError('Radar kapalı'), true);
     assert.equal(isRadarClosedError('Radar suresi doldu'), true);
     assert.equal(isRadarClosedError('Network timeout'), false);
 
-    assert.equal(isRateLimitOrSpeedError('429 Too Many Requests'), true);
-    assert.equal(isRateLimitOrSpeedError('Konum çok hızlı değişti'), true);
-    assert.equal(isRateLimitOrSpeedError('Normal error'), false);
-    assert.ok(formatRateLimitToast().includes('bekleyip'));
+    assert.equal(isLocationRpcThrottled({ ok: true, throttled: true }), true);
+    assert.equal(isLocationRpcThrottled([{ ok: true, throttled: true }]), true);
+    assert.equal(isLocationRpcThrottled({ ok: true, throttled: false }), false);
+    assert.equal(isLocationRpcThrottled({ ok: false, throttled: true }), false);
+    assert.equal(isLocationRpcThrottled(null), false);
   });
 
   test('maps V2 get_nearby_profiles RPC fields with coarse distance bands and filters categories accurately', () => {

@@ -133,35 +133,15 @@ export function isRadarClosedError(message?: string | null): boolean {
   );
 }
 
-export function isRateLimitOrSpeedError(message?: string | null): boolean {
-  if (!message) return false;
-  const lower = message.toLocaleLowerCase('tr-TR');
-  return (
-    lower.includes('rate limit') ||
-    lower.includes('rate_limit') ||
-    lower.includes('too many requests') ||
-    lower.includes('too fast') ||
-    lower.includes('speed limit') ||
-    lower.includes('speed_limit') ||
-    lower.includes('çok sık') ||
-    lower.includes('çok hızlı') ||
-    lower.includes('cok sik') ||
-    lower.includes('cok hizli') ||
-    lower.includes('429')
-  );
-}
-
-export function formatRateLimitToast(message?: string | null): string {
-  const lower = (message ?? '').toLocaleLowerCase('tr-TR');
-  if (
-    lower.includes('speed') ||
-    lower.includes('hız') ||
-    lower.includes('hiz') ||
-    lower.includes('teleport')
-  ) {
-    return 'Konum güncellemesi çok hızlı gerçekleşti. Birkaç saniye bekleyip tekrar dene.';
-  }
-  return 'Çok sık istek gönderildi. Lütfen kısa bir süre bekleyip tekrar dene.';
+/**
+ * Returns true when `update_user_location` responds with `{ ok: true, throttled: true }`
+ * (expected silent 15-second server throttle — treated as success, never an error).
+ */
+export function isLocationRpcThrottled(data: unknown): boolean {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== 'object') return false;
+  const record = row as { ok?: unknown; throttled?: unknown };
+  return record.throttled === true && record.ok !== false;
 }
 
 /**

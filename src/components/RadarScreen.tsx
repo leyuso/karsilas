@@ -7,12 +7,10 @@ import {
 } from 'react';
 import {
   Briefcase,
-  Clock,
   Hand,
   Loader2,
   MapPin,
   MapPinOff,
-  Power,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -22,11 +20,9 @@ import {
 } from 'lucide-react';
 import {
   INTENT_OPTIONS,
-  VISIBILITY_DURATION_OPTIONS,
   getIntentMeta,
   type DiscoveryCardProfile,
   type IntentFilter,
-  type VisibilityDurationHours,
 } from '../types/radar';
 import {
   SWIPE_DRAG_START_SLOP_PX,
@@ -40,14 +36,11 @@ import {
   formatNearbyActiveCountBadge,
   type NearbyCountPermissionState,
 } from '../services/radarDiscoveryService';
-import { formatRemainingVisibilityLabel } from '../services/radarService';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
 
 interface RadarScreenProps {
   isVisible: boolean;
-  visibleUntil: number | null;
-  now: number;
   liveLocationLabel: string;
   isLocating: boolean;
   isRefreshingLocation: boolean;
@@ -60,8 +53,7 @@ interface RadarScreenProps {
   queue: DiscoveryCardProfile[];
   canRewind: boolean;
   proximityToast: { id: string; profileName: string } | null;
-  onActivateVisibility: (durationHours: VisibilityDurationHours) => Promise<void> | void;
-  onExtendVisibility: (durationHours: VisibilityDurationHours) => Promise<void> | void;
+  onActivateVisibility: () => Promise<void> | void;
   onDeactivateVisibility: () => Promise<void> | void;
   onRefreshLocation: () => void;
   onRetryLocationPermission: () => void;
@@ -80,8 +72,6 @@ const COMMIT_EXIT_DURATION_MS = 270;
 
 export function RadarScreen({
   isVisible,
-  visibleUntil,
-  now,
   liveLocationLabel,
   isLocating,
   isRefreshingLocation,
@@ -95,7 +85,6 @@ export function RadarScreen({
   canRewind,
   proximityToast,
   onActivateVisibility,
-  onExtendVisibility,
   onDeactivateVisibility,
   onRefreshLocation,
   onRetryLocationPermission,
@@ -112,9 +101,6 @@ export function RadarScreen({
   const topCard = queue[0] ?? null;
   const secondCard = queue[1] ?? null;
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
-
-  const [selectedDuration, setSelectedDuration] = useState<VisibilityDurationHours>(2);
-  const [visibilityMenuOpen, setVisibilityMenuOpen] = useState(false);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
 
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -127,7 +113,6 @@ export function RadarScreen({
   const movedDuringPointerRef = useRef(false);
   const cardWidthRef = useRef(360);
   const exitTimerRef = useRef<number | null>(null);
-  const visibilityMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActivePhotoIndex(0);
@@ -144,65 +129,19 @@ export function RadarScreen({
     };
   }, []);
 
-  useEffect(() => {
-    if (!visibilityMenuOpen) return;
-    const handleOutside = (event: MouseEvent | TouchEvent) => {
-      if (
-        visibilityMenuRef.current &&
-        !visibilityMenuRef.current.contains(event.target as Node)
-      ) {
-        setVisibilityMenuOpen(false);
-      }
-    };
-    const handleEsc = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setVisibilityMenuOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('touchstart', handleOutside);
-    document.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('touchstart', handleOutside);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }, [visibilityMenuOpen]);
-
   const shortLocationLabel = isLocating
     ? 'Konum...'
     : (liveLocationLabel.split(',')[0]?.trim() || 'Konum Aktif');
 
-  const remainingVisibilityLabel = isVisible
-    ? formatRemainingVisibilityLabel(visibleUntil, now)
-    : null;
-
-  const handleConfirmActivate = async (hours: VisibilityDurationHours) => {
+  const handleToggleVisibility = async () => {
     if (visibilityBusy) return;
     setVisibilityBusy(true);
     try {
-      await onActivateVisibility(hours);
-      setVisibilityMenuOpen(false);
-    } finally {
-      setVisibilityBusy(false);
-    }
-  };
-
-  const handleConfirmExtend = async (hours: VisibilityDurationHours) => {
-    if (visibilityBusy) return;
-    setVisibilityBusy(true);
-    try {
-      await onExtendVisibility(hours);
-      setVisibilityMenuOpen(false);
-    } finally {
-      setVisibilityBusy(false);
-    }
-  };
-
-  const handleConfirmDeactivate = async () => {
-    if (visibilityBusy) return;
-    setVisibilityBusy(true);
-    try {
-      await onDeactivateVisibility();
-      setVisibilityMenuOpen(false);
+      if (isVisible) {
+        await onDeactivateVisibility();
+      } else {
+        await onActivateVisibility();
+      }
     } finally {
       setVisibilityBusy(false);
     }
@@ -430,156 +369,32 @@ export function RadarScreen({
             </div>
           </div>
 
-          {/* Right: Timed Visibility Pill + Popover Control */}
-          <div ref={visibilityMenuRef} className="relative flex items-center justify-end justify-self-end">
+          {/* Right: Direct One-Tap Radar On/Off Toggle Pill */}
+          <div className="flex items-center justify-end justify-self-end">
             <button
               type="button"
-              aria-haspopup="dialog"
-              aria-expanded={visibilityMenuOpen}
-              aria-label={isVisible ? 'Konum açık, görünürlük ayarları' : 'Konum kapalı, radarı aç'}
+              disabled={visibilityBusy}
+              aria-pressed={isVisible}
+              aria-busy={visibilityBusy}
+              aria-label={isVisible ? 'Konum açık, kapatmak için dokun' : 'Konum kapalı, açmak için dokun'}
               data-testid="header-visibility-toggle"
               data-location-active={isVisible ? 'true' : 'false'}
-              onClick={() => setVisibilityMenuOpen((prev) => !prev)}
-              className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border shadow-none opacity-100 ${
+              onClick={() => void handleToggleVisibility()}
+              className={`h-8 px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-wait shrink-0 border shadow-none opacity-100 ${
                 isVisible
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70 dark:bg-[#0D1E1B] dark:border-emerald-500/40 dark:text-emerald-400 dark:hover:bg-[#112723]'
-                  : 'bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/12 dark:text-[#E2E8F0] dark:hover:text-white'
+                  : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100/70 dark:bg-[#1E1018] dark:border-rose-500/35 dark:text-rose-300 dark:hover:bg-[#2A1420]'
               }`}
             >
-              {isVisible ? (
-                <>
-                  <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
-                  <span className="tabular-nums">
-                    {remainingVisibilityLabel ? `Açık · ${remainingVisibilityLabel}` : 'Konum Açık'}
-                  </span>
-                </>
+              {visibilityBusy ? (
+                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" strokeWidth={2.3} />
+              ) : isVisible ? (
+                <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
               ) : (
-                <>
-                  <MapPinOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
-                  <span>Konum Kapalı</span>
-                </>
+                <MapPinOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
               )}
+              <span>{isVisible ? 'Konum Açık' : 'Konum Kapalı'}</span>
             </button>
-
-            {visibilityMenuOpen && (
-              <div
-                role="dialog"
-                aria-label="Görünürlük süresi yönetimi"
-                data-testid="visibility-popover"
-                className="absolute right-0 top-10 w-[264px] rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/15 p-3.5 z-[80] shadow-none space-y-3 animate-toast-enter"
-              >
-                {isVisible ? (
-                  <>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                          <span>Radar Açık</span>
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5 tabular-nums">
-                          {remainingVisibilityLabel
-                            ? `Kalan süre: ${remainingVisibilityLabel}`
-                            : 'Aktif görünürlük açık'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setVisibilityMenuOpen(false)}
-                        aria-label="Kapat"
-                        className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <span className="text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF]" />
-                        <span>Süreyi Uzat</span>
-                      </span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {VISIBILITY_DURATION_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.hours}
-                            type="button"
-                            disabled={visibilityBusy}
-                            data-testid={`visibility-extend-${opt.hours}h`}
-                            onClick={() => void handleConfirmExtend(opt.hours)}
-                            className="min-h-[34px] rounded-xl bg-slate-100 hover:bg-cyan-50 border border-slate-200 hover:border-cyan-400 text-slate-800 dark:bg-[#070913] dark:hover:bg-[#161C34] dark:border-white/12 dark:hover:border-[#00E5FF]/50 dark:text-[#F8FAFC] text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={visibilityBusy}
-                      data-testid="visibility-deactivate-btn"
-                      onClick={() => void handleConfirmDeactivate()}
-                      className="w-full min-h-[38px] rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 dark:bg-[#EF4444]/14 dark:hover:bg-[#EF4444]/22 dark:border-[#EF4444]/35 dark:text-[#FCA5A5] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      <Power className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      <span>{visibilityBusy ? 'Kapatılıyor...' : 'Konumu Kapat'}</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                          Görünürlük Süresi Seç
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5 leading-snug">
-                          Süre dolduğunda konumun otomatik kapanır.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setVisibilityMenuOpen(false)}
-                        aria-label="Kapat"
-                        className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {VISIBILITY_DURATION_OPTIONS.map((opt) => {
-                        const active = selectedDuration === opt.hours;
-                        return (
-                          <button
-                            key={opt.hours}
-                            type="button"
-                            data-testid={`visibility-duration-${opt.hours}h`}
-                            onClick={() => setSelectedDuration(opt.hours)}
-                            className={`min-h-[36px] rounded-xl text-[11.5px] font-semibold border transition-colors cursor-pointer shadow-none ${
-                              active
-                                ? 'bg-neon-gradient border-transparent text-white'
-                                : 'bg-slate-100 border-slate-200 text-slate-700 dark:bg-[#070913] dark:border-white/12 dark:text-[#CBD5E1]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={visibilityBusy}
-                      data-testid="visibility-activate-confirm-btn"
-                      onClick={() => void handleConfirmActivate(selectedDuration)}
-                      className="w-full min-h-[40px] rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      <span>{visibilityBusy ? 'Açılıyor...' : 'Radarı Aç'}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
           </div>
         </div>
       </header>
@@ -710,7 +525,7 @@ export function RadarScreen({
             </button>
           </div>
         ) : !isVisible ? (
-          /* State 3: Invisible Mode with Timed Visibility Selector */
+          /* State 3: Invisible Mode (Simple One-Tap On/Off) */
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-4">
             <div className="relative w-24 h-24 flex items-center justify-center mb-4">
               <span className="absolute inset-0 rounded-full border border-cyan-500/30 dark:border-[#00E5FF]/25" />
@@ -730,48 +545,18 @@ export function RadarScreen({
               görebilirsin.
             </p>
 
-            {/* Timed Visibility Duration Pills */}
-            <div
-              role="radiogroup"
-              aria-label="Görünürlük süresi"
-              className="mt-4 inline-flex items-center gap-1.5 p-1 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12"
-            >
-              {VISIBILITY_DURATION_OPTIONS.map((opt) => {
-                const active = selectedDuration === opt.hours;
-                return (
-                  <button
-                    key={opt.hours}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    data-testid={`radar-idle-duration-${opt.hours}h`}
-                    onClick={() => setSelectedDuration(opt.hours)}
-                    className={`min-h-[34px] px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-none ${
-                      active
-                        ? 'bg-neon-gradient text-white'
-                        : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
             <button
               type="button"
               disabled={visibilityBusy}
               data-testid="radar-go-visible-btn"
-              onClick={() => void handleConfirmActivate(selectedDuration)}
-              className="mt-4 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-bold text-sm inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              onClick={() => void handleToggleVisibility()}
+              className="mt-5 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-bold text-sm inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <Sparkles className="w-4 h-4" strokeWidth={2.2} />
-              <span>
-                {visibilityBusy ? 'Radar Açılıyor...' : `Görünürüm Modunu Aç (${selectedDuration} saat)`}
-              </span>
+              <span>{visibilityBusy ? 'Radar Açılıyor...' : 'Görünürüm Modunu Aç'}</span>
             </button>
             <p className="mt-3 text-xs text-slate-500 dark:text-[#94A3B8] max-w-[280px] leading-relaxed">
-              Seçtiğin süre dolduğunda otomatik gizlenirsin; istediğin an kapatabilirsin.
+              İstediğin zaman sağ üstten tek dokunuşla kapatabilirsin.
             </p>
           </div>
         ) : !topCard ? (

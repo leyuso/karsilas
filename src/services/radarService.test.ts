@@ -5,32 +5,22 @@ import {
   canActivateVisibility,
   formatChatCountdown,
   formatDisplayName,
-  formatRemainingVisibilityLabel,
   getDiscoveryQueue,
   processWave,
   purgeExpiredMatches,
 } from './radarService';
-import { DISTANCE_BAND_OPTIONS, VISIBILITY_DURATION_OPTIONS } from '../types/radar';
+import { DISTANCE_BAND_OPTIONS } from '../types/radar';
 import {
   createDemoBlindZones,
   createInitialDemoProfiles,
   createInitialUserProfile,
 } from '../data/demoProfiles';
 
-describe('radarService — V2 Timed Visibility, Distance Bands & Server-Enforced Ephemeral Chat', () => {
-  it('exposes fixed timed visibility durations (1, 2, 4 hours) and 30-min ephemeral chat TTL', () => {
-    assert.deepEqual(
-      VISIBILITY_DURATION_OPTIONS.map((o) => o.hours),
-      [1, 2, 4]
-    );
+describe('radarService — V2 Indefinite Visibility, Distance Bands & Server-Enforced Ephemeral Chat', () => {
+  it('enforces 30-min ephemeral chat TTL and formats countdown cleanly', () => {
     assert.equal(MATCH_TTL_MS, 30 * 60 * 1000);
     assert.equal(formatChatCountdown(29 * 60 * 1000 + 5 * 1000), '29:05');
-
-    const now = 1_000_000;
-    assert.equal(formatRemainingVisibilityLabel(now + 2 * 60 * 60 * 1000, now), '2s');
-    assert.equal(formatRemainingVisibilityLabel(now + 95 * 60 * 1000, now), '1s 35dk');
-    assert.equal(formatRemainingVisibilityLabel(now + 12 * 60 * 1000, now), '12dk');
-    assert.equal(formatRemainingVisibilityLabel(now - 1000, now), null);
+    assert.equal(formatChatCountdown(0), '00:00');
   });
 
   it('exposes 3 fixed distance bands without exact meters and filters by band rank', () => {

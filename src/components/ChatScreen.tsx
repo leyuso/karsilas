@@ -78,12 +78,12 @@ const MessageReceiptTicks = memo(function MessageReceiptTicks({
         aria-label="Gönderildi"
         data-testid="chat-receipt-ticks"
         data-receipt-status="pending"
-        className="w-3.5 h-3 inline-block shrink-0 text-white/55"
+        className="w-3 h-[10px] inline-block shrink-0 text-white/60"
       >
         <path
           d="M2.5 6.3L6 9.6L13.2 2.4"
           stroke="currentColor"
-          strokeWidth="1.8"
+          strokeWidth="1.9"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -99,21 +99,21 @@ const MessageReceiptTicks = memo(function MessageReceiptTicks({
       aria-label={isRead ? 'Okundu' : 'İletildi'}
       data-testid="chat-receipt-ticks"
       data-receipt-status={status}
-      className={`w-[17px] h-3 inline-block shrink-0 ${
-        isRead ? 'text-[#00E5FF]' : 'text-white/65'
+      className={`w-[14px] h-[10px] inline-block shrink-0 ${
+        isRead ? 'text-[#00E5FF]' : 'text-white/70'
       }`}
     >
       <path
         d="M1.8 6.4L5.1 9.6L11.8 2.5"
         stroke="currentColor"
-        strokeWidth={isRead ? '2.1' : '1.8'}
+        strokeWidth={isRead ? '2.1' : '1.9'}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M7.2 6.4L10.5 9.6L17.4 2.5"
         stroke="currentColor"
-        strokeWidth={isRead ? '2.1' : '1.8'}
+        strokeWidth={isRead ? '2.1' : '1.9'}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -271,7 +271,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   const hasImage = Boolean(msg.imageUrl);
   const hasText = Boolean(msg.text && msg.text.trim().length > 0);
 
-  const spacingClass = isFirstInGroup ? 'mt-3' : 'mt-1';
+  const spacingClass = isFirstInGroup ? 'mt-2' : 'mt-1';
   const tailClass = isLastInGroup
     ? isMine
       ? 'rounded-2xl rounded-br-sm'
@@ -280,12 +280,14 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
 
   const bubbleSurfaceClass = isMine
     ? 'bg-gradient-to-br from-[#0F3D4C] via-[#1A2B52] to-[#26235C] border border-cyan-400/25 text-white'
-    : 'bg-white dark:bg-[#121829]/85 dark:backdrop-blur-md border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F1F5F9]';
+    : 'bg-white dark:bg-[#141B2D] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F1F5F9]';
 
   const timeString = new Date(msg.createdAt).toLocaleTimeString('tr-TR', {
     hour: '2-digit',
     minute: '2-digit',
   });
+
+  const isCompactTextBubble = !hasImage && hasText && !isEmojiOnly;
 
   return (
     <div className={spacingClass}>
@@ -294,8 +296,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
           data-testid={`chat-bubble-${msg.id}`}
           data-group-first={isFirstInGroup ? 'true' : 'false'}
           data-group-last={isLastInGroup ? 'true' : 'false'}
-          className={`max-w-[82%] break-words shadow-none ${tailClass} ${bubbleSurfaceClass} ${
-            hasImage ? 'p-1.5' : isEmojiOnly ? 'px-3.5 py-2' : 'px-3.5 py-2'
+          className={`relative w-fit max-w-[78%] break-words [overflow-wrap:anywhere] shadow-none ${tailClass} ${bubbleSurfaceClass} ${
+            hasImage ? 'p-1.5' : isEmojiOnly ? 'px-2.5 py-1' : 'px-2.5 py-1.5'
           }`}
         >
           {hasImage && msg.imageUrl && (
@@ -307,28 +309,48 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             />
           )}
 
-          {hasText && (
-            <p
-              className={
-                isEmojiOnly
-                  ? 'text-3xl leading-snug tracking-wide'
-                  : hasImage
-                    ? 'px-2 pt-2 text-[13.5px] leading-snug'
-                    : 'text-[14px] leading-relaxed whitespace-pre-wrap'
-              }
-            >
-              {msg.text}
-            </p>
-          )}
+          {isCompactTextBubble ? (
+            <>
+              <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words">
+                {msg.text}
+                <span
+                  aria-hidden="true"
+                  className={`inline-block align-bottom ${isMine ? 'w-[50px]' : 'w-[34px]'}`}
+                />
+              </p>
+              <span
+                className={`absolute bottom-[5px] right-2 inline-flex items-center gap-0.5 text-[10px] leading-none opacity-75 tabular-nums select-none ${
+                  isMine ? 'text-white' : 'text-slate-500 dark:text-[#94A3B8]'
+                }`}
+              >
+                <span>{timeString}</span>
+                {isMine && <MessageReceiptTicks status={resolveMessageReceiptStatus(msg)} />}
+              </span>
+            </>
+          ) : (
+            <>
+              {hasText && (
+                <p
+                  className={
+                    isEmojiOnly
+                      ? 'text-2xl leading-snug tracking-wide'
+                      : 'px-1.5 pt-1.5 text-[13.5px] leading-snug whitespace-pre-wrap break-words'
+                  }
+                >
+                  {msg.text}
+                </p>
+              )}
 
-          <div
-            className={`flex items-center justify-end gap-1 text-[10px] tabular-nums select-none ${
-              hasImage ? 'px-2 pt-1 pb-0.5' : 'mt-1'
-            } ${isMine ? 'text-white/70' : 'text-slate-400 dark:text-[#94A3B8]'}`}
-          >
-            <span>{timeString}</span>
-            {isMine && <MessageReceiptTicks status={resolveMessageReceiptStatus(msg)} />}
-          </div>
+              <div
+                className={`flex items-center justify-end gap-0.5 text-[10px] leading-none opacity-75 tabular-nums select-none ${
+                  hasImage ? 'px-1.5 pt-1 pb-0.5' : 'mt-0.5'
+                } ${isMine ? 'text-white' : 'text-slate-500 dark:text-[#94A3B8]'}`}
+              >
+                <span>{timeString}</span>
+                {isMine && <MessageReceiptTicks status={resolveMessageReceiptStatus(msg)} />}
+              </div>
+            </>
+          )}
         </div>
       </div>
 

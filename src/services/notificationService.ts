@@ -128,6 +128,7 @@ export function mapNotificationRowWithProfile(
   const actorGender: Gender | undefined = normalizeProfileGender(actorProfile?.gender);
   const actorName =
     (actorProfile?.nickname ?? '').trim() ||
+    (actorProfile?.display_name ?? '').trim() ||
     (actorProfile?.full_name ?? '').trim() ||
     undefined;
   const actorAge =

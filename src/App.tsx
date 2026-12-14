@@ -3064,6 +3064,9 @@ export default function App() {
     [blockedIds, profiles]
   );
 
+  const isChatRoomOpen =
+    activeTab === 'chat' && Boolean(activeMatchId && matches.some((m) => m.id === activeMatchId));
+
   return (
     <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#F5F7FA] dark:bg-[#070913] sm:bg-[#EAEFF5] dark:sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.08),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.08),_transparent_45%)] dark:sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
       {showLaunchSplash && <SplashScreen onFinish={() => setShowLaunchSplash(false)} />}
@@ -3196,7 +3199,13 @@ export default function App() {
           />
         ) : (
           <>
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-[calc(53px+max(10px,calc(env(safe-area-inset-bottom)-10px)))] sm:pb-0">
+            <div
+              className={`flex-1 min-h-0 flex flex-col overflow-hidden ${
+                isChatRoomOpen
+                  ? 'pb-0'
+                  : 'pb-[calc(53px+max(10px,calc(env(safe-area-inset-bottom)-10px)))] sm:pb-0'
+              }`}
+            >
               {activeTab === 'radar' && (
                 <RadarScreen
                   isVisible={isVisible}
@@ -3322,58 +3331,60 @@ export default function App() {
               )}
             </div>
 
-            {/* Pinned 4-Tab Bottom Navigation — flush to physical bottom edge in iOS PWA standalone */}
-            <nav
-              aria-label="Ana gezinme"
-              data-testid="bottom-nav"
-              className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0d17] px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
-            >
-              {(
-                [
-                  { id: 'radar', label: 'Radar', Icon: Radio },
-                  { id: 'chat', label: 'Sohbet', Icon: MessageCircle },
-                  { id: 'notifications', label: 'Bildirimler', Icon: Bell },
-                  { id: 'profile', label: 'Profil', Icon: User },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const active = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-testid={`nav-tab-${id}`}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => handleRequestTabSwitch(id)}
-                    className={`relative min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                      active
-                        ? 'text-cyan-600 dark:text-[#00E5FF]'
-                        : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="relative">
-                      <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
-                      {id === 'chat' && totalUnreadCount > 0 && (
-                        <span
-                          data-testid="nav-badge-chat"
-                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
-                        >
-                          {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
-                        </span>
-                      )}
-                      {id === 'notifications' && unreadNotificationsCount > 0 && (
-                        <span
-                          data-testid="nav-badge-notifications"
-                          className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
-                        >
-                          {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[10.5px] font-semibold truncate max-w-full">{label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+            {/* Pinned 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room */}
+            {!isChatRoomOpen && (
+              <nav
+                aria-label="Ana gezinme"
+                data-testid="bottom-nav"
+                className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0d17] px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
+              >
+                {(
+                  [
+                    { id: 'radar', label: 'Radar', Icon: Radio },
+                    { id: 'chat', label: 'Sohbet', Icon: MessageCircle },
+                    { id: 'notifications', label: 'Bildirimler', Icon: Bell },
+                    { id: 'profile', label: 'Profil', Icon: User },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = activeTab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`nav-tab-${id}`}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => handleRequestTabSwitch(id)}
+                      className={`relative min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                        active
+                          ? 'text-cyan-600 dark:text-[#00E5FF]'
+                          : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="relative">
+                        <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                        {id === 'chat' && totalUnreadCount > 0 && (
+                          <span
+                            data-testid="nav-badge-chat"
+                            className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
+                          >
+                            {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                          </span>
+                        )}
+                        {id === 'notifications' && unreadNotificationsCount > 0 && (
+                          <span
+                            data-testid="nav-badge-notifications"
+                            className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
+                          >
+                            {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10.5px] font-semibold truncate max-w-full">{label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
 
             {/* Unsaved Profile Changes Guard on Tab Switch */}
             {pendingTabSwitch && (

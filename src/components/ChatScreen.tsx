@@ -59,6 +59,11 @@ import {
   type ChatTimerPhase,
   type GroupedMessageMeta,
 } from '../services/chatV2Service';
+import {
+  computeChatViewportState,
+  resolveMatchPeerDisplayName,
+  type ChatViewportLayoutState,
+} from '../utils/chatViewport';
 import { SafePortrait } from './SafePortrait';
 
 const CHAT_WALLPAPER_DARK_SVG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160' fill='none'%3E%3Cg stroke='%2300E5FF' stroke-opacity='0.045' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='34' cy='34' r='11'/%3E%3Ccircle cx='34' cy='34' r='5'/%3E%3Cpath d='M118 24c-5.5 0-10 4.2-10 9.5 0 7.2 10 16.5 10 16.5s10-9.3 10-16.5c0-5.3-4.5-9.5-10-9.5z'/%3E%3Ccircle cx='118' cy='33.5' r='3'/%3E%3Cpath d='M26 112h16v9a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-9z'/%3E%3Cpath d='M42 114h3a3 3 0 0 1 0 6h-3'/%3E%3Cpath d='M104 114a10 10 0 0 1 10-10h10a10 10 0 0 1 0 20h-4l-6 5v-5a10 10 0 0 1-10-10z'/%3E%3C/g%3E%3C/svg%3E")`;
@@ -466,9 +471,14 @@ export function ChatScreen({
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
 
-  // Smart scroll & iOS visualViewport keyboard height
+  // Smart scroll & iOS visualViewport keyboard geometry (height + offsetTop)
   const [isNearBottom, setIsNearBottom] = useState(true);
-  const [visualViewportHeight, setVisualViewportHeight] = useState<number | null>(null);
+  const [chatViewport, setChatViewport] = useState<ChatViewportLayoutState>({
+    isMobileFixed: false,
+    topPx: 0,
+    heightPx: null,
+    isKeyboardOpen: false,
+  });
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -477,6 +487,8 @@ export function ChatScreen({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const pendingPhotoUrlRef = useRef<string | null>(null);
+  const viewportBaselineHeightRef = useRef<number>(0);
+  const prevKeyboardOpenRef = useRef<boolean>(false);
 
   const activeMatch = matches.find((m) => m.id === activeMatchId) ?? null;
   const activePeerProfile = activeMatch
@@ -497,34 +509,92 @@ export function ChatScreen({
     [activeMatch]
   );
 
-  // iOS Safari / PWA virtual keyboard dynamic height fix using window.visualViewport
+  const syncVisualViewport = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const vv = window.visualViewport ?? null;
+    const innerWidth = window.innerWidth;
+    const innerHeight = window.innerHeight;
+    const vvHeight = vv ? vv.height : null;
+    const vvOffsetTop = vv ? vv.offsetTop : null;
+
+    if (
+      viewportBaselineHeightRef.current === 0 ||
+      innerHeight > viewportBaselineHeightRef.current ||
+      (vvHeight !== null && vvHeight > viewportBaselineHeightRef.current)
+    ) {
+      viewportBaselineHeightRef.current = Math.max(innerHeight, vvHeight ?? 0);
+    }
+
+    const nextState = computeChatViewportState({
+      innerWidth,
+      innerHeight,
+      visualViewportHeight: vvHeight,
+      visualViewportOffsetTop: vvOffsetTop,
+      baselineHeight: viewportBaselineHeightRef.current,
+    });
+
+    setChatViewport((prev) =>
+      prev.isMobileFixed === nextState.isMobileFixed &&
+      prev.topPx === nextState.topPx &&
+      prev.heightPx === nextState.heightPx &&
+      prev.isKeyboardOpen === nextState.isKeyboardOpen
+        ? prev
+        : nextState
+    );
+  }, []);
+
+  // iOS Safari & PWA virtual keyboard dynamic height + offsetTop lock & background scroll prevention
   useEffect(() => {
-    if (!activeMatchId || typeof window === 'undefined' || !window.visualViewport) {
-      setVisualViewportHeight(null);
+    if (!activeMatchId || typeof window === 'undefined') {
+      viewportBaselineHeightRef.current = 0;
+      prevKeyboardOpenRef.current = false;
+      setChatViewport({
+        isMobileFixed: false,
+        topPx: 0,
+        heightPx: null,
+        isKeyboardOpen: false,
+      });
       return;
     }
 
     const vv = window.visualViewport;
-    const syncViewport = () => {
-      // Only clamp height on mobile screens (< 640px) where virtual keyboard shrinks visualViewport
-      if (window.innerWidth >= 640) {
-        setVisualViewportHeight(null);
-        return;
-      }
-      const nextHeight = Math.round(vv.height);
-      if (nextHeight > 220) {
-        setVisualViewportHeight(nextHeight);
-      }
+    viewportBaselineHeightRef.current = Math.max(window.innerHeight, vv?.height ?? 0);
+    syncVisualViewport();
+
+    // Prevent background document scrolling while the Chat Room is open
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevHtmlOverflow = htmlEl.style.overflow;
+    const prevBodyOverflow = bodyEl.style.overflow;
+    const prevHtmlOverscroll = htmlEl.style.overscrollBehavior;
+    const prevBodyOverscroll = bodyEl.style.overscrollBehavior;
+
+    htmlEl.style.overflow = 'hidden';
+    bodyEl.style.overflow = 'hidden';
+    htmlEl.style.overscrollBehavior = 'none';
+    bodyEl.style.overscrollBehavior = 'none';
+
+    const handleViewportUpdate = () => {
+      syncVisualViewport();
     };
 
-    syncViewport();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
+    vv?.addEventListener('resize', handleViewportUpdate);
+    vv?.addEventListener('scroll', handleViewportUpdate);
+    window.addEventListener('resize', handleViewportUpdate);
+    window.addEventListener('orientationchange', handleViewportUpdate);
+
     return () => {
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
+      vv?.removeEventListener('resize', handleViewportUpdate);
+      vv?.removeEventListener('scroll', handleViewportUpdate);
+      window.removeEventListener('resize', handleViewportUpdate);
+      window.removeEventListener('orientationchange', handleViewportUpdate);
+
+      htmlEl.style.overflow = prevHtmlOverflow;
+      bodyEl.style.overflow = prevBodyOverflow;
+      htmlEl.style.overscrollBehavior = prevHtmlOverscroll;
+      bodyEl.style.overscrollBehavior = prevBodyOverscroll;
     };
-  }, [activeMatchId]);
+  }, [activeMatchId, syncVisualViewport]);
 
   // Auto-grow textarea cleanly up to 4 lines (~104px)
   useEffect(() => {
@@ -577,6 +647,19 @@ export function ChatScreen({
       scrollToBottom(true);
     }
   }, [activeMatch?.messages.length, isPartnerTyping, activeMatchId, isNearBottom, scrollToBottom]);
+
+  // Auto-scroll to newest message whenever the virtual keyboard opens or resizes the viewport
+  useEffect(() => {
+    if (!activeMatchId) return;
+    const openedNow = chatViewport.isKeyboardOpen && !prevKeyboardOpenRef.current;
+    prevKeyboardOpenRef.current = chatViewport.isKeyboardOpen;
+    if (openedNow || (chatViewport.isKeyboardOpen && isNearBottom)) {
+      const rafId = window.requestAnimationFrame(() => {
+        scrollToBottom(false);
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [activeMatchId, chatViewport.isKeyboardOpen, chatViewport.heightPx, isNearBottom, scrollToBottom]);
 
   const handleScrollCanvas = () => {
     const el = scrollRef.current;
@@ -820,7 +903,7 @@ export function ChatScreen({
   };
 
   const handleTextareaKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submitCurrentMessage();
     }
@@ -857,15 +940,30 @@ export function ChatScreen({
       !compressingPhoto &&
       (draft.trim().length > 0 || Boolean(pendingPhoto));
 
+    const activeDisplayName = resolveMatchPeerDisplayName(
+      activeMatch.displayName,
+      activePeerProfile
+    );
+    const mobileFixedStyle = chatViewport.isMobileFixed
+      ? chatViewport.heightPx !== null
+        ? {
+            top: `${chatViewport.topPx}px`,
+            height: `${chatViewport.heightPx}px`,
+            maxHeight: `${chatViewport.heightPx}px`,
+          }
+        : {
+            top: '0px',
+            height: '100dvh',
+            maxHeight: '100dvh',
+          }
+      : undefined;
+
     return (
       <div
         data-testid="active-chat-container"
-        style={
-          visualViewportHeight
-            ? { height: `${visualViewportHeight}px`, maxHeight: `${visualViewportHeight}px` }
-            : undefined
-        }
-        className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#090D16] overflow-hidden"
+        data-keyboard-open={chatViewport.isKeyboardOpen ? 'true' : 'false'}
+        style={mobileFixedStyle}
+        className="fixed left-0 right-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 flex flex-col bg-[#F5F7FA] dark:bg-[#090D16] overflow-hidden z-50 sm:z-auto"
       >
         {/* Subtle Repeating Vector Wallpaper */}
         <div
@@ -899,8 +997,8 @@ export function ChatScreen({
               <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/15">
                 <SafePortrait
                   src={activeMatch.avatarSrc}
-                  alt={activeMatch.displayName}
-                  initials={activeMatch.displayName.slice(0, 1)}
+                  alt={activeDisplayName}
+                  initials={activeDisplayName.slice(0, 1)}
                 />
               </div>
               {activePartnerOnline && (
@@ -916,7 +1014,7 @@ export function ChatScreen({
                 data-testid="active-chat-peer-name"
                 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate leading-tight"
               >
-                {activeMatch.displayName}
+                {activeDisplayName}
               </h1>
 
               {/* Single-line live status: ONLY Çevrimiçi or Yazıyor... (nothing when offline; zero last-seen) */}
@@ -1206,7 +1304,14 @@ export function ChatScreen({
         </div>
 
         {/* One-Handed Floating Pill Composer OR Locked Expiry Banner */}
-        <footer className="relative z-30 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-gradient-to-t from-[#F5F7FA] via-[#F5F7FA]/95 to-transparent dark:from-[#090D16] dark:via-[#090D16]/95 dark:to-transparent shrink-0 space-y-2">
+        <footer
+          data-testid="active-chat-footer"
+          className={`relative z-30 px-3 pt-2 bg-gradient-to-t from-[#F5F7FA] via-[#F5F7FA]/95 to-transparent dark:from-[#090D16] dark:via-[#090D16]/95 dark:to-transparent shrink-0 space-y-2 ${
+            chatViewport.isKeyboardOpen
+              ? 'pb-0'
+              : 'pb-[max(10px,env(safe-area-inset-bottom))]'
+          }`}
+        >
           <input
             ref={cameraInputRef}
             type="file"
@@ -1321,7 +1426,9 @@ export function ChatScreen({
               {/* Floating Pill Composer */}
               <form
                 onSubmit={(e) => void handleSubmit(e)}
-                className="flex items-end gap-1.5 rounded-[26px] bg-white dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 p-1.5"
+                className={`flex items-end gap-1.5 rounded-[26px] bg-white dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 p-1.5 ${
+                  chatViewport.isKeyboardOpen ? 'mb-1.5' : ''
+                }`}
               >
                 {/* Attachment Trigger + Camera / Gallery Popover */}
                 <div ref={attachMenuContainerRef} className="relative shrink-0">
@@ -1386,13 +1493,18 @@ export function ChatScreen({
                   </button>
                 </div>
 
-                {/* Auto-growing Textarea (1 to 4 lines) */}
+                {/* Auto-growing Textarea (1 to 4 lines, 16px prevents iOS Safari auto-zoom) */}
                 <textarea
                   ref={textareaRef}
                   rows={1}
+                  enterKeyHint="send"
                   data-testid="chat-message-input"
                   value={draft}
                   onKeyDown={handleTextareaKeyDown}
+                  onFocus={() => {
+                    syncVisualViewport();
+                    window.requestAnimationFrame(() => scrollToBottom(false));
+                  }}
                   onChange={(e) => {
                     const nextVal = e.target.value.slice(0, 500);
                     setDraft(nextVal);
@@ -1413,7 +1525,7 @@ export function ChatScreen({
                         : 'Mesaj yaz...'
                   }
                   aria-label={pendingPhoto ? 'Fotoğraf açıklaması ekle' : 'Mesaj yaz'}
-                  className="flex-1 min-w-0 max-h-[104px] bg-transparent py-2 px-1.5 text-[15px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
+                  className="flex-1 min-w-0 max-h-[104px] bg-transparent py-2 px-1.5 text-[16px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
                 />
 
                 {/* Glowing Neon Send Button */}
@@ -1498,7 +1610,7 @@ export function ChatScreen({
               </div>
               <div className="p-4 space-y-4">
                 <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
-                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeMatch.displayName}</strong> ile olan
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile olan
                   sohbetini şimdi sonlandırmak istediğine emin misin?
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1561,7 +1673,7 @@ export function ChatScreen({
 
               <div className="p-4 space-y-3.5">
                 <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
-                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeMatch.displayName}</strong> için
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> için
                   şikayet nedenini seç. Ekibimiz inceleyecektir.
                 </p>
 
@@ -1660,7 +1772,7 @@ export function ChatScreen({
               </div>
               <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
                 Engellediğinde bu sohbet hemen kapanır ve{' '}
-                <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeMatch.displayName}</strong> ile
+                <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile
                 bir daha karşılaşmazsın.
               </p>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1720,7 +1832,7 @@ export function ChatScreen({
 
               <div className="p-4 space-y-4">
                 <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
-                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeMatch.displayName}</strong> adlı
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> adlı
                   kullanıcıyı engellediğinde bu sohbet hemen sonlandırılır ve gelecekte bu kişiyle
                   tekrar eşleşemez veya mesajlaşamazsın.
                 </p>
@@ -1895,6 +2007,7 @@ export function ChatScreen({
               const urgentListTimer = !isWaitingStart && isWithinLastFiveMinutes(remainingMs);
               const lastMsg = match.messages[match.messages.length - 1];
               const peer = profiles.find((p) => p.id === match.profileId);
+              const peerDisplayName = resolveMatchPeerDisplayName(match.displayName, peer);
               const suspended = peer?.status === 'suspended';
               const partnerOnline = isPartnerOnline({
                 partnerId: match.profileId,
@@ -1916,8 +2029,8 @@ export function ChatScreen({
                     <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
                       <SafePortrait
                         src={match.avatarSrc}
-                        alt={match.displayName}
-                        initials={match.displayName.slice(0, 1)}
+                        alt={peerDisplayName}
+                        initials={peerDisplayName.slice(0, 1)}
                         loading="lazy"
                       />
                     </div>
@@ -1932,8 +2045,11 @@ export function ChatScreen({
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
-                        {match.displayName}
+                      <span
+                        data-testid={`chat-list-peer-name-${match.id}`}
+                        className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+                      >
+                        {peerDisplayName}
                       </span>
                       <span
                         className={`text-[11px] font-semibold tabular-nums shrink-0 ${

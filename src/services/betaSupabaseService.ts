@@ -34,6 +34,10 @@ import { resolveAvatarUrl } from './avatarUrlService';
 import { sanitizeChatImageUrl } from './chatPhotoService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
 import {
+  parsePublicProfilesRpcRows,
+  resolveProfileDisplayName,
+} from '../utils/chatViewport';
+import {
   cacheUserNickname,
   getCachedUserNickname,
   resolveNonEmptyNickname,
@@ -413,11 +417,9 @@ export async function fetchPublicProfilesRpc(
       return map;
     }
 
-    const rows = Array.isArray(data) ? (data as RawSupabaseProfileRow[]) : [];
+    const rows = parsePublicProfilesRpcRows<RawSupabaseProfileRow>(data);
     for (const row of rows) {
-      if (row && typeof row === 'object' && row.id) {
-        map.set(String(row.id), row);
-      }
+      map.set(row.id, row);
     }
   } catch (err) {
     console.error('[Karşılaş Supabase] get_public_profiles exception:', err);
@@ -1222,7 +1224,7 @@ export async function fetchActiveMatchesFromSupabase(
       return {
         id: matchId,
         profileId: peerId,
-        displayName: (peer?.nickname ?? '').trim() || 'Karşılaşma',
+        displayName: resolveProfileDisplayName(peer),
         avatarSrc:
           resolveAvatarUrl(peer?.avatar_url) || getDefaultAvatarForGender(peerGender).src,
         intent: normalizeIntent(peer?.category),

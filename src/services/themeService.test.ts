@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import {
   THEME_COLOR_HEX,
   THEME_STORAGE_KEY,
+  getAppleStatusBarStyleForResolvedTheme,
   getThemeColorForResolvedTheme,
   loadThemePreference,
   parseThemePreference,
@@ -48,10 +49,12 @@ describe('themeService — Light, Dark, and System theme persistence & resolutio
     assert.equal(loadThemePreference(mockStorage), 'system');
   });
 
-  test('maps resolved theme to exact status bar theme-color hex values', () => {
+  test('maps resolved theme to exact solid status bar theme-color and non-translucent iOS style', () => {
     assert.equal(getThemeColorForResolvedTheme('dark'), THEME_COLOR_HEX.dark);
     assert.equal(getThemeColorForResolvedTheme('light'), THEME_COLOR_HEX.light);
     assert.equal(THEME_COLOR_HEX.dark, '#0b0d17');
     assert.equal(THEME_COLOR_HEX.light, '#ffffff');
+    assert.equal(getAppleStatusBarStyleForResolvedTheme('dark'), 'black');
+    assert.equal(getAppleStatusBarStyleForResolvedTheme('light'), 'default');
   });
 });

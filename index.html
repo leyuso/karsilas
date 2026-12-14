@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr" class="dark bg-[#0b0d17]">
+<html lang="tr" class="dark">
   <head>
     <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-WFTFW3VG"></script>
 <script>
@@ -32,7 +32,7 @@
     <meta name="theme-color" content="#0b0d17" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Karşılaş" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/logo.png" />
@@ -65,6 +65,12 @@
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
             meta.setAttribute('content', resolved === 'dark' ? '#0b0d17' : '#ffffff');
+          }
+          var appleStatusMeta = document.querySelector(
+            'meta[name="apple-mobile-web-app-status-bar-style"]'
+          );
+          if (appleStatusMeta) {
+            appleStatusMeta.setAttribute('content', resolved === 'dark' ? 'black' : 'default');
           }
         } catch (e) {}
       })();

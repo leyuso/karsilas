@@ -53,6 +53,12 @@ export function getThemeColorForResolvedTheme(resolved: ResolvedTheme): string {
   return THEME_COLOR_HEX[resolved];
 }
 
+export function getAppleStatusBarStyleForResolvedTheme(
+  resolved: ResolvedTheme
+): 'black' | 'default' {
+  return resolved === 'dark' ? 'black' : 'default';
+}
+
 export function detectSystemPrefersDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return true;
@@ -89,5 +95,18 @@ export function applyResolvedThemeToDocument(
   }
   if (metaThemeColor) {
     metaThemeColor.setAttribute('content', themeColor);
+  }
+
+  const appleStatusStyle = getAppleStatusBarStyleForResolvedTheme(resolved);
+  let metaAppleStatus = doc.querySelector<HTMLMetaElement>(
+    'meta[name="apple-mobile-web-app-status-bar-style"]'
+  );
+  if (!metaAppleStatus && doc.head) {
+    metaAppleStatus = doc.createElement('meta');
+    metaAppleStatus.name = 'apple-mobile-web-app-status-bar-style';
+    doc.head.appendChild(metaAppleStatus);
+  }
+  if (metaAppleStatus) {
+    metaAppleStatus.setAttribute('content', appleStatusStyle);
   }
 }

@@ -17,6 +17,7 @@
   :root {
     color-scheme: light;
     --bg-primary: #F5F7FA;
+    --bg-header: #FFFFFF;
     --bg-card: #FFFFFF;
     --bg-elevated: #F1F5F9;
     --text-primary: #0F172A;
@@ -30,6 +31,7 @@
   .dark {
     color-scheme: dark;
     --bg-primary: #0b0d17;
+    --bg-header: #0b0d17;
     --bg-card: #101426;
     --bg-elevated: #171D35;
     --text-primary: #F8FAFC;
@@ -49,7 +51,7 @@
     touch-action: pan-y;
     overscroll-behavior-x: none;
     overscroll-behavior-y: none;
-    background-color: var(--bg-primary);
+    background-color: var(--bg-header);
     color: var(--text-primary);
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     -webkit-tap-highlight-color: transparent;
@@ -289,6 +291,21 @@
 
 .pt-safe-header {
   padding-top: env(safe-area-inset-top);
+}
+
+/* iOS-only top safe-area header clearance — leaves Android header layout unchanged */
+.ios-safe-top-header {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+@supports (-webkit-touch-callout: none) {
+  .ios-safe-top-header {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
+    padding-bottom: 13px;
+  }
 }
 
 .safe-area-inset {

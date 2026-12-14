@@ -877,10 +877,10 @@ export function ChatScreen({
           }}
         />
 
-        {/* Floating Glass Header */}
+        {/* Solid Opaque Chat Header (zero blur/translucency on iOS & Android) */}
         <header
           data-testid="active-chat-header"
-          className="relative z-40 px-3 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#0B1020]/82 backdrop-blur-md flex items-center justify-between gap-2 shrink-0 shadow-none"
+          className="ios-safe-top-header relative z-40 px-3 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] flex items-center justify-between gap-2 shrink-0 shadow-none"
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
@@ -1831,7 +1831,7 @@ export function ChatScreen({
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#0b0d17] overflow-hidden">
       <header
         data-testid="chats-list-header"
-        className="pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0"
       >
         <h1 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">Sohbetler</h1>
 

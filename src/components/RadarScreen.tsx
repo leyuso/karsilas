@@ -328,7 +328,7 @@ export function RadarScreen({
       {/* Top Bar: Crisp solid surface with 1px hairline border — zero shadows, glow, or backdrop-blur */}
       <header
         data-testid="radar-top-header"
-        className="relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
+        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
       >
         <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
           {/* Left: Manual GPS Refresh Pill */}

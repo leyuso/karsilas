@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildRegistrationProfilePayload,
   calculateAgeFromBirthDate,
   checkPasswordStrength,
+  mapSupabaseAuthError,
   normalizeEmail,
   validateBetaSignIn,
   validateBetaSignUp,
@@ -129,5 +131,36 @@ describe('authService — Katıl / Giriş Yap validation', () => {
     assert.equal(validatePasswordChange('StrongPass1!', 'StrongPass1!').valid, true);
     assert.equal(validatePasswordChange('StrongPass1!', 'StrongPass2!').valid, false);
     assert.equal(validatePasswordChange('weak1234', 'weak1234').valid, false);
+  });
+
+  it('builds registration profile payload with UUID, display_name, gender, YYYY-MM-DD birth_date, and kvkk_accepted_at', () => {
+    const uid = '11111111-2222-4333-8444-555555555555';
+    const kvkkTs = '2026-12-14T08:00:00.000Z';
+    const payload = buildRegistrationProfilePayload({
+      userId: uid,
+      fullName: '  Deniz Yılmaz  ',
+      gender: 'female',
+      birthDate: '1998-05-14',
+      kvkkAcceptedAt: kvkkTs,
+    });
+
+    assert.equal(payload.userId, uid);
+    assert.equal(payload.displayName, 'Deniz Yılmaz');
+    assert.equal(payload.nickname, 'Deniz Yılmaz');
+    assert.equal(payload.gender, 'female');
+    assert.equal(payload.birthDate, '1998-05-14');
+    assert.equal(payload.kvkkAcceptedAt, kvkkTs);
+    assert.ok(typeof payload.age === 'number' && payload.age >= 18);
+  });
+
+  it('maps Supabase Auth errors to natural Turkish user-facing copy', () => {
+    assert.equal(
+      mapSupabaseAuthError('Invalid login credentials'),
+      'E-posta veya şifre hatalı.'
+    );
+    assert.ok(mapSupabaseAuthError('User already registered').includes('zaten var'));
+    assert.ok(mapSupabaseAuthError('Unsupported provider: provider is not enabled').includes('Google'));
+    assert.ok(mapSupabaseAuthError('access_denied').includes('iptal'));
+    assert.ok(mapSupabaseAuthError('Email rate limit exceeded').includes('Çok fazla'));
   });
 });

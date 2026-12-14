@@ -1,7 +1,6 @@
 /**
- * Deterministic, synchronous, dependency-free converter from raw Firebase Auth UIDs
- * (or any non-UUID external user ID) to valid RFC-4122 UUID strings for Supabase `uuid` columns,
- * plus shared non-empty nickname resolution and local preference persistence helpers.
+ * Native Supabase Auth UUID validation/normalization helpers, shared non-empty
+ * nickname resolution, and per-user local preference persistence helpers.
  */
 
 export const STANDARD_UUID_REGEX =
@@ -10,7 +9,7 @@ export const STANDARD_UUID_REGEX =
 export const DEFAULT_FALLBACK_NICKNAME = 'Kullanıcı';
 
 /**
- * Checks whether a string is already a valid standard UUID (v1–v5/etc.).
+ * Checks whether a string is a valid standard UUID.
  */
 export function isValidUuid(raw: string | null | undefined): boolean {
   if (typeof raw !== 'string') return false;
@@ -18,59 +17,17 @@ export function isValidUuid(raw: string | null | undefined): boolean {
 }
 
 /**
- * Computes a 32-bit FNV-1a + Murmur3-finalizer hash for a given input and domain seed.
- * Pure, synchronous, and completely deterministic across all JS engines.
- */
-function hash32WithSeed(input: string, seed: number): number {
-  let h = (0x811c9dc5 ^ seed) >>> 0;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  // Murmur3 fmix32 avalanche for uniform hex distribution
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b) >>> 0;
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35) >>> 0;
-  h ^= h >>> 16;
-  return h >>> 0;
-}
-
-function toHex8(value: number): string {
-  return (value >>> 0).toString(16).padStart(8, '0');
-}
-
-/**
- * Converts any user ID to a valid lowercase Supabase UUID:
- * - If `rawId` already matches a standard UUID, returns it lowercased unchanged.
- * - Otherwise, deterministically hashes `rawId` into a valid RFC-4122 UUID
- *   (`xxxxxxxx-xxxx-5xxx-8xxx-xxxxxxxxxxxx`) so the same Firebase UID always maps
- *   to the exact same UUID across every session and device.
+ * Normalizes a Supabase Auth user UUID (`session.user.id`) to trimmed lowercase.
+ * Returns empty string for missing or non-UUID values so invalid IDs are never sent
+ * to PostgreSQL `uuid` columns.
  */
 export function toSupabaseUuid(rawId: string): string {
   const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
   if (!trimmed) return '';
-
   if (STANDARD_UUID_REGEX.test(trimmed)) {
     return trimmed.toLowerCase();
   }
-
-  // Four independent domain-separated 32-bit hashes -> 128 bits (32 hex chars)
-  const h1 = hash32WithSeed(`karsilas:uid:v1:p0:${trimmed}`, 0x1a2b3c4d);
-  const h2 = hash32WithSeed(`karsilas:uid:v1:p1:${trimmed}`, 0x5e6f7a8b);
-  const h3 = hash32WithSeed(`karsilas:uid:v1:p2:${trimmed}`, 0x9c0d1e2f);
-  const h4 = hash32WithSeed(`karsilas:uid:v1:p3:${trimmed}`, 0x3f4e5d6c);
-
-  const hex = `${toHex8(h1)}${toHex8(h2)}${toHex8(h3)}${toHex8(h4)}`;
-
-  // Format as RFC-4122 UUID with version nibble '5' and variant nibble '8'
-  const part1 = hex.slice(0, 8);
-  const part2 = hex.slice(8, 12);
-  const part3 = `5${hex.slice(13, 16)}`;
-  const part4 = `8${hex.slice(17, 20)}`;
-  const part5 = hex.slice(20, 32);
-
-  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+  return '';
 }
 
 export interface NicknameCandidateInputs {
@@ -78,13 +35,13 @@ export interface NicknameCandidateInputs {
   profileNickname?: string | null;
   fullName?: string | null;
   displayName?: string | null;
-  firebaseDisplayName?: string | null;
+  authDisplayName?: string | null;
   cachedNickname?: string | null;
 }
 
 /**
- * Resolves a guaranteed non-empty `nickname` string for every `public.profiles`
- * `upsert` or `update` payload so PostgreSQL NOT NULL constraints on `nickname`
+ * Resolves a guaranteed non-empty `nickname` / `display_name` string for every
+ * `public.profiles` upsert or update payload so PostgreSQL NOT NULL constraints
  * can never be violated.
  */
 export function resolveNonEmptyNickname(inputs: NicknameCandidateInputs): string {
@@ -93,7 +50,7 @@ export function resolveNonEmptyNickname(inputs: NicknameCandidateInputs): string
     inputs.profileNickname,
     inputs.fullName,
     inputs.displayName,
-    inputs.firebaseDisplayName,
+    inputs.authDisplayName,
     inputs.cachedNickname,
   ];
   for (const candidate of ordered) {
@@ -121,32 +78,38 @@ export interface PersistedUserPrefs {
   themePreference?: string;
 }
 
-export function cacheUserNickname(rawUserId: string, nickname: string | null | undefined): void {
+function normalizeCacheKey(rawUserId: string): string {
   const uuid = toSupabaseUuid(rawUserId);
+  if (uuid) return uuid;
+  return typeof rawUserId === 'string' ? rawUserId.trim().toLowerCase() : '';
+}
+
+export function cacheUserNickname(rawUserId: string, nickname: string | null | undefined): void {
+  const key = normalizeCacheKey(rawUserId);
   const clean = typeof nickname === 'string' ? nickname.trim() : '';
-  if (!uuid || !clean) return;
-  nicknameMemoryCache.set(uuid, clean);
-  savePersistedUserPrefs(uuid, { nickname: clean });
+  if (!key || !clean) return;
+  nicknameMemoryCache.set(key, clean);
+  savePersistedUserPrefs(key, { nickname: clean });
 }
 
 export function getCachedUserNickname(rawUserId: string): string | null {
-  const uuid = toSupabaseUuid(rawUserId);
-  if (!uuid) return null;
-  const fromMem = nicknameMemoryCache.get(uuid);
+  const key = normalizeCacheKey(rawUserId);
+  if (!key) return null;
+  const fromMem = nicknameMemoryCache.get(key);
   if (fromMem) return fromMem;
-  const prefs = loadPersistedUserPrefs(uuid);
+  const prefs = loadPersistedUserPrefs(key);
   if (prefs.nickname && prefs.nickname.trim()) {
-    nicknameMemoryCache.set(uuid, prefs.nickname.trim());
+    nicknameMemoryCache.set(key, prefs.nickname.trim());
     return prefs.nickname.trim();
   }
   return null;
 }
 
 export function loadPersistedUserPrefs(rawUserId: string): PersistedUserPrefs {
-  const uuid = toSupabaseUuid(rawUserId);
-  if (!uuid || typeof window === 'undefined') return {};
+  const key = normalizeCacheKey(rawUserId);
+  if (!key || typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(`${USER_PREFS_PREFIX}${uuid}`);
+    const raw = window.localStorage.getItem(`${USER_PREFS_PREFIX}${key}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? (parsed as PersistedUserPrefs) : {};
@@ -159,21 +122,21 @@ export function savePersistedUserPrefs(
   rawUserId: string,
   patch: Partial<PersistedUserPrefs>
 ): PersistedUserPrefs {
-  const uuid = toSupabaseUuid(rawUserId);
-  if (!uuid) return {};
-  const existing = loadPersistedUserPrefs(uuid);
+  const key = normalizeCacheKey(rawUserId);
+  if (!key) return {};
+  const existing = loadPersistedUserPrefs(key);
   const next: PersistedUserPrefs = { ...existing };
-  for (const [key, value] of Object.entries(patch)) {
+  for (const [field, value] of Object.entries(patch)) {
     if (value !== undefined) {
-      (next as Record<string, unknown>)[key] = value;
+      (next as Record<string, unknown>)[field] = value;
     }
   }
   if (typeof next.nickname === 'string' && next.nickname.trim()) {
-    nicknameMemoryCache.set(uuid, next.nickname.trim());
+    nicknameMemoryCache.set(key, next.nickname.trim());
   }
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(`${USER_PREFS_PREFIX}${uuid}`, JSON.stringify(next));
+      window.localStorage.setItem(`${USER_PREFS_PREFIX}${key}`, JSON.stringify(next));
     } catch {
       // ignore storage quota errors
     }

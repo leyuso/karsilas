@@ -34,7 +34,6 @@ import {
   buildSessionFromSupabaseUser,
   restoreSupabaseSession,
   signOutAccount,
-  syncGoogleSessionStorage,
   type AuthSession,
 } from './services/authService';
 import {
@@ -54,8 +53,7 @@ import {
   saveSelectiveVisibilityPref,
 } from './services/complianceService';
 import { resolveUploadedPhotoUrl } from './services/avatarUrlService';
-import { supabase } from './lib/supabase';
-import { auth as firebaseAuth } from './lib/firebase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   cacheUserNickname,
   loadPersistedUserPrefs,
@@ -686,12 +684,34 @@ export default function App() {
       cleanAuthUrlParams();
     };
 
+    let initialAuthResolved = false;
+
+    const finishAuthLoading = () => {
+      initialAuthResolved = true;
+      if (!cancelled) setAuthLoading(false);
+    };
+
+    const applyAuthenticatedUser = (sbUser: {
+      id: string;
+      email?: string | null;
+      app_metadata?: Record<string, unknown>;
+      user_metadata?: Record<string, unknown>;
+    }) => {
+      if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
+      void buildSessionFromSupabaseUser(sbUser).then(async (built) => {
+        if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
+        setAuthSession(built);
+        await hydrateLiveUserData(built);
+        finishAuthLoading();
+      });
+    };
+
     const { data: listener } = supabase.auth.onAuthStateChange((event, sbSession) => {
       if (cancelled) return;
 
       if (event === 'PASSWORD_RECOVERY') {
         enterRecoveryMode();
-        setAuthLoading(false);
+        finishAuthLoading();
         return;
       }
 
@@ -708,27 +728,39 @@ export default function App() {
         setNotifications([]);
         setTopBanner(null);
         setActiveMatchId(null);
+        finishAuthLoading();
         return;
       }
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && sbSession?.user) {
-        // Keep recovery screen active while user sets their new password
+      if (event === 'INITIAL_SESSION') {
+        if (sbSession?.user) {
+          applyAuthenticatedUser(sbSession.user);
+        } else if (urlState.status === 'none') {
+          setAuthSession(null);
+          finishAuthLoading();
+        }
+        return;
+      }
+
+      if (
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') &&
+        sbSession?.user
+      ) {
         if (isPasswordRecoveryRef.current) return;
-        // While Step 1 registration is transitioning to Step 2 ("Profilini Tamamla"),
-        // let handleSignedUp drive the session & photo setup state without skipping Step 2.
         if (isSigningUpRef.current) return;
-        void buildSessionFromSupabaseUser(sbSession.user).then((built) => {
-          if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
-          setAuthSession(built);
-          void hydrateLiveUserData(built);
-        });
+        applyAuthenticatedUser(sbSession.user);
       }
     });
 
     const bootstrap = async () => {
+      if (!isSupabaseConfigured) {
+        finishAuthLoading();
+        return;
+      }
+
       if (urlState.status === 'error') {
         failRecoveryLink(urlState.errorMessage);
-        setAuthLoading(false);
+        finishAuthLoading();
         return;
       }
 
@@ -744,7 +776,7 @@ export default function App() {
           enterRecoveryMode();
           cleanAuthUrlParams();
         }
-        setAuthLoading(false);
+        finishAuthLoading();
         return;
       }
 
@@ -755,17 +787,29 @@ export default function App() {
           const { error } = await supabase.auth.exchangeCodeForSession(urlState.code);
           if (cancelled) return;
           if (error) {
-            failRecoveryLink();
-            setAuthLoading(false);
+            failRecoveryLink(
+              urlState.type === 'recovery'
+                ? RECOVERY_LINK_EXPIRED_ERROR
+                : 'Oturum doğrulanamadı. Lütfen tekrar giriş yap.'
+            );
+            finishAuthLoading();
             return;
           }
         }
         cleanAuthUrlParams();
         if (isPasswordRecoveryRef.current || urlState.type === 'recovery') {
           enterRecoveryMode();
-          setAuthLoading(false);
+          finishAuthLoading();
           return;
         }
+        // OAuth/PKCE session is emitted through `onAuthStateChange` ('SIGNED_IN')
+        const { data: postCodeData } = await supabase.auth.getSession();
+        if (!cancelled && postCodeData.session?.user) {
+          applyAuthenticatedUser(postCodeData.session.user);
+        } else {
+          finishAuthLoading();
+        }
+        return;
       }
 
       if (urlState.status === 'implicit_recovery') {
@@ -780,22 +824,25 @@ export default function App() {
             if (cancelled) return;
             if (error) {
               failRecoveryLink();
-              setAuthLoading(false);
+              finishAuthLoading();
               return;
             }
           }
         }
-        setAuthLoading(false);
+        finishAuthLoading();
         return;
       }
 
-      const restored = await restoreSupabaseSession();
-      if (cancelled) return;
-      if (restored && !isPasswordRecoveryRef.current) {
-        setAuthSession(restored);
-        await hydrateLiveUserData(restored);
+      // Safety fallback in case INITIAL_SESSION has not fired yet
+      if (!initialAuthResolved) {
+        const { data } = await supabase.auth.getSession();
+        if (cancelled) return;
+        if (data.session?.user && !isPasswordRecoveryRef.current) {
+          applyAuthenticatedUser(data.session.user);
+        } else {
+          finishAuthLoading();
+        }
       }
-      setAuthLoading(false);
     };
 
     const handleHashChange = () => {
@@ -918,7 +965,7 @@ export default function App() {
   // 3b. Nearby Active Users Count via hardened `get_nearby_profiles({ p_band })` (only when visible)
   const refreshNearbyActiveCount = useCallback(
     async (options?: { bandOverride?: DistanceBand }) => {
-      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+      const uid = userRef.current.id || authSession?.userId;
       if (!uid || !isVisibleRef.current) return;
 
       const activeBand = options?.bandOverride ?? distanceBandRef.current;
@@ -947,7 +994,7 @@ export default function App() {
       forceLocationUpload?: boolean;
       bandOverride?: DistanceBand;
     }) => {
-      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+      const uid = userRef.current.id || authSession?.userId;
       if (!isVisibleRef.current || !uid) return;
 
       const activeBand = options?.bandOverride ?? distanceBandRef.current;
@@ -1285,9 +1332,7 @@ export default function App() {
 
   const markMatchIncomingMessagesRead = useCallback(
     (matchId: string) => {
-      const uid = toSupabaseUuid(
-        authSession?.userId || userRef.current.id || firebaseAuth.currentUser?.uid || ''
-      );
+      const uid = toSupabaseUuid(authSession?.userId || userRef.current.id || '');
       if (!uid || !matchId) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
 
@@ -1364,9 +1409,7 @@ export default function App() {
       setOnlineUserIds(new Set());
       return;
     }
-    const currentUid = toSupabaseUuid(
-      authSession.userId || firebaseAuth.currentUser?.uid || ''
-    );
+    const currentUid = toSupabaseUuid(authSession.userId || '');
     if (!currentUid) return;
 
     let cancelled = false;
@@ -1463,9 +1506,7 @@ export default function App() {
       activeChatRoomChannelRef.current = null;
       return;
     }
-    const currentUid = toSupabaseUuid(
-      authSession.userId || firebaseAuth.currentUser?.uid || ''
-    );
+    const currentUid = toSupabaseUuid(authSession.userId || '');
     if (!currentUid) return;
 
     const roomChannel = supabase.channel(`chat-room:${activeMatchId}`, {
@@ -1530,9 +1571,7 @@ export default function App() {
       }
       typingLastSentRef.current = 0;
       const roomChannel = activeChatRoomChannelRef.current;
-      const currentUid = toSupabaseUuid(
-        authSession?.userId || userRef.current.id || firebaseAuth.currentUser?.uid || ''
-      );
+      const currentUid = toSupabaseUuid(authSession?.userId || userRef.current.id || '');
       if (!roomChannel || !currentUid || activeMatchIdRef.current !== matchId) return;
       void roomChannel.send({
         type: 'broadcast',
@@ -1546,9 +1585,7 @@ export default function App() {
   const handleUserTyping = useCallback(
     (matchId: string) => {
       const roomChannel = activeChatRoomChannelRef.current;
-      const currentUid = toSupabaseUuid(
-        authSession?.userId || userRef.current.id || firebaseAuth.currentUser?.uid || ''
-      );
+      const currentUid = toSupabaseUuid(authSession?.userId || userRef.current.id || '');
       if (!roomChannel || !currentUid || activeMatchIdRef.current !== matchId) return;
 
       const nowMs = Date.now();
@@ -2804,9 +2841,7 @@ export default function App() {
   const handleUpdateProfile = async (
     updates: Partial<CurrentUserProfile>
   ): Promise<{ ok: boolean; error?: string }> => {
-    const resolvedSupabaseUserId = toSupabaseUuid(
-      userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid || ''
-    );
+    const resolvedSupabaseUserId = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
     const nextUser: CurrentUserProfile = {
       ...userRef.current,
       ...updates,
@@ -2856,7 +2891,6 @@ export default function App() {
       photoUrls: uploadedPhotoUrls,
     };
     setAuthSession((prev) => (prev ? { ...prev, ...sessionPatch } : prev));
-    syncGoogleSessionStorage(sessionPatch);
 
     showToast('Profilin güncellendi!');
     return { ok: true };
@@ -2874,21 +2908,13 @@ export default function App() {
     distanceBandRef.current = nextBand;
     setDistanceBand(nextBand);
     const legacyMeters = distanceBandToLegacyMeters(nextBand);
-    const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+    const uid = userRef.current.id || authSession?.userId;
     if (uid) {
       savePersistedUserPrefs(uid, { distanceBand: nextBand, radiusMeters: legacyMeters });
       setAuthSession((prev) => (prev ? { ...prev, radiusMeters: legacyMeters } : prev));
-      syncGoogleSessionStorage({ radiusMeters: legacyMeters });
     }
-    if (isAuthenticated && uid) {
-      void patchUserProfileFieldsInSupabase({
-        userId: uid,
-        nickname: userRef.current.firstName || authSession?.nickname,
-        radiusMeters: legacyMeters,
-      });
-      if (isVisibleRef.current) {
-        void refreshNearbyProfiles({ bandOverride: nextBand, syncOwnFirst: false });
-      }
+    if (isAuthenticated && uid && isVisibleRef.current) {
+      void refreshNearbyProfiles({ bandOverride: nextBand, syncOwnFirst: false });
     }
     showToast(`Mesafe bandı "${getDistanceBandLabel(nextBand)}" olarak ayarlandı.`);
   };
@@ -2906,7 +2932,7 @@ export default function App() {
     const next = !selectiveVisibilityEnabled;
     setSelectiveVisibilityEnabled(next);
     saveSelectiveVisibilityPref(next);
-    const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+    const uid = userRef.current.id || authSession?.userId;
     if (uid) {
       savePersistedUserPrefs(uid, { selectiveVisibilityEnabled: next });
       if (isAuthenticated) {
@@ -2927,7 +2953,7 @@ export default function App() {
   const handleChangeTheme = useCallback(
     (next: ThemePreference) => {
       setThemePreference(next);
-      const uid = userRef.current.id || authSession?.userId || firebaseAuth.currentUser?.uid;
+      const uid = userRef.current.id || authSession?.userId;
       if (uid) {
         savePersistedUserPrefs(uid, { themePreference: next });
         if (isAuthenticated) {

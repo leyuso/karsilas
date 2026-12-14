@@ -82,7 +82,6 @@ import {
   unsubscribeFromPushNotifications,
   type PushSubscriptionStatus,
 } from '../utils/pushNotifications';
-import { auth as firebaseAuth } from '../lib/firebase';
 import { toSupabaseUuid } from '../utils/userId';
 
 const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
@@ -228,7 +227,7 @@ export function ProfileScreen({
     };
   }, [pushSyncVersion]);
 
-  const resolvedSupabaseUserId = toSupabaseUuid(user.id || firebaseAuth.currentUser?.uid || '');
+  const resolvedSupabaseUserId = toSupabaseUuid(user.id || '');
 
   const handleToggleWebPush = async () => {
     if (pushBusy) return;

@@ -8,7 +8,7 @@ import {
   mapNotificationRowWithProfile,
   truncateNotificationBody,
 } from './notificationService';
-import { mapFirebaseGoogleAuthError } from './authService';
+import { mapSupabaseAuthError } from './authService';
 import type { AppNotification } from '../types/radar';
 
 describe('notificationService — real-time notifications, Turkish timestamps & countdown thresholds', () => {
@@ -103,17 +103,17 @@ describe('notificationService — real-time notifications, Turkish timestamps & 
     );
   });
 
-  it('maps Firebase Google Auth error codes to friendly Turkish messages', () => {
+  it('maps Supabase Google OAuth and Auth error messages to friendly Turkish copy', () => {
     assert.equal(
-      mapFirebaseGoogleAuthError('auth/popup-closed-by-user'),
-      'Google giriş penceresi kapatıldı.'
+      mapSupabaseAuthError('access_denied'),
+      'Google giriş işlemi iptal edildi.'
     );
     assert.ok(
-      mapFirebaseGoogleAuthError('auth/popup-blocked').includes('açılır pencere')
+      mapSupabaseAuthError('Unsupported provider').includes('Google')
     );
     assert.ok(
-      mapFirebaseGoogleAuthError('auth/unauthorized-domain').includes('yetkilendirilmemiş')
+      mapSupabaseAuthError('network error').includes('Bağlantı')
     );
-    assert.ok(mapFirebaseGoogleAuthError('unknown-error').includes('tekrar dene'));
+    assert.ok(mapSupabaseAuthError(undefined).includes('tekrar dene'));
   });
 });

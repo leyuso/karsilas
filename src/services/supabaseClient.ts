@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { SUPABASE_KEY, SUPABASE_URL, supabase } from '../lib/supabase';
+import { isValidSupabaseClientEnv, supabase } from '../lib/supabase';
 
 export type SupabaseConnectionStatus = 'checking' | 'connected' | 'local_demo';
 
@@ -9,14 +9,19 @@ export interface SupabaseEnvConfig {
   isConfigured: boolean;
 }
 
+/**
+ * Reads client-safe Supabase configuration strictly from `VITE_SUPABASE_URL`
+ * and `VITE_SUPABASE_ANON_KEY` (never `service_role`, never hardcoded keys).
+ */
 export function readSupabaseEnv(
-  env: Record<string, string | undefined> = import.meta.env as Record<string, string | undefined>
+  env: Record<string, string | undefined> = (import.meta.env ?? {}) as Record<
+    string,
+    string | undefined
+  >
 ): SupabaseEnvConfig {
-  const url = (env.VITE_SUPABASE_URL || SUPABASE_URL || '').trim();
-  const anonKey = (env.VITE_SUPABASE_ANON_KEY || SUPABASE_KEY || '').trim();
-
-  const isValidUrl = url.startsWith('https://') || url.startsWith('http://');
-  const isConfigured = isValidUrl && anonKey.length > 16;
+  const url = (env.VITE_SUPABASE_URL ?? '').trim();
+  const anonKey = (env.VITE_SUPABASE_ANON_KEY ?? '').trim();
+  const isConfigured = isValidSupabaseClientEnv(url, anonKey);
 
   return {
     url: isConfigured ? url : null,
@@ -37,7 +42,7 @@ export async function verifySupabaseConnection(): Promise<{
   if (!config.isConfigured) {
     return {
       status: 'local_demo',
-      detail: 'Yerel demo modunda çalışıyor.',
+      detail: 'Sunucu yapılandırması bekleniyor.',
     };
   }
 

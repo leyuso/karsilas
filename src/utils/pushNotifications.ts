@@ -1,5 +1,4 @@
 import { supabase } from '../lib/supabase';
-import { auth as firebaseAuth } from '../lib/firebase';
 import { parseMissingColumnFromPostgrestError } from '../services/radarDiscoveryService';
 import { toSupabaseUuid } from './userId';
 
@@ -172,19 +171,22 @@ export async function getCurrentPushState(): Promise<PushSubscriptionStatus> {
   }
 }
 
-function resolvePushSupabaseUserId(explicitUserId?: string | null): string {
-  const raw =
-    (typeof explicitUserId === 'string' && explicitUserId.trim()) ||
-    firebaseAuth.currentUser?.uid ||
-    '';
-  return toSupabaseUuid(raw);
+async function resolvePushSupabaseUserId(explicitUserId?: string | null): Promise<string> {
+  const explicit = typeof explicitUserId === 'string' ? toSupabaseUuid(explicitUserId) : '';
+  if (explicit) return explicit;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return toSupabaseUuid(data.session?.user?.id ?? '');
+  } catch {
+    return '';
+  }
 }
 
 async function upsertPushSubscriptionRecord(
   userId: string,
   serialized: SerializedPushSubscription
 ): Promise<{ ok: boolean; error?: string }> {
-  const supabaseUserId = resolvePushSupabaseUserId(userId);
+  const supabaseUserId = await resolvePushSupabaseUserId(userId);
   if (!supabaseUserId) {
     return { ok: false, error: 'Bildirim aboneliği için kullanıcı kimliği bulunamadı.' };
   }
@@ -244,7 +246,7 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
     };
   }
 
-  const supabaseUserId = resolvePushSupabaseUserId(userId);
+  const supabaseUserId = await resolvePushSupabaseUserId(userId);
   if (!supabaseUserId) {
     return {
       ok: false,
@@ -342,7 +344,7 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
       await subscription.unsubscribe();
     }
 
-    const supabaseUserId = resolvePushSupabaseUserId(userId);
+    const supabaseUserId = await resolvePushSupabaseUserId(userId);
     if (endpoint) {
       const { error } = await supabase
         .from('push_subscriptions')

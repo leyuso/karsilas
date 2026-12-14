@@ -1,14 +1,14 @@
 /**
- * Karşılaş Authentication Service (Live Supabase Auth + public.profiles Upsert)
- * - Direct login after registration (email confirmation disabled)
+ * Karşılaş Authentication Service (Native Supabase Auth + public.profiles Upsert)
+ * - Email/Password sign up, sign in, password reset, and Google OAuth via Supabase Auth ONLY
  * - Strict 18+ age verification via birth date
  * - Strong password policy (8+ chars, uppercase, lowercase, number, special char)
  * - Two-step registration: Step 1 Account Details -> Step 2 Profile Photos (up to 3)
+ * - Every registration upserts own row in `public.profiles` with `id: session.user.id`,
+ *   `display_name`, `nickname`, `full_name`, `gender`, `birth_date` (YYYY-MM-DD), and `kvkk_accepted_at`
  */
 
-import { signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
-import { auth as firebaseAuth, googleProvider } from '../lib/firebase';
-import { supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   checkProfanityOrAbuse,
   findPresetAvatar,
@@ -32,7 +32,7 @@ import {
   RECOVERY_LINK_EXPIRED_ERROR,
   validateRecoveryNewPassword,
 } from './passwordRecoveryService';
-import { cacheUserNickname, toSupabaseUuid } from '../utils/userId';
+import { cacheUserNickname } from '../utils/userId';
 
 export interface AuthSession {
   userId: string;
@@ -52,8 +52,6 @@ export interface AuthSession {
   provider?: 'email' | 'google';
   signedInAt: number;
 }
-
-export const GOOGLE_SESSION_STORAGE_KEY = 'karsilas_google_session_v1';
 
 export interface SignUpPhotoInput {
   id: string;
@@ -95,6 +93,7 @@ export interface AuthActionResult {
   error?: string;
   info?: string;
   session?: AuthSession;
+  redirecting?: boolean;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -107,6 +106,9 @@ export const MIN_PASSWORD_LENGTH = 8;
 
 export const UNDERAGE_WARNING_MESSAGE =
   "Karşılaş'a katılabilmek için en az 18 yaşında olmalısın.";
+
+const MISSING_CONFIG_ERROR =
+  'Sunucu bağlantısı yapılandırılmamış. Lütfen daha sonra tekrar dene.';
 
 export function normalizeEmail(raw: string): string {
   return raw.trim().toLocaleLowerCase('tr-TR');
@@ -307,6 +309,32 @@ export function validatePasswordChange(
   return { valid: true };
 }
 
+export function mapSupabaseAuthError(message?: string | null, fallback?: string): string {
+  const msg = (message ?? '').toLowerCase();
+  if (msg.includes('invalid login credentials')) {
+    return 'E-posta veya şifre hatalı.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'E-posta adresin henüz doğrulanmamış. Gelen kutunu kontrol et.';
+  }
+  if (msg.includes('already registered') || msg.includes('already exists')) {
+    return 'Bu e-posta adresiyle kayıtlı bir hesap zaten var. Giriş Yap sekmesini dene.';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many requests')) {
+    return 'Çok fazla deneme yapıldı. Lütfen kısa süre sonra tekrar dene.';
+  }
+  if (msg.includes('provider is not enabled') || msg.includes('unsupported provider')) {
+    return 'Google ile giriş şu anda etkin değil. Lütfen e-posta ile devam et.';
+  }
+  if (msg.includes('access_denied') || msg.includes('canceled') || msg.includes('cancelled')) {
+    return 'Google giriş işlemi iptal edildi.';
+  }
+  if (msg.includes('network') || msg.includes('fetch')) {
+    return 'Bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.';
+  }
+  return message?.trim() || fallback || 'İşlem tamamlanamadı. Lütfen tekrar dene.';
+}
+
 function normalizeIntent(raw?: string | null): IntentId {
   if (raw === 'coffee' || raw === 'cowork' || raw === 'event' || raw === 'social') {
     return raw;
@@ -326,16 +354,57 @@ function normalizeRadius(raw?: number | null): RadiusMeters {
 
 function extractPhotoUrlsFromMetadata(meta?: Record<string, unknown>): string[] {
   const raw = meta?.photo_urls;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .slice(0, 3);
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .slice(0, 3);
+  }
+  const oauthPicture =
+    typeof meta?.avatar_url === 'string'
+      ? meta.avatar_url
+      : typeof meta?.picture === 'string'
+        ? meta.picture
+        : '';
+  return oauthPicture.trim() ? [oauthPicture.trim()] : [];
+}
+
+/**
+ * Builds the exact `public.profiles` registration payload matching the hardened schema.
+ */
+export function buildRegistrationProfilePayload(params: {
+  userId: string;
+  fullName: string;
+  gender: Gender;
+  birthDate: string;
+  profession?: string;
+  photos?: string[];
+  kvkkAcceptedAt?: string;
+}) {
+  const cleanName = params.fullName.trim() || 'Kullanıcı';
+  const cleanPhotos = sanitizeProfilePhotoUrls(params.photos ?? []);
+  const computedAge = calculateAgeFromBirthDate(params.birthDate);
+
+  return {
+    userId: params.userId,
+    displayName: cleanName,
+    nickname: cleanName,
+    birthDate: params.birthDate.trim(),
+    age: computedAge !== null && computedAge >= 18 ? computedAge : undefined,
+    gender: params.gender,
+    profession: params.profession?.trim() || undefined,
+    category: 'coffee' as IntentId,
+    statusNote: 'Şu an yakın çevrede sohbete açığım.',
+    avatarUrl: cleanPhotos[0] ?? null,
+    photos: cleanPhotos,
+    kvkkAcceptedAt: params.kvkkAcceptedAt ?? new Date().toISOString(),
+  };
 }
 
 export async function buildSessionFromSupabaseUser(
   user: {
     id: string;
     email?: string | null;
+    app_metadata?: Record<string, unknown>;
     user_metadata?: Record<string, unknown>;
   },
   fallbackNickname?: string,
@@ -344,16 +413,21 @@ export async function buildSessionFromSupabaseUser(
     gender?: Gender;
     profession?: string;
     birthDate?: string;
+    kvkkAcceptedAt?: string;
   }
 ): Promise<AuthSession> {
   const metaNick =
-    typeof user.user_metadata?.full_name === 'string'
-      ? user.user_metadata.full_name
-      : typeof user.user_metadata?.nickname === 'string'
-        ? user.user_metadata.nickname
-        : typeof user.user_metadata?.first_name === 'string'
-          ? user.user_metadata.first_name
-          : '';
+    typeof user.user_metadata?.display_name === 'string'
+      ? user.user_metadata.display_name
+      : typeof user.user_metadata?.full_name === 'string'
+        ? user.user_metadata.full_name
+        : typeof user.user_metadata?.name === 'string'
+          ? user.user_metadata.name
+          : typeof user.user_metadata?.nickname === 'string'
+            ? user.user_metadata.nickname
+            : typeof user.user_metadata?.first_name === 'string'
+              ? user.user_metadata.first_name
+              : '';
 
   const metaGender = normalizeGender(user.user_metadata?.gender);
   const metaProfession =
@@ -365,8 +439,12 @@ export async function buildSessionFromSupabaseUser(
       ? user.user_metadata.birth_date.trim()
       : '';
 
+  const provider: 'email' | 'google' =
+    user.app_metadata?.provider === 'google' ? 'google' : 'email';
+
   const profileRow = await fetchUserProfileFromSupabase(user.id);
   const resolvedNickname =
+    (profileRow?.display_name ?? '').trim() ||
     (profileRow?.full_name ?? '').trim() ||
     (profileRow?.nickname ?? '').trim() ||
     (fallbackNickname ?? '').trim() ||
@@ -381,7 +459,8 @@ export async function buildSessionFromSupabaseUser(
     metaProfession ||
     undefined;
 
-  const rawBirthDate = overrides?.birthDate || profileRow?.birth_date || metaBirthDate || undefined;
+  const rawBirthDate =
+    overrides?.birthDate || profileRow?.birth_date || metaBirthDate || undefined;
   const computedAge = rawBirthDate ? calculateAgeFromBirthDate(rawBirthDate) : null;
   const resolvedAge =
     computedAge !== null && computedAge >= 18
@@ -401,8 +480,6 @@ export async function buildSessionFromSupabaseUser(
   );
   const genderDefaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
 
-  // Hydrate permanent public photo URLs directly from `public.profiles` (`photos` + `avatar_url`),
-  // falling back to valid auth metadata URLs only if DB columns are empty. Filters out dead `blob:` / base64 URLs.
   const dbPhotoUrls = sanitizeProfilePhotoUrls(profileRow?.photos, profileRow?.avatar_url);
   const metaPhotoUrls = sanitizeProfilePhotoUrls(extractPhotoUrlsFromMetadata(user.user_metadata));
   const explicitCleanUrls = sanitizeProfilePhotoUrls(explicitPhotoUrls ?? []);
@@ -435,10 +512,9 @@ export async function buildSessionFromSupabaseUser(
   cacheUserNickname(user.id, resolvedNickname);
   saveLocalUserPhotoUrls(user.id, persistedPhotoUrls);
 
-  // Always sync full profile fields to public.profiles on login / app open so existing
-  // accounts immediately populate nickname, age, birth_date, profession, category, bio, avatar_url, photos.
   const needsProfileSync =
     !profileRow ||
+    !(profileRow.display_name ?? '').trim() ||
     !(profileRow.nickname ?? '').trim() ||
     (resolvedAge !== undefined && profileRow.age !== resolvedAge) ||
     (rawBirthDate !== undefined && !profileRow.birth_date) ||
@@ -450,6 +526,7 @@ export async function buildSessionFromSupabaseUser(
   if (needsProfileSync) {
     await ensureUserProfileUpsert({
       userId: user.id,
+      displayName: resolvedNickname,
       nickname: resolvedNickname,
       birthDate: rawBirthDate,
       age: resolvedAge,
@@ -462,7 +539,9 @@ export async function buildSessionFromSupabaseUser(
         ? formatPresetAvatarValue(savedPresetAvatar.id)
         : (persistedPhotoUrls[0] ?? null),
       photos: persistedPhotoUrls,
-      radiusMeters: resolvedRadius,
+      kvkkAcceptedAt: !profileRow
+        ? (overrides?.kvkkAcceptedAt ?? new Date().toISOString())
+        : undefined,
     });
   }
 
@@ -481,240 +560,58 @@ export async function buildSessionFromSupabaseUser(
     radiusMeters: resolvedRadius,
     isNewAccount: false,
     isDemoSession: false,
+    provider,
     signedInAt: Date.now(),
   };
 }
 
-export function mapFirebaseGoogleAuthError(code?: string): string {
-  switch (code) {
-    case 'auth/popup-closed-by-user':
-      return 'Google giriş penceresi kapatıldı.';
-    case 'auth/cancelled-popup-request':
-      return 'Google giriş işlemi iptal edildi.';
-    case 'auth/popup-blocked':
-      return 'Tarayıcı açılır pencereyi engelledi. Lütfen açılır pencerelere izin verip tekrar dene.';
-    case 'auth/unauthorized-domain':
-      return 'Bu alan adı Google ile giriş için yetkilendirilmemiş.';
-    case 'auth/network-request-failed':
-      return 'Ağ bağlantısı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.';
-    case 'auth/account-exists-with-different-credential':
-      return 'Bu e-posta adresi farklı bir giriş yöntemiyle zaten kayıtlı.';
-    default:
-      return 'Google ile giriş yapılamadı. Lütfen tekrar dene.';
+/**
+ * Initiates native Supabase Google OAuth flow.
+ * Redirects to Google and returns to `window.location.origin`, where
+ * `supabase.auth.onAuthStateChange` establishes the active session.
+ */
+export async function signInWithSupabaseGoogle(): Promise<AuthActionResult> {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
   }
-}
 
-function saveGoogleSessionToStorage(session: AuthSession): void {
   try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(GOOGLE_SESSION_STORAGE_KEY, JSON.stringify(session));
-    }
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function loadGoogleSessionFromStorage(): AuthSession | null {
-  try {
-    if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(GOOGLE_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AuthSession>;
-    if (!parsed.userId || !parsed.nickname) return null;
-    const normalizedUserId = toSupabaseUuid(parsed.userId);
-    if (!normalizedUserId) return null;
-    const session: AuthSession = {
-      userId: normalizedUserId,
-      email: parsed.email ?? '',
-      nickname: parsed.nickname,
-      age: parsed.age,
-      birthDate: parsed.birthDate,
-      gender: parsed.gender,
-      profession: parsed.profession,
-      category: parsed.category ?? 'coffee',
-      statusNote: parsed.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
-      avatarUrl: parsed.avatarUrl,
-      photoUrls: parsed.photoUrls,
-      radiusMeters: parsed.radiusMeters ?? 500,
-      isNewAccount: false,
-      isDemoSession: false,
+    const redirectTo =
+      typeof window !== 'undefined' ? window.location.origin : undefined;
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      signedInAt: parsed.signedInAt ?? Date.now(),
-    };
-    if (parsed.userId !== normalizedUserId) {
-      saveGoogleSessionToStorage(session);
-    }
-    return session;
-  } catch {
-    return null;
-  }
-}
-
-function clearGoogleSessionFromStorage(): void {
-  try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(GOOGLE_SESSION_STORAGE_KEY);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function syncGoogleSessionStorage(updates: Partial<AuthSession>): void {
-  const existing = loadGoogleSessionFromStorage();
-  if (!existing) return;
-  saveGoogleSessionToStorage({ ...existing, ...updates });
-}
-
-export async function signInWithFirebaseGoogle(): Promise<AuthActionResult> {
-  try {
-    const credential = await signInWithPopup(firebaseAuth, googleProvider);
-    const fbUser = credential.user;
-
-    if (!fbUser?.uid) {
-      return { ok: false, error: 'Google hesabı doğrulanamadı. Lütfen tekrar dene.' };
-    }
-
-    const supabaseUserId = toSupabaseUuid(fbUser.uid);
-    const email = (fbUser.email ?? '').trim();
-    const displayName =
-      (fbUser.displayName ?? '').trim() ||
-      (email ? email.split('@')[0].slice(0, 30) : 'Karşılaş Kullanıcısı');
-    const photoUrl = fbUser.photoURL?.trim() || undefined;
-
-    const existingRow = await fetchUserProfileFromSupabase(supabaseUserId).catch(() => null);
-    const resolvedNickname =
-      (existingRow?.nickname ?? '').trim() ||
-      (existingRow?.full_name ?? '').trim() ||
-      displayName;
-    const resolvedGender = normalizeGender(existingRow?.gender);
-    const resolvedProfession = existingRow?.profession?.trim() || undefined;
-    const resolvedBirthDate = existingRow?.birth_date || undefined;
-    const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
-    const resolvedAge =
-      computedAge !== null && computedAge >= 18
-        ? computedAge
-        : typeof existingRow?.age === 'number' && existingRow.age >= 18
-          ? Math.round(existingRow.age)
-          : undefined;
-    const resolvedCategory = normalizeIntent(existingRow?.category);
-    const resolvedStatusNote =
-      (existingRow?.bio ?? '').trim() ||
-      (existingRow?.status_note ?? '').trim() ||
-      'Şu an yakın çevrede sohbete açığım.';
-
-    const dbPhotos = sanitizeProfilePhotoUrls(existingRow?.photos, existingRow?.avatar_url);
-    const savedPreset =
-      findPresetAvatar(existingRow?.avatar_id) ?? findPresetAvatar(existingRow?.avatar_url);
-    const mergedPhotos =
-      dbPhotos.length > 0
-        ? dbPhotos
-        : !savedPreset && photoUrl && isValidPersistablePhotoUrl(photoUrl)
-          ? [photoUrl]
-          : [];
-    const defaultAvatar = getDefaultAvatarForGender(resolvedGender).src;
-    const resolvedAvatarUrl = savedPreset
-      ? formatPresetAvatarValue(savedPreset.id)
-      : (mergedPhotos[0] ?? defaultAvatar);
-    const finalPhotoUrls =
-      mergedPhotos.length > 0 ? mergedPhotos : [savedPreset?.src ?? defaultAvatar];
-
-    cacheUserNickname(supabaseUserId, resolvedNickname);
-
-    const session: AuthSession = {
-      userId: supabaseUserId,
-      email,
-      nickname: resolvedNickname,
-      age: resolvedAge,
-      birthDate: resolvedBirthDate,
-      gender: resolvedGender,
-      profession: resolvedProfession,
-      category: resolvedCategory,
-      statusNote: resolvedStatusNote,
-      avatarUrl: resolvedAvatarUrl,
-      photoUrls: finalPhotoUrls,
-      radiusMeters: normalizeRadius(
-        typeof existingRow?.radius_meters === 'number' ? existingRow.radius_meters : 500
-      ),
-      isNewAccount: false,
-      isDemoSession: false,
-      provider: 'google',
-      signedInAt: Date.now(),
-    };
-
-    saveGoogleSessionToStorage(session);
-
-    // Best-effort profile sync to Supabase public.profiles using deterministic UUID
-    void ensureUserProfileUpsert({
-      userId: supabaseUserId,
-      nickname: session.nickname,
-      birthDate: session.birthDate,
-      age: session.age,
-      gender: session.gender,
-      profession: session.profession,
-      category: session.category,
-      statusNote: session.statusNote,
-      avatarId: savedPreset ? savedPreset.id : null,
-      avatarUrl: savedPreset
-        ? formatPresetAvatarValue(savedPreset.id)
-        : (mergedPhotos[0] ?? null),
-      photos: mergedPhotos,
-      radiusMeters: session.radiusMeters,
+      options: { redirectTo },
     });
 
-    return { ok: true, session };
-  } catch (err) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code ?? '')
-        : undefined;
+    if (error) {
+      return {
+        ok: false,
+        error: mapSupabaseAuthError(
+          error.message,
+          'Google ile giriş yapılamadı. Lütfen tekrar dene.'
+        ),
+      };
+    }
+
+    return { ok: true, redirecting: true };
+  } catch {
     return {
       ok: false,
-      error: mapFirebaseGoogleAuthError(code),
+      error: 'Google ile giriş başlatılamadı. İnternet bağlantını kontrol edip tekrar dene.',
     };
   }
 }
 
 export async function restoreSupabaseSession(): Promise<AuthSession | null> {
+  if (!isSupabaseConfigured) return null;
   try {
     const { data, error } = await supabase.auth.getSession();
     if (!error && data.session?.user) {
       return await buildSessionFromSupabaseUser(data.session.user);
     }
   } catch {
-    // fall through to check persisted Google session
+    // ignore transient session lookup errors
   }
-
-  const storedGoogle = loadGoogleSessionFromStorage();
-  if (storedGoogle) {
-    return storedGoogle;
-  }
-
-  const activeFbUser = firebaseAuth.currentUser;
-  if (activeFbUser?.uid) {
-    const supabaseUserId = toSupabaseUuid(activeFbUser.uid);
-    const email = (activeFbUser.email ?? '').trim();
-    const nickname =
-      (activeFbUser.displayName ?? '').trim() ||
-      (email ? email.split('@')[0].slice(0, 30) : 'Karşılaş Kullanıcısı');
-    const session: AuthSession = {
-      userId: supabaseUserId,
-      email,
-      nickname,
-      category: 'coffee',
-      statusNote: 'Şu an yakın çevrede sohbete açığım.',
-      avatarUrl: activeFbUser.photoURL?.trim() || getDefaultAvatarForGender(undefined).src,
-      photoUrls: activeFbUser.photoURL?.trim() ? [activeFbUser.photoURL.trim()] : [],
-      radiusMeters: 500,
-      isNewAccount: false,
-      isDemoSession: false,
-      provider: 'google',
-      signedInAt: Date.now(),
-    };
-    saveGoogleSessionToStorage(session);
-    return session;
-  }
-
   return null;
 }
 
@@ -724,6 +621,9 @@ export async function signInWithSupabase(
   const check = validateBetaSignIn(payload);
   if (!check.valid) {
     return { ok: false, error: check.error };
+  }
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
   }
 
   const email = normalizeEmail(payload.email);
@@ -735,11 +635,10 @@ export async function signInWithSupabase(
     });
 
     if (error) {
-      const msg = error.message.toLowerCase();
-      if (msg.includes('invalid login credentials')) {
-        return { ok: false, error: 'E-posta veya şifre hatalı.' };
-      }
-      return { ok: false, error: error.message || 'Giriş yapılamadı. Lütfen tekrar dene.' };
+      return {
+        ok: false,
+        error: mapSupabaseAuthError(error.message, 'Giriş yapılamadı. Lütfen tekrar dene.'),
+      };
     }
 
     if (!data.user) {
@@ -763,6 +662,9 @@ export async function signUpWithSupabase(
   if (!check.valid) {
     return { ok: false, error: check.error };
   }
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
+  }
 
   const email = normalizeEmail(payload.email);
   const fullName = payload.fullName.trim();
@@ -771,6 +673,7 @@ export async function signUpWithSupabase(
   const birthDate = payload.birthDate.trim();
   const selectedPhotos = (payload.photos ?? []).slice(0, 3);
   const defaultGenderAvatar = getDefaultAvatarForGender(gender).src;
+  const kvkkAcceptedAt = new Date().toISOString();
 
   try {
     const { data, error } = await supabase.auth.signUp({
@@ -778,35 +681,26 @@ export async function signUpWithSupabase(
       password: payload.password,
       options: {
         data: {
+          display_name: fullName,
           full_name: fullName,
           gender,
           profession: profession ?? null,
           birth_date: birthDate,
+          kvkk_accepted_at: kvkkAcceptedAt,
         },
       },
     });
 
     if (error) {
-      const msg = error.message.toLowerCase();
-      if (msg.includes('already registered') || msg.includes('already exists')) {
-        return {
-          ok: false,
-          error: 'Bu e-posta adresiyle kayıtlı bir hesap zaten var. Giriş Yap sekmesini dene.',
-        };
-      }
-      if (msg.includes('rate limit')) {
-        return {
-          ok: false,
-          error: 'Çok fazla deneme yapıldı. Lütfen kısa süre sonra tekrar dene.',
-        };
-      }
-      return { ok: false, error: error.message || 'Kayıt oluşturulamadı.' };
+      return {
+        ok: false,
+        error: mapSupabaseAuthError(error.message, 'Kayıt oluşturulamadı.'),
+      };
     }
 
     let activeUser = data.user;
     let activeSession = data.session;
 
-    // Direct sign-in fallback if signUp returned user without attaching session
     if (activeUser && !activeSession) {
       const signInRes = await supabase.auth.signInWithPassword({
         email,
@@ -822,7 +716,6 @@ export async function signUpWithSupabase(
       return { ok: false, error: 'Hesap oluşturulamadı. Lütfen tekrar dene.' };
     }
 
-    // Upload up to 3 selected profile photos to Supabase Storage `avatars` bucket
     const uploadedPhotoUrls: string[] = [];
     for (let idx = 0; idx < selectedPhotos.length; idx++) {
       const item = selectedPhotos[idx];
@@ -853,6 +746,7 @@ export async function signUpWithSupabase(
         try {
           await supabase.auth.updateUser({
             data: {
+              display_name: fullName,
               full_name: fullName,
               gender,
               profession: profession ?? null,
@@ -865,27 +759,24 @@ export async function signUpWithSupabase(
         }
       }
 
-      const computedAge = calculateAgeFromBirthDate(birthDate);
-      await ensureUserProfileUpsert({
-        userId: activeUser.id,
-        nickname: fullName,
-        birthDate,
-        age: computedAge !== null && computedAge >= 18 ? computedAge : undefined,
+      const registrationProfile = buildRegistrationProfilePayload({
+        userId: activeSession.user.id,
+        fullName,
         gender,
+        birthDate,
         profession,
-        category: 'coffee',
-        statusNote: 'Şu an yakın çevrede sohbete açığım.',
-        avatarUrl: cleanUploadedUrls[0] ?? null,
         photos: cleanUploadedUrls,
-        radiusMeters: 500,
+        kvkkAcceptedAt,
       });
+
+      await ensureUserProfileUpsert(registrationProfile);
     }
 
     const session = await buildSessionFromSupabaseUser(
       activeUser,
       fullName,
       finalPhotoUrls,
-      { gender, profession, birthDate }
+      { gender, profession, birthDate, kvkkAcceptedAt }
     );
     return { ok: true, session: { ...session, isNewAccount: true } };
   } catch {
@@ -900,7 +791,7 @@ export async function signUpWithSupabase(
  * Step 2 of registration ("Profilini Tamamla"):
  * Uploads up to 3 selected profile photos to Supabase Storage `avatars` bucket,
  * or assigns the automatic gender-based default silhouette avatar when skipped,
- * then updates `user_metadata.photo_urls`, `public.profiles.avatar_url`, and localStorage.
+ * then updates `user_metadata.photo_urls`, `public.profiles`, and localStorage.
  */
 export async function saveOnboardingPhotosForSession(
   session: AuthSession,
@@ -955,6 +846,7 @@ export async function saveOnboardingPhotosForSession(
 
     await ensureUserProfileUpsert({
       userId: session.userId,
+      displayName: session.nickname,
       nickname: session.nickname,
       birthDate: session.birthDate,
       age: session.age,
@@ -964,7 +856,6 @@ export async function saveOnboardingPhotosForSession(
       statusNote: session.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
       avatarUrl: cleanUploadedUrls[0] ?? null,
       photos: cleanUploadedUrls,
-      radiusMeters: session.radiusMeters ?? 500,
     });
 
     return { ok: true, photoUrls: finalPhotoUrls };
@@ -984,6 +875,9 @@ export async function requestPasswordReset(
   if (!check.valid) {
     return { ok: false, error: check.error };
   }
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
+  }
 
   const email = normalizeEmail(emailRaw);
   try {
@@ -995,7 +889,10 @@ export async function requestPasswordReset(
     if (error) {
       return {
         ok: false,
-        error: error.message || 'Şifre sıfırlama bağlantısı gönderilemedi.',
+        error: mapSupabaseAuthError(
+          error.message,
+          'Şifre sıfırlama bağlantısı gönderilemedi.'
+        ),
       };
     }
     return {
@@ -1080,15 +977,9 @@ export async function completePasswordRecovery(
 }
 
 export async function signOutAccount(): Promise<void> {
-  clearGoogleSessionFromStorage();
   try {
     await supabase.auth.signOut();
   } catch {
     // ignore transient signOut errors
-  }
-  try {
-    await firebaseSignOut(firebaseAuth);
-  } catch {
-    // ignore transient Firebase signOut errors
   }
 }

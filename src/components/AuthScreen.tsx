@@ -19,8 +19,8 @@ import {
   calculateAgeFromBirthDate,
   checkPasswordStrength,
   requestPasswordReset,
-  signInWithFirebaseGoogle,
   signInWithSupabase,
+  signInWithSupabaseGoogle,
   signUpWithSupabase,
   validateBetaSignUp,
   type AuthSession,
@@ -228,15 +228,19 @@ export function AuthScreen({
     setResetSuccess(null);
     setGoogleLoading(true);
 
-    const res = await signInWithFirebaseGoogle();
-    setGoogleLoading(false);
-
-    if (!res.ok || !res.session) {
+    const res = await signInWithSupabaseGoogle();
+    if (!res.ok) {
+      setGoogleLoading(false);
       setError(res.error ?? 'Google ile giriş yapılamadı. Lütfen tekrar dene.');
       return;
     }
 
-    onAuthenticated(res.session);
+    if (res.session) {
+      setGoogleLoading(false);
+      onAuthenticated(res.session);
+    }
+    // When `res.redirecting` is true, Supabase OAuth navigates to Google and returns to
+    // `window.location.origin` where `supabase.auth.onAuthStateChange` completes sign-in.
   };
 
   const isSignupBlocked =

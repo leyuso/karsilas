@@ -21,7 +21,7 @@ import {
   sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
 } from './radarDiscoveryService';
-import { SUPABASE_URL } from '../lib/supabase';
+import { SUPABASE_CLIENT_URL as SUPABASE_URL } from '../lib/supabase';
 import { getDiscoveryQueue } from './radarService';
 import type { CurrentUserProfile } from '../types/radar';
 

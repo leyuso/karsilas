@@ -1,5 +1,4 @@
 import { supabase } from '../lib/supabase';
-import { auth as firebaseAuth } from '../lib/firebase';
 import type {
   BlindZone,
   ChatMessage,
@@ -21,14 +20,12 @@ import {
 import { MATCH_TTL_MS } from './radarService';
 import {
   computeAdultAgeFromBirthDate,
-  distanceBandToLegacyMeters,
   isRadarClosedError,
   isRateLimitOrSpeedError,
   mapNearbyUsersRpcRows,
   normalizeDistanceBand,
   normalizeProfileGender,
   normalizeProfileIntent,
-  normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
   parseNearbyProfilesRpcData,
   sanitizeProfilePhotoUrls,
@@ -59,6 +56,7 @@ export function resolveProfileNickname(
     profileNickname?: string | null;
     fullName?: string | null;
     displayName?: string | null;
+    authDisplayName?: string | null;
   }
 ): string {
   const safe = resolveNonEmptyNickname({
@@ -66,7 +64,7 @@ export function resolveProfileNickname(
     profileNickname: candidates?.profileNickname,
     fullName: candidates?.fullName,
     displayName: candidates?.displayName,
-    firebaseDisplayName: firebaseAuth.currentUser?.displayName,
+    authDisplayName: candidates?.authDisplayName,
     cachedNickname: getCachedUserNickname(userId),
   });
   cacheUserNickname(userId, safe);
@@ -140,6 +138,7 @@ async function executeProfileWrite(
 export async function ensureUserProfileUpsert(params: {
   userId: string;
   nickname: string;
+  displayName?: string;
   birthDate?: string;
   age?: number;
   gender?: Gender;
@@ -153,16 +152,14 @@ export async function ensureUserProfileUpsert(params: {
   radiusMeters?: RadiusMeters;
   selectiveVisibility?: boolean;
   theme?: string;
+  kvkkAcceptedAt?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     const supabaseUserId = toSupabaseUuid(params.userId);
     const cleanName = resolveProfileNickname(supabaseUserId, {
-      formNickname: params.nickname,
+      formNickname: params.displayName ?? params.nickname,
     });
     const cleanNote = params.statusNote?.trim() || null;
-    const safeBand = params.distanceBand
-      ? normalizeDistanceBand(params.distanceBand)
-      : normalizeDistanceBand(params.radiusMeters);
     const parsedAge =
       typeof params.age === 'number' && params.age >= 18 && params.age < 120
         ? Math.round(params.age)
@@ -185,7 +182,9 @@ export async function ensureUserProfileUpsert(params: {
 
     return await executeProfileWrite('upsert', supabaseUserId, {
       id: supabaseUserId,
+      display_name: cleanName,
       nickname: cleanName,
+      full_name: cleanName,
       age: parsedAge,
       birth_date: params.birthDate || null,
       profession: params.profession?.trim() || null,
@@ -196,10 +195,9 @@ export async function ensureUserProfileUpsert(params: {
       avatar_url: persistedAvatarUrl,
       photos: cleanPhotos,
       gender: params.gender ?? null,
-      distance_band: safeBand,
-      radius_meters: distanceBandToLegacyMeters(safeBand),
       selective_visibility: params.selectiveVisibility,
       theme: params.theme,
+      kvkk_accepted_at: params.kvkkAcceptedAt,
       updated_at: new Date().toISOString(),
     });
   } catch (err) {
@@ -235,7 +233,9 @@ export async function patchUserProfileFieldsInSupabase(params: {
 
   const payload: Record<string, unknown> = {
     id: supabaseUserId,
+    display_name: safeNickname,
     nickname: safeNickname,
+    full_name: safeNickname,
     updated_at: new Date().toISOString(),
   };
 
@@ -244,13 +244,6 @@ export async function patchUserProfileFieldsInSupabase(params: {
   if (params.avatarId !== undefined) payload.avatar_id = params.avatarId;
   if (params.avatarUrl !== undefined) payload.avatar_url = params.avatarUrl;
   if (params.photos !== undefined) payload.photos = sanitizeProfilePhotoUrls(params.photos);
-  if (params.distanceBand !== undefined) {
-    const safeBand = normalizeDistanceBand(params.distanceBand);
-    payload.distance_band = safeBand;
-    payload.radius_meters = distanceBandToLegacyMeters(safeBand);
-  } else if (params.radiusMeters !== undefined) {
-    payload.radius_meters = normalizeRadiusMeters(params.radiusMeters);
-  }
   if (params.selectiveVisibility !== undefined) {
     payload.selective_visibility = params.selectiveVisibility;
   }
@@ -481,9 +474,9 @@ export function saveLocalUserPhotoUrls(userId: string, photoUrls: string[]): voi
 
 export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
-  distanceBand: DistanceBand
+  _distanceBand: DistanceBand
 ): Promise<{ ok: boolean; error?: string }> {
-  const supabaseUserId = toSupabaseUuid(user.id || firebaseAuth.currentUser?.uid || '');
+  const supabaseUserId = toSupabaseUuid(user.id || '');
   if (!supabaseUserId) {
     return { ok: false, error: 'Kullanıcı oturumu bulunamadı.' };
   }
@@ -504,11 +497,12 @@ export async function updateUserProfileInSupabase(
   const safeNickname = resolveProfileNickname(supabaseUserId, {
     formNickname: user.firstName,
   });
-  const safeBand = normalizeDistanceBand(distanceBand);
 
   const dbRes = await executeProfileWrite('upsert', supabaseUserId, {
     id: supabaseUserId,
+    display_name: safeNickname,
     nickname: safeNickname,
+    full_name: safeNickname,
     age: parsedAge,
     birth_date: user.birthDate || null,
     profession: user.occupation?.trim() || null,
@@ -519,8 +513,6 @@ export async function updateUserProfileInSupabase(
     avatar_url: resolvedPrimaryPhoto,
     photos: resolvedPhotosArray,
     gender: user.gender ?? null,
-    distance_band: safeBand,
-    radius_meters: distanceBandToLegacyMeters(safeBand),
     updated_at: new Date().toISOString(),
   });
 
@@ -709,7 +701,7 @@ export async function fetchNearbyUsersViaRpc(params: {
   rateLimited?: boolean;
   error?: string;
 }> {
-  const supabaseUserId = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
+  const supabaseUserId = toSupabaseUuid(params.currentUserId || '');
   if (!supabaseUserId) {
     return { profiles: [] };
   }
@@ -762,7 +754,7 @@ export async function fetchNearbyActiveUsersCountRpc(params: {
   band: DistanceBand;
   blockedIds?: string[];
 }): Promise<{ count: number | null; radarClosed?: boolean; rateLimited?: boolean }> {
-  const supabaseUserId = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
+  const supabaseUserId = toSupabaseUuid(params.currentUserId || '');
   if (!supabaseUserId) {
     return { count: 0 };
   }
@@ -792,7 +784,7 @@ export async function skipRadarProfileInSupabase(params: {
   targetId: string;
 }): Promise<{ ok: boolean }> {
   const targetUuid = toSupabaseUuid(params.targetId);
-  const currentUuid = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
+  const currentUuid = toSupabaseUuid(params.currentUserId || '');
   if (!targetUuid || !currentUuid) return { ok: false };
 
   try {
@@ -822,7 +814,7 @@ export async function swipeUserRpc(params: {
   action: 'like' | 'pass';
 }): Promise<{ ok: boolean; matched: boolean; matchId?: string }> {
   const targetUuid = toSupabaseUuid(params.targetId);
-  const currentUuid = toSupabaseUuid(params.currentUserId || firebaseAuth.currentUser?.uid || '');
+  const currentUuid = toSupabaseUuid(params.currentUserId || '');
   if (!targetUuid) return { ok: false, matched: false };
 
   try {

@@ -326,7 +326,7 @@ export async function ensureMatchOnAcceptRequest(
   const requesterUuid = toSupabaseUuid(requesterUserId);
   if (!currentUuid || !requesterUuid) return { ok: false };
 
-  // 1. Try existing swipe_user RPC (or Firebase-safe direct swipes/matches fallback)
+  // 1. Try existing swipe_user RPC (or direct swipes/matches fallback)
   const swipeRes = await swipeUserRpc({
     currentUserId: currentUuid,
     targetId: requesterUuid,

@@ -32,7 +32,7 @@ describe('errorTelemetryService', () => {
 
     const payload = buildAppErrorPayload({
       error: err,
-      rawUserId: 'emQK7tSwHLcyDNbcGEcVdAYTwba2',
+      rawUserId: '11111111-2222-4333-8444-555555555555',
       route: '/radar',
       userAgent: 'TestAgent/1.0',
     });
@@ -40,9 +40,6 @@ describe('errorTelemetryService', () => {
     assert.ok(payload.error_stack && payload.error_stack.length <= MAX_ERROR_STACK_LENGTH);
     assert.ok(!payload.error_message.includes('test@karsilas.app'));
     assert.ok(!payload.error_message.includes('38.43621'));
-    assert.ok(
-      payload.user_id &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(payload.user_id)
-    );
+    assert.equal(payload.user_id, '11111111-2222-4333-8444-555555555555');
   });
 });

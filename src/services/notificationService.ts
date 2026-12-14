@@ -90,8 +90,22 @@ export function dedupeAndPrependNotification(
   return [incoming, ...withoutDup];
 }
 
+export function isInAppNotificationVisible(
+  item: { type?: string | null } | null | undefined
+): boolean {
+  const normalized = typeof item?.type === 'string' ? item.type.trim().toLowerCase() : '';
+  return (
+    normalized !== 'message' &&
+    normalized !== 'new_message' &&
+    normalized !== 'chat_message'
+  );
+}
+
 export function computeUnreadNotificationCount(list: readonly AppNotification[]): number {
-  return list.reduce((count, item) => (item.isRead ? count : count + 1), 0);
+  return list.reduce(
+    (count, item) => (isInAppNotificationVisible(item) && !item.isRead ? count + 1 : count),
+    0
+  );
 }
 
 /**
@@ -163,7 +177,8 @@ export async function fetchNotificationsFromSupabase(
       return null;
     }
 
-    const rows = Array.isArray(data) ? (data as RawNotificationRow[]) : [];
+    const rawRows = Array.isArray(data) ? (data as RawNotificationRow[]) : [];
+    const rows = rawRows.filter((row) => isInAppNotificationVisible(row));
     if (rows.length === 0) return [];
 
     const actorIds = Array.from(

@@ -1,4 +1,4 @@
-import { type PointerEvent, useRef, useState } from 'react';
+import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Briefcase,
@@ -7,6 +7,7 @@ import {
   HeartHandshake,
   Loader2,
   MessageCircle,
+  MoreVertical,
   Sparkles,
   Trash2,
   X,
@@ -14,7 +15,10 @@ import {
 import type { AppNotification } from '../types/radar';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { getDefaultAvatarForGender } from '../services/complianceService';
-import { formatRelativeTurkishTime } from '../services/notificationService';
+import {
+  formatRelativeTurkishTime,
+  isInAppNotificationVisible,
+} from '../services/notificationService';
 import { SafePortrait } from './SafePortrait';
 
 interface NotificationsScreenProps {
@@ -302,7 +306,36 @@ export function NotificationsScreen({
   onMarkAllRead,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
-  const unreadCount = notifications.reduce((acc, item) => (item.isRead ? acc : acc + 1), 0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const visibleNotifications = notifications.filter((item) => isInAppNotificationVisible(item));
+  const unreadCount = visibleNotifications.reduce((acc, item) => (item.isRead ? acc : acc + 1), 0);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handlePointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (menuContainerRef.current && target && !menuContainerRef.current.contains(target)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const handleAction = async (notification: AppNotification, action: 'accept' | 'reject') => {
     if (processingId) return;
@@ -326,7 +359,7 @@ export function NotificationsScreen({
       {/* Header */}
       <header
         data-testid="notifications-header"
-        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-2 shrink-0"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-2 shrink-0 relative z-20"
       >
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
@@ -342,28 +375,52 @@ export function NotificationsScreen({
           )}
         </div>
 
-        {notifications.length > 0 && (
+        <div ref={menuContainerRef} className="relative shrink-0">
           <button
             type="button"
-            data-testid="mark-all-read-btn"
-            disabled={unreadCount === 0}
-            onClick={onMarkAllRead}
-            className="min-h-[34px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-cyan-700 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] dark:border-white/10 text-[11.5px] font-semibold dark:text-[#00E5FF] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+            data-testid="notifications-menu-btn"
+            aria-label="Bildirim seçenekleri"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
           >
-            <CheckCheck className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-            <span>Tümünü okundu yap</span>
+            <MoreVertical className="w-5 h-5" strokeWidth={2.1} />
           </button>
-        )}
+
+          {menuOpen && (
+            <div
+              role="menu"
+              data-testid="notifications-menu-dropdown"
+              aria-label="Bildirim seçenekleri"
+              className="absolute right-0 top-full mt-1.5 z-40 min-w-[200px] rounded-2xl border border-slate-200 dark:border-white/12 bg-white dark:bg-[#101426] p-1.5 shadow-xl shadow-slate-900/10 dark:shadow-black/55"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="mark-all-read-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onMarkAllRead();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl text-left text-[13px] font-semibold text-slate-800 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] inline-flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <CheckCheck className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
+                <span>Tümünü okundu yap</span>
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* Content */}
       <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3.5 pb-6 space-y-2.5">
-        {loading && notifications.length === 0 ? (
+        {loading && visibleNotifications.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center gap-2.5 py-16">
             <Loader2 className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF] animate-spin" />
             <p className="text-xs text-slate-500 dark:text-[#94A3B8]">Bildirimler yükleniyor...</p>
           </div>
-        ) : notifications.length === 0 ? (
+        ) : visibleNotifications.length === 0 ? (
           <div
             data-testid="notifications-empty-state"
             className="h-full flex flex-col items-center justify-center text-center px-6 py-16"
@@ -373,12 +430,11 @@ export function NotificationsScreen({
             </div>
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz bildirimin yok</h2>
             <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5 max-w-[260px] leading-relaxed">
-              Yeni tanışma istekleri, karşılıklı eşleşmeler ve 30 dakikalık sohbet mesajları
-              burada anlık olarak görünür.
+              Yeni tanışma istekleri ve karşılıklı eşleşmeler burada anlık olarak görünür.
             </p>
           </div>
         ) : (
-          notifications.map((item) => (
+          visibleNotifications.map((item) => (
             <SwipeableNotificationRow
               key={item.id}
               item={item}

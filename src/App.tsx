@@ -100,10 +100,7 @@ import {
   markIncomingMessagesReadLocally,
   mergeRealtimeMessageRow,
 } from './services/chatRealtimeService';
-import {
-  formatChatListLastMessagePreview,
-  sanitizeChatImageUrl,
-} from './services/chatPhotoService';
+import { sanitizeChatImageUrl } from './services/chatPhotoService';
 import {
   CHAT_REPORT_REASONS,
   type ChatReportReasonId,
@@ -164,10 +161,10 @@ import {
   ensureMatchOnAcceptRequest,
   fetchNotificationsFromSupabase,
   getCountdownWarningThreshold,
+  isInAppNotificationVisible,
   markAllNotificationsReadInSupabase,
   markNotificationReadInSupabase,
   respondToMeetupRequestInSupabase,
-  truncateNotificationBody,
   type RawNotificationRow,
 } from './services/notificationService';
 import { useTheme } from './hooks/useTheme';
@@ -199,7 +196,7 @@ function createEmptyUserProfile(): CurrentUserProfile {
   };
 }
 
-function triggerBrowserNotification(title: string, body: string): void {
+function triggerBrowserNotification(title: string, body: string, tag?: string): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(100);
@@ -211,7 +208,11 @@ function triggerBrowserNotification(title: string, body: string): void {
       'Notification' in window &&
       Notification.permission === 'granted'
     ) {
-      new Notification(title, { body, icon: '/logo.png' });
+      new Notification(title, {
+        body,
+        icon: '/logo.png',
+        ...(tag ? { tag } : {}),
+      });
     }
   } catch {
     // ignore browser notification restriction errors
@@ -1793,7 +1794,11 @@ export default function App() {
             }));
           });
           if (notifPrefsRef.current.newMatches) {
-            triggerBrowserNotification('Karşılaş', 'Yeni bir karşılıklı onay aldın! 30 dk sohbet açıldı.');
+            triggerBrowserNotification(
+              'Yeni Eşleşme',
+              'Yeni bir karşılıklı onay aldın! 30 dk sohbet açıldı.',
+              `match-${row.id || Date.now()}`
+            );
           }
         });
       }
@@ -1938,10 +1943,11 @@ export default function App() {
 
           if (notifPrefsRef.current.messages) {
             triggerBrowserNotification(
-              'Karşılaş',
+              'Yeni Mesaj',
               imageUrl
                 ? '30 dakikalık sohbetinden yeni bir fotoğraf geldi.'
-                : '30 dakikalık sohbetinden yeni bir mesaj var.'
+                : '30 dakikalık sohbetinden yeni bir mesaj var.',
+              `msg-${row.id || Date.now()}`
             );
           }
         }
@@ -1982,6 +1988,7 @@ export default function App() {
       (payload) => {
         const raw = payload.new as RawNotificationRow | undefined;
         if (!raw?.id || raw.user_id !== currentUid) return;
+        if (!isInAppNotificationVisible(raw)) return;
 
         void enrichSingleNotificationRow(raw).then((enriched) => {
           setNotifications((prev) => dedupeAndPrependNotification(prev, enriched));
@@ -2573,6 +2580,7 @@ export default function App() {
     if (isAuthenticated && user.id) {
       void markAllNotificationsReadInSupabase(user.id);
     }
+    showToast('Tüm bildirimler okundu işaretlendi');
   };
 
   const handleDeleteNotification = (notificationId: string) => {
@@ -2669,21 +2677,6 @@ export default function App() {
       );
       return { ok: false, error: sent.error };
     }
-
-    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
-    const previewBody = formatChatListLastMessagePreview({
-      text: safeText,
-      imageUrl: safeImageUrl,
-    });
-    void createNotificationInSupabase({
-      userId: targetMatch.profileId,
-      actorId: user.id,
-      type: 'message',
-      title: safeImageUrl ? `${myName} fotoğraf gönderdi` : `${myName} mesaj gönderdi`,
-      body: truncateNotificationBody(previewBody || '📷 Fotoğraf', 80),
-      status: 'info',
-      referenceId: matchId,
-    });
 
     const finalId = sent.id ?? `msg_out_${ts}`;
     const deliveredAt = sent.deliveredAt ?? new Date().toISOString();

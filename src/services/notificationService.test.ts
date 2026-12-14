@@ -5,6 +5,7 @@ import {
   dedupeAndPrependNotification,
   formatRelativeTurkishTime,
   getCountdownWarningThreshold,
+  isInAppNotificationVisible,
   mapNotificationRowWithProfile,
   truncateNotificationBody,
 } from './notificationService';
@@ -58,6 +59,37 @@ describe('notificationService — real-time notifications, Turkish timestamps & 
     assert.equal(prepended[0].id, 'n1');
     assert.equal(prepended[0].body, 'Güncel metin');
     assert.equal(computeUnreadNotificationCount(prepended), 1);
+  });
+
+  it('excludes chat message rows from in-app Bildirimler visibility and unread badge count', () => {
+    assert.equal(isInAppNotificationVisible({ type: 'meetup_request' }), true);
+    assert.equal(isInAppNotificationVisible({ type: 'match' }), true);
+    assert.equal(isInAppNotificationVisible({ type: 'countdown_warning' }), true);
+    assert.equal(isInAppNotificationVisible({ type: 'message' }), false);
+    assert.equal(isInAppNotificationVisible({ type: 'new_message' }), false);
+
+    const unreadMessage: AppNotification = {
+      id: 'm-unread',
+      userId: 'u1',
+      type: 'message',
+      title: 'Kaan mesaj gönderdi',
+      body: 'Selam!',
+      status: 'info',
+      isRead: false,
+      createdAt: '2026-06-01T11:59:00.000Z',
+    };
+    const unreadMatch: AppNotification = {
+      id: 'match-unread',
+      userId: 'u1',
+      type: 'match',
+      title: 'Yeni Eşleşme',
+      body: 'Selin ile eşleştin!',
+      status: 'info',
+      isRead: false,
+      createdAt: '2026-06-01T11:58:00.000Z',
+    };
+
+    assert.equal(computeUnreadNotificationCount([unreadMessage, unreadMatch]), 1);
   });
 
   it('detects 5-minute and 1-minute countdown warning thresholds for 30-min chats', () => {

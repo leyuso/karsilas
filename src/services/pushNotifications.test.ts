@@ -5,6 +5,10 @@ import {
   getPushStatusMeta,
   urlBase64ToUint8Array,
 } from '../utils/pushNotifications';
+import {
+  resolvePushNotificationTag,
+  resolvePushNotificationTitle,
+} from '../utils/pushPayload';
 import sendNotificationsHandler from '../../api/send-notifications.js';
 
 function createMockRes() {
@@ -125,4 +129,58 @@ test('send-notifications API rejects unauthorized requests and unsupported HTTP 
       process.env.CRON_SECRET = prevSecret;
     }
   }
+});
+
+test('resolvePushNotificationTitle avoids duplicate Karşılaş title and uses Turkish action titles', () => {
+  assert.equal(
+    resolvePushNotificationTitle({ type: 'message', title: 'Karşılaş', body: 'Selam' }),
+    'Yeni Mesaj'
+  );
+  assert.equal(
+    resolvePushNotificationTitle({ type: 'match', title: 'Karşılaş', body: 'Eşleştiniz!' }),
+    'Yeni Eşleşme'
+  );
+  assert.equal(
+    resolvePushNotificationTitle({
+      type: 'meetup_request',
+      title: 'Karşılaş',
+      body: 'Selin seninle tanışmak istedi.',
+    }),
+    'Yeni Tanışma İsteği'
+  );
+  assert.equal(
+    resolvePushNotificationTitle({ title: 'Karşılaş', body: 'Radarı aç!' }),
+    'Yeni Bildirim'
+  );
+  assert.equal(
+    resolvePushNotificationTitle({ title: '', body: 'Selin mesaj gönderdi' }),
+    'Yeni Mesaj'
+  );
+  assert.equal(
+    resolvePushNotificationTitle({ title: 'Yeni Eşleşme', type: 'match' }),
+    'Yeni Eşleşme'
+  );
+});
+
+test('resolvePushNotificationTag generates distinct unique tags for every sequential chat message', () => {
+  const firstTag = resolvePushNotificationTag(
+    { type: 'message', tag: 'chat-match-42', messageId: 'm1' },
+    1700000001000,
+    'aaa11'
+  );
+  const secondTag = resolvePushNotificationTag(
+    { type: 'message', tag: 'chat-match-42', messageId: 'm2' },
+    1700000002000,
+    'bbb22'
+  );
+  const thirdTag = resolvePushNotificationTag(
+    { type: 'message', tag: 'karsilas-push', messageId: 'm3' },
+    1700000003000,
+    'ccc33'
+  );
+
+  assert.notEqual(firstTag, 'chat-match-42');
+  assert.notEqual(secondTag, 'chat-match-42');
+  assert.notEqual(thirdTag, 'karsilas-push');
+  assert.equal(new Set([firstTag, secondTag, thirdTag]).size, 3);
 });

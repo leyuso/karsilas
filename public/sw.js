@@ -1,4 +1,4 @@
-const CACHE_NAME = 'karsilas-pwa-v3';
+const CACHE_NAME = 'karsilas-pwa-v4';
 const CORE_ASSETS = [
   '/',
   '/manifest.json',
@@ -8,9 +8,138 @@ const CORE_ASSETS = [
   '/apple-touch-icon.png',
 ];
 
-const DEFAULT_PUSH_TITLE = 'Karşılaş';
+const DEFAULT_PUSH_TITLE = 'Yeni Bildirim';
 const DEFAULT_PUSH_BODY = 'Yakınında yeni bir karşılaşma seni bekliyor olabilir!';
 const DEFAULT_PUSH_ICON = '/pwa-192x192.png';
+
+const PUSH_ACTION_TITLES = {
+  message: 'Yeni Mesaj',
+  match: 'Yeni Eşleşme',
+  meetup_request: 'Yeni Tanışma İsteği',
+  general: DEFAULT_PUSH_TITLE,
+};
+
+const GENERIC_APP_TITLE_REGEX = /^kar[şs][ıiİ]la[şs]$/i;
+const STATIC_COLLAPSING_TAG_REGEX =
+  /^(karsilas[-_]?push|chat[-_]?.*|match[-_]?.*|room[-_]?.*|thread[-_]?.*|conversation[-_]?.*|default|notification)$/i;
+
+function resolvePushNotificationType(payload) {
+  if (!payload || typeof payload !== 'object') return 'general';
+
+  const explicitCandidates = [
+    payload.type,
+    payload.notification_type,
+    payload.event,
+    payload.data && payload.data.type,
+  ];
+
+  for (const candidate of explicitCandidates) {
+    if (typeof candidate !== 'string') continue;
+    const normalized = candidate.trim().toLowerCase();
+    if (!normalized) continue;
+    if (
+      normalized === 'message' ||
+      normalized === 'new_message' ||
+      normalized === 'chat_message' ||
+      normalized === 'chat' ||
+      normalized === 'direct_message'
+    ) {
+      return 'message';
+    }
+    if (normalized === 'match' || normalized === 'new_match' || normalized === 'mutual_match') {
+      return 'match';
+    }
+    if (
+      normalized === 'meetup_request' ||
+      normalized === 'connection_request' ||
+      normalized === 'meet_request' ||
+      normalized === 'wave' ||
+      normalized === 'request'
+    ) {
+      return 'meetup_request';
+    }
+  }
+
+  const tagText = typeof payload.tag === 'string' ? payload.tag.toLowerCase() : '';
+  const urlText =
+    typeof payload.url === 'string'
+      ? payload.url.toLowerCase()
+      : payload.data && typeof payload.data.url === 'string'
+        ? payload.data.url.toLowerCase()
+        : '';
+  const bodyText =
+    typeof payload.body === 'string'
+      ? payload.body.toLowerCase()
+      : typeof payload.message === 'string'
+        ? payload.message.toLowerCase()
+        : '';
+
+  if (
+    /^(msg|message|chat)[-_:]/.test(tagText) ||
+    urlText.includes('/chat') ||
+    urlText.includes('tab=chat') ||
+    /mesaj|fotoğraf gönderdi|sohbetinden yeni/.test(bodyText)
+  ) {
+    return 'message';
+  }
+
+  if (
+    /^(meetup|request|wave)[-_:]/.test(tagText) ||
+    /tanışmak istedi|tanışma isteği/.test(bodyText)
+  ) {
+    return 'meetup_request';
+  }
+
+  if (/^match[-_:]/.test(tagText) || /eşleştin|eşleşme|karşılıklı onay/.test(bodyText)) {
+    return 'match';
+  }
+
+  return 'general';
+}
+
+function resolvePushNotificationTitle(payload) {
+  const pushType = resolvePushNotificationType(payload);
+  const rawTitle =
+    payload && typeof payload.title === 'string' ? payload.title.trim() : '';
+  if (!rawTitle || GENERIC_APP_TITLE_REGEX.test(rawTitle)) {
+    return PUSH_ACTION_TITLES[pushType] || DEFAULT_PUSH_TITLE;
+  }
+  return rawTitle;
+}
+
+function resolvePushNotificationTag(payload) {
+  const pushType = resolvePushNotificationType(payload);
+  const nowMs = Date.now();
+  const randomToken = Math.random().toString(36).slice(2, 7);
+  const rawTag = payload && typeof payload.tag === 'string' ? payload.tag.trim() : '';
+  const rawId =
+    (payload &&
+      (payload.messageId ||
+        payload.message_id ||
+        (payload.data && (payload.data.messageId || payload.data.message_id || payload.data.id)) ||
+        payload.id ||
+        payload.notificationId ||
+        payload.notification_id)) ||
+    '';
+  const idPart = String(rawId)
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 36);
+
+  // Every chat message must get a unique tag so iOS/Web Push never collapses 2nd/3rd messages.
+  if (pushType === 'message') {
+    return idPart
+      ? `msg-${idPart}-${nowMs}-${randomToken}`
+      : `msg-${nowMs}-${randomToken}`;
+  }
+
+  if (rawTag && !STATIC_COLLAPSING_TAG_REGEX.test(rawTag)) {
+    return rawTag;
+  }
+
+  const prefix = pushType === 'general' ? 'notif' : pushType;
+  return idPart ? `${prefix}-${idPart}-${nowMs}-${randomToken}` : `${prefix}-${nowMs}-${randomToken}`;
+}
 
 function sanitizeNotificationUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '/';
@@ -92,26 +221,28 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const title =
-    typeof payload.title === 'string' && payload.title.trim()
-      ? payload.title.trim()
-      : DEFAULT_PUSH_TITLE;
+  const title = resolvePushNotificationTitle(payload);
   const body =
     typeof payload.body === 'string' && payload.body.trim()
       ? payload.body.trim()
-      : DEFAULT_PUSH_BODY;
+      : typeof payload.message === 'string' && payload.message.trim()
+        ? payload.message.trim()
+        : DEFAULT_PUSH_BODY;
   const icon =
     typeof payload.icon === 'string' && payload.icon.trim()
       ? payload.icon.trim()
       : DEFAULT_PUSH_ICON;
-  const targetUrl = sanitizeNotificationUrl(payload.url);
+  const targetUrl = sanitizeNotificationUrl(
+    payload.url || (payload.data && payload.data.url)
+  );
+  const uniqueTag = resolvePushNotificationTag(payload);
 
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
       icon,
       badge: DEFAULT_PUSH_ICON,
-      tag: typeof payload.tag === 'string' && payload.tag.trim() ? payload.tag.trim() : 'karsilas-push',
+      tag: uniqueTag,
       renotify: true,
       data: { url: targetUrl },
     })

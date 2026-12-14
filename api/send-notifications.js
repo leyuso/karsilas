@@ -4,14 +4,36 @@ import { createClient } from '@supabase/supabase-js';
 
 const webpush = webpushModule.default ?? webpushModule;
 
+const GENERIC_APP_TITLE_REGEX = /^kar[şs][ıiİ]la[şs]$/i;
+
+function normalizePushTitle(rawTitle, type) {
+  const trimmed = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+  if (trimmed && !GENERIC_APP_TITLE_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+  const normalizedType = typeof type === 'string' ? type.trim().toLowerCase() : '';
+  if (normalizedType === 'message' || normalizedType === 'new_message' || normalizedType === 'chat_message') {
+    return 'Yeni Mesaj';
+  }
+  if (normalizedType === 'match' || normalizedType === 'new_match') {
+    return 'Yeni Eşleşme';
+  }
+  if (normalizedType === 'meetup_request' || normalizedType === 'connection_request' || normalizedType === 'wave') {
+    return 'Yeni Tanışma İsteği';
+  }
+  return 'Yeni Bildirim';
+}
+
 const FALLBACK_MESSAGES = [
   {
-    title: 'Karşılaş',
+    type: 'general',
+    title: 'Yeni Bildirim',
     body: 'Şu an bulunduğun çevrede yeni insanlar aktif olabilir. Radarı açıp keşfet!',
     url: '/',
   },
   {
-    title: 'Karşılaş',
+    type: 'general',
+    title: 'Yeni Bildirim',
     body: 'Aynı ortamda yeni bir kahve ya da sohbet molasına hazır mısın?',
     url: '/',
   },
@@ -89,8 +111,8 @@ async function fetchRandomDailyNotification(supabase, slot) {
   const pool = slotFiltered.length > 0 ? slotFiltered : rows;
   const chosen = pool[Math.floor(Math.random() * pool.length)];
 
-  const title =
-    typeof chosen.title === 'string' && chosen.title.trim() ? chosen.title.trim() : 'Karşılaş';
+  const type = typeof chosen.type === 'string' && chosen.type.trim() ? chosen.type.trim() : 'general';
+  const title = normalizePushTitle(chosen.title, type);
   const body =
     typeof chosen.body === 'string' && chosen.body.trim()
       ? chosen.body.trim()
@@ -102,7 +124,7 @@ async function fetchRandomDailyNotification(supabase, slot) {
       ? chosen.url.trim()
       : '/';
 
-  return { title, body, url };
+  return { type, title, body, url };
 }
 
 export default async function handler(req, res) {
@@ -152,11 +174,14 @@ export default async function handler(req, res) {
     }
 
     const rows = Array.isArray(subscriptionRows) ? subscriptionRows : [];
+    const uniqueTag = `daily-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const payload = JSON.stringify({
+      type: message.type || 'general',
       title: message.title,
       body: message.body,
       icon: '/pwa-192x192.png',
       url: message.url,
+      tag: uniqueTag,
     });
 
     let sent = 0;

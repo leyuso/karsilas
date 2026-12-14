@@ -1,10 +1,12 @@
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   Calendar,
   Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -26,6 +28,7 @@ import {
   type AuthSession,
 } from '../services/authService';
 import { LEGAL_HUB_URLS } from '../services/complianceService';
+import { copyTextToClipboard, isInAppBrowserUserAgent } from '../utils/inAppBrowser';
 
 function GoogleBrandIcon() {
   return (
@@ -92,6 +95,18 @@ export function AuthScreen({
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const copyResetTimerRef = useRef<number | null>(null);
+
+  const isInAppBrowser = useMemo(() => isInAppBrowserUserAgent(), []);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (initialError) {
@@ -246,6 +261,19 @@ export function AuthScreen({
   const isSignupBlocked =
     submitting || googleLoading || !gender || !birthDateStatus.isAdult || !passwordStrength.valid;
 
+  const handleCopyCurrentLink = async () => {
+    const targetUrl = typeof window !== 'undefined' ? window.location.href : '';
+    await copyTextToClipboard(targetUrl);
+    setCopiedLink(true);
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+    }
+    copyResetTimerRef.current = window.setTimeout(() => {
+      setCopiedLink(false);
+      copyResetTimerRef.current = null;
+    }, 2000);
+  };
+
   const renderGoogleSignInSection = (mode: 'signup' | 'login') => (
     <div className="pt-1 space-y-3" data-testid={`google-auth-section-${mode}`}>
       <div className="flex items-center gap-3">
@@ -254,25 +282,71 @@ export function AuthScreen({
         <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
       </div>
 
-      <button
-        type="button"
-        disabled={submitting || googleLoading}
-        data-testid={`google-signin-btn-${mode}`}
-        onClick={() => void handleGoogleSignIn()}
-        className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#161C34] active:scale-[0.99] border border-slate-200 hover:border-cyan-500/50 dark:border-white/15 dark:hover:border-[#00E5FF]/45 text-slate-900 dark:text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
-      >
-        {googleLoading ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
-            <span>Google ile bağlanılıyor...</span>
-          </>
-        ) : (
-          <>
-            <GoogleBrandIcon />
-            <span>Google ile Devam Et</span>
-          </>
-        )}
-      </button>
+      {isInAppBrowser ? (
+        <div
+          data-testid={`in-app-browser-card-${mode}`}
+          className="rounded-2xl bg-slate-50 dark:bg-[#0D1224] border border-slate-200 dark:border-[#00E5FF]/25 p-4 space-y-3 text-left"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/70 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0 mt-0.5">
+              <ExternalLink
+                className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]"
+                strokeWidth={2.2}
+                aria-hidden="true"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug">
+                Tarayıcıda Aç
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                Google ile güvenli giriş yapabilmek için sağ üstteki menüden (⋯) &apos;Tarayıcıda
+                Aç&apos; (Safari / Chrome) seçeneğine dokun.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid={`in-app-copy-link-btn-${mode}`}
+            onClick={() => void handleCopyCurrentLink()}
+            className={`w-full min-h-[44px] px-4 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99] ${
+              copiedLink
+                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                : 'bg-white hover:bg-slate-100 dark:bg-[#161D36] dark:hover:bg-[#1E2747] border border-slate-200 dark:border-white/15 text-slate-900 dark:text-[#F8FAFC]'
+            }`}
+          >
+            {copiedLink ? (
+              <span>Kopyalandı ✓</span>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
+                <span>Linki Kopyala</span>
+              </>
+            )}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={submitting || googleLoading}
+          data-testid={`google-signin-btn-${mode}`}
+          onClick={() => void handleGoogleSignIn()}
+          className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#161C34] active:scale-[0.99] border border-slate-200 hover:border-cyan-500/50 dark:border-white/15 dark:hover:border-[#00E5FF]/45 text-slate-900 dark:text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+        >
+          {googleLoading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
+              <span>Google ile bağlanılıyor...</span>
+            </>
+          ) : (
+            <>
+              <GoogleBrandIcon />
+              <span>Google ile Devam Et</span>
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 

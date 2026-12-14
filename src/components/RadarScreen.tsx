@@ -14,6 +14,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Share2,
   ShieldAlert,
   Sparkles,
   X,
@@ -36,6 +37,7 @@ import {
   formatNearbyActiveCountBadge,
   type NearbyCountPermissionState,
 } from '../services/radarDiscoveryService';
+import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
 
@@ -66,6 +68,7 @@ interface RadarScreenProps {
   onOpenBlindZones: () => void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
+  onShowToast?: (message: string, durationMs?: number) => void;
 }
 
 const COMMIT_EXIT_DURATION_MS = 270;
@@ -97,6 +100,7 @@ export function RadarScreen({
   onOpenBlindZones,
   onDismissProximityToast,
   onClickProximityToast,
+  onShowToast,
 }: RadarScreenProps) {
   const topCard = queue[0] ?? null;
   const secondCard = queue[1] ?? null;
@@ -268,8 +272,39 @@ export function RadarScreen({
     permissionState: locationPermissionDenied ? 'denied' : nearbyCountPermission,
   });
 
-  const renderNearbyActiveCounterPill = (extraClassName = '') => {
+  const handleInviteFriend = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'Karşılaş',
+          text: 'Aynı anda, aynı ortamda anlık tanış! Sen de katıl:',
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    await copyTextToClipboard(shareUrl);
+    onShowToast?.('Davet linki kopyalandı', 2500);
+  };
+
+  const renderNearbyActiveCounterPill = (
+    extraClassName = '',
+    options?: { hideWhenZero?: boolean }
+  ) => {
     if (!nearbyCountBadge.visible) return null;
+    if (
+      options?.hideWhenZero &&
+      (nearbyCountBadge.tone === 'empty' ||
+        (typeof nearbyActiveCount === 'number' && nearbyActiveCount <= 0))
+    ) {
+      return null;
+    }
 
     if (nearbyCountBadge.tone === 'prompt') {
       return (
@@ -569,7 +604,7 @@ export function RadarScreen({
               <Radio className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
 
-            {renderNearbyActiveCounterPill('mb-3.5')}
+            {renderNearbyActiveCounterPill('mb-3.5', { hideWhenZero: true })}
 
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">
               Yakında şu an görünür kimse yok
@@ -578,12 +613,12 @@ export function RadarScreen({
               Biraz sonra tekrar kontrol edebilir, kategoriyi genişletebilir veya Profil&apos;den
               Mesafe Bandını genişletebilirsin.
             </p>
-            <div className="mt-5 flex items-center gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               {intentFilter !== 'all' && (
                 <button
                   type="button"
                   onClick={() => onSelectIntentFilter('all')}
-                  className="min-h-[44px] px-4 rounded-xl bg-neon-gradient border border-transparent dark:border-white/15 shadow-none text-white font-semibold text-xs cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 shadow-none text-xs font-semibold cursor-pointer transition-colors"
                 >
                   Tüm Kategoriler
                 </button>
@@ -602,6 +637,15 @@ export function RadarScreen({
                   strokeWidth={2}
                 />
                 <span>Yenile</span>
+              </button>
+              <button
+                type="button"
+                data-testid="radar-invite-friend-btn"
+                onClick={() => void handleInviteFriend()}
+                className="min-h-[44px] px-4 rounded-xl bg-neon-gradient hover:brightness-110 active:scale-[0.98] border border-transparent dark:border-white/15 shadow-none text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all"
+              >
+                <Share2 className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
+                <span>Arkadaşını Davet Et</span>
               </button>
             </div>
           </div>

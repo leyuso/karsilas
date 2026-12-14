@@ -30,6 +30,7 @@ interface NotificationsScreenProps {
   onOpenNotification: (notification: AppNotification) => void;
   onDeleteNotification: (notificationId: string) => void;
   onMarkAllRead: () => void;
+  onClearAllNotifications: () => void;
 }
 
 const SWIPE_REVEAL_PX = -78;
@@ -304,6 +305,7 @@ export function NotificationsScreen({
   onOpenNotification,
   onDeleteNotification,
   onMarkAllRead,
+  onClearAllNotifications,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -407,6 +409,25 @@ export function NotificationsScreen({
               >
                 <CheckCheck className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
                 <span>Tümünü okundu yap</span>
+              </button>
+
+              <div
+                role="separator"
+                className="my-1 border-t border-slate-200/80 dark:border-white/10"
+              />
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="clear-all-notifications-btn"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onClearAllNotifications();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl text-left text-[13px] font-semibold text-red-600 dark:text-[#F87171] hover:bg-red-50 dark:hover:bg-[#EF4444]/14 inline-flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4 text-red-600 dark:text-[#F87171] shrink-0" strokeWidth={2.2} />
+                <span>Bildirimleri temizle</span>
               </button>
             </div>
           )}

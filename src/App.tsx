@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, MessageCircle, Radio, RefreshCw, RotateCcw, User, X } from 'lucide-react';
+import { Bell, MessageCircle, Radio, RotateCcw, User, X } from 'lucide-react';
 import type {
   AppNotification,
   AppTab,
@@ -58,7 +58,11 @@ import {
   savePersistedUserPrefs,
   toSupabaseUuid,
 } from './utils/userId';
-import { isPushSupported } from './utils/pushNotifications';
+import {
+  isPushSupported,
+  syncPushSubscriptionIfGranted,
+  triggerServerPushNotification,
+} from './utils/pushNotifications';
 import {
   addBlindZoneInSupabase,
   blockAndReportUserInSupabase,
@@ -100,7 +104,10 @@ import {
   markIncomingMessagesReadLocally,
   mergeRealtimeMessageRow,
 } from './services/chatRealtimeService';
-import { sanitizeChatImageUrl } from './services/chatPhotoService';
+import {
+  formatChatListLastMessagePreview,
+  sanitizeChatImageUrl,
+} from './services/chatPhotoService';
 import {
   CHAT_REPORT_REASONS,
   type ChatReportReasonId,
@@ -137,6 +144,7 @@ import {
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import {
   PUSH_OPT_IN_DISMISSED_SESSION_KEY,
   PushOptInModal,
@@ -153,6 +161,7 @@ import {
 } from './services/passwordRecoveryService';
 import { playNotificationChime } from './services/notificationSoundService';
 import {
+  clearAllNotificationsInSupabase,
   computeUnreadNotificationCount,
   createNotificationInSupabase,
   dedupeAndPrependNotification,
@@ -255,7 +264,7 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
 
 export default function App() {
   const { themePreference, setThemePreference } = useTheme();
-  const { updateAvailable, applyUpdate, dismissUpdate } = usePwaUpdate();
+  const { hasUpdate, isUpdating, applyUpdate, dismissUpdate } = usePwaUpdate();
   const initialRecoveryUrlRef = useRef(
     typeof window !== 'undefined'
       ? parseRecoveryUrlState(window.location.search, window.location.hash)
@@ -451,6 +460,22 @@ export default function App() {
     pendingPhotoSetup,
     user.onboardingCompleted,
   ]);
+
+  // Multi-device Web Push sync (iOS PWA + Android Chrome simultaneously)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) return;
+    let cancelled = false;
+
+    void syncPushSubscriptionIfGranted(authSession.userId).then((res) => {
+      if (!cancelled && res.synced) {
+        setPushSyncVersion((v) => v + 1);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, authSession?.userId]);
 
   const showToast = useCallback((message: string, durationMs = 3800) => {
     setToastMessage(message);
@@ -2433,6 +2458,12 @@ export default function App() {
         status: 'info',
         referenceId: res.matchId ?? null,
       });
+      void triggerServerPushNotification({
+        recipientId: profileId,
+        type: 'match',
+        senderName: myName,
+        matchId: res.matchId ?? null,
+      });
       void createNotificationInSupabase({
         userId: user.id,
         actorId: profileId,
@@ -2463,6 +2494,11 @@ export default function App() {
       title: 'Yeni Tanışma İsteği',
       body: `${myName} seninle tanışmak istedi.`,
       status: 'pending',
+    });
+    void triggerServerPushNotification({
+      recipientId: profileId,
+      type: 'request',
+      senderName: myName,
     });
 
     showToast('Tanışalım isteğin iletildi. Karşılıklı onay olduğunda sohbet açılacak.');
@@ -2510,6 +2546,12 @@ export default function App() {
         body: `${myName} tanışma isteğini kabul etti! 30 dakikalık sohbet başladı.`,
         status: 'info',
         referenceId: matchRes.matchId ?? null,
+      });
+      void triggerServerPushNotification({
+        recipientId: requesterId,
+        type: 'match',
+        senderName: myName,
+        matchId: matchRes.matchId ?? null,
       });
 
       const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
@@ -2581,6 +2623,14 @@ export default function App() {
       void markAllNotificationsReadInSupabase(user.id);
     }
     showToast('Tüm bildirimler okundu işaretlendi');
+  };
+
+  const handleClearAllNotifications = () => {
+    setNotifications([]);
+    if (isAuthenticated && user.id) {
+      void clearAllNotificationsInSupabase(user.id);
+    }
+    showToast('Bildirimler temizlendi');
   };
 
   const handleDeleteNotification = (notificationId: string) => {
@@ -2713,6 +2763,20 @@ export default function App() {
         };
       })
     );
+
+    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+    const messagePreview = formatChatListLastMessagePreview({
+      text: safeText,
+      imageUrl: safeImageUrl,
+    });
+    void triggerServerPushNotification({
+      recipientId: targetMatch.profileId,
+      type: 'message',
+      senderName: myName,
+      messagePreview,
+      messageId: finalId,
+      matchId,
+    });
 
     return { ok: true };
   };
@@ -3074,40 +3138,6 @@ export default function App() {
       <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#F5F7FA] dark:bg-[#070913] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
 
-        {/* PWA Auto-Update Available Banner */}
-        {updateAvailable && (
-          <div
-            role="status"
-            data-testid="pwa-update-banner"
-            className="relative z-[92] mx-3 mt-2 rounded-2xl bg-white dark:bg-[#101426] border border-cyan-300 dark:border-[#00E5FF]/40 px-3 py-2 flex items-center justify-between gap-2 shadow-none animate-toast-enter shrink-0"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <RefreshCw className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
-              <span className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                Yeni sürüm hazır
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                data-testid="pwa-update-apply-btn"
-                onClick={applyUpdate}
-                className="min-h-[30px] px-3 rounded-xl bg-neon-gradient text-white text-[11px] font-bold cursor-pointer"
-              >
-                Güncelle
-              </button>
-              <button
-                type="button"
-                onClick={dismissUpdate}
-                aria-label="Kapat"
-                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
         <TopNotificationBanner
           banner={topBanner}
           onClick={handleClickTopBanner}
@@ -3288,6 +3318,7 @@ export default function App() {
                   onOpenNotification={handleOpenNotification}
                   onDeleteNotification={handleDeleteNotification}
                   onMarkAllRead={handleMarkAllNotificationsRead}
+                  onClearAllNotifications={handleClearAllNotifications}
                 />
               )}
 
@@ -3475,6 +3506,21 @@ export default function App() {
             )}
           />
         )}
+
+        <PwaUpdateBanner
+          visible={hasUpdate && !isChatRoomOpen}
+          isUpdating={isUpdating}
+          hasBottomNav={Boolean(
+            !authLoading &&
+              authSession &&
+              !passwordRecoveryMode &&
+              !pendingPhotoSetup &&
+              user.onboardingCompleted &&
+              !isChatRoomOpen
+          )}
+          onUpdate={() => void applyUpdate()}
+          onDismiss={dismissUpdate}
+        />
       </div>
     </div>
   );

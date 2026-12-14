@@ -199,12 +199,24 @@ export default async function handler(req, res) {
         }
 
         try {
-          await webpush.sendNotification(pushSub, payload);
+          await webpush.sendNotification(pushSub, payload, {
+            TTL: 86400,
+            urgency: 'high',
+            headers: {
+              Urgency: 'high',
+              TTL: '86400',
+            },
+          });
           return { ok: true };
         } catch (err) {
           const statusCode = Number(err?.statusCode ?? err?.status ?? 0);
           if (statusCode === 404 || statusCode === 410) {
             expiredEndpoints.push(pushSub.endpoint);
+          } else {
+            console.error('[Karşılaş Push API] Delivery error:', {
+              statusCode,
+              message: err instanceof Error ? err.message : String(err),
+            });
           }
           throw err;
         }

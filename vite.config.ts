@@ -5,10 +5,34 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const commitPart = (process.env.VERCEL_GIT_COMMIT_SHA || '').trim().slice(0, 12);
+  const appVersion = commitPart ? `${commitPart}-${Date.now()}` : Date.now().toString();
+  const versionManifestJson = `${JSON.stringify({version: appVersion}, null, 2)}\n`;
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'emit-version-manifest',
+        configureServer(server) {
+          server.middlewares.use('/version.json', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(versionManifestJson);
+          });
+        },
+        generateBundle() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'version.json',
+            source: versionManifestJson,
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

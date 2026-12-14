@@ -376,3 +376,111 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
     };
   }
 }
+
+/**
+ * Multi-device subscription sync for iOS PWA + Android Chrome simultaneously.
+ * Runs silently on app startup / login whenever browser notification permission
+ * is already `granted`, ensuring the active device's PushSubscription exists and
+ * is upserted in `push_subscriptions` with `onConflict: 'endpoint'`.
+ */
+export async function syncPushSubscriptionIfGranted(
+  userId?: string
+): Promise<{ synced: boolean }> {
+  if (!isPushSupported() || Notification.permission !== 'granted') {
+    return { synced: false };
+  }
+
+  const supabaseUserId = await resolvePushSupabaseUserId(userId);
+  if (!supabaseUserId) {
+    return { synced: false };
+  }
+
+  try {
+    const registration = await registerPushServiceWorker();
+    if (!registration) {
+      return { synced: false };
+    }
+
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY ?? '').trim();
+      if (!vapidPublicKey) {
+        return { synced: false };
+      }
+      const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+    }
+
+    const serialized = extractPushSubscriptionKeys(subscription.toJSON());
+    if (!serialized) {
+      return { synced: false };
+    }
+
+    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized);
+    return { synced: dbRes.ok };
+  } catch (err) {
+    console.error('[Karşılaş Push] syncPushSubscriptionIfGranted error:', err);
+    return { synced: false };
+  }
+}
+
+export type ServerPushEventType = 'request' | 'match' | 'message';
+
+export interface TriggerServerPushParams {
+  recipientId: string;
+  type: ServerPushEventType;
+  senderName?: string;
+  messagePreview?: string;
+  messageId?: string;
+  matchId?: string | null;
+  url?: string;
+}
+
+/**
+ * Invokes the authenticated Vercel server-side Web Push sender (`/api/send-push`)
+ * directly so background iOS & Android devices receive push alerts for every
+ * connection request, mutual match, and chat message (never suppressed by online state).
+ */
+export async function triggerServerPushNotification(
+  params: TriggerServerPushParams
+): Promise<boolean> {
+  const recipientUuid = toSupabaseUuid(params.recipientId);
+  if (!recipientUuid) return false;
+
+  try {
+    const { data } = await supabase.auth.getSession();
+    const accessToken = data.session?.access_token;
+    if (!accessToken) return false;
+
+    const response = await fetch('/api/send-push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        recipientId: recipientUuid,
+        type: params.type,
+        senderName: params.senderName,
+        messagePreview: params.messagePreview,
+        messageId: params.messageId,
+        matchId: params.matchId ?? undefined,
+        url: params.url,
+      }),
+      keepalive: true,
+    });
+
+    if (!response.ok) {
+      console.error('[Karşılaş Push] /api/send-push returned HTTP', response.status);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[Karşılaş Push] triggerServerPushNotification error:', err);
+    return false;
+  }
+}
+

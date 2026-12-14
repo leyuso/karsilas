@@ -306,6 +306,30 @@ export async function deleteNotificationInSupabase(
   }
 }
 
+export async function clearAllNotificationsInSupabase(
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  try {
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('user_id', supabaseUserId);
+    if (error) {
+      console.error('[Karşılaş Supabase] clearAllNotificationsInSupabase error:', error);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] clearAllNotificationsInSupabase exception:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Bildirimler temizlenemedi.',
+    };
+  }
+}
+
 export async function respondToMeetupRequestInSupabase(
   notificationId: string,
   status: 'accepted' | 'rejected'

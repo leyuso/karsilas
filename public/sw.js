@@ -1,12 +1,17 @@
-const CACHE_NAME = 'karsilas-pwa-v4';
+const CACHE_NAME = 'karsilas-pwa-v6';
 const CORE_ASSETS = [
-  '/',
-  '/manifest.json',
   '/logo.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
 ];
+
+const NETWORK_ONLY_PATHS = new Set([
+  '/version.json',
+  '/sw.js',
+  '/manifest.json',
+  '/manifest.webmanifest',
+]);
 
 const DEFAULT_PUSH_TITLE = 'Yeni Bildirim';
 const DEFAULT_PUSH_BODY = 'Yakınında yeni bir karşılaşma seni bekliyor olabilir!';
@@ -110,7 +115,7 @@ function resolvePushNotificationTitle(payload) {
 function resolvePushNotificationTag(payload) {
   const pushType = resolvePushNotificationType(payload);
   const nowMs = Date.now();
-  const randomToken = Math.random().toString(36).slice(2, 7);
+  const randomToken = Math.random().toString(36).slice(2, 6);
   const rawTag = payload && typeof payload.tag === 'string' ? payload.tag.trim() : '';
   const rawId =
     (payload &&
@@ -159,6 +164,7 @@ function sanitizeNotificationUrl(rawUrl) {
 }
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches
       .open(CACHE_NAME)
@@ -192,6 +198,38 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
+  // NEVER serve /version.json, /sw.js, or manifest files from cache
+  if (NETWORK_ONLY_PATHS.has(url.pathname)) {
+    event.respondWith(fetch(request, { cache: 'no-store' }));
+    return;
+  }
+
+  // Always network-first (bypassing HTTP cache) for HTML navigation requests
+  const acceptHeader = request.headers.get('accept') || '';
+  const isHtmlNavigation =
+    request.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname === '/index.html' ||
+    acceptHeader.includes('text/html');
+
+  if (isHtmlNavigation) {
+    event.respondWith(
+      fetch(request, { cache: 'no-store' })
+        .then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const clone = response.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put('/', clone))
+              .catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((cached) => cached || caches.match('/')))
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -212,30 +250,47 @@ self.addEventListener('push', (event) => {
   let payload = {};
   if (event.data) {
     try {
-      payload = event.data.json();
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = parsed;
+      }
     } catch {
-      const text = event.data.text();
-      if (text) {
-        payload = { body: text };
+      try {
+        const text = event.data.text();
+        if (text && text.trim()) {
+          payload = { body: text.trim() };
+        }
+      } catch {
+        payload = {};
       }
     }
   }
 
-  const title = resolvePushNotificationTitle(payload);
-  const body =
-    typeof payload.body === 'string' && payload.body.trim()
-      ? payload.body.trim()
-      : typeof payload.message === 'string' && payload.message.trim()
-        ? payload.message.trim()
-        : DEFAULT_PUSH_BODY;
-  const icon =
-    typeof payload.icon === 'string' && payload.icon.trim()
-      ? payload.icon.trim()
-      : DEFAULT_PUSH_ICON;
-  const targetUrl = sanitizeNotificationUrl(
-    payload.url || (payload.data && payload.data.url)
-  );
-  const uniqueTag = resolvePushNotificationTag(payload);
+  let title = DEFAULT_PUSH_TITLE;
+  let body = DEFAULT_PUSH_BODY;
+  let icon = DEFAULT_PUSH_ICON;
+  let targetUrl = '/';
+  let uniqueTag = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  try {
+    title = resolvePushNotificationTitle(payload);
+    body =
+      typeof payload.body === 'string' && payload.body.trim()
+        ? payload.body.trim()
+        : typeof payload.message === 'string' && payload.message.trim()
+          ? payload.message.trim()
+          : DEFAULT_PUSH_BODY;
+    icon =
+      typeof payload.icon === 'string' && payload.icon.trim()
+        ? payload.icon.trim()
+        : DEFAULT_PUSH_ICON;
+    targetUrl = sanitizeNotificationUrl(
+      payload.url || (payload.data && payload.data.url)
+    );
+    uniqueTag = resolvePushNotificationTag(payload);
+  } catch {
+    // Keep safe defaults so showNotification ALWAYS executes on iOS Safari PWA
+  }
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -244,6 +299,7 @@ self.addEventListener('push', (event) => {
       badge: DEFAULT_PUSH_ICON,
       tag: uniqueTag,
       renotify: true,
+      silent: false,
       data: { url: targetUrl },
     })
   );

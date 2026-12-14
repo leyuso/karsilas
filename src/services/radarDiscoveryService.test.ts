@@ -6,16 +6,20 @@ import {
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
   formatNearbyActiveCountBadge,
+  formatRateLimitToast,
+  getDistanceBandLabel,
   isPresenceRecentlyActive,
+  isRadarClosedError,
+  isRateLimitOrSpeedError,
   isValidPersistablePhotoUrl,
   mapNearbyUsersRpcRows,
+  normalizeDistanceBand,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
   parseNearbyActiveCountRpcResult,
   resolveAvatarUrl,
   sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
-  type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
 import { SUPABASE_URL } from '../lib/supabase';
 import { getDiscoveryQueue } from './radarService';
@@ -33,38 +37,59 @@ const dummyViewer: CurrentUserProfile = {
   locationPermissionGranted: true,
 };
 
-describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & category filtering', () => {
-  test('maps all radius options consistently to meters', () => {
+describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Category Filtering', () => {
+  test('normalizes the 3 fixed V2 distance bands and rejects wide/5km', () => {
+    assert.equal(normalizeDistanceBand('very_close'), 'very_close');
+    assert.equal(normalizeDistanceBand('nearby'), 'nearby');
+    assert.equal(normalizeDistanceBand('area'), 'area');
+    assert.equal(normalizeDistanceBand('wide'), 'nearby');
+    assert.equal(normalizeDistanceBand(150), 'very_close');
+    assert.equal(normalizeDistanceBand(500), 'nearby');
+    assert.equal(normalizeDistanceBand(1000), 'area');
+    assert.equal(normalizeDistanceBand(null), 'nearby');
+
+    assert.equal(getDistanceBandLabel('very_close'), 'Çok yakında');
+    assert.equal(getDistanceBandLabel('nearby'), 'Yakın çevrede');
+    assert.equal(getDistanceBandLabel('area'), 'Aynı semtte');
+
     assert.equal(normalizeRadiusMeters(50), 50);
     assert.equal(normalizeRadiusMeters(150), 150);
     assert.equal(normalizeRadiusMeters(300), 300);
     assert.equal(normalizeRadiusMeters(500), 500);
     assert.equal(normalizeRadiusMeters(1000), 1000);
-    assert.equal(normalizeRadiusMeters(5000), 5000);
-    assert.equal(normalizeRadiusMeters(1), 1000);
-    assert.equal(normalizeRadiusMeters(5), 5000);
+    assert.equal(normalizeRadiusMeters(5000), 1000);
     assert.equal(normalizeRadiusMeters(null), 500);
   });
 
-  test('formats approximate distances strictly according to Turkish RPC spec', () => {
-    assert.equal(formatApproximateDistanceLabel(0), '50m içinde');
-    assert.equal(formatApproximateDistanceLabel(49.4), '50m içinde');
-    assert.equal(formatApproximateDistanceLabel(50), '50 m');
-    assert.equal(formatApproximateDistanceLabel(124), '124 m');
-    assert.equal(formatApproximateDistanceLabel(999), '999 m');
-    assert.equal(formatApproximateDistanceLabel(1000), '1.0 km');
-    assert.equal(formatApproximateDistanceLabel(1520), '1.5 km');
-    assert.equal(formatApproximateDistanceLabel(4860), '4.9 km');
+  test('maps coarse distance band labels without exposing exact meter distances on cards', () => {
+    assert.equal(formatApproximateDistanceLabel(0), 'Çok yakında');
+    assert.equal(formatApproximateDistanceLabel(120), 'Çok yakında');
+    assert.equal(formatApproximateDistanceLabel(350), 'Yakın çevrede');
+    assert.equal(formatApproximateDistanceLabel(900), 'Aynı semtte');
+    assert.equal(formatApproximateDistanceLabel('very_close'), 'Çok yakında');
+    assert.equal(formatApproximateDistanceLabel('nearby'), 'Yakın çevrede');
+    assert.equal(formatApproximateDistanceLabel('area'), 'Aynı semtte');
   });
 
-  test('maps full get_nearby_users RPC fields (age, profession, bio, category, avatar_url) and filters categories accurately', () => {
+  test('detects server Radar closed and rate-limit/speed errors cleanly', () => {
+    assert.equal(isRadarClosedError('Radar kapalı'), true);
+    assert.equal(isRadarClosedError('Radar suresi doldu'), true);
+    assert.equal(isRadarClosedError('Network timeout'), false);
+
+    assert.equal(isRateLimitOrSpeedError('429 Too Many Requests'), true);
+    assert.equal(isRateLimitOrSpeedError('Konum çok hızlı değişti'), true);
+    assert.equal(isRateLimitOrSpeedError('Normal error'), false);
+    assert.ok(formatRateLimitToast().includes('bekleyip'));
+  });
+
+  test('maps V2 get_nearby_profiles RPC fields with coarse distance bands and filters categories accurately', () => {
     const rpcRows: NearbyUserRpcRow[] = [
       {
         user_id: 'user-a',
         nickname: 'İbrahim',
         age: 29,
         profession: 'Kurucu',
-        distance_meters: 0,
+        distance_band: 'very_close',
         updated_at: '2026-12-12T12:00:00.000Z',
       },
       {
@@ -75,7 +100,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         bio: 'Şu an yakın çevrede sohbete açığım.',
         category: 'coffee',
         avatar_url: 'https://example.com/bilal.jpg',
-        distance_meters: 12.4,
+        distance_band: 'very_close',
         updated_at: '2026-12-12T12:00:00.000Z',
       },
       {
@@ -86,7 +111,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         bio: null,
         category: null,
         avatar_url: null,
-        distance_meters: 184.6,
+        distance_band: 'nearby',
         updated_at: null,
       },
       {
@@ -97,7 +122,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         bio: 'Ortak çalışma masası arıyorum.',
         category: 'cowork',
         avatar_url: null,
-        distance_meters: 1520,
+        distance_band: 'area',
         updated_at: '2026-12-12T11:55:00.000Z',
       },
     ];
@@ -114,6 +139,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(mapped[0].liveNote, 'Şu an yakın çevrede sohbete açığım.');
     assert.equal(mapped[0].intent, 'coffee');
     assert.equal(mapped[0].hasExplicitCategory, true);
+    assert.equal(mapped[0].distanceBand, 'very_close');
     assert.equal(mapped[0].photos[0].src, 'https://example.com/bilal.jpg');
 
     assert.equal(mapped[1].id, 'user-c');
@@ -121,16 +147,18 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(mapped[1].age, undefined);
     assert.equal(mapped[1].occupation, undefined);
     assert.equal(mapped[1].hasExplicitCategory, false);
+    assert.equal(mapped[1].distanceBand, 'nearby');
 
     assert.equal(mapped[2].id, 'user-d');
     assert.equal(mapped[2].intent, 'cowork');
+    assert.equal(mapped[2].distanceBand, 'area');
 
-    // Under "Tümü" ('all'), EVERY returned RPC row must appear in discoveryQueue
+    // Under "Tümü" ('all') with 'area' band, all 3 coarse bands appear with Turkish band labels
     const queueAll = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 5000,
+      distanceBand: 'area',
       intentFilter: 'all',
       passedIds: [],
       wavedIds: [],
@@ -141,18 +169,18 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(queueAll.length, 3);
     assert.equal(queueAll[0].displayName, 'Bilal Yalçın');
     assert.equal(queueAll[0].age, 24);
-    assert.equal(queueAll[0].distanceLabel, '50m içinde');
+    assert.equal(queueAll[0].distanceLabel, 'Çok yakında');
     assert.equal(queueAll[1].displayName, 'Kullanıcı');
-    assert.equal(queueAll[1].distanceLabel, '185 m');
+    assert.equal(queueAll[1].distanceLabel, 'Yakın çevrede');
     assert.equal(queueAll[2].displayName, 'Emre Demir');
-    assert.equal(queueAll[2].distanceLabel, '1.5 km');
+    assert.equal(queueAll[2].distanceLabel, 'Aynı semtte');
 
     // Specific category filter ('coffee') matches Bilal Yalçın only
     const queueCoffee = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 5000,
+      distanceBand: 'area',
       intentFilter: 'coffee',
       passedIds: [],
       wavedIds: [],
@@ -167,7 +195,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       user: dummyViewer,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 5000,
+      distanceBand: 'area',
       intentFilter: 'cowork',
       passedIds: [],
       wavedIds: [],
@@ -191,7 +219,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(PRESENCE_ACTIVE_WINDOW_MS, 30 * 60 * 1000);
   });
 
-  test('filters legacy rows accurately and parses missing column PostgREST errors', () => {
+  test('maps coordinate-free profile rows accurately and parses missing column PostgREST errors', () => {
     const now = Date.UTC(2026, 11, 12, 12, 0, 0);
     const recentIso = new Date(now - 10_000).toISOString();
     const res = filterAndMapNearbyProfileRows(
@@ -199,23 +227,21 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         {
           id: 'user-b',
           full_name: 'Selin Kaya',
-          latitude: 40.9869,
-          longitude: 29.0258,
           is_visible: true,
           category: 'cowork',
+          distance_band: 'nearby',
           last_seen_at: recentIso,
         },
       ],
       {
         currentUserId: 'user-a',
-        viewerLat: 40.9869,
-        viewerLng: 29.0258,
-        radiusMeters: 5000,
+        selectedBand: 'area',
         categoryFilter: 'all',
         nowMs: now,
       }
     );
     assert.equal(res.length, 1);
+    assert.equal(res[0].distanceBand, 'nearby');
     assert.equal(
       parseMissingColumnFromPostgrestError(
         "Could not find the 'radar_radius' column of 'profiles' in the schema cache"
@@ -275,7 +301,6 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(resolveAvatarUrl('blob:https://app.karsilas.com/dead-blob'), null);
     assert.equal(resolveAvatarUrl('data:image/svg+xml;utf8,<svg/>'), null);
 
-    // Malformed domain containing /storage/v1/object/public/avatars/ gets repaired
     assert.equal(
       resolveAvatarUrl(
         'https://wrong-project.supabase.co/storage/v1/object/public/avatars/user-42/avatar-123.jpg'
@@ -283,17 +308,15 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
       expectedCanonical
     );
 
-    // Bare relative Storage path resolves to canonical public URL
     assert.equal(resolveAvatarUrl('user-42/avatar-123.jpg'), expectedCanonical);
 
-    // Valid non-Storage HTTPS URL stays intact
     assert.equal(
       resolveAvatarUrl('https://cdn.example.com/portraits/a.jpg'),
       'https://cdn.example.com/portraits/a.jpg'
     );
   });
 
-  test('maps multi-photo arrays and avatar_url from get_nearby_users while repairing relative/malformed paths and stripping dead blob URLs', () => {
+  test('maps multi-photo arrays and avatar_url from V2 RPC rows while stripping dead blob URLs', () => {
     const mapped = mapNearbyUsersRpcRows(
       [
         {
@@ -309,7 +332,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
             'https://old-domain.supabase.co/storage/v1/object/public/avatars/b/cover.jpg',
             'b/second.jpg',
           ],
-          distance_meters: 42,
+          distance_band: 'very_close',
         },
       ],
       { currentUserId: 'viewer-1' }
@@ -327,7 +350,7 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     );
   });
 
-  test('parses get_nearby_active_users_count RPC integer and formats Turkish local-area badge states', () => {
+  test('parses nearby active count RPC integer and formats Turkish local-area badge states', () => {
     assert.equal(parseNearbyActiveCountRpcResult(4), 4);
     assert.equal(parseNearbyActiveCountRpcResult('7'), 7);
     assert.equal(parseNearbyActiveCountRpcResult(0), 0);
@@ -361,19 +384,10 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         label: 'Çevrendekileri görmek için konum izni ver',
       }
     );
-
-    assert.deepEqual(
-      formatNearbyActiveCountBadge({ count: null, permissionState: 'unknown' }),
-      {
-        visible: true,
-        tone: 'prompt',
-        label: 'Çevrendekileri görmek için konum izni ver',
-      }
-    );
   });
 
-  test('runs 60-second presence heartbeat and maps SETOF jsonb get_nearby_active_users rows including null/empty categories', () => {
-    assert.equal(PRESENCE_HEARTBEAT_INTERVAL_MS, 60_000);
+  test('uses 5-minute foreground refresh interval and maps wrapped SETOF jsonb rows cleanly', () => {
+    assert.equal(PRESENCE_HEARTBEAT_INTERVAL_MS, 5 * 60 * 1000);
 
     const jsonbRows: NearbyUserRpcRow[] = [
       {
@@ -384,16 +398,16 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
         bio: 'Moda sahildeyim.',
         category: null,
         avatar_url: null,
-        distance_meters: 34,
+        distance_band: 'very_close',
         last_seen: '2026-12-13T09:50:00.000Z',
       },
       {
-        get_nearby_active_users: {
+        get_nearby_profiles: {
           id: 'user-wrapped-empty-cat',
           nickname: 'Selin',
           age: 27,
           category: '',
-          distance_meters: 112,
+          distance_band: 'nearby',
           last_seen: '2026-12-13T09:51:00.000Z',
         },
       },
@@ -406,12 +420,11 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(mapped[1].id, 'user-wrapped-empty-cat');
     assert.equal(mapped[1].firstName, 'Selin');
 
-    // "Tümü" ('all') shows ALL users even with null/empty category
     const allQueue = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 5000,
+      distanceBand: 'area',
       intentFilter: 'all',
       passedIds: [],
       wavedIds: [],
@@ -420,12 +433,11 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     });
     assert.equal(allQueue.length, 2);
 
-    // Specific category filter ('coffee') excludes users with null/empty category
     const coffeeQueue = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 5000,
+      distanceBand: 'area',
       intentFilter: 'coffee',
       passedIds: [],
       wavedIds: [],
@@ -435,4 +447,3 @@ describe('radarDiscoveryService — PostGIS RPC mapping, distance formatting & c
     assert.equal(coffeeQueue.length, 0);
   });
 });
-

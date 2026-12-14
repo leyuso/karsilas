@@ -2,14 +2,26 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { getMessaging, isSupported, type Messaging } from 'firebase/messaging';
 
+const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
+
+const rawApiKey = (env.VITE_FIREBASE_API_KEY ?? '').trim();
+const rawAuthDomain = (env.VITE_FIREBASE_AUTH_DOMAIN ?? '').trim();
+const rawProjectId = (env.VITE_FIREBASE_PROJECT_ID ?? '').trim();
+const rawStorageBucket = (env.VITE_FIREBASE_STORAGE_BUCKET ?? '').trim();
+const rawMessagingSenderId = (env.VITE_FIREBASE_MESSAGING_SENDER_ID ?? '').trim();
+const rawAppId = (env.VITE_FIREBASE_APP_ID ?? '').trim();
+const rawMeasurementId = (env.VITE_FIREBASE_MEASUREMENT_ID ?? '').trim();
+
+export const isFirebaseConfigured = Boolean(rawApiKey && rawProjectId && rawAppId);
+
 const firebaseConfig = {
-  apiKey: 'AIzaSyAxy3K2Z5IcqkashD82uozTCOS5l5mbxlg',
-  authDomain: 'karsilas-c8e80.firebaseapp.com',
-  projectId: 'karsilas-c8e80',
-  storageBucket: 'karsilas-c8e80.firebasestorage.app',
-  messagingSenderId: '1019543772636',
-  appId: '1:1019543772636:web:8aad8b8de0c3fbbc20c319',
-  measurementId: 'G-9HPC73RS2Y',
+  apiKey: rawApiKey || 'env-not-configured',
+  authDomain: rawAuthDomain || 'localhost',
+  projectId: rawProjectId || 'karsilas-unconfigured',
+  storageBucket: rawStorageBucket || '',
+  messagingSenderId: rawMessagingSenderId || '',
+  appId: rawAppId || '1:000000000000:web:0000000000000000000000',
+  ...(rawMeasurementId ? { measurementId: rawMeasurementId } : {}),
 };
 
 export const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -23,10 +35,10 @@ let cachedMessagingPromise: Promise<Messaging | null> | null = null;
 
 /**
  * Safely returns Firebase Cloud Messaging only in browsers that support it
- * (e.g., gracefully returns null on iOS Safari non-PWA or SSR without throwing).
+ * (e.g., gracefully returns null on iOS Safari non-PWA, SSR, or when env vars are absent).
  */
 export function getFirebaseMessagingIfSupported(): Promise<Messaging | null> {
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || !isFirebaseConfigured) {
     return Promise.resolve(null);
   }
   if (!cachedMessagingPromise) {

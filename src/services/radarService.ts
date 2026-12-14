@@ -2,35 +2,23 @@ import type {
   BlindZone,
   CurrentUserProfile,
   DiscoveryCardProfile,
+  DistanceBand,
   IntentFilter,
   MatchThread,
   NearbyProfileRecord,
-  RadiusMeters,
 } from '../types/radar';
 import { calculateBehavioralRisk } from './trustSafetyService';
-import { formatApproximateDistanceLabel } from './radarDiscoveryService';
+import {
+  DISTANCE_BAND_RANK,
+  getDistanceBandLabel,
+  normalizeDistanceBand,
+} from './radarDiscoveryService';
 
-/** Continuous visibility preference persistence key (stays active until manually turned off) */
 export const VISIBILITY_PERSIST_STORAGE_KEY = 'karsilas_visibility_active_v1';
+export const VISIBILITY_UNTIL_STORAGE_KEY = 'karsilas_visibility_until_v1';
 
-/** Long-lived RPC duration (365 days in minutes) so PostGIS keeps user visible until manually toggled off */
-export const CONTINUOUS_VISIBILITY_RPC_MINUTES = 525_600;
-
-/** Strictly 30-minute ephemeral lifetime for every matched conversation (untouched) */
+/** Strictly 30-minute ephemeral lifetime for every matched conversation */
 export const MATCH_TTL_MS = 30 * 60 * 1000;
-
-export const RADIUS_OPTIONS: readonly {
-  meters: RadiusMeters;
-  label: string;
-  hint: string;
-}[] = [
-  { meters: 50, label: '50 m', hint: 'Aynı mekan' },
-  { meters: 150, label: '150 m', hint: 'Aynı sokak' },
-  { meters: 300, label: '300 m', hint: 'Yakın çevre' },
-  { meters: 500, label: '500 m', hint: 'Semt çevresi' },
-  { meters: 1000, label: '1 km', hint: 'Geniş semt' },
-  { meters: 5000, label: '5 km', hint: 'Tüm bölge' },
-];
 
 export function formatDisplayName(nickname: string, _legacyInitial?: string): string {
   return nickname.trim() || 'Misafir';
@@ -40,7 +28,18 @@ export function loadPersistedVisibility(defaultValue = false): boolean {
   try {
     if (typeof window === 'undefined') return defaultValue;
     const raw = window.localStorage.getItem(VISIBILITY_PERSIST_STORAGE_KEY);
-    if (raw === '1') return true;
+    if (raw === '1') {
+      const untilRaw = window.localStorage.getItem(VISIBILITY_UNTIL_STORAGE_KEY);
+      if (untilRaw) {
+        const untilMs = Number(untilRaw);
+        if (Number.isFinite(untilMs) && untilMs <= Date.now()) {
+          window.localStorage.setItem(VISIBILITY_PERSIST_STORAGE_KEY, '0');
+          window.localStorage.removeItem(VISIBILITY_UNTIL_STORAGE_KEY);
+          return false;
+        }
+      }
+      return true;
+    }
     if (raw === '0') return false;
     return defaultValue;
   } catch {
@@ -48,14 +47,46 @@ export function loadPersistedVisibility(defaultValue = false): boolean {
   }
 }
 
-export function savePersistedVisibility(visible: boolean): void {
+export function loadPersistedVisibleUntil(): number | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(VISIBILITY_UNTIL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > Date.now() ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedVisibility(visible: boolean, visibleUntilMs?: number | null): void {
   try {
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(VISIBILITY_PERSIST_STORAGE_KEY, visible ? '1' : '0');
+      if (visible && typeof visibleUntilMs === 'number' && Number.isFinite(visibleUntilMs)) {
+        window.localStorage.setItem(VISIBILITY_UNTIL_STORAGE_KEY, String(visibleUntilMs));
+      } else if (!visible) {
+        window.localStorage.removeItem(VISIBILITY_UNTIL_STORAGE_KEY);
+      }
     }
   } catch {
     // ignore storage errors
   }
+}
+
+export function formatRemainingVisibilityLabel(
+  visibleUntilMs: number | null | undefined,
+  nowMs = Date.now()
+): string | null {
+  if (typeof visibleUntilMs !== 'number' || !Number.isFinite(visibleUntilMs)) return null;
+  const remainingMs = visibleUntilMs - nowMs;
+  if (remainingMs <= 0) return null;
+  const totalMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0 && mins > 0) return `${hours}s ${mins}dk`;
+  if (hours > 0) return `${hours}s`;
+  return `${mins}dk`;
 }
 
 export function getActiveTriggeredBlindZone(blindZones: BlindZone[]): BlindZone | null {
@@ -91,7 +122,7 @@ export interface DiscoveryQueueInput {
   user: CurrentUserProfile;
   isVisible: boolean;
   blindZones: BlindZone[];
-  radiusMeters: RadiusMeters;
+  distanceBand?: DistanceBand;
   intentFilter: IntentFilter;
   mockGpsDetected?: boolean;
   passedIds: string[];
@@ -101,6 +132,8 @@ export interface DiscoveryQueueInput {
 }
 
 export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProfile {
+  const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
+  const bandLabel = getDistanceBandLabel(band);
   return {
     id: profile.id,
     displayName: profile.firstName.trim() || 'Kullanıcı',
@@ -112,8 +145,9 @@ export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProf
     hasExplicitCategory: profile.hasExplicitCategory,
     liveNote: profile.liveNote,
     areaLabel: profile.areaLabel,
-    distanceMeters: profile.serverDistanceMeters,
-    distanceLabel: formatApproximateDistanceLabel(profile.serverDistanceMeters),
+    distanceBand: band,
+    distanceBandLabel: bandLabel,
+    distanceLabel: bandLabel,
     sessionExpiresAt: profile.sessionExpiresAt,
     status: profile.status,
   };
@@ -133,6 +167,7 @@ export function getDiscoveryQueue(
     return [];
   }
 
+  const maxRank = DISTANCE_BAND_RANK[normalizeDistanceBand(input.distanceBand ?? 'area')];
   const excludedIds = new Set([
     ...input.passedIds,
     ...input.wavedIds,
@@ -144,8 +179,9 @@ export function getDiscoveryQueue(
     .filter((profile) => {
       if (profile.status !== 'active') return false;
       if (excludedIds.has(profile.id)) return false;
-      if (!profile.fromNearbyRpc && profile.serverDistanceMeters > input.radiusMeters) {
-        return false;
+      if (!profile.fromNearbyRpc) {
+        const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
+        if (DISTANCE_BAND_RANK[band] > maxRank) return false;
       }
       if (input.intentFilter !== 'all') {
         if (profile.hasExplicitCategory === false) return false;
@@ -159,8 +195,10 @@ export function getDiscoveryQueue(
       if (riskA.shouldDemote !== riskB.shouldDemote) {
         return riskA.shouldDemote ? 1 : -1;
       }
-      if (a.serverDistanceMeters !== b.serverDistanceMeters) {
-        return a.serverDistanceMeters - b.serverDistanceMeters;
+      const rankA = DISTANCE_BAND_RANK[normalizeDistanceBand(a.distanceBand ?? a.serverDistanceMeters)];
+      const rankB = DISTANCE_BAND_RANK[normalizeDistanceBand(b.distanceBand ?? b.serverDistanceMeters)];
+      if (rankA !== rankB) {
+        return rankA - rankB;
       }
       return b.sessionExpiresAt - a.sessionExpiresAt;
     })
@@ -210,7 +248,10 @@ export function processWave(
     intent: target.intent,
     quotedLiveNote: target.liveNote,
     createdAt: now,
+    timerStartedAt: null,
     expiresAt: now + MATCH_TTL_MS,
+    extendedOnce: false,
+    extensionRequestedBy: null,
     unreadCount: 0,
     messages: [],
     anomalyWarningActive: false,
@@ -227,7 +268,7 @@ export function clampMatchToEphemeralWindow(
   match: MatchThread,
   now = Date.now()
 ): MatchThread {
-  const maxAllowedExpiry = now + MATCH_TTL_MS;
+  const maxAllowedExpiry = now + (match.extendedOnce ? MATCH_TTL_MS * 2 : MATCH_TTL_MS);
   if (match.expiresAt <= maxAllowedExpiry) {
     return match;
   }
@@ -245,6 +286,11 @@ export function purgeExpiredMatches(
   const purgedMatchIds: string[] = [];
 
   for (const match of matches) {
+    // Do not auto-purge a chat that hasn't started its 30-min timer yet (waiting for partner)
+    if (match.timerStartedAt === null) {
+      activeMatches.push(match);
+      continue;
+    }
     if (match.expiresAt <= now) {
       purgedMatchIds.push(match.id);
     } else {
@@ -260,5 +306,5 @@ export function formatChatCountdown(remainingMs: number): string {
   const minutes = Math.floor(clamped / 60);
   const seconds = clamped % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(minutes)}:${pad(seconds)} kaldı`;
+  return `${pad(minutes)}:${pad(seconds)}`;
 }

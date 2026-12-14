@@ -20,7 +20,7 @@ import {
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
 import { MATCH_TTL_MS } from './radarService';
-import { swipeUserRpc } from './betaSupabaseService';
+import { fetchPublicProfilesRpc, swipeUserRpc } from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
 
 export interface RawNotificationRow {
@@ -174,25 +174,8 @@ export async function fetchNotificationsFromSupabase(
       )
     );
 
-    const profileMap = new Map<string, RawSupabaseProfileRow>();
-    if (actorIds.length > 0) {
-      try {
-        const { data: profilesData } = await supabase
-          .from('profiles')
-          .select('id, nickname, full_name, age, birth_date, profession, gender, avatar_url, photos')
-          .in('id', actorIds);
-
-        if (Array.isArray(profilesData)) {
-          for (const profile of profilesData as RawSupabaseProfileRow[]) {
-            if (profile?.id) {
-              profileMap.set(String(profile.id), profile);
-            }
-          }
-        }
-      } catch {
-        // Best-effort profile enrichment
-      }
-    }
+    const profileMap =
+      actorIds.length > 0 ? await fetchPublicProfilesRpc(actorIds) : new Map<string, RawSupabaseProfileRow>();
 
     return rows.map((row) =>
       mapNotificationRowWithProfile(
@@ -212,18 +195,8 @@ export async function enrichSingleNotificationRow(
   let actorProfile: RawSupabaseProfileRow | null = null;
   const actorUuid = row.actor_id ? toSupabaseUuid(row.actor_id) : '';
   if (actorUuid) {
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('id, nickname, full_name, age, birth_date, profession, gender, avatar_url, photos')
-        .eq('id', actorUuid)
-        .maybeSingle();
-      if (data) {
-        actorProfile = data as RawSupabaseProfileRow;
-      }
-    } catch {
-      // ignore enrichment error
-    }
+    const profileMap = await fetchPublicProfilesRpc([actorUuid]);
+    actorProfile = profileMap.get(actorUuid) ?? null;
   }
   return mapNotificationRowWithProfile(row, actorProfile);
 }
@@ -293,6 +266,27 @@ export async function markAllNotificationsReadInSupabase(userId: string): Promis
       .eq('is_read', false);
   } catch {
     // ignore transient update failure
+  }
+}
+
+export async function deleteNotificationInSupabase(
+  notificationId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!notificationId) return { ok: false, error: 'Bildirim kimliği eksik.' };
+  try {
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', notificationId);
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Bildirim silinemedi.',
+    };
   }
 }
 

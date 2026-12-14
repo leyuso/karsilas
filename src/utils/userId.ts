@@ -115,6 +115,7 @@ export interface PersistedUserPrefs {
   gender?: string;
   category?: string;
   selectedAvatarId?: string | null;
+  distanceBand?: 'very_close' | 'nearby' | 'area';
   radiusMeters?: number;
   selectiveVisibilityEnabled?: boolean;
   themePreference?: string;

@@ -1,11 +1,11 @@
 import type {
+  DistanceBand,
   Gender,
   IntentFilter,
   IntentId,
   NearbyProfileRecord,
   RadiusMeters,
 } from '../types/radar';
-import { calculateHaversineDistanceMeters } from './locationService';
 import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService';
 import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
 
@@ -14,18 +14,22 @@ export { resolveAvatarUrl };
 /** Generous UTC recency window (30 minutes) so active users never miss each other */
 export const PRESENCE_ACTIVE_WINDOW_MS = 30 * 60 * 1000;
 
-/** Automatic GPS & presence heartbeat interval (60 seconds while app is open and location is active) */
-export const PRESENCE_HEARTBEAT_INTERVAL_MS = 60 * 1000;
+/** 5-minute foreground GPS refresh interval while radar visibility is ON */
+export const PRESENCE_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Live Radar discovery polling interval while visible */
-export const RADAR_POLL_INTERVAL_MS = 15 * 1000;
+export const RADAR_POLL_INTERVAL_MS = 30 * 1000;
 
-/** Lightweight polling interval for aggregate nearby active users count RPC */
-export const NEARBY_COUNT_POLL_INTERVAL_MS = 20 * 1000;
+/** Lightweight polling interval for aggregate nearby active users count */
+export const NEARBY_COUNT_POLL_INTERVAL_MS = 45 * 1000;
 
 /** Tolerance for minor device clock skew ahead of server UTC */
 const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 
+/**
+ * Public / self profile row returned from `profiles` (own row only) or `get_public_profiles` RPC.
+ * Zero coordinate columns (`latitude` / `longitude`) are ever read or stored on the client.
+ */
 export interface RawSupabaseProfileRow {
   id: string;
   full_name?: string | null;
@@ -41,25 +45,127 @@ export interface RawSupabaseProfileRow {
   avatar_id?: string | null;
   avatar_url?: string | null;
   photos?: string[] | string | null;
-  latitude?: number | string | null;
-  longitude?: number | string | null;
   location_name?: string | null;
   district?: string | null;
   is_visible?: boolean | null;
   selective_visibility?: boolean | null;
   theme?: string | null;
+  distance_band?: string | null;
   radar_radius?: number | string | null;
   radius_meters?: number | string | null;
   last_seen?: string | null;
   last_seen_at?: string | null;
   visible_until?: string | null;
-  distance_meters?: number | string | null;
+  is_online?: boolean | null;
+}
+
+export const DISTANCE_BAND_RANK: Record<DistanceBand, number> = {
+  very_close: 1,
+  nearby: 2,
+  area: 3,
+};
+
+export const DISTANCE_BAND_LABELS: Record<DistanceBand, string> = {
+  very_close: 'Çok yakında',
+  nearby: 'Yakın çevrede',
+  area: 'Aynı semtte',
+};
+
+/**
+ * Normalizes any raw band value (or legacy radius) into one of the 3 strictly allowed V2 bands:
+ * `'very_close' | 'nearby' | 'area'` (default `'nearby'`). Rejects `'wide'` and 5km.
+ */
+export function normalizeDistanceBand(raw?: unknown): DistanceBand {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed === 'very_close' || trimmed === 'çok yakında' || trimmed === 'cok yakinda') {
+      return 'very_close';
+    }
+    if (trimmed === 'nearby' || trimmed === 'yakın çevrede' || trimmed === 'yakin cevrede') {
+      return 'nearby';
+    }
+    if (trimmed === 'area' || trimmed === 'aynı semtte' || trimmed === 'ayni semtte') {
+      return 'area';
+    }
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return radiusToDistanceBand(numeric);
+    }
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return radiusToDistanceBand(raw);
+  }
+  return 'nearby';
+}
+
+export function radiusToDistanceBand(meters: number): DistanceBand {
+  if (meters <= 150) return 'very_close';
+  if (meters <= 500) return 'nearby';
+  return 'area';
+}
+
+export function distanceBandToLegacyMeters(band: DistanceBand): RadiusMeters {
+  switch (band) {
+    case 'very_close':
+      return 150;
+    case 'area':
+      return 1000;
+    case 'nearby':
+    default:
+      return 500;
+  }
+}
+
+export function getDistanceBandLabel(band?: unknown): string {
+  return DISTANCE_BAND_LABELS[normalizeDistanceBand(band)];
+}
+
+export function isRadarClosedError(message?: string | null): boolean {
+  if (!message) return false;
+  const lower = message.toLocaleLowerCase('tr-TR');
+  return (
+    lower.includes('radar kapalı') ||
+    lower.includes('radar kapali') ||
+    lower.includes('radar_closed') ||
+    lower.includes('süresi doldu') ||
+    lower.includes('suresi doldu') ||
+    lower.includes('visibility is off')
+  );
+}
+
+export function isRateLimitOrSpeedError(message?: string | null): boolean {
+  if (!message) return false;
+  const lower = message.toLocaleLowerCase('tr-TR');
+  return (
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('too fast') ||
+    lower.includes('speed limit') ||
+    lower.includes('speed_limit') ||
+    lower.includes('çok sık') ||
+    lower.includes('çok hızlı') ||
+    lower.includes('cok sik') ||
+    lower.includes('cok hizli') ||
+    lower.includes('429')
+  );
+}
+
+export function formatRateLimitToast(message?: string | null): string {
+  const lower = (message ?? '').toLocaleLowerCase('tr-TR');
+  if (
+    lower.includes('speed') ||
+    lower.includes('hız') ||
+    lower.includes('hiz') ||
+    lower.includes('teleport')
+  ) {
+    return 'Konum güncellemesi çok hızlı gerçekleşti. Birkaç saniye bekleyip tekrar dene.';
+  }
+  return 'Çok sık istek gönderildi. Lütfen kısa bir süre bekleyip tekrar dene.';
 }
 
 /**
  * Returns true only for permanent, cross-device photo URLs or resolvable Storage paths.
- * Explicitly rejects temporary `blob:` URLs and inline `data:` base64 strings so they are
- * never written to `public.profiles` or rendered as broken black slots after reload.
  */
 export function isValidPersistablePhotoUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
@@ -68,9 +174,7 @@ export function isValidPersistablePhotoUrl(raw: unknown): raw is string {
 
 /**
  * Extracts, resolves via `resolveUploadedPhotoUrl`, and deduplicates up to 3 valid permanent
- * photo URLs from a `photos` array (or JSON-encoded array) and optional `avatar_url`,
- * filtering out dead `blob:`, `data:`, `preset:`, and empty values while repairing relative paths
- * and malformed Supabase Storage domains.
+ * photo URLs from a `photos` array (or JSON-encoded array) and optional `avatar_url`.
  */
 export function sanitizeProfilePhotoUrls(
   rawPhotos: unknown,
@@ -108,12 +212,11 @@ export function sanitizeProfilePhotoUrls(
 
 export function normalizeRadiusMeters(raw?: number | string | null): RadiusMeters {
   const num = typeof raw === 'string' ? Number(raw) : raw;
-  if (num === 50 || num === 150 || num === 300 || num === 500 || num === 1000 || num === 5000) {
+  if (num === 50 || num === 150 || num === 300 || num === 500 || num === 1000) {
     return num;
   }
-  // Guard against legacy km values accidentally stored as 1 or 5
   if (num === 1) return 1000;
-  if (num === 5) return 5000;
+  if (typeof num === 'number' && num > 1000) return 1000;
   return 500;
 }
 
@@ -133,7 +236,7 @@ export interface NearbyUserRpcRow {
   avatar_id?: string | null;
   avatar_url?: string | null;
   photos?: string[] | string | null;
-  distance_meters?: number | string | null;
+  distance_band?: string | null;
   last_seen?: string | null;
   updated_at?: string | null;
   visible_until?: string | null;
@@ -144,7 +247,7 @@ export interface NearbyUserRpcRow {
 }
 
 /**
- * Safely parses the JSONB array returned by `get_nearby_profiles` (or legacy array rows)
+ * Safely parses the JSONB array returned by `get_nearby_profiles`
  * into a flat array of NearbyUserRpcRow objects.
  */
 export function parseNearbyProfilesRpcData(raw: unknown): NearbyUserRpcRow[] {
@@ -227,7 +330,7 @@ export function computeAdultAgeFromBirthDate(
   return age >= 18 && age < 120 ? age : undefined;
 }
 
-export function parseCoordinateNumber(raw?: number | string | null): number | null {
+export function parseNumericField(raw?: number | string | null): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (typeof raw === 'string' && raw.trim() !== '') {
     const parsed = Number(raw);
@@ -238,8 +341,6 @@ export function parseCoordinateNumber(raw?: number | string | null): number | nu
 
 /**
  * Checks presence recency using UTC epoch milliseconds with a generous 30-minute window.
- * If `last_seen_at` is absent on a visible row, falls back safely to `visible_until` or allows
- * the explicitly visible profile through so active users never miss each other.
  */
 export function isPresenceRecentlyActive(
   lastSeenAt?: string | null,
@@ -265,20 +366,20 @@ export function isPresenceRecentlyActive(
   return true;
 }
 
-export function formatApproximateDistanceLabel(distanceMeters: number): string {
-  const safeMeters = Number.isFinite(distanceMeters) ? Math.max(0, distanceMeters) : 0;
-  if (safeMeters < 50) {
-    return '50m içinde';
+/**
+ * Maps coarse distance band (or approximate legacy bucket) to Turkish label.
+ * NEVER displays exact meters on Radar cards.
+ */
+export function formatApproximateDistanceLabel(bandOrBucket: DistanceBand | number): string {
+  if (typeof bandOrBucket === 'string') {
+    return getDistanceBandLabel(bandOrBucket);
   }
-  if (safeMeters < 1000) {
-    return `${Math.round(safeMeters)} m`;
-  }
-  return `${(safeMeters / 1000).toFixed(1)} km`;
+  return getDistanceBandLabel(radiusToDistanceBand(bandOrBucket));
 }
 
 /**
  * Extracts an unknown column name from PostgREST or Postgres schema errors
- * so upserts can retry without silently dropping valid core presence fields.
+ * so writes can retry without silently dropping valid core fields.
  */
 export function parseMissingColumnFromPostgrestError(errorMessage: string): string | null {
   const schemaCacheMatch = errorMessage.match(
@@ -296,57 +397,34 @@ export function parseMissingColumnFromPostgrestError(errorMessage: string): stri
 
 export interface NearbyFilterParams {
   currentUserId: string;
-  viewerLat: number;
-  viewerLng: number;
-  radiusMeters: RadiusMeters;
+  selectedBand: DistanceBand;
   categoryFilter: IntentFilter;
   nowMs?: number;
 }
 
 /**
- * Pure filtering, UTC recency check, Haversine meter distance computation,
- * category matching ("Tümü" shows all categories), and sorting for Radar discovery.
+ * Pure zero-coordinate filtering & mapping for profile rows using server-assigned `distance_band`.
  */
 export function filterAndMapNearbyProfileRows(
   rows: RawSupabaseProfileRow[],
   params: NearbyFilterParams
 ): NearbyProfileRecord[] {
   const nowMs = params.nowMs ?? Date.now();
-  const maxRadiusMeters = normalizeRadiusMeters(params.radiusMeters);
+  const maxRank = DISTANCE_BAND_RANK[normalizeDistanceBand(params.selectedBand)];
   const results: NearbyProfileRecord[] = [];
 
   for (const row of rows) {
     if (!row?.id || String(row.id) === params.currentUserId) continue;
-
-    // Require explicit visibility (or active visible_until on legacy RPC rows without is_visible)
     if (row.is_visible === false) continue;
 
-    if (!isPresenceRecentlyActive(row.last_seen_at, row.visible_until, nowMs)) {
+    if (!isPresenceRecentlyActive(row.last_seen_at ?? row.last_seen, row.visible_until, nowMs)) {
       continue;
     }
 
-    // Compute exact Haversine distance in meters (R = 6371000) when lat/lng exist
-    const lat = parseCoordinateNumber(row.latitude);
-    const lng = parseCoordinateNumber(row.longitude);
-    const rpcDistance = parseCoordinateNumber(row.distance_meters);
-
-    let distanceMeters: number | null = null;
-    if (lat !== null && lng !== null) {
-      distanceMeters = calculateHaversineDistanceMeters(
-        { lat: params.viewerLat, lng: params.viewerLng },
-        { lat, lng }
-      );
-    } else if (rpcDistance !== null) {
-      distanceMeters = rpcDistance;
-    }
-
-    if (distanceMeters === null || !Number.isFinite(distanceMeters)) continue;
-
-    // Only compare distance against the viewing user's selected radar_radius (in meters)
-    if (distanceMeters > maxRadiusMeters) continue;
+    const band = normalizeDistanceBand(row.distance_band ?? params.selectedBand);
+    if (DISTANCE_BAND_RANK[band] > maxRank) continue;
 
     const intent = normalizeProfileIntent(row.category);
-    // "Tümü" ('all') shows ALL visible nearby users regardless of category
     if (params.categoryFilter !== 'all' && intent !== params.categoryFilter) {
       continue;
     }
@@ -362,7 +440,6 @@ export function filterAndMapNearbyProfileRows(
         ? Math.round(row.age)
         : computeAdultAgeFromBirthDate(row.birth_date, new Date(nowMs));
     const parsedVisibleUntil = row.visible_until ? Date.parse(row.visible_until) : NaN;
-    const roundedMeters = Math.max(0, Math.round(distanceMeters));
 
     results.push({
       id: String(row.id),
@@ -386,7 +463,9 @@ export function filterAndMapNearbyProfileRows(
         'Şu an yakın çevrede aktif.',
       isVerified: true,
       status: 'active',
-      serverDistanceMeters: roundedMeters,
+      distanceBand: band,
+      serverDistanceMeters: distanceBandToLegacyMeters(band),
+      fromNearbyRpc: true,
       areaLabel:
         (row.location_name ?? '').trim() ||
         (row.district ?? '').trim() ||
@@ -405,18 +484,22 @@ export function filterAndMapNearbyProfileRows(
     });
   }
 
-  return results.sort((a, b) => a.serverDistanceMeters - b.serverDistanceMeters);
+  return results.sort(
+    (a, b) =>
+      DISTANCE_BAND_RANK[a.distanceBand ?? 'nearby'] -
+      DISTANCE_BAND_RANK[b.distanceBand ?? 'nearby']
+  );
 }
 
 /**
- * Maps rows returned directly by the Supabase PostGIS `get_nearby_users` RPC
- * (`{ user_id, nickname, age, profession, bio, category, avatar_url, distance_meters, updated_at }`)
- * into Radar cards. NEVER drops returned users when optional fields are null or empty.
+ * Maps rows returned directly by the hardened Supabase V2 `get_nearby_profiles({ p_band })` RPC
+ * into Radar cards using coarse `distance_band` — zero coordinates, zero exact meters.
  */
 export function mapNearbyUsersRpcRows(
   rows: NearbyUserRpcRow[],
   options: {
     currentUserId?: string;
+    requestedBand?: DistanceBand;
     profileById?: Map<string, RawSupabaseProfileRow>;
     nowMs?: number;
   } = {}
@@ -460,28 +543,19 @@ export function mapNearbyUsersRpcRows(
       (enriched?.profession ?? '').trim() ||
       undefined;
 
-    const rawDistance = parseCoordinateNumber(row.distance_meters);
-    const safeDistanceMeters = rawDistance !== null ? Math.max(0, rawDistance) : 0;
+    const distanceBand = normalizeDistanceBand(row.distance_band ?? options.requestedBand ?? 'nearby');
 
     const gender = normalizeProfileGender(row.gender ?? enriched?.gender);
     const defaultAvatarSrc = getDefaultAvatarForGender(gender).src;
 
-    // Check if the user explicitly activated a preset avatar (`avatar_url: 'preset:...'` or `avatar_id`)
     const activePreset =
       findPresetAvatar(row.avatar_url) ??
       findPresetAvatar(row.avatar_id) ??
       findPresetAvatar(enriched?.avatar_url) ??
       findPresetAvatar(enriched?.avatar_id);
 
-    // Prioritize active preset avatar if selected, otherwise uploaded avatar_url + photos
-    const rpcUrls = sanitizeProfilePhotoUrls(
-      row.photos,
-      row.avatar_url
-    );
-    const enrichedUrls = sanitizeProfilePhotoUrls(
-      enriched?.photos,
-      enriched?.avatar_url
-    );
+    const rpcUrls = sanitizeProfilePhotoUrls(row.photos, row.avatar_url);
+    const enrichedUrls = sanitizeProfilePhotoUrls(enriched?.photos, enriched?.avatar_url);
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
     const visualCandidates = activePreset
@@ -514,8 +588,8 @@ export function mapNearbyUsersRpcRows(
             },
           ];
 
-    const parsedRpcAge = parseCoordinateNumber(row.age);
-    const parsedProfileAge = parseCoordinateNumber(enriched?.age);
+    const parsedRpcAge = parseNumericField(row.age);
+    const parsedProfileAge = parseNumericField(enriched?.age);
     const resolvedAge =
       parsedRpcAge !== null && parsedRpcAge >= 18 && parsedRpcAge < 120
         ? Math.round(parsedRpcAge)
@@ -553,9 +627,12 @@ export function mapNearbyUsersRpcRows(
       liveNote,
       isVerified: true,
       status: 'active',
-      serverDistanceMeters: safeDistanceMeters,
+      distanceBand,
+      serverDistanceMeters: distanceBandToLegacyMeters(distanceBand),
       fromNearbyRpc: true,
       areaLabel:
+        (row.location_name ?? '').trim() ||
+        (row.district ?? '').trim() ||
         (enriched?.location_name ?? '').trim() ||
         (enriched?.district ?? '').trim() ||
         'Yakın Çevre',
@@ -571,7 +648,11 @@ export function mapNearbyUsersRpcRows(
     });
   }
 
-  return mapped.sort((a, b) => a.serverDistanceMeters - b.serverDistanceMeters);
+  return mapped.sort(
+    (a, b) =>
+      DISTANCE_BAND_RANK[a.distanceBand ?? 'nearby'] -
+      DISTANCE_BAND_RANK[b.distanceBand ?? 'nearby']
+  );
 }
 
 export type NearbyCountPermissionState = 'unknown' | 'granted' | 'prompt' | 'denied';
@@ -582,10 +663,6 @@ export interface NearbyCountBadgeState {
   label: string;
 }
 
-/**
- * Safely parses the scalar integer returned by `get_nearby_active_users_count`.
- * Never reads or expects user rows or coordinates.
- */
 export function parseNearbyActiveCountRpcResult(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     return Math.max(0, Math.floor(raw));
@@ -599,11 +676,6 @@ export function parseNearbyActiveCountRpcResult(raw: unknown): number | null {
   return null;
 }
 
-/**
- * Resolves the Turkish label and visual state for the local-area-only
- * Nearby Active Users Counter pill on the Radar screen.
- * Always remains visible (including 0 and pre-permission prompt states).
- */
 export function formatNearbyActiveCountBadge(params: {
   count: number | null;
   permissionState: NearbyCountPermissionState;
@@ -630,4 +702,3 @@ export function formatNearbyActiveCountBadge(params: {
     label: 'Çevrendekileri görmek için konum izni ver',
   };
 }
-

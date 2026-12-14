@@ -485,6 +485,15 @@ export function AuthScreen({
                     className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10"
                     strokeWidth={2}
                   />
+                  {!birthDate && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="signup-birthdate-placeholder"
+                      className="pointer-events-none absolute left-10 top-1/2 -translate-y-1/2 text-base text-slate-400 dark:text-[#94A3B8]/55 select-none z-10"
+                    >
+                      GG.AA.YYYY
+                    </span>
+                  )}
                   <input
                     id="signup-birth-date"
                     data-testid="signup-birthdate-input"
@@ -499,7 +508,11 @@ export function AuthScreen({
                     aria-invalid={birthDateStatus.isUnderage || birthDateStatus.isFuture}
                     aria-describedby="signup-birthdate-helper"
                     autoComplete="bday"
-                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] dark:[color-scheme:dark] focus:outline-none transition-colors ${
+                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-10 pr-3.5 text-base dark:[color-scheme:dark] focus:outline-none transition-colors ${
+                      !birthDate
+                        ? 'date-empty text-transparent focus:text-slate-900 dark:focus:text-[#F8FAFC]'
+                        : 'text-slate-900 dark:text-[#F8FAFC]'
+                    } ${
                       birthDateStatus.isUnderage || birthDateStatus.isFuture
                         ? 'border-red-500/75 focus:border-red-500'
                         : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'

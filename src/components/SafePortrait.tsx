@@ -8,6 +8,8 @@ interface SafePortraitProps {
   initials?: string;
   objectPosition?: string;
   className?: string;
+  loading?: 'eager' | 'lazy';
+  decoding?: 'sync' | 'async';
 }
 
 export function SafePortrait({
@@ -17,6 +19,8 @@ export function SafePortrait({
   initials,
   objectPosition = 'center 20%',
   className = 'w-full h-full object-cover',
+  loading,
+  decoding = 'async',
 }: SafePortraitProps) {
   const [failed, setFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
@@ -32,6 +36,8 @@ export function SafePortrait({
         <img
           src={fallbackSrc}
           alt={alt}
+          loading={loading}
+          decoding={decoding}
           style={{ objectPosition }}
           onError={() => setFallbackFailed(true)}
           className={className}
@@ -58,6 +64,8 @@ export function SafePortrait({
     <img
       src={src}
       alt={alt}
+      loading={loading}
+      decoding={decoding}
       referrerPolicy="no-referrer"
       style={{ objectPosition }}
       onError={() => setFailed(true)}

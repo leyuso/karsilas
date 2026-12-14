@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type PointerEvent, useRef, useState } from 'react';
 import {
   Bell,
   Briefcase,
@@ -8,6 +8,7 @@ import {
   Loader2,
   MessageCircle,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { AppNotification } from '../types/radar';
@@ -23,7 +24,271 @@ interface NotificationsScreenProps {
   onAcceptRequest: (notification: AppNotification) => Promise<void>;
   onRejectRequest: (notification: AppNotification) => Promise<void>;
   onOpenNotification: (notification: AppNotification) => void;
+  onDeleteNotification: (notificationId: string) => void;
   onMarkAllRead: () => void;
+}
+
+const SWIPE_REVEAL_PX = -78;
+const SWIPE_COMMIT_DELETE_PX = -132;
+
+function SwipeableNotificationRow({
+  item,
+  now,
+  isBusy,
+  onAccept,
+  onReject,
+  onOpen,
+  onDelete,
+}: {
+  item: AppNotification;
+  now: number;
+  isBusy: boolean;
+  onAccept: () => void;
+  onReject: () => void;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number; baseOffset: number; lockedAxis: 'x' | 'y' | null } | null>(
+    null
+  );
+  const draggedHorizontallyRef = useRef(false);
+
+  const isPendingRequest = item.type === 'meetup_request' && item.status === 'pending';
+  const resolvedAvatar = resolveAvatarUrl(item.actorAvatarUrl);
+  const fallbackAvatar = getDefaultAvatarForGender(item.actorGender).src;
+  const relativeTime = formatRelativeTurkishTime(item.createdAt, now);
+  const actorTitle = item.actorName
+    ? typeof item.actorAge === 'number'
+      ? `${item.actorName}, ${item.actorAge}`
+      : item.actorName
+    : item.title;
+
+  const typeBadgeIcon =
+    item.type === 'match' ? (
+      <Sparkles className="w-3 h-3 text-pink-600 dark:text-[#EC4899]" strokeWidth={2.4} />
+    ) : item.type === 'message' ? (
+      <MessageCircle className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.4} />
+    ) : (
+      <HeartHandshake className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.4} />
+    );
+
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      baseOffset: offsetX,
+      lockedAxis: null,
+    };
+    draggedHorizontallyRef.current = false;
+    setDragging(true);
+  };
+
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+
+    if (!start.lockedAxis) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+        start.lockedAxis = 'x';
+        draggedHorizontallyRef.current = true;
+      } else if (Math.abs(dy) > 8) {
+        start.lockedAxis = 'y';
+        setDragging(false);
+        dragStartRef.current = null;
+        return;
+      } else {
+        return;
+      }
+    }
+
+    if (start.lockedAxis === 'x') {
+      const next = Math.min(0, Math.max(-165, start.baseOffset + dx));
+      setOffsetX(next);
+    }
+  };
+
+  const handlePointerEnd = () => {
+    if (!dragStartRef.current) return;
+    dragStartRef.current = null;
+    setDragging(false);
+
+    if (offsetX <= SWIPE_COMMIT_DELETE_PX) {
+      onDelete();
+      return;
+    }
+    if (offsetX <= SWIPE_REVEAL_PX / 2) {
+      setOffsetX(SWIPE_REVEAL_PX);
+    } else {
+      setOffsetX(0);
+    }
+  };
+
+  return (
+    <div
+      data-testid={`notification-swipe-row-${item.id}`}
+      className="relative overflow-hidden rounded-2xl"
+    >
+      {/* Revealed Red Delete Backdrop */}
+      <div className="absolute inset-y-0 right-0 w-24 bg-[#EF4444] flex items-center justify-end pr-3.5 rounded-2xl">
+        <button
+          type="button"
+          data-testid={`notif-delete-btn-${item.id}`}
+          onClick={onDelete}
+          aria-label="Bildirimi sil"
+          className="flex flex-col items-center justify-center gap-0.5 text-white text-[11px] font-bold px-2 py-2 cursor-pointer"
+        >
+          <Trash2 className="w-4 h-4" strokeWidth={2.2} />
+          <span>Sil</span>
+        </button>
+      </div>
+
+      {/* Foreground Notification Card */}
+      <article
+        data-testid={`notification-item-${item.id}`}
+        data-unread={item.isRead ? 'false' : 'true'}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        className={`relative z-10 rounded-2xl border p-3.5 shadow-none touch-pan-y select-none ${
+          item.isRead
+            ? 'bg-white border-slate-200 dark:bg-[#101426] dark:border-white/10'
+            : 'bg-cyan-50/90 border-cyan-300 dark:bg-[#121933] dark:border-[#00E5FF]/40'
+        }`}
+      >
+        <div
+          role={isPendingRequest ? undefined : 'button'}
+          tabIndex={isPendingRequest ? undefined : 0}
+          onClick={() => {
+            if (draggedHorizontallyRef.current) return;
+            if (offsetX < 0) {
+              setOffsetX(0);
+              return;
+            }
+            if (!isPendingRequest) onOpen();
+          }}
+          onKeyDown={
+            isPendingRequest
+              ? undefined
+              : (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpen();
+                  }
+                }
+          }
+          className={`flex items-start gap-3 ${isPendingRequest ? '' : 'cursor-pointer'}`}
+        >
+          {/* Sender Avatar + Type Indicator */}
+          <div className="relative shrink-0">
+            <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
+              <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
+                <SafePortrait
+                  src={resolvedAvatar ?? undefined}
+                  fallbackSrc={fallbackAvatar}
+                  alt={actorTitle}
+                  initials={actorTitle.slice(0, 1)}
+                  loading="lazy"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+            <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/15 flex items-center justify-center">
+              {typeBadgeIcon}
+            </span>
+          </div>
+
+          {/* Body */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
+                  {item.type === 'meetup_request' ? actorTitle : item.title}
+                </p>
+                {item.type === 'meetup_request' && item.actorProfession && (
+                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] inline-flex items-center gap-1 truncate mt-0.5">
+                    <Briefcase className="w-3 h-3 text-cyan-600/80 dark:text-[#00E5FF]/80 shrink-0" />
+                    <span className="truncate">{item.actorProfession}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!item.isRead && (
+                  <span
+                    aria-label="Okunmadı"
+                    className="w-2 h-2 rounded-full bg-[#EC4899] shadow-none"
+                  />
+                )}
+                <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] whitespace-nowrap tabular-nums">
+                  {relativeTime}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed mt-1">
+              {item.type === 'meetup_request'
+                ? item.body || 'seninle tanışmak istedi.'
+                : item.body}
+            </p>
+
+            {item.type === 'meetup_request' && item.status === 'accepted' && (
+              <span className="inline-flex items-center gap-1 mt-2 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-[#10B981]/15 dark:border-[#10B981]/35 text-[11px] font-semibold dark:text-[#6EE7B7]">
+                <Check className="w-3 h-3" strokeWidth={2.5} />
+                Kabul edildi · Sohbet açıldı
+              </span>
+            )}
+
+            {item.type === 'meetup_request' && item.status === 'rejected' && (
+              <span className="inline-flex items-center gap-1 mt-2 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-500 dark:bg-white/[0.06] dark:border-white/10 text-[11px] font-medium dark:text-[#94A3B8]">
+                Reddedildi
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Accept / Reject buttons for pending meetup requests */}
+        {isPendingRequest && (
+          <div className="mt-3 pt-2.5 border-t border-slate-200/75 dark:border-white/[0.06] grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isBusy}
+              data-testid={`notif-reject-${item.id}`}
+              onClick={onReject}
+              className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:border-white/12 text-xs font-semibold dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={2.3} />
+              <span>Reddet</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              data-testid={`notif-accept-${item.id}`}
+              onClick={onAccept}
+              className="min-h-[40px] px-3 rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
+            >
+              {isBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" strokeWidth={2.6} />
+              )}
+              <span>Kabul Et</span>
+            </button>
+          </div>
+        )}
+      </article>
+    </div>
+  );
 }
 
 export function NotificationsScreen({
@@ -33,15 +298,13 @@ export function NotificationsScreen({
   onAcceptRequest,
   onRejectRequest,
   onOpenNotification,
+  onDeleteNotification,
   onMarkAllRead,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const unreadCount = notifications.reduce((acc, item) => (item.isRead ? acc : acc + 1), 0);
 
-  const handleAction = async (
-    notification: AppNotification,
-    action: 'accept' | 'reject'
-  ) => {
+  const handleAction = async (notification: AppNotification, action: 'accept' | 'reject') => {
     if (processingId) return;
     setProcessingId(notification.id);
     try {
@@ -115,157 +378,18 @@ export function NotificationsScreen({
             </p>
           </div>
         ) : (
-          notifications.map((item) => {
-            const isPendingRequest =
-              item.type === 'meetup_request' && item.status === 'pending';
-            const isBusy = processingId === item.id;
-            const resolvedAvatar = resolveAvatarUrl(item.actorAvatarUrl);
-            const fallbackAvatar = getDefaultAvatarForGender(item.actorGender).src;
-            const relativeTime = formatRelativeTurkishTime(item.createdAt, now);
-            const actorTitle = item.actorName
-              ? typeof item.actorAge === 'number'
-                ? `${item.actorName}, ${item.actorAge}`
-                : item.actorName
-              : item.title;
-
-            const typeBadgeIcon =
-              item.type === 'match' ? (
-                <Sparkles className="w-3 h-3 text-pink-600 dark:text-[#EC4899]" strokeWidth={2.4} />
-              ) : item.type === 'message' ? (
-                <MessageCircle className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.4} />
-              ) : (
-                <HeartHandshake className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.4} />
-              );
-
-            return (
-              <article
-                key={item.id}
-                data-testid={`notification-item-${item.id}`}
-                data-unread={item.isRead ? 'false' : 'true'}
-                className={`rounded-2xl border p-3.5 shadow-none transition-colors ${
-                  item.isRead
-                    ? 'bg-white border-slate-200 dark:bg-[#101426] dark:border-white/10'
-                    : 'bg-cyan-50/70 border-cyan-300 dark:bg-[#121933] dark:border-[#00E5FF]/40'
-                }`}
-              >
-                <div
-                  role={isPendingRequest ? undefined : 'button'}
-                  tabIndex={isPendingRequest ? undefined : 0}
-                  onClick={isPendingRequest ? undefined : () => onOpenNotification(item)}
-                  onKeyDown={
-                    isPendingRequest
-                      ? undefined
-                      : (e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onOpenNotification(item);
-                          }
-                        }
-                  }
-                  className={`flex items-start gap-3 ${
-                    isPendingRequest ? '' : 'cursor-pointer'
-                  }`}
-                >
-                  {/* Sender Avatar + Type Indicator */}
-                  <div className="relative shrink-0">
-                    <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
-                      <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
-                        <SafePortrait
-                          src={resolvedAvatar ?? undefined}
-                          fallbackSrc={fallbackAvatar}
-                          alt={actorTitle}
-                          initials={actorTitle.slice(0, 1)}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                    </div>
-                    <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/15 flex items-center justify-center">
-                      {typeBadgeIcon}
-                    </span>
-                  </div>
-
-                  {/* Body */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
-                          {item.type === 'meetup_request' ? actorTitle : item.title}
-                        </p>
-                        {item.type === 'meetup_request' && item.actorProfession && (
-                          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] inline-flex items-center gap-1 truncate mt-0.5">
-                            <Briefcase className="w-3 h-3 text-cyan-600/80 dark:text-[#00E5FF]/80 shrink-0" />
-                            <span className="truncate">{item.actorProfession}</span>
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {!item.isRead && (
-                          <span
-                            aria-label="Okunmadı"
-                            className="w-2 h-2 rounded-full bg-[#EC4899] shadow-none"
-                          />
-                        )}
-                        <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] whitespace-nowrap tabular-nums">
-                          {relativeTime}
-                        </span>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed mt-1">
-                      {item.type === 'meetup_request'
-                        ? item.body || 'seninle tanışmak istedi.'
-                        : item.body}
-                    </p>
-
-                    {item.type === 'meetup_request' && item.status === 'accepted' && (
-                      <span className="inline-flex items-center gap-1 mt-2 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-[#10B981]/15 dark:border-[#10B981]/35 text-[11px] font-semibold dark:text-[#6EE7B7]">
-                        <Check className="w-3 h-3" strokeWidth={2.5} />
-                        Kabul edildi · Sohbet açıldı
-                      </span>
-                    )}
-
-                    {item.type === 'meetup_request' && item.status === 'rejected' && (
-                      <span className="inline-flex items-center gap-1 mt-2 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-500 dark:bg-white/[0.06] dark:border-white/10 text-[11px] font-medium dark:text-[#94A3B8]">
-                        Reddedildi
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Inline Accept / Reject buttons for pending meetup requests */}
-                {isPendingRequest && (
-                  <div className="mt-3 pt-2.5 border-t border-slate-200/75 dark:border-white/[0.06] grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      data-testid={`notif-reject-${item.id}`}
-                      onClick={() => void handleAction(item, 'reject')}
-                      className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:border-white/12 text-xs font-semibold dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      <X className="w-3.5 h-3.5" strokeWidth={2.3} />
-                      <span>Reddet</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      data-testid={`notif-accept-${item.id}`}
-                      onClick={() => void handleAction(item, 'accept')}
-                      className="min-h-[40px] px-3 rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Check className="w-3.5 h-3.5" strokeWidth={2.6} />
-                      )}
-                      <span>Kabul Et</span>
-                    </button>
-                  </div>
-                )}
-              </article>
-            );
-          })
+          notifications.map((item) => (
+            <SwipeableNotificationRow
+              key={item.id}
+              item={item}
+              now={now}
+              isBusy={processingId === item.id}
+              onAccept={() => void handleAction(item, 'accept')}
+              onReject={() => void handleAction(item, 'reject')}
+              onOpen={() => onOpenNotification(item)}
+              onDelete={() => onDeleteNotification(item.id)}
+            />
+          ))
         )}
       </main>
     </div>

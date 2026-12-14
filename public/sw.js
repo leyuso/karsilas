@@ -1,4 +1,4 @@
-const CACHE_NAME = 'karsilas-pwa-v2';
+const CACHE_NAME = 'karsilas-pwa-v3';
 const CORE_ASSETS = [
   '/',
   '/manifest.json',
@@ -36,7 +36,12 @@ self.addEventListener('install', (event) => {
       .then((cache) => cache.addAll(CORE_ASSETS))
       .catch(() => {})
   );
-  self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

@@ -2,7 +2,32 @@ export type IntentId = 'coffee' | 'cowork' | 'event' | 'social';
 
 export type IntentFilter = 'all' | IntentId;
 
-export type RadiusMeters = 50 | 150 | 300 | 500 | 1000 | 5000;
+export type DistanceBand = 'very_close' | 'nearby' | 'area';
+
+export type VisibilityDurationHours = 1 | 2 | 4;
+
+/** Legacy meter union kept only for auth/session backward compatibility */
+export type RadiusMeters = 50 | 150 | 300 | 500 | 1000;
+
+export const DISTANCE_BAND_OPTIONS: readonly {
+  id: DistanceBand;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'very_close', label: 'Çok yakında', hint: 'Aynı mekan ve yakın sokak' },
+  { id: 'nearby', label: 'Yakın çevrede', hint: 'Yürüme mesafesi' },
+  { id: 'area', label: 'Aynı semtte', hint: 'Semt geneli' },
+];
+
+export const VISIBILITY_DURATION_OPTIONS: readonly {
+  hours: VisibilityDurationHours;
+  label: string;
+  badge?: string;
+}[] = [
+  { hours: 1, label: '1 saat' },
+  { hours: 2, label: '2 saat', badge: 'Varsayılan' },
+  { hours: 4, label: '4 saat' },
+];
 
 export type AppTab = 'radar' | 'chat' | 'notifications' | 'profile';
 
@@ -128,9 +153,11 @@ export interface NearbyProfileRecord {
   isVerified: boolean;
   verifiedAt?: number;
   status: AccountStatus;
-  /** Server-side proximity in meters */
+  /** Coarse server-assigned distance band — never exact coordinates or meters */
+  distanceBand?: DistanceBand;
+  /** Approximate sort order bucket derived from distanceBand (never shown as meters) */
   serverDistanceMeters: number;
-  /** True when the row came directly from get_nearby_users PostGIS RPC */
+  /** True when the row came directly from get_nearby_profiles V2 RPC */
   fromNearbyRpc?: boolean;
   /** False when the RPC row did not specify a category */
   hasExplicitCategory?: boolean;
@@ -156,7 +183,9 @@ export interface DiscoveryCardProfile {
   hasExplicitCategory?: boolean;
   liveNote: string;
   areaLabel: string;
-  distanceMeters?: number;
+  distanceBand?: DistanceBand;
+  distanceBandLabel?: string;
+  /** Always coarse band label ("Çok yakında" | "Yakın çevrede" | "Aynı semtte") — never exact meters */
   distanceLabel?: string;
   sessionExpiresAt: number;
   status: AccountStatus;
@@ -185,7 +214,13 @@ export interface MatchThread {
   intent: IntentId;
   quotedLiveNote: string;
   createdAt: number;
+  /** Server-controlled timer start timestamp (null while waiting for partner to join) */
+  timerStartedAt?: number | null;
   expiresAt: number;
+  /** True once the mutual +30 min extension has been used */
+  extendedOnce?: boolean;
+  /** UUID of the user who requested the +30 min extension (null if none pending) */
+  extensionRequestedBy?: string | null;
   unreadCount: number;
   messages: ChatMessage[];
   anomalyWarningActive: boolean;

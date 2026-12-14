@@ -28,15 +28,16 @@ import {
   UserX,
 } from 'lucide-react';
 import {
+  DISTANCE_BAND_OPTIONS,
   INTENT_OPTIONS,
   getIntentMeta,
   type BlindZone,
   type CurrentUserProfile,
+  type DistanceBand,
   type Gender,
   type IntentId,
-  type RadiusMeters,
 } from '../types/radar';
-import { RADIUS_OPTIONS, formatDisplayName } from '../services/radarService';
+import { formatDisplayName } from '../services/radarService';
 import {
   ABSTRACT_AVATARS,
   OFFICIAL_SOCIAL_LINKS,
@@ -49,8 +50,7 @@ import {
 import { validateFullName, validateProfession } from '../services/authService';
 import {
   fetchUserProfileFromSupabase,
-  persistUserPhotosInSupabase,
-  uploadProfileAvatarToSupabase,
+  uploadCompressedPhotoBlobToSupabase,
 } from '../services/betaSupabaseService';
 import {
   computeAdultAgeFromBirthDate,
@@ -59,6 +59,7 @@ import {
   normalizeProfileIntent,
   sanitizeProfilePhotoUrls,
 } from '../services/radarDiscoveryService';
+import { APP_VERSION } from '../constants/appVersion';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import {
@@ -99,7 +100,7 @@ const THEME_OPTIONS: ReadonlyArray<{
 interface ProfileScreenProps {
   user: CurrentUserProfile;
   accountEmail: string;
-  radiusMeters: RadiusMeters;
+  distanceBand: DistanceBand;
   selectiveVisibilityEnabled: boolean;
   blindZones: BlindZone[];
   blockedUsers: BlockedUserSummary[];
@@ -110,12 +111,9 @@ interface ProfileScreenProps {
   onUpdateProfile: (
     updates: Partial<CurrentUserProfile>
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
-  onInstantPatchProfile?: (
-    patch: Partial<CurrentUserProfile>
-  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
-  onSyncProfilePhotos?: (cleanPhotoUrls: string[]) => void;
-  onChangeRadius: (radius: RadiusMeters) => void;
+  onEditDirtyChange?: (dirty: boolean) => void;
+  onChangeDistanceBand: (band: DistanceBand) => void;
   onToggleSelectiveVisibility: () => void;
   onAddCurrentLocationBlindZone: (label: string, radiusMeters: number) => Promise<void>;
   onDeleteBlindZone: (id: string) => void;
@@ -152,7 +150,7 @@ function resolveInitialPresetAvatarId(user: CurrentUserProfile): string | null {
 export function ProfileScreen({
   user,
   accountEmail,
-  radiusMeters,
+  distanceBand,
   selectiveVisibilityEnabled,
   blindZones,
   blockedUsers,
@@ -161,10 +159,9 @@ export function ProfileScreen({
   pushSyncVersion = 0,
   onChangeTheme,
   onUpdateProfile,
-  onInstantPatchProfile,
   onHydrateProfile,
-  onSyncProfilePhotos,
-  onChangeRadius,
+  onEditDirtyChange,
+  onChangeDistanceBand,
   onToggleSelectiveVisibility,
   onAddCurrentLocationBlindZone,
   onDeleteBlindZone,
@@ -190,7 +187,24 @@ export function ProfileScreen({
   );
   const [editError, setEditError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [isEditDirty, setIsEditDirty] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const editDirtyRef = useRef(false);
+
+  const markEditDirty = useCallback(
+    (dirty: boolean) => {
+      editDirtyRef.current = dirty;
+      setIsEditDirty(dirty);
+      onEditDirtyChange?.(dirty);
+    },
+    [onEditDirtyChange]
+  );
+
+  useEffect(() => {
+    return () => {
+      onEditDirtyChange?.(false);
+    };
+  }, [onEditDirtyChange]);
 
   const [blindZonesExpanded, setBlindZonesExpanded] = useState(false);
   const [addingZone, setAddingZone] = useState(false);
@@ -347,7 +361,8 @@ export function ProfileScreen({
   }, [user.id, hydrateProfileFromSupabase]);
 
   const openEdit = () => {
-    editDirtyRef.current = false;
+    markEditDirty(false);
+    setDiscardConfirmOpen(false);
     setEditNickname(user.firstName);
     setEditAge(typeof user.age === 'number' ? String(user.age) : '');
     setEditGender(user.gender ?? '');
@@ -361,91 +376,53 @@ export function ProfileScreen({
     void hydrateProfileFromSupabase({ populateEditForm: true });
   };
 
-  const handleEditPhotosChange = (nextPhotos: ManagedPhotoItem[]) => {
-    editDirtyRef.current = true;
-    const validPhotos = nextPhotos
-      .filter((item) => isValidPersistablePhotoUrl(item.src))
-      .slice(0, MAX_PROFILE_PHOTOS);
+  const handleRequestExitEdit = () => {
+    if (isEditDirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    markEditDirty(false);
+    setEditing(false);
+  };
 
+  const handleConfirmDiscardEdit = () => {
+    setDiscardConfirmOpen(false);
+    markEditDirty(false);
+    setEditing(false);
+  };
+
+  // Draft-only handlers — zero network calls until "Değişiklikleri Kaydet"
+  const handleEditPhotosChange = (nextPhotos: ManagedPhotoItem[]) => {
+    markEditDirty(true);
+    const trimmedPhotos = nextPhotos.slice(0, MAX_PROFILE_PHOTOS);
     const fallbackPresetId =
-      validPhotos.length === 0
+      trimmedPhotos.length === 0
         ? (findPresetAvatar(editSelectedAvatarId)?.id ??
           getDefaultAvatarForGender(editGender || user.gender).id)
         : null;
 
-    setEditPhotos(validPhotos);
+    setEditPhotos(trimmedPhotos);
     setEditSelectedAvatarId(fallbackPresetId);
-
-    const cleanUrls = sanitizeProfilePhotoUrls(
-      validPhotos.map((p) => p.src),
-      null,
-      MAX_PROFILE_PHOTOS
-    );
-
-    onSyncProfilePhotos?.(cleanUrls);
-
-    void persistUserPhotosInSupabase(resolvedSupabaseUserId, cleanUrls, {
-      nickname: editNickname.trim() || user.firstName,
-      activePresetAvatarId: fallbackPresetId,
-    }).then((res) => {
-      if (!res.ok) {
-        setEditError(
-          res.error
-            ? `Değişiklikler kaydedilemedi: ${res.error}`
-            : 'Fotoğraflar Supabase profiline kaydedilemedi.'
-        );
-      }
-    });
+    setEditError(null);
   };
 
   const handleSelectEditGender = (nextGender: Gender) => {
-    editDirtyRef.current = true;
+    markEditDirty(true);
     setEditGender(nextGender);
     setEditError(null);
-    void Promise.resolve(onInstantPatchProfile?.({ gender: nextGender })).then((res) => {
-      if (res && res.ok === false && res.error) {
-        setEditError(`Cinsiyet kaydedilemedi: ${res.error}`);
-      }
-    });
   };
 
   const handleSelectEditIntent = (nextIntent: IntentId) => {
-    editDirtyRef.current = true;
+    markEditDirty(true);
     setEditIntent(nextIntent);
     setEditError(null);
-    void Promise.resolve(onInstantPatchProfile?.({ intent: nextIntent })).then((res) => {
-      if (res && res.ok === false && res.error) {
-        setEditError(`Kategori kaydedilemedi: ${res.error}`);
-      }
-    });
-  };
-
-  const handleUploadEditPhoto = async (file: File) => {
-    editDirtyRef.current = true;
-    setEditError(null);
-    const res = await uploadProfileAvatarToSupabase(resolvedSupabaseUserId, file, true);
-    if (res.ok && res.publicUrl) {
-      setEditSelectedAvatarId(null);
-      onNotify('Profil fotoğrafın yüklendi ve kaydedildi.');
-    }
-    return res;
   };
 
   const handleSelectAbstractAvatar = (avatar: AbstractAvatarOption) => {
-    editDirtyRef.current = true;
+    markEditDirty(true);
     setEditError(null);
     setEditSelectedAvatarId(avatar.id);
-    onNotify(`${avatar.label} avatarı seçildi.`);
-
-    void Promise.resolve(
-      onInstantPatchProfile?.({
-        selectedAvatarId: avatar.id,
-      })
-    ).then((res) => {
-      if (res && res.ok === false && res.error) {
-        setEditError(`Avatar kaydedilemedi: ${res.error}`);
-      }
-    });
+    onNotify(`${avatar.label} avatarı seçildi. Kaydetmek için Değişiklikleri Kaydet'e dokun.`);
   };
 
   const handleSaveProfile = async (e: FormEvent) => {
@@ -489,40 +466,57 @@ export function ProfileScreen({
       return;
     }
 
-    const resolvedGender: Gender | undefined = editGender || user.gender;
-    const explicitPresetAvatar = findPresetAvatar(editSelectedAvatarId);
-    const fallbackPresetAvatar = getDefaultAvatarForGender(resolvedGender);
-    const cleanUrls = sanitizeProfilePhotoUrls(
-      editPhotos.map((item) => item.src),
-      null,
-      MAX_PROFILE_PHOTOS
-    );
-    const resolvedSelectedAvatarId = explicitPresetAvatar
-      ? explicitPresetAvatar.id
-      : cleanUrls.length > 0
-        ? null
-        : fallbackPresetAvatar.id;
-
-    const normalizedPhotos =
-      cleanUrls.length > 0
-        ? cleanUrls.map((url, idx) => ({
-            id: idx === 0 ? 'primary_avatar' : `photo_${Date.now()}_${idx}`,
-            src: url,
-            alt: `${editNickname.trim()} profil fotoğrafı ${idx + 1}`,
-            objectPosition: 'center 20%',
-          }))
-        : [
-            {
-              id: 'primary_avatar',
-              src: (explicitPresetAvatar ?? fallbackPresetAvatar).src,
-              alt: `${editNickname.trim()} profil görseli`,
-              objectPosition: 'center 20%',
-            },
-          ];
-
     setEditError(null);
     setSavingProfile(true);
     try {
+      // Upload any newly staged local photo blobs atomically on Save
+      const finalUploadedUrls: string[] = [];
+      for (let idx = 0; idx < editPhotos.length; idx++) {
+        const item = editPhotos[idx];
+        if (item.blob) {
+          const uploadedUrl = await uploadCompressedPhotoBlobToSupabase(
+            resolvedSupabaseUserId,
+            item.blob,
+            item.src,
+            idx
+          );
+          if (!uploadedUrl) {
+            setEditError('Fotoğraf yüklenemedi. Lütfen tekrar dene.');
+            return;
+          }
+          finalUploadedUrls.push(uploadedUrl);
+        } else if (isValidPersistablePhotoUrl(item.src)) {
+          finalUploadedUrls.push(item.src.trim());
+        }
+      }
+
+      const resolvedGender: Gender | undefined = editGender || user.gender;
+      const explicitPresetAvatar = findPresetAvatar(editSelectedAvatarId);
+      const fallbackPresetAvatar = getDefaultAvatarForGender(resolvedGender);
+      const cleanUrls = sanitizeProfilePhotoUrls(finalUploadedUrls, null, MAX_PROFILE_PHOTOS);
+      const resolvedSelectedAvatarId = explicitPresetAvatar
+        ? explicitPresetAvatar.id
+        : cleanUrls.length > 0
+          ? null
+          : fallbackPresetAvatar.id;
+
+      const normalizedPhotos =
+        cleanUrls.length > 0
+          ? cleanUrls.map((url, idx) => ({
+              id: idx === 0 ? 'primary_avatar' : `photo_${Date.now()}_${idx}`,
+              src: url,
+              alt: `${editNickname.trim()} profil fotoğrafı ${idx + 1}`,
+              objectPosition: 'center 20%',
+            }))
+          : [
+              {
+                id: 'primary_avatar',
+                src: (explicitPresetAvatar ?? fallbackPresetAvatar).src,
+                alt: `${editNickname.trim()} profil görseli`,
+                objectPosition: 'center 20%',
+              },
+            ];
+
       const result = await onUpdateProfile({
         firstName: editNickname.trim(),
         lastInitial: '',
@@ -547,6 +541,7 @@ export function ProfileScreen({
         return;
       }
 
+      markEditDirty(false);
       setEditing(false);
     } finally {
       setSavingProfile(false);
@@ -567,11 +562,12 @@ export function ProfileScreen({
   // Profile Edit View (NO Age Input, Nickname-Only + Compressed Photo Upload or 6 Abstract Avatars)
   if (editing) {
     return (
-      <div className="flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]">
+      <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]">
         <header className="px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
           <button
             type="button"
-            onClick={() => setEditing(false)}
+            data-testid="edit-profile-back-btn"
+            onClick={handleRequestExitEdit}
             className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 text-sm font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" strokeWidth={2} />
@@ -643,10 +639,9 @@ export function ProfileScreen({
             <ProfilePhotoUploader
               photos={editPhotos}
               onChange={handleEditPhotosChange}
-              onUploadFile={handleUploadEditPhoto}
               presetAvatarActive={Boolean(findPresetAvatar(editSelectedAvatarId))}
               label="Profil Fotoğrafları (En fazla 3)"
-              helperText="Fotoğrafların cihazında küçültülüp yüklenir. Fotoğraf yüklediğinde veya 'Ana yap' dediğinde ana görselin olur."
+              helperText="Fotoğraflar cihazında sıkıştırılır ve 'Değişiklikleri Kaydet' dediğinde hesabına yüklenir."
             />
 
             <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
@@ -696,7 +691,7 @@ export function ProfileScreen({
                 maxLength={50}
                 value={editNickname}
                 onChange={(e) => {
-                  editDirtyRef.current = true;
+                  markEditDirty(true);
                   setEditNickname(e.target.value);
                   setEditError(null);
                 }}
@@ -718,7 +713,7 @@ export function ProfileScreen({
                 placeholder="18+"
                 value={editAge}
                 onChange={(e) => {
-                  editDirtyRef.current = true;
+                  markEditDirty(true);
                   const digitsOnly = e.target.value.replace(/[^\d]/g, '').slice(0, 2);
                   setEditAge(digitsOnly);
                   setEditError(null);
@@ -788,7 +783,7 @@ export function ProfileScreen({
               maxLength={40}
               value={editOccupation}
               onChange={(e) => {
-                editDirtyRef.current = true;
+                markEditDirty(true);
                 setEditOccupation(e.target.value.slice(0, 40));
                 setEditError(null);
               }}
@@ -837,7 +832,7 @@ export function ProfileScreen({
               type="text"
               value={editLiveNote}
               onChange={(e) => {
-                editDirtyRef.current = true;
+                markEditDirty(true);
                 setEditLiveNote(e.target.value.slice(0, 90));
                 setEditError(null);
               }}
@@ -860,6 +855,47 @@ export function ProfileScreen({
             {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
         </form>
+
+        {/* Unsaved Changes Confirmation Modal */}
+        {discardConfirmOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-discard-title"
+            data-testid="profile-discard-modal"
+            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          >
+            <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
+              <h2
+                id="profile-discard-title"
+                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug"
+              >
+                Kaydedilmemiş değişiklikler var. Çıkmak istediğine emin misin?
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                Çıkarsan bu ekranda yaptığın fotoğraf ve profil düzenlemeleri kaydedilmez.
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="profile-discard-stay-btn"
+                  onClick={() => setDiscardConfirmOpen(false)}
+                  className="min-h-[44px] rounded-2xl bg-neon-gradient text-xs font-bold text-white cursor-pointer"
+                >
+                  Düzenlemeye Devam Et
+                </button>
+                <button
+                  type="button"
+                  data-testid="profile-discard-exit-btn"
+                  onClick={handleConfirmDiscardEdit}
+                  className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-xs font-semibold text-red-600 dark:text-[#FCA5A5] cursor-pointer"
+                >
+                  Çık
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1003,37 +1039,37 @@ export function ProfileScreen({
           </h2>
 
           <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
-            {/* Radar Radius (ALL free) */}
+            {/* Fixed Privacy-Preserving Distance Bands (No exact meters) */}
             <div className="px-4 py-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
                     <Radio className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                   </div>
-                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Radar Yarıçapı</span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Mesafe Bandı</span>
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                  {RADIUS_OPTIONS.find((r) => r.meters === radiusMeters)?.hint ?? 'Yakın çevre'}
+                  {DISTANCE_BAND_OPTIONS.find((b) => b.id === distanceBand)?.hint ?? 'Yakın çevre'}
                 </span>
               </div>
 
               <div
                 role="radiogroup"
-                aria-label="Radar mesafe yarıçapı"
-                data-testid="radar-radius-options"
+                aria-label="Radar mesafe bandı"
+                data-testid="radar-distance-band-options"
                 className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-[#070913]/85 border border-slate-200/80 dark:border-white/[0.07]"
               >
-                {RADIUS_OPTIONS.map((option) => {
-                  const active = radiusMeters === option.meters;
+                {DISTANCE_BAND_OPTIONS.map((option) => {
+                  const active = distanceBand === option.id;
                   return (
                     <button
-                      key={option.meters}
+                      key={option.id}
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      data-testid={`radius-option-${option.meters}`}
-                      onClick={() => onChangeRadius(option.meters)}
-                      className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer shadow-none border ${
+                      data-testid={`distance-band-${option.id}`}
+                      onClick={() => onChangeDistanceBand(option.id)}
+                      className={`min-h-[38px] px-1.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer shadow-none border ${
                         active
                           ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
                           : 'border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
@@ -1558,6 +1594,13 @@ export function ProfileScreen({
           </div>
         </section>
 
+        {/* Subtle Muted Version Footer */}
+        <footer
+          data-testid="profile-app-version"
+          className="pt-2 pb-4 text-center text-[11px] font-medium text-slate-400 dark:text-[#64748B] select-none"
+        >
+          Karşılaş • Sürüm {APP_VERSION}
+        </footer>
       </main>
 
       <ProfileSettingsModals

@@ -315,15 +315,11 @@ function normalizeIntent(raw?: string | null): IntentId {
 }
 
 function normalizeRadius(raw?: number | null): RadiusMeters {
-  if (
-    raw === 50 ||
-    raw === 150 ||
-    raw === 300 ||
-    raw === 500 ||
-    raw === 1000 ||
-    raw === 5000
-  ) {
+  if (raw === 50 || raw === 150 || raw === 300 || raw === 500 || raw === 1000) {
     return raw;
+  }
+  if (typeof raw === 'number' && raw > 1000) {
+    return 1000;
   }
   return 500;
 }

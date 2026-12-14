@@ -1,64 +1,80 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  CONTINUOUS_VISIBILITY_RPC_MINUTES,
   MATCH_TTL_MS,
-  RADIUS_OPTIONS,
   canActivateVisibility,
   formatChatCountdown,
   formatDisplayName,
+  formatRemainingVisibilityLabel,
   getDiscoveryQueue,
   processWave,
   purgeExpiredMatches,
 } from './radarService';
+import { DISTANCE_BAND_OPTIONS, VISIBILITY_DURATION_OPTIONS } from '../types/radar';
 import {
   createDemoBlindZones,
   createInitialDemoProfiles,
   createInitialUserProfile,
 } from '../data/demoProfiles';
 
-describe('radarService — Unlimited visibility, 5 km radius & 30-min ephemeral chat', () => {
-  it('uses continuous radar visibility while preserving 30-minute ephemeral chats', () => {
-    assert.ok(CONTINUOUS_VISIBILITY_RPC_MINUTES >= 525_600);
+describe('radarService — V2 Timed Visibility, Distance Bands & Server-Enforced Ephemeral Chat', () => {
+  it('exposes fixed timed visibility durations (1, 2, 4 hours) and 30-min ephemeral chat TTL', () => {
+    assert.deepEqual(
+      VISIBILITY_DURATION_OPTIONS.map((o) => o.hours),
+      [1, 2, 4]
+    );
     assert.equal(MATCH_TTL_MS, 30 * 60 * 1000);
-    assert.equal(formatChatCountdown(29 * 60 * 1000 + 5 * 1000), '29:05 kaldı');
+    assert.equal(formatChatCountdown(29 * 60 * 1000 + 5 * 1000), '29:05');
+
+    const now = 1_000_000;
+    assert.equal(formatRemainingVisibilityLabel(now + 2 * 60 * 60 * 1000, now), '2s');
+    assert.equal(formatRemainingVisibilityLabel(now + 95 * 60 * 1000, now), '1s 35dk');
+    assert.equal(formatRemainingVisibilityLabel(now + 12 * 60 * 1000, now), '12dk');
+    assert.equal(formatRemainingVisibilityLabel(now - 1000, now), null);
   });
 
-  it('exposes radar radius options up to 5 km (5000m) and filters distant profiles accurately', () => {
-    const metersList = RADIUS_OPTIONS.map((r) => r.meters);
-    assert.ok(metersList.includes(1000));
-    assert.ok(metersList.includes(5000));
+  it('exposes 3 fixed distance bands without exact meters and filters by band rank', () => {
+    assert.deepEqual(
+      DISTANCE_BAND_OPTIONS.map((o) => o.id),
+      ['very_close', 'nearby', 'area']
+    );
 
     const user = createInitialUserProfile(true);
     const baseProfiles = createInitialDemoProfiles(1_000_000);
-    const farProfile = { ...baseProfiles[0], id: 'far_3200m', serverDistanceMeters: 3200 };
+    const areaProfile = { ...baseProfiles[0], id: 'band_area_user', distanceBand: 'area' as const };
+    const closeProfile = {
+      ...baseProfiles[1],
+      id: 'band_close_user',
+      distanceBand: 'very_close' as const,
+    };
 
-    const within1km = getDiscoveryQueue([farProfile], {
+    const onlyVeryClose = getDiscoveryQueue([areaProfile, closeProfile], {
       user,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 1000,
+      distanceBand: 'very_close',
       intentFilter: 'all',
       passedIds: [],
       wavedIds: [],
       matchedProfileIds: [],
       blockedIds: [],
     });
-    assert.equal(within1km.length, 0);
+    assert.equal(onlyVeryClose.length, 1);
+    assert.equal(onlyVeryClose[0].id, 'band_close_user');
+    assert.equal(onlyVeryClose[0].distanceLabel, 'Çok yakında');
 
-    const within5km = getDiscoveryQueue([farProfile], {
+    const fullArea = getDiscoveryQueue([areaProfile, closeProfile], {
       user,
       isVisible: true,
       blindZones: [],
-      radiusMeters: 5000,
+      distanceBand: 'area',
       intentFilter: 'all',
       passedIds: [],
       wavedIds: [],
       matchedProfileIds: [],
       blockedIds: [],
     });
-    assert.equal(within5km.length, 1);
-    assert.equal(within5km[0].id, 'far_3200m');
+    assert.equal(fullArea.length, 2);
   });
 
   it('formats nickname-only display names cleanly without trailing punctuation', () => {
@@ -77,22 +93,9 @@ describe('radarService — Unlimited visibility, 5 km radius & 30-min ephemeral 
     assert.equal(res.reason, 'blind_zone');
   });
 
-  it('filters discovery queue and processes unlimited free likes/matches', () => {
+  it('preserves waiting chats (timerStartedAt === null) and purges expired started chats', () => {
     const user = createInitialUserProfile(true);
     const profiles = createInitialDemoProfiles(1_000_000);
-    const queue = getDiscoveryQueue(profiles, {
-      user,
-      isVisible: true,
-      blindZones: [],
-      radiusMeters: 500,
-      intentFilter: 'all',
-      passedIds: [],
-      wavedIds: [],
-      matchedProfileIds: [],
-      blockedIds: [],
-    });
-    assert.ok(queue.length >= 4);
-
     const waveRes = processWave(profiles, 'demo_selin', {
       user,
       isVisible: true,
@@ -101,10 +104,21 @@ describe('radarService — Unlimited visibility, 5 km radius & 30-min ephemeral 
     });
     assert.equal(waveRes.ok, true);
     assert.equal(waveRes.isMutualMatch, true);
-    assert.equal(waveRes.newMatch?.expiresAt, 1_000_000 + MATCH_TTL_MS);
 
-    const purged = purgeExpiredMatches([waveRes.newMatch!], 1_000_000 + MATCH_TTL_MS + 1);
-    assert.equal(purged.activeMatches.length, 0);
-    assert.equal(purged.purgedMatchIds.length, 1);
+    const waitingThread = { ...waveRes.newMatch!, id: 'waiting-1', timerStartedAt: null };
+    const startedExpiredThread = {
+      ...waveRes.newMatch!,
+      id: 'started-1',
+      timerStartedAt: 1_000_000,
+      expiresAt: 1_000_000 + MATCH_TTL_MS,
+    };
+
+    const purged = purgeExpiredMatches(
+      [waitingThread, startedExpiredThread],
+      1_000_000 + MATCH_TTL_MS + 1
+    );
+    assert.equal(purged.activeMatches.length, 1);
+    assert.equal(purged.activeMatches[0].id, 'waiting-1');
+    assert.deepEqual(purged.purgedMatchIds, ['started-1']);
   });
 });

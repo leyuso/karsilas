@@ -103,45 +103,152 @@ export function resolveMessageReceiptStatus(
   return 'pending';
 }
 
+const OPTIMISTIC_MATCH_WINDOW_MS = 45_000;
+
+function isTempOptimisticId(id: string): boolean {
+  return id.startsWith('temp_out_');
+}
+
+function compareMessagesAscending(a: ChatMessage, b: ChatMessage): number {
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt - b.createdAt;
+  }
+  return a.id.localeCompare(b.id);
+}
+
+function mergeSingleMessageMetadata(prev: ChatMessage, incoming: ChatMessage): ChatMessage {
+  const nextIsRead = Boolean(prev.isRead || incoming.isRead || incoming.readAt);
+  const nextReadAt = incoming.readAt ?? prev.readAt ?? null;
+  const nextDeliveredAt = incoming.deliveredAt ?? prev.deliveredAt ?? null;
+
+  return {
+    ...prev,
+    ...incoming,
+    text: incoming.text || prev.text,
+    imageUrl: incoming.imageUrl !== undefined ? incoming.imageUrl : prev.imageUrl,
+    deliveredAt: nextDeliveredAt,
+    isRead: nextIsRead,
+    readAt: nextReadAt,
+    anomalyTriggered: Boolean(prev.anomalyTriggered || incoming.anomalyTriggered),
+    anomalyTriggers:
+      incoming.anomalyTriggers && incoming.anomalyTriggers.length > 0
+        ? incoming.anomalyTriggers
+        : prev.anomalyTriggers,
+    scamWarningTriggered: Boolean(prev.scamWarningTriggered || incoming.scamWarningTriggered),
+  };
+}
+
+/**
+ * Pure, lossless merge of existing chat messages with one or more incoming messages
+ * (from Realtime `INSERT`/`UPDATE`, optimistic send, or server history fetches).
+ * - NEVER drops messages from `existing` (except replacing a matching `temp_out_*` optimistic message
+ *   once the confirmed server row arrives).
+ * - Deduplicates strictly by `id` and preserves read/delivered flags monotonically.
+ * - Always returns messages sorted ascending by `createdAt`.
+ */
+export function mergeChatMessages(
+  existing: readonly ChatMessage[],
+  incomingList: readonly ChatMessage[]
+): ChatMessage[] {
+  if (incomingList.length === 0) {
+    return [...existing].sort(compareMessagesAscending);
+  }
+
+  const byId = new Map<string, ChatMessage>();
+  for (const msg of existing) {
+    if (!msg?.id) continue;
+    const current = byId.get(msg.id);
+    byId.set(msg.id, current ? mergeSingleMessageMetadata(current, msg) : msg);
+  }
+
+  for (const incoming of incomingList) {
+    if (!incoming?.id) continue;
+
+    const existingSameId = byId.get(incoming.id);
+    if (existingSameId) {
+      byId.set(incoming.id, mergeSingleMessageMetadata(existingSameId, incoming));
+      continue;
+    }
+
+    // If a confirmed server message arrives while an identical optimistic temp message is still
+    // present (e.g., Realtime INSERT arrives before sendMessageToSupabase resolves), replace the temp entry.
+    if (!isTempOptimisticId(incoming.id)) {
+      let matchedTempKey: string | null = null;
+      for (const [key, candidate] of byId.entries()) {
+        if (!isTempOptimisticId(key)) continue;
+        if (
+          candidate.senderId === incoming.senderId &&
+          candidate.text === incoming.text &&
+          (candidate.imageUrl ?? null) === (incoming.imageUrl ?? null) &&
+          Math.abs(candidate.createdAt - incoming.createdAt) <= OPTIMISTIC_MATCH_WINDOW_MS
+        ) {
+          matchedTempKey = key;
+          break;
+        }
+      }
+
+      if (matchedTempKey) {
+        const tempPrev = byId.get(matchedTempKey)!;
+        byId.delete(matchedTempKey);
+        byId.set(incoming.id, mergeSingleMessageMetadata(tempPrev, incoming));
+        continue;
+      }
+    }
+
+    byId.set(incoming.id, incoming);
+  }
+
+  return Array.from(byId.values()).sort(compareMessagesAscending);
+}
+
+/**
+ * Replaces an optimistic `temp_out_*` message with the confirmed server message,
+ * safely deduplicating if Realtime already inserted the confirmed ID, and preserves
+ * ascending chronological order.
+ */
+export function reconcileOptimisticMessage(
+  existing: readonly ChatMessage[],
+  tempId: string,
+  confirmed: ChatMessage
+): ChatMessage[] {
+  const withoutTemp = existing.filter((m) => m.id !== tempId);
+  return mergeChatMessages(withoutTemp, [confirmed]);
+}
+
+/**
+ * Merges a refreshed list of matches from Supabase with the current local matches state,
+ * preserving and merging all existing/optimistic/realtime messages per match so background
+ * match refreshes NEVER wipe out chat history.
+ */
+export function mergeMatchesPreservingMessages<
+  T extends { id: string; messages: ChatMessage[]; unreadCount?: number }
+>(prevMatches: readonly T[], freshMatches: readonly T[]): T[] {
+  const prevById = new Map(prevMatches.map((m) => [m.id, m]));
+  return freshMatches.map((fresh) => {
+    const prev = prevById.get(fresh.id);
+    if (!prev) {
+      return {
+        ...fresh,
+        messages: mergeChatMessages([], fresh.messages),
+      };
+    }
+    return {
+      ...fresh,
+      messages: mergeChatMessages(prev.messages, fresh.messages),
+    };
+  });
+}
+
 /**
  * Idempotently inserts or patches a message row from Supabase Realtime `INSERT` or `UPDATE`.
- * Ensures real-time `is_read` / `read_at` / `delivered_at` changes immediately update bubbles
- * without creating duplicate messages.
+ * Reconciles matching optimistic temp messages, preserves read/delivered receipts,
+ * and keeps the list sorted ascending by `createdAt`.
  */
 export function mergeRealtimeMessageRow(
   existing: readonly ChatMessage[],
   incoming: ChatMessage
 ): ChatMessage[] {
-  const idx = existing.findIndex((m) => m.id === incoming.id);
-  if (idx >= 0) {
-    const prev = existing[idx];
-    const nextIsRead = Boolean(prev.isRead || incoming.isRead || incoming.readAt);
-    const nextReadAt = incoming.readAt ?? prev.readAt ?? null;
-    const nextDeliveredAt = incoming.deliveredAt ?? prev.deliveredAt ?? null;
-
-    if (
-      prev.isRead === nextIsRead &&
-      prev.readAt === nextReadAt &&
-      prev.deliveredAt === nextDeliveredAt &&
-      prev.text === incoming.text &&
-      prev.imageUrl === incoming.imageUrl
-    ) {
-      return existing as ChatMessage[];
-    }
-
-    const updated = [...existing];
-    updated[idx] = {
-      ...prev,
-      text: incoming.text || prev.text,
-      imageUrl: incoming.imageUrl !== undefined ? incoming.imageUrl : prev.imageUrl,
-      deliveredAt: nextDeliveredAt,
-      isRead: nextIsRead,
-      readAt: nextReadAt,
-    };
-    return updated;
-  }
-
-  return [...existing, incoming];
+  return mergeChatMessages(existing, [incoming]);
 }
 
 /**

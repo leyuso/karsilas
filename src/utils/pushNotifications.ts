@@ -427,35 +427,48 @@ export async function syncPushSubscriptionIfGranted(
   }
 }
 
-export type ServerPushEventType = 'request' | 'match' | 'message';
+export type ServerPushEventType = 'request' | 'match' | 'message' | 'test';
 
 export interface TriggerServerPushParams {
   recipientId: string;
   type: ServerPushEventType;
-  senderName?: string;
-  messagePreview?: string;
-  messageId?: string;
-  matchId?: string | null;
+  title: string;
+  body: string;
   url?: string;
+  messageId?: string;
+}
+
+export interface ServerPushDeliveryResponse {
+  ok: boolean;
+  total?: number;
+  sent?: number;
+  failed?: number;
+  reason?: string;
+  error?: string;
+  errors?: Array<{ statusCode: number; message: string }>;
 }
 
 /**
- * Invokes the authenticated Vercel server-side Web Push sender (`/api/send-push`)
- * directly so background iOS & Android devices receive push alerts for every
- * connection request, mutual match, and chat message (never suppressed by online state).
+ * Invokes the authenticated Vercel server-side Web Push sender (`/api/push/send`)
+ * directly so background iOS PWA & Android devices receive push alerts for every
+ * connection request, mutual match, chat message, and diagnostic test push.
  */
 export async function triggerServerPushNotification(
   params: TriggerServerPushParams
-): Promise<boolean> {
+): Promise<ServerPushDeliveryResponse> {
   const recipientUuid = toSupabaseUuid(params.recipientId);
-  if (!recipientUuid) return false;
+  if (!recipientUuid) {
+    return { ok: false, error: 'Geçersiz alıcı kimliği.' };
+  }
 
   try {
     const { data } = await supabase.auth.getSession();
     const accessToken = data.session?.access_token;
-    if (!accessToken) return false;
+    if (!accessToken) {
+      return { ok: false, error: 'Oturum jetonu bulunamadı. Lütfen yeniden giriş yap.' };
+    }
 
-    const response = await fetch('/api/send-push', {
+    const response = await fetch('/api/push/send', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -464,23 +477,94 @@ export async function triggerServerPushNotification(
       body: JSON.stringify({
         recipientId: recipientUuid,
         type: params.type,
-        senderName: params.senderName,
-        messagePreview: params.messagePreview,
-        messageId: params.messageId,
-        matchId: params.matchId ?? undefined,
+        title: params.title,
+        body: params.body,
         url: params.url,
+        messageId: params.messageId,
       }),
       keepalive: true,
     });
 
+    const parsed = (await response.json().catch(() => null)) as ServerPushDeliveryResponse | null;
     if (!response.ok) {
-      console.error('[Karşılaş Push] /api/send-push returned HTTP', response.status);
-      return false;
+      const errMsg = parsed?.error || `HTTP ${response.status}`;
+      console.error('[Karşılaş Push] /api/push/send error:', response.status, errMsg);
+      return {
+        ok: false,
+        error: errMsg,
+        errors: parsed?.errors,
+      };
     }
-    return true;
+
+    return parsed ?? { ok: true, sent: 0, total: 0, failed: 0 };
   } catch (err) {
-    console.error('[Karşılaş Push] triggerServerPushNotification error:', err);
-    return false;
+    const message = err instanceof Error ? err.message : 'Ağ hatası oluştu.';
+    console.error('[Karşılaş Push] triggerServerPushNotification error:', message);
+    return { ok: false, error: message };
   }
 }
+
+export function formatPushTestResultMessage(res: ServerPushDeliveryResponse): string {
+  if (!res.ok) {
+    return `Hata: ${res.error || 'Bildirim gönderilemedi'}`;
+  }
+  if (res.reason === 'no_subscriptions' || (res.total ?? 0) === 0) {
+    return 'Abonelik bulunamadı (push_subscriptions boş). Önce Anlık Bildirimler anahtarını aç.';
+  }
+  const sent = res.sent ?? 0;
+  const failed = res.failed ?? 0;
+  if (sent > 0 && failed === 0) {
+    return `Gönderildi (${sent} cihaz)`;
+  }
+  if (sent > 0 && failed > 0) {
+    const firstErr = res.errors?.[0];
+    const suffix = firstErr
+      ? ` — ${firstErr.statusCode ? `HTTP ${firstErr.statusCode}: ` : ''}${firstErr.message}`
+      : '';
+    return `Kısmen gönderildi (${sent} başarılı, ${failed} başarısız${suffix})`;
+  }
+  const firstErr = res.errors?.[0];
+  if (firstErr) {
+    return `Gönderilemedi (${firstErr.statusCode ? `HTTP ${firstErr.statusCode}: ` : ''}${firstErr.message})`;
+  }
+  return 'Bildirim gönderilemedi.';
+}
+
+/**
+ * Ensures the active device's PushSubscription is synced to `push_subscriptions`
+ * before running the 5-second diagnostic test push.
+ */
+export async function ensurePushSubscriptionSyncedForTest(
+  userId?: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isPushSupported()) {
+    return {
+      ok: false,
+      error: 'Bu tarayıcı anlık bildirimleri desteklemiyor. iOS için Ana Ekrana Ekle ile aç.',
+    };
+  }
+  if (Notification.permission === 'denied') {
+    return {
+      ok: false,
+      error: 'Bildirim izni engellenmiş. Tarayıcı/iOS ayarlarından izin vermelisin.',
+    };
+  }
+  if (Notification.permission === 'default') {
+    const subRes = await subscribeToPushNotifications(userId);
+    if (!subRes.ok) {
+      return { ok: false, error: subRes.error || 'Bildirim aboneliği oluşturulamadı.' };
+    }
+    return { ok: true };
+  }
+
+  const syncRes = await syncPushSubscriptionIfGranted(userId);
+  if (!syncRes.synced) {
+    const fallbackRes = await subscribeToPushNotifications(userId);
+    if (!fallbackRes.ok) {
+      return { ok: false, error: fallbackRes.error || 'Abonelik veritabanına senkronize edilemedi.' };
+    }
+  }
+  return { ok: true };
+}
+
 

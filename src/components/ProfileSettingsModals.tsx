@@ -41,6 +41,8 @@ import {
   type FeedbackTopicId,
 } from '../services/complianceService';
 import { playNotificationChime } from '../services/notificationSoundService';
+import { toSupabaseUuid } from '../utils/userId';
+import { PushDiagnosticTestButton } from './PushDiagnosticTestButton';
 import { SafetyPillarsCard } from './TrustGuardModals';
 
 export type ProfileSettingsModalId =
@@ -633,6 +635,19 @@ export function ProfileSettingsModals({
                   <span>Tarayıcı Bildirimlerine İzin Ver</span>
                 </button>
               )}
+
+              <PushDiagnosticTestButton
+                userId={toSupabaseUuid(user.id || '')}
+                onNotify={onNotify}
+                onSubscriptionSynced={() =>
+                  setNotifPermission(
+                    typeof window !== 'undefined' && 'Notification' in window
+                      ? Notification.permission
+                      : 'unsupported'
+                  )
+                }
+                testId="modal-push-test-btn"
+              />
 
               <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-relaxed px-1">
                 {notifPermission === 'granted'

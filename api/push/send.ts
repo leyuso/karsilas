@@ -1,0 +1,480 @@
+import crypto from 'node:crypto';
+import * as webpushModule from 'web-push';
+import { createClient } from '@supabase/supabase-js';
+
+const webpush =
+  (webpushModule as unknown as { default?: typeof webpushModule }).default ?? webpushModule;
+
+export interface PushApiRequest {
+  method?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+export interface PushApiResponse {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => PushApiResponse;
+  json: (payload: unknown) => unknown;
+}
+
+export type PushEventType = 'message' | 'match' | 'request' | 'test';
+
+export interface PushDeliveryErrorDetail {
+  statusCode: number;
+  message: string;
+}
+
+export interface PushSubscriptionRow {
+  endpoint?: string | null;
+  p256dh?: string | null;
+  auth?: string | null;
+  subscription?: {
+    endpoint?: string | null;
+    expirationTime?: number | null;
+    keys?: {
+      p256dh?: string | null;
+      auth?: string | null;
+    } | null;
+  } | null;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_TYPES = new Set<PushEventType>(['message', 'match', 'request', 'test']);
+
+export const PUSH_DELIVERY_OPTIONS = {
+  TTL: 86400,
+  urgency: 'high' as const,
+};
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+function sanitizeSafeRelativeUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed.slice(0, 240);
+  }
+  return fallback;
+}
+
+function extractBearerToken(req: PushApiRequest): string {
+  const headerVal = req.headers?.authorization ?? req.headers?.Authorization;
+  const raw = Array.isArray(headerVal) ? headerVal[0] : headerVal;
+  if (typeof raw !== 'string') return '';
+  const match = /^Bearer\s+(.+)$/i.exec(raw.trim());
+  return match ? match[1].trim() : '';
+}
+
+function parseBody(req: PushApiRequest): Record<string, unknown> {
+  if (!req.body) return {};
+  if (typeof req.body === 'object' && !Array.isArray(req.body)) {
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(req.body);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+export function resolvePushEnvConfig(env: NodeJS.ProcessEnv = process.env):
+  | {
+      ok: true;
+      vapidPublicKey: string;
+      vapidPrivateKey: string;
+      vapidSubject: string;
+      supabaseUrl: string;
+      supabaseServiceRoleKey: string;
+    }
+  | {
+      ok: false;
+      missingVar: string;
+      error: string;
+    } {
+  const vapidPublicKey = (
+    env.VAPID_PUBLIC_KEY ||
+    env.VITE_VAPID_PUBLIC_KEY ||
+    env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+    ''
+  ).trim();
+  if (!vapidPublicKey) {
+    return { ok: false, missingVar: 'VAPID_PUBLIC_KEY', error: 'Missing env var: VAPID_PUBLIC_KEY' };
+  }
+
+  const vapidPrivateKey = (env.VAPID_PRIVATE_KEY || '').trim();
+  if (!vapidPrivateKey) {
+    return {
+      ok: false,
+      missingVar: 'VAPID_PRIVATE_KEY',
+      error: 'Missing env var: VAPID_PRIVATE_KEY',
+    };
+  }
+
+  const supabaseUrl = (
+    env.SUPABASE_URL ||
+    env.VITE_SUPABASE_URL ||
+    env.NEXT_PUBLIC_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/$/, '');
+  if (!supabaseUrl) {
+    return { ok: false, missingVar: 'SUPABASE_URL', error: 'Missing env var: SUPABASE_URL' };
+  }
+
+  const supabaseServiceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseServiceRoleKey) {
+    return {
+      ok: false,
+      missingVar: 'SUPABASE_SERVICE_ROLE_KEY',
+      error: 'Missing env var: SUPABASE_SERVICE_ROLE_KEY',
+    };
+  }
+
+  const rawSubject = (env.VAPID_SUBJECT || '').trim();
+  const vapidSubject =
+    rawSubject && (rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://'))
+      ? rawSubject
+      : 'mailto:destek@karsilas.app';
+
+  return {
+    ok: true,
+    vapidPublicKey,
+    vapidPrivateKey,
+    vapidSubject,
+    supabaseUrl,
+    supabaseServiceRoleKey,
+  };
+}
+
+export function buildPushSubscriptionFromRow(
+  row: PushSubscriptionRow
+): webpushModule.PushSubscription | null {
+  const directEndpoint = typeof row?.endpoint === 'string' ? row.endpoint.trim() : '';
+  const directP256dh = typeof row?.p256dh === 'string' ? row.p256dh.trim() : '';
+  const directAuth = typeof row?.auth === 'string' ? row.auth.trim() : '';
+
+  if (directEndpoint && directP256dh && directAuth) {
+    return {
+      endpoint: directEndpoint,
+      keys: {
+        p256dh: directP256dh,
+        auth: directAuth,
+      },
+    };
+  }
+
+  const jsonSub = row?.subscription;
+  const fallbackEndpoint =
+    typeof jsonSub?.endpoint === 'string' ? jsonSub.endpoint.trim() : directEndpoint;
+  const fallbackP256dh =
+    typeof jsonSub?.keys?.p256dh === 'string' ? jsonSub.keys.p256dh.trim() : directP256dh;
+  const fallbackAuth =
+    typeof jsonSub?.keys?.auth === 'string' ? jsonSub.keys.auth.trim() : directAuth;
+
+  if (fallbackEndpoint && fallbackP256dh && fallbackAuth) {
+    return {
+      endpoint: fallbackEndpoint,
+      keys: {
+        p256dh: fallbackP256dh,
+        auth: fallbackAuth,
+      },
+    };
+  }
+
+  return null;
+}
+
+export function buildNormalizedPushPayload(params: {
+  type: PushEventType;
+  title?: unknown;
+  body?: unknown;
+  url?: unknown;
+  messageId?: unknown;
+  nowMs?: number;
+  nonce?: string;
+}) {
+  const nowMs = params.nowMs ?? Date.now();
+  const nonce = params.nonce ?? crypto.randomBytes(3).toString('hex');
+  const safeMessageId =
+    typeof params.messageId === 'string' || typeof params.messageId === 'number'
+      ? String(params.messageId).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
+      : '';
+
+  const defaultTitle =
+    params.type === 'message'
+      ? 'Yeni Mesaj'
+      : params.type === 'match'
+        ? 'Yeni Eşleşme'
+        : params.type === 'request'
+          ? 'Yeni Tanışma İsteği'
+          : 'Test Bildirimi';
+
+  const defaultBody =
+    params.type === 'message'
+      ? '30 dakikalık sohbetinden yeni bir mesaj var.'
+      : params.type === 'match'
+        ? 'Yeni bir eşleşmen var! 30 dakikalık sohbet başladı.'
+        : params.type === 'request'
+          ? 'Yeni bir tanışma isteğin var.'
+          : 'Arka plan bildirimleri sorunsuz çalışıyor!';
+
+  const defaultUrl =
+    params.type === 'request'
+      ? '/?tab=notifications'
+      : params.type === 'test'
+        ? '/?tab=profile'
+        : '/?tab=chat';
+
+  const title = sanitizeText(params.title, 70) || defaultTitle;
+  const body = sanitizeText(params.body, 160) || defaultBody;
+  const url = sanitizeSafeRelativeUrl(params.url, defaultUrl);
+  const tag =
+    params.type === 'message'
+      ? `msg-${safeMessageId || nowMs}-${nonce}`
+      : `${params.type}-${nowMs}-${nonce}`;
+
+  return {
+    type: params.type,
+    title,
+    body,
+    url,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    messageId: safeMessageId || undefined,
+    tag,
+  };
+}
+
+export default async function handler(req: PushApiRequest, res: PushApiResponse) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+  }
+
+  const envConfig = resolvePushEnvConfig(process.env);
+  if (!envConfig.ok) {
+    console.error('[Karşılaş /api/push/send]', envConfig.error);
+    return res.status(500).json({ ok: false, error: envConfig.error });
+  }
+
+  const accessToken = extractBearerToken(req);
+  if (!accessToken) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: missing Bearer token' });
+  }
+
+  const body = parseBody(req);
+  const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
+  const pushTypeRaw = typeof body.type === 'string' ? body.type.trim().toLowerCase() : '';
+
+  if (!UUID_REGEX.test(recipientId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid recipientId' });
+  }
+
+  if (!ALLOWED_TYPES.has(pushTypeRaw as PushEventType)) {
+    return res.status(400).json({ ok: false, error: 'Invalid push type' });
+  }
+  const pushType = pushTypeRaw as PushEventType;
+
+  try {
+    const supabaseAdmin = createClient(envConfig.supabaseUrl, envConfig.supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    // Verify caller session strictly on the server
+    const { data: authData, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
+    const senderId = authData?.user?.id ?? '';
+    if (authError || !UUID_REGEX.test(senderId)) {
+      return res.status(401).json({ ok: false, error: 'Invalid or expired session token' });
+    }
+
+    // Enforce authorization rules by event type
+    if (pushType === 'test') {
+      if (recipientId !== senderId) {
+        return res
+          .status(403)
+          .json({ ok: false, error: 'Test notifications can only target your own account' });
+      }
+    } else {
+      if (recipientId === senderId) {
+        return res.status(400).json({ ok: false, error: 'Cannot send push notification to self' });
+      }
+
+      // Respect blocks in either direction
+      try {
+        const { data: blockRows } = await supabaseAdmin
+          .from('blocks')
+          .select('id')
+          .or(
+            `and(blocker_id.eq.${recipientId},blocked_id.eq.${senderId}),and(blocker_id.eq.${senderId},blocked_id.eq.${recipientId})`
+          )
+          .limit(1);
+        if (Array.isArray(blockRows) && blockRows.length > 0) {
+          return res.status(200).json({
+            ok: true,
+            total: 0,
+            sent: 0,
+            failed: 0,
+            reason: 'blocked',
+            errors: [],
+          });
+        }
+      } catch {
+        // Ignore if blocks table uses an alternate schema
+      }
+
+      // Require an active match between sender and recipient for message / match pushes
+      if (pushType === 'message' || pushType === 'match') {
+        const { data: matchRows, error: matchErr } = await supabaseAdmin
+          .from('matches')
+          .select('id')
+          .or(
+            `and(user_a.eq.${senderId},user_b.eq.${recipientId}),and(user_a.eq.${recipientId},user_b.eq.${senderId})`
+          )
+          .limit(1);
+
+        if (!matchErr && (!Array.isArray(matchRows) || matchRows.length === 0)) {
+          return res
+            .status(403)
+            .json({ ok: false, error: 'No active match between sender and recipient' });
+        }
+      }
+    }
+
+    // Fetch ALL push subscriptions for recipient across iOS PWA, Android, and desktop using Service Role
+    const { data: subscriptionRows, error: subError } = await supabaseAdmin
+      .from('push_subscriptions')
+      .select('*')
+      .eq('user_id', recipientId);
+
+    if (subError) {
+      console.error('[Karşılaş /api/push/send] Failed to query push_subscriptions:', subError.message);
+      return res.status(500).json({
+        ok: false,
+        error: `Failed to query push_subscriptions: ${subError.message}`,
+      });
+    }
+
+    const rows = (Array.isArray(subscriptionRows) ? subscriptionRows : []) as PushSubscriptionRow[];
+    if (rows.length === 0) {
+      return res.status(200).json({
+        ok: true,
+        total: 0,
+        sent: 0,
+        failed: 0,
+        reason: 'no_subscriptions',
+        errors: [],
+      });
+    }
+
+    webpush.setVapidDetails(
+      envConfig.vapidSubject,
+      envConfig.vapidPublicKey,
+      envConfig.vapidPrivateKey
+    );
+
+    const payload = buildNormalizedPushPayload({
+      type: pushType,
+      title: body.title,
+      body: body.body,
+      url: body.url,
+      messageId: body.messageId,
+    });
+    const payloadJson = JSON.stringify(payload);
+
+    let sent = 0;
+    let failed = 0;
+    const errors: PushDeliveryErrorDetail[] = [];
+    const expiredEndpoints: string[] = [];
+
+    const results = await Promise.allSettled(
+      rows.map(async (row) => {
+        const pushSub = buildPushSubscriptionFromRow(row);
+        if (!pushSub) {
+          if (typeof row?.endpoint === 'string' && row.endpoint.trim()) {
+            expiredEndpoints.push(row.endpoint.trim());
+          }
+          const shapeErr = Object.assign(new Error('Invalid subscription keys'), {
+            statusCode: 410,
+          });
+          throw shapeErr;
+        }
+
+        try {
+          await webpush.sendNotification(pushSub, payloadJson, PUSH_DELIVERY_OPTIONS);
+          return { ok: true };
+        } catch (err: unknown) {
+          const webPushErr = err as { statusCode?: number; status?: number; body?: string; message?: string };
+          const statusCode = Number(webPushErr?.statusCode ?? webPushErr?.status ?? 0);
+          const detailMessage =
+            (typeof webPushErr?.body === 'string' && webPushErr.body.trim()) ||
+            (typeof webPushErr?.message === 'string' && webPushErr.message.trim()) ||
+            'Web Push delivery failed';
+
+          if (statusCode === 404 || statusCode === 410) {
+            expiredEndpoints.push(pushSub.endpoint);
+          } else {
+            console.error('[Karşılaş /api/push/send] Delivery error:', {
+              type: pushType,
+              statusCode,
+              message: detailMessage,
+            });
+          }
+
+          throw Object.assign(new Error(detailMessage), { statusCode });
+        }
+      })
+    );
+
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        sent += 1;
+      } else {
+        failed += 1;
+        const reason = result.reason as { statusCode?: number; message?: string } | undefined;
+        errors.push({
+          statusCode: Number(reason?.statusCode ?? 0),
+          message: reason?.message ? String(reason.message).slice(0, 200) : 'Delivery failed',
+        });
+      }
+    }
+
+    // Delete ONLY permanently expired endpoints (HTTP 404 or 410)
+    const uniqueExpired = Array.from(new Set(expiredEndpoints));
+    if (uniqueExpired.length > 0) {
+      const { error: deleteErr } = await supabaseAdmin
+        .from('push_subscriptions')
+        .delete()
+        .in('endpoint', uniqueExpired);
+      if (deleteErr) {
+        console.error('[Karşılaş /api/push/send] Failed to prune expired subscriptions:', deleteErr.message);
+      }
+    }
+
+    return res.status(200).json({
+      ok: true,
+      total: rows.length,
+      sent,
+      failed,
+      errors,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Internal Server Error';
+    console.error('[Karşılaş /api/push/send] Unhandled error:', message);
+    return res.status(500).json({ ok: false, error: message });
+  }
+}

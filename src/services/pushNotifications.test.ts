@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractPushSubscriptionKeys,
+  formatPushTestResultMessage,
   getPushStatusMeta,
   urlBase64ToUint8Array,
 } from '../utils/pushNotifications';
@@ -14,6 +15,12 @@ import sendPushHandler, {
   WEB_PUSH_DELIVERY_OPTIONS,
   buildServerPushPayload,
 } from '../../api/send-push.js';
+import pushSendApiHandler, {
+  PUSH_DELIVERY_OPTIONS,
+  buildNormalizedPushPayload,
+  buildPushSubscriptionFromRow,
+  resolvePushEnvConfig,
+} from '../../api/push/send';
 
 function createMockRes() {
   const headers: Record<string, string> = {};
@@ -296,4 +303,189 @@ test('buildServerPushPayload creates exact Turkish titles, bodies, and unique pe
   assert.equal(msgFallback.body, '30 dakikalık sohbetinden yeni bir mesaj var.');
   assert.equal(new Set([msg1.tag, msg2.tag, msgFallback.tag]).size, 3);
 });
+
+test('/api/push/send reports exact missing env var names and defaults VAPID_SUBJECT', () => {
+  assert.deepEqual(resolvePushEnvConfig({}), {
+    ok: false,
+    missingVar: 'VAPID_PUBLIC_KEY',
+    error: 'Missing env var: VAPID_PUBLIC_KEY',
+  });
+
+  assert.deepEqual(resolvePushEnvConfig({ VITE_VAPID_PUBLIC_KEY: 'pub-key' }), {
+    ok: false,
+    missingVar: 'VAPID_PRIVATE_KEY',
+    error: 'Missing env var: VAPID_PRIVATE_KEY',
+  });
+
+  assert.deepEqual(
+    resolvePushEnvConfig({ VAPID_PUBLIC_KEY: 'pub-key', VAPID_PRIVATE_KEY: 'priv-key' }),
+    {
+      ok: false,
+      missingVar: 'SUPABASE_URL',
+      error: 'Missing env var: SUPABASE_URL',
+    }
+  );
+
+  assert.deepEqual(
+    resolvePushEnvConfig({
+      VAPID_PUBLIC_KEY: 'pub-key',
+      VAPID_PRIVATE_KEY: 'priv-key',
+      VITE_SUPABASE_URL: 'https://demo.supabase.co/',
+    }),
+    {
+      ok: false,
+      missingVar: 'SUPABASE_SERVICE_ROLE_KEY',
+      error: 'Missing env var: SUPABASE_SERVICE_ROLE_KEY',
+    }
+  );
+
+  const resolved = resolvePushEnvConfig({
+    VITE_VAPID_PUBLIC_KEY: 'pub-key',
+    VAPID_PRIVATE_KEY: 'priv-key',
+    VITE_SUPABASE_URL: 'https://demo.supabase.co/',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-secret',
+  });
+  assert.equal(resolved.ok, true);
+  if (resolved.ok) {
+    assert.equal(resolved.vapidSubject, 'mailto:destek@karsilas.app');
+    assert.equal(resolved.supabaseUrl, 'https://demo.supabase.co');
+  }
+});
+
+test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and input validation', async () => {
+  const prevEnv = {
+    VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY,
+    VITE_VAPID_PUBLIC_KEY: process.env.VITE_VAPID_PUBLIC_KEY,
+    VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY,
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  };
+
+  try {
+    const resMethod = createMockRes();
+    await pushSendApiHandler({ method: 'GET', headers: {}, body: {} }, resMethod);
+    assert.equal(resMethod.statusCode, 405);
+
+    delete process.env.VAPID_PUBLIC_KEY;
+    delete process.env.VITE_VAPID_PUBLIC_KEY;
+    const resMissingEnv = createMockRes();
+    await pushSendApiHandler({ method: 'POST', headers: {}, body: {} }, resMissingEnv);
+    assert.equal(resMissingEnv.statusCode, 500);
+    assert.deepEqual(resMissingEnv.body, { ok: false, error: 'Missing env var: VAPID_PUBLIC_KEY' });
+
+    process.env.VAPID_PUBLIC_KEY = 'pub';
+    process.env.VAPID_PRIVATE_KEY = 'priv';
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'srk';
+
+    const resNoAuth = createMockRes();
+    await pushSendApiHandler(
+      {
+        method: 'POST',
+        headers: {},
+        body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'test' },
+      },
+      resNoAuth
+    );
+    assert.equal(resNoAuth.statusCode, 401);
+
+    const resBadUuid = createMockRes();
+    await pushSendApiHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: { recipientId: 'invalid', type: 'test' },
+      },
+      resBadUuid
+    );
+    assert.equal(resBadUuid.statusCode, 400);
+
+    const resBadType = createMockRes();
+    await pushSendApiHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'invalid' },
+      },
+      resBadType
+    );
+    assert.equal(resBadType.statusCode, 400);
+  } finally {
+    for (const [key, val] of Object.entries(prevEnv)) {
+      if (val === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = val;
+      }
+    }
+  }
+});
+
+test('/api/push/send subscription row parser, payload builder, and test message formatter', () => {
+  assert.deepEqual(PUSH_DELIVERY_OPTIONS, { TTL: 86400, urgency: 'high' });
+
+  const direct = buildPushSubscriptionFromRow({
+    endpoint: 'https://web.push.apple.com/abc',
+    p256dh: 'P256',
+    auth: 'AUTH',
+  });
+  assert.deepEqual(direct, {
+    endpoint: 'https://web.push.apple.com/abc',
+    keys: { p256dh: 'P256', auth: 'AUTH' },
+  });
+
+  const fromJson = buildPushSubscriptionFromRow({
+    subscription: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/xyz',
+      keys: { p256dh: 'JSON_P256', auth: 'JSON_AUTH' },
+    },
+  });
+  assert.deepEqual(fromJson, {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/xyz',
+    keys: { p256dh: 'JSON_P256', auth: 'JSON_AUTH' },
+  });
+
+  const m1 = buildNormalizedPushPayload({
+    type: 'message',
+    title: 'Yeni Mesaj',
+    body: 'Selin: Merhaba',
+    url: '/?tab=chat&matchId=m1',
+    messageId: 'msg-1',
+    nowMs: 1700000001000,
+    nonce: 'aaa111',
+  });
+  const m2 = buildNormalizedPushPayload({
+    type: 'message',
+    title: 'Yeni Mesaj',
+    body: 'Selin: İkinci mesaj',
+    url: '/?tab=chat&matchId=m1',
+    messageId: 'msg-2',
+    nowMs: 1700000002000,
+    nonce: 'bbb222',
+  });
+  assert.notEqual(m1.tag, m2.tag);
+  assert.equal(m1.url, '/?tab=chat&matchId=m1');
+
+  assert.equal(
+    formatPushTestResultMessage({ ok: true, total: 1, sent: 1, failed: 0, errors: [] }),
+    'Gönderildi (1 cihaz)'
+  );
+  assert.ok(
+    formatPushTestResultMessage({
+      ok: false,
+      error: 'Missing env var: VAPID_PRIVATE_KEY',
+    }).includes('Missing env var: VAPID_PRIVATE_KEY')
+  );
+  assert.ok(
+    formatPushTestResultMessage({
+      ok: true,
+      total: 0,
+      sent: 0,
+      failed: 0,
+      reason: 'no_subscriptions',
+    }).includes('Abonelik bulunamadı')
+  );
+});
+
 

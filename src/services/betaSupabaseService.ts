@@ -1161,7 +1161,7 @@ export async function fetchActiveMatchesFromSupabase(
     const peerMap = await fetchPublicProfilesRpc(peerIds);
 
     const matchIds = myMatches.map((row) => String(row.id));
-    const latestMsgByMatch = new Map<string, ChatMessage>();
+    const messagesByMatch = new Map<string, ChatMessage[]>();
 
     if (matchIds.length > 0) {
       type RawMessageRow = {
@@ -1190,9 +1190,11 @@ export async function fetchActiveMatchesFromSupabase(
       if (!queryError && Array.isArray(rows)) {
         for (const raw of rows) {
           if (!raw.id || !raw.match_id) continue;
+          const matchKey = String(raw.match_id);
           const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
           const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
-          latestMsgByMatch.set(String(raw.match_id), {
+          const list = messagesByMatch.get(matchKey) ?? [];
+          list.push({
             id: String(raw.id),
             senderId: String(raw.sender_id ?? ''),
             text: String(raw.body ?? ''),
@@ -1202,6 +1204,7 @@ export async function fetchActiveMatchesFromSupabase(
             isRead: Boolean(raw.is_read || raw.read_at),
             readAt: raw.read_at ?? null,
           });
+          messagesByMatch.set(matchKey, list);
         }
       }
     }
@@ -1219,7 +1222,7 @@ export async function fetchActiveMatchesFromSupabase(
             ? Date.parse(row.timer_started_at)
             : undefined;
       const expiresMs = row.expires_at ? Date.parse(row.expires_at) : createdMs + MATCH_TTL_MS;
-      const latestMsg = latestMsgByMatch.get(matchId);
+      const matchMessages = messagesByMatch.get(matchId) ?? [];
 
       return {
         id: matchId,
@@ -1240,7 +1243,7 @@ export async function fetchActiveMatchesFromSupabase(
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
         unreadCount: 0,
-        messages: latestMsg ? [latestMsg] : [],
+        messages: matchMessages,
         anomalyWarningActive: false,
         isSupabaseMatch: true,
         partnerIsOnline: typeof peer?.is_online === 'boolean' ? peer.is_online : undefined,

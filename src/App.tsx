@@ -102,7 +102,10 @@ import {
   TYPING_PARTNER_STALE_MS,
   extractOnlineUserIdsFromPresenceState,
   markIncomingMessagesReadLocally,
+  mergeChatMessages,
+  mergeMatchesPreservingMessages,
   mergeRealtimeMessageRow,
+  reconcileOptimisticMessage,
 } from './services/chatRealtimeService';
 import {
   formatChatListLastMessagePreview,
@@ -477,6 +480,39 @@ export default function App() {
     };
   }, [isAuthenticated, authSession?.userId]);
 
+  // Deep-link handling when opening the app from a Web Push notification (?tab=chat&matchId=...)
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      const tabParam = url.searchParams.get('tab');
+      const matchParam = url.searchParams.get('matchId') || url.searchParams.get('match');
+      if (!tabParam && !matchParam) return;
+
+      if (
+        tabParam === 'radar' ||
+        tabParam === 'chat' ||
+        tabParam === 'notifications' ||
+        tabParam === 'profile'
+      ) {
+        setActiveTab(tabParam);
+      }
+      if (matchParam) {
+        setActiveTab('chat');
+        setActiveMatchId(matchParam);
+      }
+
+      url.searchParams.delete('tab');
+      url.searchParams.delete('matchId');
+      url.searchParams.delete('match');
+      const nextSearch = url.searchParams.toString();
+      const cleaned = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+      window.history.replaceState(window.history.state, '', cleaned);
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, [isAuthenticated]);
+
   const showToast = useCallback((message: string, durationMs = 3800) => {
     setToastMessage(message);
     if (toastTimerRef.current) {
@@ -682,7 +718,9 @@ export default function App() {
       }
 
       if (zones) setBlindZones(zones);
-      if (activeMatches) setMatches(activeMatches);
+      if (activeMatches) {
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, activeMatches));
+      }
       if (loadedNotifications) setNotifications(loadedNotifications);
       if (loadedBlockedIds) {
         blockedIdsRef.current = loadedBlockedIds;
@@ -1385,14 +1423,26 @@ export default function App() {
 
       void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
         if (!fresh) return;
-        setMatches((prev) => {
-          const msgByMatch = new Map(prev.map((m) => [m.id, m.messages]));
-          return fresh.map((item) => ({
-            ...item,
-            messages: msgByMatch.get(item.id) ?? item.messages,
-          }));
-        });
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
       });
+
+      const currentOpenMatchId = activeMatchIdRef.current;
+      if (currentOpenMatchId) {
+        const currentMatch = matchesRef.current.find((m) => m.id === currentOpenMatchId);
+        void fetchMatchMessagesFromSupabase(
+          currentOpenMatchId,
+          currentMatch?.createdAt ?? Date.now()
+        ).then((loaded) => {
+          if (!loaded) return;
+          setMatches((prev) =>
+            prev.map((m) =>
+              m.id !== currentOpenMatchId
+                ? m
+                : { ...m, messages: mergeChatMessages(m.messages, loaded) }
+            )
+          );
+        });
+      }
 
       void fetchNotificationsFromSupabase(currentUid).then((freshNotifs) => {
         if (freshNotifs) setNotifications(freshNotifs);
@@ -1440,16 +1490,20 @@ export default function App() {
     [authSession?.userId]
   );
 
-  // 4. Server-Enforced Chat Join (`join_match_chat`) + Load messages from `public.messages`
+  const markMatchIncomingMessagesReadRef = useRef(markMatchIncomingMessagesRead);
+  markMatchIncomingMessagesReadRef.current = markMatchIncomingMessagesRead;
+
+  // 4. Server-Enforced Chat Join (`join_match_chat`) + Lossless Merge of `public.messages`
+  // Only re-runs when `activeMatchId` or `isAuthenticated` changes — never clears existing messages.
   useEffect(() => {
     if (!activeMatchId || !isAuthenticated) return;
     const activeMatch = matchesRef.current.find((m) => m.id === activeMatchId);
-    if (!activeMatch) return;
+    const matchCreatedAt = activeMatch?.createdAt ?? Date.now();
 
     let cancelled = false;
     void Promise.all([
       joinMatchChatRpc(activeMatchId),
-      fetchMatchMessagesFromSupabase(activeMatchId, activeMatch.createdAt),
+      fetchMatchMessagesFromSupabase(activeMatchId, matchCreatedAt),
     ]).then(([joinRes, loaded]) => {
       if (cancelled) return;
       setMatches((prev) =>
@@ -1457,7 +1511,7 @@ export default function App() {
           if (m.id !== activeMatchId) return m;
           return {
             ...m,
-            ...(loaded ? { messages: loaded } : {}),
+            ...(loaded ? { messages: mergeChatMessages(m.messages, loaded) } : {}),
             unreadCount: 0,
             ...(joinRes.ok
               ? {
@@ -1481,14 +1535,132 @@ export default function App() {
         activeTabRef.current === 'chat' &&
         (typeof document === 'undefined' || document.visibilityState === 'visible')
       ) {
-        markMatchIncomingMessagesRead(activeMatchId);
+        markMatchIncomingMessagesReadRef.current(activeMatchId);
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [activeMatchId, isAuthenticated, markMatchIncomingMessagesRead]);
+  }, [activeMatchId, isAuthenticated]);
+
+  // 4a. Dedicated, Stable Supabase Realtime Subscription for Active Chat `public.messages`
+  // Isolated from radar/profile re-renders so incoming/outgoing messages are never dropped.
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId || !activeMatchId) return;
+    const currentUid = toSupabaseUuid(authSession.userId || '');
+    if (!currentUid) return;
+
+    const handleRealtimeMessageEvent = (
+      payload: { new?: Record<string, unknown> },
+      eventType: 'INSERT' | 'UPDATE'
+    ) => {
+      const row = payload.new as
+        | {
+            id?: string;
+            match_id?: string;
+            sender_id?: string;
+            body?: string | null;
+            image_url?: string | null;
+            created_at?: string;
+            delivered_at?: string | null;
+            is_read?: boolean | null;
+            read_at?: string | null;
+          }
+        | undefined;
+      if (!row?.id || !row.match_id) return;
+
+      const body = String(row.body ?? '');
+      const imageUrl = sanitizeChatImageUrl(row.image_url);
+      const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
+      const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
+      const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
+
+      setMatches((prev) =>
+        prev.map((match) => {
+          if (match.id !== row.match_id) return match;
+          const anomalyScan = body
+            ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
+            : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
+          const incoming: ChatMessage = {
+            id: String(row.id),
+            senderId: String(row.sender_id ?? ''),
+            text: body,
+            imageUrl,
+            createdAt: safeCreatedAt,
+            deliveredAt:
+              row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
+            isRead: Boolean(row.is_read || row.read_at),
+            readAt: row.read_at ?? null,
+            anomalyTriggered: anomalyScan.triggered,
+            anomalyTriggers: anomalyScan.matchedTriggers,
+            scamWarningTriggered: scamScan.detected,
+          };
+          const nextMessages = mergeRealtimeMessageRow(match.messages, incoming);
+          return {
+            ...match,
+            messages: nextMessages,
+            anomalyWarningActive: match.anomalyWarningActive || anomalyScan.triggered,
+            anomalyWarningText: anomalyScan.triggered
+              ? anomalyScan.warningText
+              : match.anomalyWarningText,
+          };
+        })
+      );
+
+      if (eventType === 'INSERT' && row.sender_id && row.sender_id !== currentUid) {
+        setPartnerTypingByMatch((prev) =>
+          prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
+        );
+
+        if (
+          activeTabRef.current === 'chat' &&
+          activeMatchIdRef.current === activeMatchId &&
+          (typeof document === 'undefined' || document.visibilityState === 'visible')
+        ) {
+          markMatchIncomingMessagesReadRef.current(activeMatchId);
+        }
+
+        if (notifPrefsRef.current.messages) {
+          triggerBrowserNotification(
+            'Yeni Mesaj',
+            imageUrl
+              ? '30 dakikalık sohbetinden yeni bir fotoğraf geldi.'
+              : '30 dakikalık sohbetinden yeni bir mesaj var.',
+            `msg-${row.id || Date.now()}`
+          );
+        }
+      }
+    };
+
+    const messagesChannel = supabase
+      .channel(`kar-chat-messages-${activeMatchId}-${realtimeReconnectKey}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `match_id=eq.${activeMatchId}`,
+        },
+        (payload) => handleRealtimeMessageEvent(payload, 'INSERT')
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `match_id=eq.${activeMatchId}`,
+        },
+        (payload) => handleRealtimeMessageEvent(payload, 'UPDATE')
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(messagesChannel);
+    };
+  }, [isAuthenticated, authSession?.userId, activeMatchId, realtimeReconnectKey]);
 
   // 4b. Global Online/Offline Presence (`kar-presence-global` Realtime Presence + 30s DB heartbeat)
   useEffect(() => {
@@ -1811,13 +1983,7 @@ export default function App() {
 
         void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
           if (!fresh) return;
-          setMatches((prev) => {
-            const msgByMatch = new Map(prev.map((m) => [m.id, m.messages]));
-            return fresh.map((item) => ({
-              ...item,
-              messages: msgByMatch.get(item.id) ?? item.messages,
-            }));
-          });
+          setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
           if (notifPrefsRef.current.newMatches) {
             triggerBrowserNotification(
               'Yeni Eşleşme',
@@ -1892,115 +2058,6 @@ export default function App() {
       }
     );
 
-    // Listen to incoming messages AND read-receipt updates for the active match
-    if (activeMatchId) {
-      const handleRealtimeMessageEvent = (
-        payload: { new?: Record<string, unknown> },
-        eventType: 'INSERT' | 'UPDATE'
-      ) => {
-        const row = payload.new as
-          | {
-              id?: string;
-              match_id?: string;
-              sender_id?: string;
-              body?: string | null;
-              image_url?: string | null;
-              created_at?: string;
-              delivered_at?: string | null;
-              is_read?: boolean | null;
-              read_at?: string | null;
-            }
-          | undefined;
-        if (!row?.id || !row.match_id) return;
-
-        const body = String(row.body ?? '');
-        const imageUrl = sanitizeChatImageUrl(row.image_url);
-        const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
-        const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
-        const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
-
-        setMatches((prev) =>
-          prev.map((match) => {
-            if (match.id !== row.match_id) return match;
-            const anomalyScan = body
-              ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
-              : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
-            const incoming: ChatMessage = {
-              id: String(row.id),
-              senderId: String(row.sender_id ?? ''),
-              text: body,
-              imageUrl,
-              createdAt: safeCreatedAt,
-              deliveredAt:
-                row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
-              isRead: Boolean(row.is_read || row.read_at),
-              readAt: row.read_at ?? null,
-              anomalyTriggered: anomalyScan.triggered,
-              anomalyTriggers: anomalyScan.matchedTriggers,
-              scamWarningTriggered: scamScan.detected,
-            };
-            const nextMessages = mergeRealtimeMessageRow(match.messages, incoming);
-            return {
-              ...match,
-              messages: nextMessages,
-              anomalyWarningActive: match.anomalyWarningActive || anomalyScan.triggered,
-              anomalyWarningText: anomalyScan.triggered
-                ? anomalyScan.warningText
-                : match.anomalyWarningText,
-            };
-          })
-        );
-
-        if (eventType === 'INSERT' && row.sender_id && row.sender_id !== currentUid) {
-          // Clear partner typing indicator once their message arrives
-          setPartnerTypingByMatch((prev) =>
-            prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
-          );
-
-          // Automatically mark incoming message read if this chat is currently open & visible
-          if (
-            activeTabRef.current === 'chat' &&
-            activeMatchIdRef.current === activeMatchId &&
-            (typeof document === 'undefined' || document.visibilityState === 'visible')
-          ) {
-            markMatchIncomingMessagesRead(activeMatchId);
-          }
-
-          if (notifPrefsRef.current.messages) {
-            triggerBrowserNotification(
-              'Yeni Mesaj',
-              imageUrl
-                ? '30 dakikalık sohbetinden yeni bir fotoğraf geldi.'
-                : '30 dakikalık sohbetinden yeni bir mesaj var.',
-              `msg-${row.id || Date.now()}`
-            );
-          }
-        }
-      };
-
-      channel.on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages',
-          filter: `match_id=eq.${activeMatchId}`,
-        },
-        (payload) => handleRealtimeMessageEvent(payload, 'INSERT')
-      );
-
-      channel.on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'messages',
-          filter: `match_id=eq.${activeMatchId}`,
-        },
-        (payload) => handleRealtimeMessageEvent(payload, 'UPDATE')
-      );
-    }
-
     // Global Real-Time Notifications subscription (`public.notifications` INSERT for current user)
     channel.on(
       'postgres_changes',
@@ -2041,13 +2098,7 @@ export default function App() {
           if (enriched.type === 'match') {
             void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
               if (!fresh) return;
-              setMatches((prev) => {
-                const msgByMatch = new Map(prev.map((m) => [m.id, m.messages]));
-                return fresh.map((item) => ({
-                  ...item,
-                  messages: msgByMatch.get(item.id) ?? item.messages,
-                }));
-              });
+              setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
             });
           }
         });
@@ -2066,11 +2117,9 @@ export default function App() {
   }, [
     isAuthenticated,
     authSession?.userId,
-    activeMatchId,
     realtimeReconnectKey,
     refreshNearbyProfiles,
     presentInAppNotification,
-    markMatchIncomingMessagesRead,
     showToast,
   ]);
 
@@ -2461,8 +2510,9 @@ export default function App() {
       void triggerServerPushNotification({
         recipientId: profileId,
         type: 'match',
-        senderName: myName,
-        matchId: res.matchId ?? null,
+        title: 'Yeni Eşleşme',
+        body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
+        url: '/?tab=chat',
       });
       void createNotificationInSupabase({
         userId: user.id,
@@ -2476,7 +2526,7 @@ export default function App() {
 
       const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
       if (freshMatches) {
-        setMatches(freshMatches);
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
         const created =
           freshMatches.find((m) => m.id === res.matchId || m.profileId === profileId) ?? null;
         if (created) {
@@ -2498,7 +2548,9 @@ export default function App() {
     void triggerServerPushNotification({
       recipientId: profileId,
       type: 'request',
-      senderName: myName,
+      title: 'Yeni Tanışma İsteği',
+      body: `${myName} seninle tanışmak istedi.`,
+      url: '/?tab=notifications',
     });
 
     showToast('Tanışalım isteğin iletildi. Karşılıklı onay olduğunda sohbet açılacak.');
@@ -2550,13 +2602,14 @@ export default function App() {
       void triggerServerPushNotification({
         recipientId: requesterId,
         type: 'match',
-        senderName: myName,
-        matchId: matchRes.matchId ?? null,
+        title: 'Yeni Eşleşme',
+        body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
+        url: '/?tab=chat',
       });
 
       const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
       if (freshMatches) {
-        setMatches(freshMatches);
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
         const targetMatch =
           freshMatches.find(
             (m) => (matchRes.matchId && m.id === matchRes.matchId) || m.profileId === requesterId
@@ -2673,7 +2726,7 @@ export default function App() {
     imageUrl?: string | null
   ): Promise<{ ok: boolean; error?: string }> => {
     const ts = Date.now();
-    const targetMatch = matches.find((m) => m.id === matchId);
+    const targetMatch = matchesRef.current.find((m) => m.id === matchId);
     if (!targetMatch || !isAuthenticated) {
       return { ok: false, error: 'Aktif sohbet bulunamadı.' };
     }
@@ -2684,10 +2737,11 @@ export default function App() {
 
     handleStopTyping(matchId);
 
-    const tempId = `temp_out_${ts}`;
+    const tempId = `temp_out_${ts}_${Math.random().toString(36).slice(2, 6)}`;
+    const senderUid = userRef.current.id || authSession?.userId || user.id;
     const optimisticMsg: ChatMessage = {
       id: tempId,
-      senderId: user.id,
+      senderId: senderUid,
       text: safeText,
       imageUrl: safeImageUrl,
       createdAt: ts,
@@ -2700,14 +2754,18 @@ export default function App() {
     setMatches((prev) =>
       prev.map((match) =>
         match.id === matchId
-          ? { ...match, unreadCount: 0, messages: [...match.messages, optimisticMsg] }
+          ? {
+              ...match,
+              unreadCount: 0,
+              messages: mergeChatMessages(match.messages, [optimisticMsg]),
+            }
           : match
       )
     );
 
     const sent = await sendMessageToSupabase({
       matchId,
-      senderId: user.id,
+      senderId: senderUid,
       body: safeText,
       imageUrl: safeImageUrl,
     });
@@ -2730,38 +2788,24 @@ export default function App() {
 
     const finalId = sent.id ?? `msg_out_${ts}`;
     const deliveredAt = sent.deliveredAt ?? new Date().toISOString();
+    const confirmedMsg: ChatMessage = {
+      ...optimisticMsg,
+      id: finalId,
+      deliveredAt,
+      isRead: false,
+      readAt: null,
+    };
 
     setMatches((prev) =>
-      prev.map((match) => {
-        if (match.id !== matchId) return match;
-        const alreadyHasFinal = match.messages.some((m) => m.id === finalId);
-        if (alreadyHasFinal) {
-          return {
-            ...match,
-            unreadCount: 0,
-            messages: match.messages
-              .filter((m) => m.id !== tempId)
-              .map((m) =>
-                m.id === finalId ? { ...m, deliveredAt: m.deliveredAt ?? deliveredAt } : m
-              ),
-          };
-        }
-        return {
-          ...match,
-          unreadCount: 0,
-          messages: match.messages.map((m) =>
-            m.id === tempId
-              ? {
-                  ...m,
-                  id: finalId,
-                  deliveredAt,
-                  isRead: false,
-                  readAt: null,
-                }
-              : m
-          ),
-        };
-      })
+      prev.map((match) =>
+        match.id !== matchId
+          ? match
+          : {
+              ...match,
+              unreadCount: 0,
+              messages: reconcileOptimisticMessage(match.messages, tempId, confirmedMsg),
+            }
+      )
     );
 
     const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
@@ -2769,13 +2813,16 @@ export default function App() {
       text: safeText,
       imageUrl: safeImageUrl,
     });
+    const pushBody = messagePreview
+      ? `${myName}: ${messagePreview}`
+      : '30 dakikalık sohbetinden yeni bir mesaj var.';
     void triggerServerPushNotification({
       recipientId: targetMatch.profileId,
       type: 'message',
-      senderName: myName,
-      messagePreview,
+      title: 'Yeni Mesaj',
+      body: pushBody,
+      url: `/?tab=chat&matchId=${matchId}`,
       messageId: finalId,
-      matchId,
     });
 
     return { ok: true };

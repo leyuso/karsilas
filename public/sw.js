@@ -1,4 +1,4 @@
-const CACHE_NAME = 'karsilas-pwa-v6';
+const CACHE_NAME = 'karsilas-pwa-v7';
 const CORE_ASSETS = [
   '/logo.png',
   '/pwa-192x192.png',
@@ -14,7 +14,7 @@ const NETWORK_ONLY_PATHS = new Set([
 ]);
 
 const DEFAULT_PUSH_TITLE = 'Yeni Bildirim';
-const DEFAULT_PUSH_BODY = 'Yakınında yeni bir karşılaşma seni bekliyor olabilir!';
+const DEFAULT_PUSH_BODY = "Karşılaş'ta yeni bir gelişme var.";
 const DEFAULT_PUSH_ICON = '/pwa-192x192.png';
 
 const PUSH_ACTION_TITLES = {

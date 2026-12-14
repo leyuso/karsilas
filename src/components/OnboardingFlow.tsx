@@ -153,7 +153,7 @@ export function OnboardingFlow({
                   className="w-full h-full object-cover rounded-[7px]"
                 />
               </div>
-              <span className="text-base font-extrabold tracking-tight">Karşılaş</span>
+              <span className="font-brand-wordmark text-lg font-bold tracking-normal">Karşılaş</span>
             </div>
           )}
           <span className="text-xs font-medium text-[#94A3B8] tabular-nums">Adım {step}/2</span>

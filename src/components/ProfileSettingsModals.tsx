@@ -42,6 +42,7 @@ import {
 } from '../services/complianceService';
 import { playNotificationChime } from '../services/notificationSoundService';
 import { toSupabaseUuid } from '../utils/userId';
+import { translateAuthError } from '../utils/authErrors';
 import { PushDiagnosticTestButton } from './PushDiagnosticTestButton';
 import { SafetyPillarsCard } from './TrustGuardModals';
 
@@ -205,7 +206,7 @@ export function ProfileSettingsModals({
     setPwLoading(false);
 
     if (!result.ok) {
-      setPwError(result.error ?? 'Şifre güncellenemedi.');
+      setPwError(translateAuthError(result.error));
       return;
     }
 

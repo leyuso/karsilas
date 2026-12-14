@@ -12,13 +12,19 @@
  * as a standalone root Service Worker script.
  */
 
-export type NormalizedPushType = 'message' | 'match' | 'meetup_request' | 'general';
+export type NormalizedPushType =
+  | 'message'
+  | 'match'
+  | 'meetup_request'
+  | 'engagement'
+  | 'general';
 
 export interface RawPushPayload {
   type?: unknown;
   notification_type?: unknown;
   event?: unknown;
   title?: unknown;
+  senderName?: unknown;
   body?: unknown;
   message?: unknown;
   icon?: unknown;
@@ -32,6 +38,7 @@ export interface RawPushPayload {
   data?: {
     type?: unknown;
     url?: unknown;
+    senderName?: unknown;
     messageId?: unknown;
     message_id?: unknown;
     id?: unknown;
@@ -42,6 +49,7 @@ export const PUSH_ACTION_TITLES: Record<NormalizedPushType, string> = {
   message: 'Yeni Mesaj',
   match: 'Yeni Eşleşme',
   meetup_request: 'Yeni Tanışma İsteği',
+  engagement: 'Yeni Bildirim',
   general: 'Yeni Bildirim',
 };
 
@@ -82,6 +90,9 @@ export function resolvePushNotificationType(payload: RawPushPayload | null | und
     if (normalized === 'match' || normalized === 'new_match' || normalized === 'mutual_match') {
       return 'match';
     }
+    if (normalized === 'engagement' || normalized === 'campaign' || normalized === 'periodic') {
+      return 'engagement';
+    }
     if (
       normalized === 'meetup_request' ||
       normalized === 'connection_request' ||
@@ -94,6 +105,9 @@ export function resolvePushNotificationType(payload: RawPushPayload | null | und
   }
 
   const tagText = typeof payload.tag === 'string' ? payload.tag.toLowerCase() : '';
+  if (tagText === 'karsilas-engagement') {
+    return 'engagement';
+  }
   const urlText =
     typeof payload.url === 'string'
       ? payload.url.toLowerCase()
@@ -149,6 +163,9 @@ export function resolvePushNotificationTag(
 ): string {
   const pushType = resolvePushNotificationType(payload);
   const rawTag = payload && typeof payload.tag === 'string' ? payload.tag.trim() : '';
+  if (pushType === 'engagement' || rawTag === 'karsilas-engagement') {
+    return rawTag || 'karsilas-engagement';
+  }
   const rawMessageId =
     payload?.messageId ??
     payload?.message_id ??

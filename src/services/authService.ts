@@ -33,6 +33,11 @@ import {
   validateRecoveryNewPassword,
 } from './passwordRecoveryService';
 import { cacheUserNickname } from '../utils/userId';
+import {
+  TURKISH_EMAIL_CHAR_ERROR,
+  hasTurkishEmailCharacters,
+  translateAuthError,
+} from '../utils/authErrors';
 
 export interface AuthSession {
   userId: string;
@@ -111,13 +116,16 @@ const MISSING_CONFIG_ERROR =
   'Sunucu bağlantısı yapılandırılmamış. Lütfen daha sonra tekrar dene.';
 
 export function normalizeEmail(raw: string): string {
-  return raw.trim().toLocaleLowerCase('tr-TR');
+  return raw.trim().toLowerCase();
 }
 
 export function validateEmail(raw: string): ValidationResult {
   const trimmed = raw.trim();
+  if (hasTurkishEmailCharacters(trimmed)) {
+    return { valid: false, error: TURKISH_EMAIL_CHAR_ERROR };
+  }
   if (!EMAIL_REGEX.test(trimmed)) {
-    return { valid: false, error: 'Lütfen geçerli bir e-posta adresi girin.' };
+    return { valid: false, error: 'Geçersiz e-posta adresi. Türkçe karakter kullanmadan geçerli bir e-posta girin.' };
   }
   return { valid: true };
 }
@@ -309,30 +317,18 @@ export function validatePasswordChange(
   return { valid: true };
 }
 
-export function mapSupabaseAuthError(message?: string | null, fallback?: string): string {
-  const msg = (message ?? '').toLowerCase();
-  if (msg.includes('invalid login credentials')) {
-    return 'E-posta veya şifre hatalı.';
+export function mapSupabaseAuthError(
+  message?: string | null,
+  fallback?: string,
+  emailValue?: string | null
+): string {
+  if (emailValue && hasTurkishEmailCharacters(emailValue)) {
+    return TURKISH_EMAIL_CHAR_ERROR;
   }
-  if (msg.includes('email not confirmed')) {
-    return 'E-posta adresin henüz doğrulanmamış. Gelen kutunu kontrol et.';
+  if (!message?.trim()) {
+    return fallback ? translateAuthError(fallback) : translateAuthError(null);
   }
-  if (msg.includes('already registered') || msg.includes('already exists')) {
-    return 'Bu e-posta adresiyle kayıtlı bir hesap zaten var. Giriş Yap sekmesini dene.';
-  }
-  if (msg.includes('rate limit') || msg.includes('too many requests')) {
-    return 'Çok fazla deneme yapıldı. Lütfen kısa süre sonra tekrar dene.';
-  }
-  if (msg.includes('provider is not enabled') || msg.includes('unsupported provider')) {
-    return 'Google ile giriş şu anda etkin değil. Lütfen e-posta ile devam et.';
-  }
-  if (msg.includes('access_denied') || msg.includes('canceled') || msg.includes('cancelled')) {
-    return 'Google giriş işlemi iptal edildi.';
-  }
-  if (msg.includes('network') || msg.includes('fetch')) {
-    return 'Bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.';
-  }
-  return message?.trim() || fallback || 'İşlem tamamlanamadı. Lütfen tekrar dene.';
+  return translateAuthError(message, emailValue);
 }
 
 function normalizeIntent(raw?: string | null): IntentId {
@@ -637,7 +633,7 @@ export async function signInWithSupabase(
     if (error) {
       return {
         ok: false,
-        error: mapSupabaseAuthError(error.message, 'Giriş yapılamadı. Lütfen tekrar dene.'),
+        error: translateAuthError(error, email),
       };
     }
 
@@ -694,7 +690,7 @@ export async function signUpWithSupabase(
     if (error) {
       return {
         ok: false,
-        error: mapSupabaseAuthError(error.message, 'Kayıt oluşturulamadı.'),
+        error: translateAuthError(error, email),
       };
     }
 
@@ -889,10 +885,7 @@ export async function requestPasswordReset(
     if (error) {
       return {
         ok: false,
-        error: mapSupabaseAuthError(
-          error.message,
-          'Şifre sıfırlama bağlantısı gönderilemedi.'
-        ),
+        error: translateAuthError(error, email),
       };
     }
     return {
@@ -919,24 +912,13 @@ export async function updateAccountPassword(
   try {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
-      const msg = error.message.toLowerCase();
-      if (msg.includes('different from the old password') || msg.includes('same password')) {
-        return { ok: false, error: 'Yeni şifre mevcut şifrenden farklı olmalıdır.' };
-      }
-      if (msg.includes('weak') || msg.includes('length')) {
-        return {
-          ok: false,
-          error:
-            'Şifre en az 8 karakter, büyük harf, küçük harf, rakam ve özel karakter içermelidir.',
-        };
-      }
-      return { ok: false, error: error.message || 'Şifre güncellenemedi.' };
+      return { ok: false, error: translateAuthError(error) };
     }
     return { ok: true, message: 'Şifren başarıyla güncellendi.' };
   } catch {
     return {
       ok: false,
-      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+      error: 'Bağlantı hatası oluştu. İnternet bağlantını kontrol edip tekrar dene.',
     };
   }
 }
@@ -954,24 +936,20 @@ export async function completePasswordRecovery(
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
       const msg = error.message.toLowerCase();
-      if (msg.includes('different from the old password') || msg.includes('same password')) {
-        return { ok: false, error: 'Yeni şifre mevcut şifrenden farklı olmalıdır.' };
-      }
       if (
         msg.includes('session missing') ||
         msg.includes('expired') ||
-        msg.includes('invalid') ||
         msg.includes('not authenticated')
       ) {
         return { ok: false, error: RECOVERY_LINK_EXPIRED_ERROR };
       }
-      return { ok: false, error: error.message || 'Şifre güncellenemedi.' };
+      return { ok: false, error: translateAuthError(error) };
     }
     return { ok: true, message: PASSWORD_UPDATED_SUCCESS_MESSAGE };
   } catch {
     return {
       ok: false,
-      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+      error: 'Bağlantı hatası oluştu. İnternet bağlantını kontrol edip tekrar dene.',
     };
   }
 }

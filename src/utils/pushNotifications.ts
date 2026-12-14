@@ -436,6 +436,7 @@ export interface TriggerServerPushParams {
   body: string;
   url?: string;
   messageId?: string;
+  senderName?: string;
 }
 
 export interface ServerPushDeliveryResponse {
@@ -481,6 +482,7 @@ export async function triggerServerPushNotification(
         body: params.body,
         url: params.url,
         messageId: params.messageId,
+        senderName: params.senderName,
       }),
       keepalive: true,
     });

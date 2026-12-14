@@ -2510,7 +2510,7 @@ export default function App() {
       void triggerServerPushNotification({
         recipientId: profileId,
         type: 'match',
-        title: 'Yeni Eşleşme',
+        title: 'Yeni Karşılaşma! ✨',
         body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
         url: '/?tab=chat',
       });
@@ -2542,14 +2542,14 @@ export default function App() {
       actorId: user.id,
       type: 'meetup_request',
       title: 'Yeni Tanışma İsteği',
-      body: `${myName} seninle tanışmak istedi.`,
+      body: `${myName} seninle tanışmak istiyor.`,
       status: 'pending',
     });
     void triggerServerPushNotification({
       recipientId: profileId,
       type: 'request',
-      title: 'Yeni Tanışma İsteği',
-      body: `${myName} seninle tanışmak istedi.`,
+      title: 'Yeni Karşılaşma! ✨',
+      body: `${myName} seninle tanışmak istiyor.`,
       url: '/?tab=notifications',
     });
 
@@ -2602,7 +2602,7 @@ export default function App() {
       void triggerServerPushNotification({
         recipientId: requesterId,
         type: 'match',
-        title: 'Yeni Eşleşme',
+        title: 'Yeni Karşılaşma! ✨',
         body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
         url: '/?tab=chat',
       });
@@ -2808,19 +2808,22 @@ export default function App() {
       )
     );
 
-    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+    const myName = userRef.current.firstName.trim() || 'Yeni Mesaj';
     const messagePreview = formatChatListLastMessagePreview({
       text: safeText,
       imageUrl: safeImageUrl,
     });
-    const pushBody = messagePreview
-      ? `${myName}: ${messagePreview}`
+    const cleanBody = messagePreview
+      ? messagePreview.length > 120
+        ? `${messagePreview.slice(0, 119).trimEnd()}…`
+        : messagePreview
       : '30 dakikalık sohbetinden yeni bir mesaj var.';
     void triggerServerPushNotification({
       recipientId: targetMatch.profileId,
       type: 'message',
-      title: 'Yeni Mesaj',
-      body: pushBody,
+      title: myName,
+      senderName: myName,
+      body: cleanBody,
       url: `/?tab=chat&matchId=${matchId}`,
       messageId: finalId,
     });

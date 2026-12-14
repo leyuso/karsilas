@@ -162,7 +162,7 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
                 className="w-full h-full object-cover rounded-[25px] bg-[#070913]"
               />
             </div>
-            <span className="mt-3.5 text-2xl font-extrabold tracking-tight text-[#F8FAFC]">
+            <span className="mt-3.5 font-brand-wordmark text-[28px] font-bold tracking-normal leading-tight text-[#F8FAFC]">
               Karşılaş
             </span>
           </div>

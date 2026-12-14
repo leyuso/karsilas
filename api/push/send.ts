@@ -199,12 +199,25 @@ export function buildPushSubscriptionFromRow(
   return null;
 }
 
+const GENERIC_MESSAGE_TITLES = new Set(['yeni mesaj', 'karşılaş', 'karsilas', 'yeni bildirim']);
+
+function stripRedundantSenderPrefix(bodyText: string, senderName: string): string {
+  const trimmedBody = bodyText.trim();
+  const trimmedSender = senderName.trim();
+  if (!trimmedBody || !trimmedSender) return trimmedBody;
+  const escaped = trimmedSender.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const prefixRegex = new RegExp(`^${escaped}\\s*:\\s*`, 'i');
+  const stripped = trimmedBody.replace(prefixRegex, '').trim();
+  return stripped || trimmedBody;
+}
+
 export function buildNormalizedPushPayload(params: {
   type: PushEventType;
   title?: unknown;
   body?: unknown;
   url?: unknown;
   messageId?: unknown;
+  senderName?: unknown;
   nowMs?: number;
   nonce?: string;
 }) {
@@ -215,13 +228,16 @@ export function buildNormalizedPushPayload(params: {
       ? String(params.messageId).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
       : '';
 
+  const cleanSenderName = sanitizeText(params.senderName, 60);
+  const rawTitle = sanitizeText(params.title, 70);
+
   const defaultTitle =
     params.type === 'message'
-      ? 'Yeni Mesaj'
+      ? cleanSenderName || 'Yeni Mesaj'
       : params.type === 'match'
-        ? 'Yeni Eşleşme'
+        ? 'Yeni Karşılaşma! ✨'
         : params.type === 'request'
-          ? 'Yeni Tanışma İsteği'
+          ? 'Yeni Karşılaşma! ✨'
           : 'Test Bildirimi';
 
   const defaultBody =
@@ -240,8 +256,22 @@ export function buildNormalizedPushPayload(params: {
         ? '/?tab=profile'
         : '/?tab=chat';
 
-  const title = sanitizeText(params.title, 70) || defaultTitle;
-  const body = sanitizeText(params.body, 160) || defaultBody;
+  let title = rawTitle || defaultTitle;
+  if (params.type === 'message') {
+    if (cleanSenderName && (!rawTitle || GENERIC_MESSAGE_TITLES.has(rawTitle.toLowerCase()))) {
+      title = cleanSenderName;
+    } else if (!rawTitle || GENERIC_MESSAGE_TITLES.has(rawTitle.toLowerCase())) {
+      title = cleanSenderName || 'Yeni Mesaj';
+    }
+  }
+
+  const maxBodyLen = params.type === 'message' ? 120 : 160;
+  const rawBodyText = typeof params.body === 'string' ? params.body : '';
+  const dedupedBodyText =
+    params.type === 'message'
+      ? stripRedundantSenderPrefix(rawBodyText, cleanSenderName || title)
+      : rawBodyText;
+  const body = sanitizeText(dedupedBodyText, maxBodyLen) || defaultBody;
   const url = sanitizeSafeRelativeUrl(params.url, defaultUrl);
   const tag =
     params.type === 'message'
@@ -252,11 +282,17 @@ export function buildNormalizedPushPayload(params: {
     type: params.type,
     title,
     body,
+    senderName: cleanSenderName || undefined,
     url,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     messageId: safeMessageId || undefined,
     tag,
+    data: {
+      url,
+      type: params.type,
+      messageId: safeMessageId || undefined,
+    },
   };
 }
 
@@ -387,12 +423,38 @@ export default async function handler(req: PushApiRequest, res: PushApiResponse)
       envConfig.vapidPrivateKey
     );
 
+    let resolvedSenderName = sanitizeText(body.senderName, 60);
+    if (
+      pushType === 'message' &&
+      !resolvedSenderName &&
+      (!body.title ||
+        GENERIC_MESSAGE_TITLES.has(sanitizeText(body.title, 70).toLowerCase()))
+    ) {
+      try {
+        const { data: senderProfile } = await supabaseAdmin
+          .from('profiles')
+          .select('display_name, nickname, full_name')
+          .eq('id', senderId)
+          .maybeSingle();
+        if (senderProfile && typeof senderProfile === 'object') {
+          const rec = senderProfile as Record<string, unknown>;
+          resolvedSenderName =
+            sanitizeText(rec.display_name, 60) ||
+            sanitizeText(rec.nickname, 60) ||
+            sanitizeText(rec.full_name, 60);
+        }
+      } catch {
+        // Ignore profile lookup errors and fall back cleanly
+      }
+    }
+
     const payload = buildNormalizedPushPayload({
       type: pushType,
       title: body.title,
       body: body.body,
       url: body.url,
       messageId: body.messageId,
+      senderName: resolvedSenderName || undefined,
     });
     const payloadJson = JSON.stringify(payload);
 

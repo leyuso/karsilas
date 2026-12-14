@@ -21,6 +21,16 @@ import pushSendApiHandler, {
   buildPushSubscriptionFromRow,
   resolvePushEnvConfig,
 } from '../../api/push/send';
+import pushCronHandler, {
+  ENGAGEMENT_PUSH_TAG,
+  buildEngagementPushPayload,
+  filterAndDeduplicateSubscriptions,
+  getIstanbulHour,
+  isAuthorizedCronRequest,
+  isProfileOptedOutOfPush,
+  isWithinAllowedCronWindow,
+  resolveEngagementTimeSlot,
+} from '../../api/push/cron';
 
 function createMockRes() {
   const headers: Record<string, string> = {};
@@ -487,5 +497,146 @@ test('/api/push/send subscription row parser, payload builder, and test message 
     }).includes('Abonelik bulunamadı')
   );
 });
+
+test('/api/push/send uses sender name as chat title, strips duplicate prefix, and truncates body to 120 chars', () => {
+  const longText = 'A'.repeat(160);
+  const formatted = buildNormalizedPushPayload({
+    type: 'message',
+    title: 'Yeni Mesaj',
+    senderName: 'Aslı',
+    body: `Aslı: ${longText}`,
+    url: '/?tab=chat&matchId=m9',
+    messageId: 'msg-9',
+    nowMs: 1700000010000,
+    nonce: 'ccc333',
+  });
+
+  assert.equal(formatted.title, 'Aslı');
+  assert.ok(!formatted.body.startsWith('Aslı:'));
+  assert.ok(formatted.body.length <= 120);
+  assert.ok(formatted.body.endsWith('…'));
+
+  const cleanDirect = buildNormalizedPushPayload({
+    type: 'message',
+    title: 'Aslı',
+    senderName: 'Aslı',
+    body: 'Kahve içelim mi?',
+    url: '/?tab=chat&matchId=m9',
+    messageId: 'msg-10',
+    nowMs: 1700000011000,
+    nonce: 'ddd444',
+  });
+  assert.equal(cleanDirect.title, 'Aslı');
+  assert.equal(cleanDirect.body, 'Kahve içelim mi?');
+
+  const requestPush = buildNormalizedPushPayload({
+    type: 'request',
+    body: 'Aslı seninle tanışmak istiyor.',
+    nowMs: 1700000012000,
+    nonce: 'eee555',
+  });
+  assert.equal(requestPush.title, 'Yeni Karşılaşma! ✨');
+  assert.equal(requestPush.body, 'Aslı seninle tanışmak istiyor.');
+});
+
+test('/api/push/cron auth, Istanbul quiet hours, time slots, anti-spam filtering, and payload', async () => {
+  // Authorization via Bearer header or ?secret= query param
+  assert.equal(
+    isAuthorizedCronRequest({ headers: { authorization: 'Bearer top-secret' } }, 'top-secret'),
+    true
+  );
+  assert.equal(
+    isAuthorizedCronRequest({ query: { secret: 'top-secret' } }, 'top-secret'),
+    true
+  );
+  assert.equal(
+    isAuthorizedCronRequest({ url: '/api/push/cron?secret=top-secret&force=true' }, 'top-secret'),
+    true
+  );
+  assert.equal(
+    isAuthorizedCronRequest({ headers: { authorization: 'Bearer wrong' } }, 'top-secret'),
+    false
+  );
+  assert.equal(isAuthorizedCronRequest({}, 'top-secret'), false);
+
+  // Istanbul time & quiet hours (10:00–22:00 inclusive)
+  assert.equal(getIstanbulHour(new Date('2026-06-15T07:30:00Z')), 10); // 07:30 UTC = 10:30 Istanbul
+  assert.equal(getIstanbulHour(new Date('2026-06-15T20:00:00Z')), 23); // 20:00 UTC = 23:00 Istanbul
+  assert.equal(isWithinAllowedCronWindow(9), false);
+  assert.equal(isWithinAllowedCronWindow(10), true);
+  assert.equal(isWithinAllowedCronWindow(22), true);
+  assert.equal(isWithinAllowedCronWindow(23), false);
+
+  // Time slots: 10-12 morning, 13-17 afternoon, 18-22 evening
+  assert.equal(resolveEngagementTimeSlot(10), 'morning');
+  assert.equal(resolveEngagementTimeSlot(12), 'morning');
+  assert.equal(resolveEngagementTimeSlot(13), 'afternoon');
+  assert.equal(resolveEngagementTimeSlot(17), 'afternoon');
+  assert.equal(resolveEngagementTimeSlot(18), 'evening');
+  assert.equal(resolveEngagementTimeSlot(22), 'evening');
+
+  // Opt-out + 110-minute cooldown + endpoint deduplication
+  assert.equal(isProfileOptedOutOfPush({ notifications_enabled: false }), true);
+  assert.equal(isProfileOptedOutOfPush({ notification_prefs: { push: false } }), true);
+  assert.equal(isProfileOptedOutOfPush({ notifications_enabled: true }), false);
+
+  const filtered = filterAndDeduplicateSubscriptions({
+    rows: [
+      { user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'P1', auth: 'A1' },
+      { user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'P1', auth: 'A1' }, // duplicate endpoint
+      { user_id: 'u2', endpoint: 'https://push.example/2', p256dh: 'P2', auth: 'A2' }, // opted out
+      { user_id: 'u3', endpoint: 'https://push.example/3', p256dh: 'P3', auth: 'A3' }, // recent cooldown
+    ],
+    optedOutUserIds: new Set(['u2']),
+    recentlySentUserIds: new Set(['u3']),
+    force: false,
+  });
+  assert.equal(filtered.eligible.length, 1);
+  assert.equal(filtered.eligible[0].userId, 'u1');
+  assert.equal(filtered.skippedUsers, 2);
+
+  // When force=true, cooldown is bypassed while opt-out is still respected
+  const forced = filterAndDeduplicateSubscriptions({
+    rows: [
+      { user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'P1', auth: 'A1' },
+      { user_id: 'u2', endpoint: 'https://push.example/2', p256dh: 'P2', auth: 'A2' },
+      { user_id: 'u3', endpoint: 'https://push.example/3', p256dh: 'P3', auth: 'A3' },
+    ],
+    optedOutUserIds: new Set(['u2']),
+    recentlySentUserIds: new Set(['u3']),
+    force: true,
+  });
+  assert.equal(forced.eligible.length, 2);
+  assert.equal(forced.skippedUsers, 1);
+
+  // Engagement payload uses replacement tag and safe URL
+  const engPayload = buildEngagementPushPayload({
+    id: 42,
+    title: 'Kahve Molası ☕️',
+    body: 'Yakınında yeni insanlar aktif!',
+    url: 'javascript:alert(1)',
+  });
+  assert.equal(engPayload.tag, ENGAGEMENT_PUSH_TAG);
+  assert.equal(engPayload.url, '/');
+  assert.deepEqual(engPayload.data, { url: '/', type: 'engagement' });
+  assert.equal(resolvePushNotificationTag(engPayload), 'karsilas-engagement');
+
+  // Handler rejects wrong method & unauthorized calls
+  const prevSecret = process.env.CRON_SECRET;
+  try {
+    process.env.CRON_SECRET = 'cron-verify-secret';
+    const res405 = createMockRes();
+    await pushCronHandler({ method: 'DELETE' }, res405);
+    assert.equal(res405.statusCode, 405);
+
+    const res401 = createMockRes();
+    await pushCronHandler({ method: 'GET', headers: {} }, res401);
+    assert.equal(res401.statusCode, 401);
+  } finally {
+    if (prevSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevSecret;
+  }
+});
+
 
 

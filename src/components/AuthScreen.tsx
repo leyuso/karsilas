@@ -29,6 +29,12 @@ import {
 } from '../services/authService';
 import { LEGAL_HUB_URLS } from '../services/complianceService';
 import { copyTextToClipboard, isInAppBrowserUserAgent } from '../utils/inAppBrowser';
+import {
+  TURKISH_EMAIL_CHAR_ERROR,
+  formatBirthDateDDMMYYYY,
+  hasTurkishEmailCharacters,
+  translateAuthError,
+} from '../utils/authErrors';
 
 function GoogleBrandIcon() {
   return (
@@ -157,16 +163,23 @@ export function AuthScreen({
   const handleLoginSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const trimmedEmail = loginEmail.trim();
+    if (hasTurkishEmailCharacters(trimmedEmail)) {
+      setError(TURKISH_EMAIL_CHAR_ERROR);
+      return;
+    }
+
     setSubmitting(true);
 
     const res = await signInWithSupabase({
-      email: loginEmail,
+      email: trimmedEmail,
       password: loginPassword,
     });
 
     setSubmitting(false);
     if (!res.ok || !res.session) {
-      setError(res.error ?? 'Giriş yapılamadı.');
+      setError(translateAuthError(res.error, trimmedEmail));
       return;
     }
 
@@ -177,13 +190,20 @@ export function AuthScreen({
     e.preventDefault();
     setError(null);
     setResetSuccess(null);
+
+    const trimmedEmail = resetEmail.trim();
+    if (hasTurkishEmailCharacters(trimmedEmail)) {
+      setError(TURKISH_EMAIL_CHAR_ERROR);
+      return;
+    }
+
     setSubmitting(true);
 
-    const res = await requestPasswordReset(resetEmail);
+    const res = await requestPasswordReset(trimmedEmail);
     setSubmitting(false);
 
     if (!res.ok) {
-      setError(res.error ?? 'Şifre sıfırlama bağlantısı gönderilemedi.');
+      setError(translateAuthError(res.error, trimmedEmail));
       return;
     }
 
@@ -202,15 +222,21 @@ export function AuthScreen({
       return;
     }
 
+    const trimmedEmail = signupEmail.trim();
+    if (hasTurkishEmailCharacters(trimmedEmail)) {
+      setError(TURKISH_EMAIL_CHAR_ERROR);
+      return;
+    }
+
     const validation = validateBetaSignUp({
       fullName,
       gender,
       birthDate,
-      email: signupEmail,
+      email: trimmedEmail,
       password: signupPassword,
     });
     if (!validation.valid) {
-      setError(validation.error ?? 'Lütfen tüm alanları kontrol et.');
+      setError(translateAuthError(validation.error, trimmedEmail));
       return;
     }
 
@@ -222,14 +248,14 @@ export function AuthScreen({
       fullName,
       gender,
       birthDate,
-      email: signupEmail,
+      email: trimmedEmail,
       password: signupPassword,
     });
 
     setSubmitting(false);
     if (!res.ok || !res.session) {
       onSignUpFailed?.();
-      setError(res.error ?? 'Kayıt oluşturulamadı.');
+      setError(translateAuthError(res.error, trimmedEmail));
       return;
     }
 
@@ -246,7 +272,7 @@ export function AuthScreen({
     const res = await signInWithSupabaseGoogle();
     if (!res.ok) {
       setGoogleLoading(false);
-      setError(res.error ?? 'Google ile giriş yapılamadı. Lütfen tekrar dene.');
+      setError(translateAuthError(res.error));
       return;
     }
 
@@ -381,12 +407,15 @@ export function AuthScreen({
 
           <h1
             data-testid="auth-heading"
-            className="mt-3.5 text-[23px] font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
+            className="mt-3.5 font-brand-wordmark text-[28px] font-bold tracking-normal leading-tight text-slate-900 dark:text-[#F8FAFC]"
           >
             Karşılaş
           </h1>
-          <p className="mt-1 text-xs text-slate-600 dark:text-[#94A3B8] max-w-[300px] leading-snug">
-            Aynı anda, aynı ortamda bulunanlarla anlık karşılaş ve sosyalleş.
+          <p
+            data-testid="auth-slogan"
+            className="mt-1.5 px-2 text-xs sm:text-sm text-slate-600 dark:text-[#94A3B8] leading-snug text-center whitespace-nowrap"
+          >
+            Aynı ortamda anlık karşılaş ve sosyalleş.
           </p>
         </div>
 
@@ -558,20 +587,37 @@ export function AuthScreen({
                 >
                   Doğum Tarihi
                 </label>
-                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
-                  <Calendar
-                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10"
-                    strokeWidth={2}
-                  />
-                  {!birthDate && (
-                    <span
+                <div
+                  data-testid="signup-birthdate-container"
+                  className={`relative w-full min-w-0 h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border px-3.5 flex items-center transition-colors overflow-hidden ${
+                    birthDateStatus.isUnderage || birthDateStatus.isFuture
+                      ? 'border-red-500/75 focus-within:border-red-500'
+                      : 'border-slate-200 dark:border-white/12 focus-within:border-cyan-500 dark:focus-within:border-[#00E5FF]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 w-full min-w-0 pointer-events-none select-none">
+                    <Calendar
+                      className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0"
+                      strokeWidth={2}
                       aria-hidden="true"
-                      data-testid="signup-birthdate-placeholder"
-                      className="pointer-events-none absolute left-10 top-1/2 -translate-y-1/2 text-base text-slate-400 dark:text-[#94A3B8]/55 select-none z-10"
-                    >
-                      GG.AA.YYYY
-                    </span>
-                  )}
+                    />
+                    {birthDate ? (
+                      <span
+                        data-testid="signup-birthdate-display"
+                        className="text-base leading-none text-slate-900 dark:text-[#F8FAFC] truncate"
+                      >
+                        {formatBirthDateDDMMYYYY(birthDate)}
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        data-testid="signup-birthdate-placeholder"
+                        className="text-base leading-none text-slate-400 dark:text-[#94A3B8]/55 truncate"
+                      >
+                        GG.AA.YYYY
+                      </span>
+                    )}
+                  </div>
                   <input
                     id="signup-birth-date"
                     data-testid="signup-birthdate-input"
@@ -586,15 +632,7 @@ export function AuthScreen({
                     aria-invalid={birthDateStatus.isUnderage || birthDateStatus.isFuture}
                     aria-describedby="signup-birthdate-helper"
                     autoComplete="bday"
-                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-10 pr-3.5 text-base dark:[color-scheme:dark] focus:outline-none transition-colors ${
-                      !birthDate
-                        ? 'date-empty text-transparent focus:text-slate-900 dark:focus:text-[#F8FAFC]'
-                        : 'text-slate-900 dark:text-[#F8FAFC]'
-                    } ${
-                      birthDateStatus.isUnderage || birthDateStatus.isFuture
-                        ? 'border-red-500/75 focus:border-red-500'
-                        : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
-                    }`}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 dark:[color-scheme:dark]"
                   />
                 </div>
                 {birthDateStatus.isUnderage ? (
@@ -686,7 +724,11 @@ export function AuthScreen({
                       setSignupPassword(e.target.value);
                       setError(null);
                     }}
-                    aria-describedby={signupPassword.length > 0 ? 'signup-password-rules' : undefined}
+                    aria-describedby={
+                      signupPassword.length > 0
+                        ? 'signup-password-helper signup-password-rules'
+                        : 'signup-password-helper'
+                    }
                     autoComplete="new-password"
                     className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
@@ -699,6 +741,14 @@ export function AuthScreen({
                     {showSignupPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+
+                <p
+                  id="signup-password-helper"
+                  data-testid="signup-password-helper"
+                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
+                >
+                  Hesabına giriş yapmak için geçerli bir şifre oluştur.
+                </p>
 
                 {signupPassword.length > 0 && (
                   <ul

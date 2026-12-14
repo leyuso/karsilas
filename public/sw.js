@@ -1,4 +1,4 @@
-const CACHE_NAME = 'karsilas-pwa-v7';
+const CACHE_NAME = 'karsilas-pwa-v8';
 const CORE_ASSETS = [
   '/logo.png',
   '/pwa-192x192.png',
@@ -19,12 +19,15 @@ const DEFAULT_PUSH_ICON = '/pwa-192x192.png';
 
 const PUSH_ACTION_TITLES = {
   message: 'Yeni Mesaj',
-  match: 'Yeni Eşleşme',
-  meetup_request: 'Yeni Tanışma İsteği',
+  match: 'Yeni Karşılaşma! ✨',
+  meetup_request: 'Yeni Karşılaşma! ✨',
+  engagement: DEFAULT_PUSH_TITLE,
   general: DEFAULT_PUSH_TITLE,
 };
 
 const GENERIC_APP_TITLE_REGEX = /^kar[şs][ıiİ]la[şs]$/i;
+const GENERIC_MSG_TITLE_REGEX = /^(kar[şs][ıiİ]la[şs]|yeni mesaj|yeni bildirim)$/i;
+const ENGAGEMENT_REPLACEMENT_TAG = 'karsilas-engagement';
 const STATIC_COLLAPSING_TAG_REGEX =
   /^(karsilas[-_]?push|chat[-_]?.*|match[-_]?.*|room[-_]?.*|thread[-_]?.*|conversation[-_]?.*|default|notification)$/i;
 
@@ -54,6 +57,9 @@ function resolvePushNotificationType(payload) {
     if (normalized === 'match' || normalized === 'new_match' || normalized === 'mutual_match') {
       return 'match';
     }
+    if (normalized === 'engagement' || normalized === 'campaign' || normalized === 'periodic') {
+      return 'engagement';
+    }
     if (
       normalized === 'meetup_request' ||
       normalized === 'connection_request' ||
@@ -66,6 +72,9 @@ function resolvePushNotificationType(payload) {
   }
 
   const tagText = typeof payload.tag === 'string' ? payload.tag.toLowerCase() : '';
+  if (tagText === ENGAGEMENT_REPLACEMENT_TAG) {
+    return 'engagement';
+  }
   const urlText =
     typeof payload.url === 'string'
       ? payload.url.toLowerCase()
@@ -90,7 +99,7 @@ function resolvePushNotificationType(payload) {
 
   if (
     /^(meetup|request|wave)[-_:]/.test(tagText) ||
-    /tanışmak istedi|tanışma isteği/.test(bodyText)
+    /tanışmak istedi|tanışmak istiyor|tanışma isteği/.test(bodyText)
   ) {
     return 'meetup_request';
   }
@@ -106,10 +115,45 @@ function resolvePushNotificationTitle(payload) {
   const pushType = resolvePushNotificationType(payload);
   const rawTitle =
     payload && typeof payload.title === 'string' ? payload.title.trim() : '';
+  const senderName =
+    payload && typeof payload.senderName === 'string'
+      ? payload.senderName.trim()
+      : payload && payload.data && typeof payload.data.senderName === 'string'
+        ? payload.data.senderName.trim()
+        : '';
+
+  if (pushType === 'message' && senderName && (!rawTitle || GENERIC_MSG_TITLE_REGEX.test(rawTitle))) {
+    return senderName;
+  }
+
   if (!rawTitle || GENERIC_APP_TITLE_REGEX.test(rawTitle)) {
     return PUSH_ACTION_TITLES[pushType] || DEFAULT_PUSH_TITLE;
   }
   return rawTitle;
+}
+
+function formatPushNotificationBody(payload, title, pushType) {
+  const rawBody =
+    payload && typeof payload.body === 'string' && payload.body.trim()
+      ? payload.body.trim()
+      : payload && typeof payload.message === 'string' && payload.message.trim()
+        ? payload.message.trim()
+        : DEFAULT_PUSH_BODY;
+
+  if (pushType !== 'message') {
+    return rawBody;
+  }
+
+  let cleaned = rawBody;
+  if (title && !GENERIC_MSG_TITLE_REGEX.test(title)) {
+    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = cleaned.replace(new RegExp(`^${escaped}\\s*:\\s*`, 'i'), '').trim();
+    if (stripped) {
+      cleaned = stripped;
+    }
+  }
+  if (cleaned.length <= 120) return cleaned;
+  return `${cleaned.slice(0, 119).trimEnd()}…`;
 }
 
 function resolvePushNotificationTag(payload) {
@@ -117,6 +161,12 @@ function resolvePushNotificationTag(payload) {
   const nowMs = Date.now();
   const randomToken = Math.random().toString(36).slice(2, 6);
   const rawTag = payload && typeof payload.tag === 'string' ? payload.tag.trim() : '';
+
+  // Scheduled engagement pushes use a single replacement tag so unread alerts never stack
+  if (pushType === 'engagement' || rawTag === ENGAGEMENT_REPLACEMENT_TAG) {
+    return rawTag || ENGAGEMENT_REPLACEMENT_TAG;
+  }
+
   const rawId =
     (payload &&
       (payload.messageId ||
@@ -269,23 +319,25 @@ self.addEventListener('push', (event) => {
   let title = DEFAULT_PUSH_TITLE;
   let body = DEFAULT_PUSH_BODY;
   let icon = DEFAULT_PUSH_ICON;
+  let badge = DEFAULT_PUSH_ICON;
   let targetUrl = '/';
+  let pushType = 'general';
   let uniqueTag = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
   try {
+    pushType = resolvePushNotificationType(payload);
     title = resolvePushNotificationTitle(payload);
-    body =
-      typeof payload.body === 'string' && payload.body.trim()
-        ? payload.body.trim()
-        : typeof payload.message === 'string' && payload.message.trim()
-          ? payload.message.trim()
-          : DEFAULT_PUSH_BODY;
+    body = formatPushNotificationBody(payload, title, pushType);
     icon =
       typeof payload.icon === 'string' && payload.icon.trim()
         ? payload.icon.trim()
         : DEFAULT_PUSH_ICON;
+    badge =
+      typeof payload.badge === 'string' && payload.badge.trim()
+        ? payload.badge.trim()
+        : DEFAULT_PUSH_ICON;
     targetUrl = sanitizeNotificationUrl(
-      payload.url || (payload.data && payload.data.url)
+      (payload.data && payload.data.url) || payload.url
     );
     uniqueTag = resolvePushNotificationTag(payload);
   } catch {
@@ -296,11 +348,11 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(title, {
       body,
       icon,
-      badge: DEFAULT_PUSH_ICON,
+      badge,
       tag: uniqueTag,
       renotify: true,
       silent: false,
-      data: { url: targetUrl },
+      data: { url: targetUrl, type: pushType },
     })
   );
 });

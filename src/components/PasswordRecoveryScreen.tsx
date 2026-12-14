@@ -6,6 +6,7 @@ import {
   PASSWORD_UPDATED_SUCCESS_MESSAGE,
   validateRecoveryNewPassword,
 } from '../services/passwordRecoveryService';
+import { translateAuthError } from '../utils/authErrors';
 
 interface PasswordRecoveryScreenProps {
   onSuccess: () => void | Promise<void>;
@@ -43,7 +44,7 @@ export function PasswordRecoveryScreen({
     setSubmitting(false);
 
     if (!res.ok) {
-      setError(res.error ?? 'Şifre güncellenemedi. Lütfen tekrar dene.');
+      setError(translateAuthError(res.error));
       return;
     }
 

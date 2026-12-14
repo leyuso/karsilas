@@ -275,7 +275,7 @@ function SwipeableNotificationRow({
               disabled={isBusy}
               data-testid={`notif-accept-${item.id}`}
               onClick={onAccept}
-              className="min-h-[40px] px-3 rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
+              className="min-h-[40px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
             >
               {isBusy ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

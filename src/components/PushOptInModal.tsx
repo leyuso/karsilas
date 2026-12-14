@@ -86,7 +86,7 @@ export function PushOptInModal({
             data-testid="push-optin-allow-btn"
             disabled={busy}
             onClick={handleAllow}
-            className="w-full min-h-[46px] rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-65"
+            className="w-full min-h-[46px] rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-65"
           >
             {busy ? (
               <>

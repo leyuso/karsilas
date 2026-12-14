@@ -22,6 +22,7 @@ import {
   Plus,
   Radio,
   Send,
+  Share2,
   Sun,
   Trash2,
   User,
@@ -83,6 +84,7 @@ import {
   type PushSubscriptionStatus,
 } from '../utils/pushNotifications';
 import { toSupabaseUuid } from '../utils/userId';
+import { copyTextToClipboard } from '../utils/inAppBrowser';
 
 const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
 
@@ -614,10 +616,10 @@ export function ProfileScreen({
                       </span>
                       <span
                         data-testid="active-avatar-badge"
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-none ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 shadow-none ${
                           isPresetActive
-                            ? 'bg-neon-gradient border-transparent text-white'
-                            : 'bg-cyan-50 border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:border-[#00E5FF]/35 dark:text-[#00E5FF]'
+                            ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
+                            : 'border bg-cyan-50 border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:border-[#00E5FF]/35 dark:text-[#00E5FF]'
                         }`}
                       >
                         {isPresetActive ? 'Ana Avatar' : 'Ana Fotoğraf'}
@@ -849,7 +851,7 @@ export function ProfileScreen({
             type="submit"
             disabled={savingProfile}
             data-testid="edit-profile-save-btn"
-            className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full min-h-[48px] rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
@@ -879,7 +881,7 @@ export function ProfileScreen({
                   type="button"
                   data-testid="profile-discard-stay-btn"
                   onClick={() => setDiscardConfirmOpen(false)}
-                  className="min-h-[44px] rounded-2xl bg-neon-gradient text-xs font-bold text-white cursor-pointer"
+                  className="min-h-[44px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-xs font-bold text-white cursor-pointer"
                 >
                   Düzenlemeye Devam Et
                 </button>
@@ -1068,10 +1070,10 @@ export function ProfileScreen({
                       aria-checked={active}
                       data-testid={`distance-band-${option.id}`}
                       onClick={() => onChangeDistanceBand(option.id)}
-                      className={`min-h-[38px] px-1.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer shadow-none border ${
+                      className={`min-h-[38px] px-1.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer shadow-none ${
                         active
-                          ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
-                          : 'border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
+                          ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
+                          : 'border border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
                       }`}
                     >
                       {option.label}
@@ -1104,8 +1106,10 @@ export function ProfileScreen({
                 aria-checked={selectiveVisibilityEnabled}
                 aria-label="Seçici Görünürlük"
                 onClick={onToggleSelectiveVisibility}
-                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none cursor-pointer ${
-                  selectiveVisibilityEnabled ? 'bg-neon-gradient' : 'bg-slate-300 dark:bg-white/15'
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none cursor-pointer border-0 overflow-hidden ${
+                  selectiveVisibilityEnabled
+                    ? 'bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border'
+                    : 'bg-slate-300 dark:bg-white/15'
                 }`}
               >
                 <span
@@ -1309,10 +1313,10 @@ export function ProfileScreen({
                     aria-checked={active}
                     data-testid={`theme-option-${id}`}
                     onClick={() => onChangeTheme(id)}
-                    className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-none border ${
+                    className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-none ${
                       active
-                        ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
-                        : 'border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
+                        ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
+                        : 'border border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
@@ -1368,11 +1372,11 @@ export function ProfileScreen({
                 aria-label="Anlık Bildirimler"
                 disabled={!pushMeta.canToggle || pushBusy}
                 onClick={() => void handleToggleWebPush()}
-                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none ${
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none border-0 overflow-hidden ${
                   !pushMeta.canToggle || pushBusy
                     ? 'bg-slate-200 dark:bg-white/10 opacity-55 cursor-not-allowed'
                     : pushMeta.checked
-                      ? 'bg-neon-gradient cursor-pointer'
+                      ? 'bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border cursor-pointer'
                       : 'bg-slate-300 dark:bg-white/15 cursor-pointer'
                 }`}
               >
@@ -1516,6 +1520,63 @@ export function ProfileScreen({
                 </div>
               </a>
             ))}
+          </div>
+        </section>
+
+        {/* SECTION 5.5: Uygulamayı Tavsiye Et */}
+        <section aria-label="Uygulamayı Tavsiye Et" data-testid="profile-section-recommend">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
+            Uygulamayı Tavsiye Et
+          </h2>
+
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                <Share2
+                  className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Arkadaşlarına Öner</p>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                  Karşılaş&apos;ı Tavsiye Et
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="profile-share-app-btn"
+              onClick={async () => {
+                const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                  try {
+                    await navigator.share({
+                      title: 'Karşılaş',
+                      text: 'Aynı anda, aynı ortamda anlık tanış! Sen de katıl:',
+                      url: shareUrl,
+                    });
+                    return;
+                  } catch (err) {
+                    if (err instanceof Error && err.name === 'AbortError') {
+                      return;
+                    }
+                  }
+                }
+                await copyTextToClipboard(shareUrl);
+                onNotify('Davet linki kopyalandı');
+              }}
+              className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Share2
+                className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                strokeWidth={2.1}
+                aria-hidden="true"
+              />
+              <span>Paylaş</span>
+            </button>
           </div>
         </section>
 

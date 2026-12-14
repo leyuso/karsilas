@@ -1027,7 +1027,7 @@ export function ChatScreen({
                 disabled={requestingExtension}
                 data-testid="chat-extension-approve-btn"
                 onClick={() => void handleTriggerExtension()}
-                className="min-h-[34px] px-3 rounded-xl bg-neon-gradient text-white text-[11.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
+                className="min-h-[34px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
               >
                 {requestingExtension ? 'Onaylanıyor...' : 'Onayla (+30 dk)'}
               </button>
@@ -1054,7 +1054,7 @@ export function ChatScreen({
                 disabled={requestingExtension}
                 data-testid="chat-extension-request-btn"
                 onClick={() => void handleTriggerExtension()}
-                className="min-h-[32px] px-3 rounded-xl bg-neon-gradient text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
+                className="min-h-[32px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
                 <span>{requestingExtension ? 'Gönderiliyor...' : '+30 dk Uzat'}</span>
@@ -1424,7 +1424,7 @@ export function ChatScreen({
                   aria-label={pendingPhoto ? 'Fotoğraf gönder' : 'Mesaj gönder'}
                   className={`w-10 h-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
                     canSend
-                      ? 'bg-neon-gradient hover:brightness-110 text-white cursor-pointer'
+                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white cursor-pointer'
                       : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-[#64748B] cursor-not-allowed'
                   }`}
                 >
@@ -1627,7 +1627,7 @@ export function ChatScreen({
                     type="submit"
                     data-testid="chat-report-submit-btn"
                     disabled={submittingReport}
-                    className="min-h-[44px] rounded-2xl bg-neon-gradient hover:brightness-110 text-xs font-bold text-white transition-all disabled:opacity-60 cursor-pointer"
+                    className="min-h-[44px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-xs font-bold text-white transition-all disabled:opacity-60 cursor-pointer"
                   >
                     {submittingReport ? 'Gönderiliyor...' : 'Şikayet Gönder'}
                   </button>
@@ -1800,7 +1800,7 @@ export function ChatScreen({
                   type="button"
                   data-testid="chat-safety-ack-btn"
                   onClick={handleAcknowledgeSafety}
-                  className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-bold text-sm cursor-pointer"
+                  className="w-full min-h-[48px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-bold text-sm cursor-pointer"
                 >
                   Anladım, Sohbete Başla
                 </button>
@@ -1880,7 +1880,7 @@ export function ChatScreen({
               type="button"
               data-testid="chats-return-radar-btn"
               onClick={onGoToRadar}
-              className="mt-5 min-h-[44px] px-5 rounded-2xl bg-neon-gradient border border-transparent dark:border-white/15 text-white text-xs font-bold shadow-none cursor-pointer"
+              className="mt-5 min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-xs font-bold shadow-none cursor-pointer"
             >
               Radara Dön
             </button>
@@ -2031,7 +2031,7 @@ export function ChatScreen({
                 type="button"
                 data-testid="chats-safety-reminders-ok-btn"
                 onClick={() => setSafetyRemindersModalOpen(false)}
-                className="w-full min-h-[46px] rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-sm font-bold text-white transition-colors cursor-pointer"
+                className="w-full min-h-[46px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-sm font-bold text-white transition-colors cursor-pointer"
               >
                 Anladım
               </button>

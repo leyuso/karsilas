@@ -58,7 +58,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           <button
             type="button"
             onClick={this.handleReload}
-            className="w-full min-h-[46px] rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full min-h-[46px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" strokeWidth={2.2} />
             <span>Uygulamayı Yenile</span>

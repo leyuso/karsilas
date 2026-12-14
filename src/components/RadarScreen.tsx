@@ -14,7 +14,6 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
-  Share2,
   ShieldAlert,
   Sparkles,
   X,
@@ -37,7 +36,6 @@ import {
   formatNearbyActiveCountBadge,
   type NearbyCountPermissionState,
 } from '../services/radarDiscoveryService';
-import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
 
@@ -68,7 +66,6 @@ interface RadarScreenProps {
   onOpenBlindZones: () => void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
-  onShowToast?: (message: string, durationMs?: number) => void;
 }
 
 const COMMIT_EXIT_DURATION_MS = 270;
@@ -100,7 +97,6 @@ export function RadarScreen({
   onOpenBlindZones,
   onDismissProximityToast,
   onClickProximityToast,
-  onShowToast,
 }: RadarScreenProps) {
   const topCard = queue[0] ?? null;
   const secondCard = queue[1] ?? null;
@@ -271,27 +267,6 @@ export function RadarScreen({
     count: nearbyActiveCount,
     permissionState: locationPermissionDenied ? 'denied' : nearbyCountPermission,
   });
-
-  const handleInviteFriend = async () => {
-    const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: 'Karşılaş',
-          text: 'Aynı anda, aynı ortamda anlık tanış! Sen de katıl:',
-          url: shareUrl,
-        });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') {
-          return;
-        }
-      }
-    }
-
-    await copyTextToClipboard(shareUrl);
-    onShowToast?.('Davet linki kopyalandı', 2500);
-  };
 
   const renderNearbyActiveCounterPill = (
     extraClassName = '',
@@ -475,10 +450,10 @@ export function RadarScreen({
               aria-selected={intentFilter === 'all'}
               data-testid="radar-category-all"
               onClick={() => onSelectIntentFilter('all')}
-              className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap border shadow-none transition-colors cursor-pointer ${
+              className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 shadow-none transition-colors cursor-pointer ${
                 intentFilter === 'all'
-                  ? 'bg-neon-gradient border-transparent dark:border-white/15 text-white'
-                  : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
+                  ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
+                  : 'border bg-white border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
               }`}
             >
               Tümü
@@ -528,7 +503,7 @@ export function RadarScreen({
               type="button"
               data-testid="retry-location-btn"
               onClick={onRetryLocationPermission}
-              className="mt-5 min-h-[46px] px-5 rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
+              className="mt-5 min-h-[46px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-semibold text-sm inline-flex items-center gap-2 cursor-pointer"
             >
               <MapPin className="w-4 h-4" />
               <span>Konum İznini Tekrar Dene</span>
@@ -585,7 +560,7 @@ export function RadarScreen({
               disabled={visibilityBusy}
               data-testid="radar-go-visible-btn"
               onClick={() => void handleToggleVisibility()}
-              className="mt-5 min-h-[50px] px-6 rounded-2xl bg-neon-gradient hover:brightness-110 border border-transparent dark:border-white/15 shadow-none text-white font-bold text-sm inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              className="mt-5 min-h-[50px] px-6 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-bold text-sm inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <Sparkles className="w-4 h-4" strokeWidth={2.2} />
               <span>{visibilityBusy ? 'Radar Açılıyor...' : 'Görünürüm Modunu Aç'}</span>
@@ -613,7 +588,7 @@ export function RadarScreen({
               Biraz sonra tekrar kontrol edebilir, kategoriyi genişletebilir veya Profil&apos;den
               Mesafe Bandını genişletebilirsin.
             </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="mt-5 flex items-center justify-center gap-2.5">
               {intentFilter !== 'all' && (
                 <button
                   type="button"
@@ -637,15 +612,6 @@ export function RadarScreen({
                   strokeWidth={2}
                 />
                 <span>Yenile</span>
-              </button>
-              <button
-                type="button"
-                data-testid="radar-invite-friend-btn"
-                onClick={() => void handleInviteFriend()}
-                className="min-h-[44px] px-4 rounded-xl bg-neon-gradient hover:brightness-110 active:scale-[0.98] border border-transparent dark:border-white/15 shadow-none text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all"
-              >
-                <Share2 className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
-                <span>Arkadaşını Davet Et</span>
               </button>
             </div>
           </div>
@@ -860,7 +826,7 @@ export function RadarScreen({
                         triggerCardExit('right');
                       }}
                       aria-label={`${topCard.displayName} ile tanışmak istiyorum`}
-                      className="flex-[1.55] min-w-0 min-h-[46px] px-3 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.98] border border-transparent dark:border-white/15 shadow-none text-white font-bold text-[13px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="flex-[1.55] min-w-0 min-h-[46px] px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[13px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Hand className="w-4 h-4 shrink-0" strokeWidth={2.3} />
                       <span>Tanışmak İstiyorum</span>

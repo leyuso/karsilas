@@ -3240,7 +3240,6 @@ export default function App() {
                     setIntentFilter('all');
                     setProximityToast(null);
                   }}
-                  onShowToast={showToast}
                 />
               )}
 

@@ -144,6 +144,8 @@ function mergeSingleMessageMetadata(prev: ChatMessage, incoming: ChatMessage): C
     editedAt: nextEditedAt,
     isDeleted: nextIsDeleted,
     isPinned: nextIsPinned,
+    replyToId:
+      incoming.replyToId !== undefined ? incoming.replyToId : (prev.replyToId ?? null),
     anomalyTriggered: nextIsDeleted ? false : Boolean(prev.anomalyTriggered || incoming.anomalyTriggered),
     anomalyTriggers: nextIsDeleted
       ? []

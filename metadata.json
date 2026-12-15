@@ -3,5 +3,8 @@
   "description": "Aynı anda, aynı ortamda bulunanlarla anlık karşılaş, sohbet et ve sosyalleş.",
   "requestFramePermissions": [
     "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }

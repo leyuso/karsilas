@@ -112,7 +112,7 @@ export function buildServerPushPayload({
     return {
       type: 'match',
       title: 'Yeni Eşleşme',
-      body: `${safeSender} ile eşleştin! 30 dakikalık sohbet başladı.`,
+      body: `${safeSender} ile eşleştin! 10 dakikalık sohbet başladı.`,
       icon: '/pwa-192x192.png',
       url: sanitizeSafePath(url || (safeMatchId ? `/?tab=chat&match=${safeMatchId}` : '/?tab=chat')),
       tag: `match-${safeMatchId || nowMs}-${nonce}`,
@@ -122,7 +122,7 @@ export function buildServerPushPayload({
   const safePreview = sanitizeSingleLine(messagePreview, 90);
   const body = safePreview
     ? `${safeSender}: ${safePreview}`
-    : '30 dakikalık sohbetinden yeni bir mesaj var.';
+    : '10 dakikalık sohbetinden yeni bir mesaj var.';
 
   return {
     type: 'message',

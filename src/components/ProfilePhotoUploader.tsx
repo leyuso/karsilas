@@ -5,6 +5,10 @@ import {
   validateProfilePhotoFile,
 } from '../services/betaSupabaseService';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
+import {
+  INVALID_PHOTO_ERROR,
+  validatePhotoMagicBytesAndSafety,
+} from '../utils/contentSafety';
 
 export interface ManagedPhotoItem {
   id: string;
@@ -46,7 +50,7 @@ export function ProfilePhotoUploader({
 
     const validation = validateProfilePhotoFile(file);
     if (!validation.valid) {
-      setError(validation.error ?? 'Geçersiz fotoğraf dosyası.');
+      setError(validation.error ?? INVALID_PHOTO_ERROR);
       return;
     }
 
@@ -54,8 +58,15 @@ export function ProfilePhotoUploader({
     setBusySlot(slotIndex);
 
     try {
+      const safety = await validatePhotoMagicBytesAndSafety(file);
+      if (!safety.ok || !safety.sanitizedFile) {
+        setError(safety.error ?? INVALID_PHOTO_ERROR);
+        return;
+      }
+
+      const safeFile = safety.sanitizedFile;
       if (onUploadFile) {
-        const res = await onUploadFile(file);
+        const res = await onUploadFile(safeFile);
         if (!res.ok || !res.publicUrl) {
           setError(res.error ?? 'Fotoğraf yüklenemedi.');
           return;
@@ -73,7 +84,7 @@ export function ProfilePhotoUploader({
         }
         onChange(next.slice(0, MAX_PROFILE_PHOTOS));
       } else {
-        const { blob, dataUrl } = await compressImageFileToJpeg(file);
+        const { blob, dataUrl } = await compressImageFileToJpeg(safeFile);
         const newItem: ManagedPhotoItem = {
           id: `photo_${Date.now()}_${slotIndex}`,
           src: dataUrl,
@@ -89,7 +100,7 @@ export function ProfilePhotoUploader({
         onChange(next.slice(0, MAX_PROFILE_PHOTOS));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Fotoğraf işlenemedi.');
+      setError(err instanceof Error ? err.message : INVALID_PHOTO_ERROR);
     } finally {
       setBusySlot(null);
     }

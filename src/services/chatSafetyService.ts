@@ -1,9 +1,11 @@
 import { calculateAgeFromBirthDate } from './authService';
 
-export const LAST_FIVE_MINUTES_MS = 5 * 60 * 1000;
+export const LAST_TWO_MINUTES_MS = 2 * 60 * 1000;
+/** Alias kept for backwards compatibility; now reflects the 2-minute low-time warning for 10-minute chats */
+export const LAST_FIVE_MINUTES_MS = LAST_TWO_MINUTES_MS;
 
 export const CHAT_LAST_5_MIN_WARNING_TEXT =
-  'Sohbetin bitmesine son 5 dakika kaldı. Süre dolduğunda mesajlar otomatik olarak silinecek.';
+  'Sohbetin bitmesine son 2 dakika kaldı. Süre dolduğunda mesajlar otomatik olarak silinecek.';
 
 export type ChatReportReasonId =
   | 'harassment'
@@ -48,11 +50,11 @@ export const CHAT_SAFETY_REMINDERS: SafetyReminderItem[] = [
       'Yüz yüze buluşmaya karar verirsen kalabalık ve kamusal alanları tercih et; güvendiğin bir yakınına haber ver.',
   },
   {
-    id: 'ephemeral_30_min',
+    id: 'ephemeral_10_min',
     icon: 'clock',
-    title: '30 Dakikalık Geçici Sohbet',
+    title: '10 Dakikalık Geçici Sohbet',
     description:
-      'Sohbetler 30 dakika sonunda otomatik olarak silinir; karşılıklı gizliliğe ve sınırlarına saygı göster.',
+      'Sohbetler 10 dakika sonunda otomatik olarak silinir; karşılıklı gizliliğe ve sınırlarına saygı göster.',
   },
   {
     id: 'report_suspicious',
@@ -64,11 +66,11 @@ export const CHAT_SAFETY_REMINDERS: SafetyReminderItem[] = [
 ];
 
 /**
- * Returns true when an active 30-minute ephemeral chat has entered its final 5 minutes
- * (0 < remainingMs <= 300,000 ms).
+ * Returns true when an active 10-minute ephemeral chat has entered its final 2 minutes
+ * (0 < remainingMs <= 120,000 ms).
  */
 export function isWithinLastFiveMinutes(remainingMs: number): boolean {
-  return Number.isFinite(remainingMs) && remainingMs > 0 && remainingMs <= LAST_FIVE_MINUTES_MS;
+  return Number.isFinite(remainingMs) && remainingMs > 0 && remainingMs <= LAST_TWO_MINUTES_MS;
 }
 
 /**

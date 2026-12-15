@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { uploadModeratedPhotoViaApi } from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
 
 export const CHAT_PHOTO_BUCKET = 'chat-photos';
@@ -198,8 +198,8 @@ export async function compressChatImageFile(file: File): Promise<CompressedChatP
 }
 
 /**
- * Uploads a compressed JPEG Blob to the Supabase Storage `chat-photos` bucket
- * and returns its permanent public URL.
+ * Uploads a compressed JPEG/WebP Blob strictly through the server-side moderated
+ * `/api/media/upload` endpoint and returns its permanent public URL.
  */
 export async function uploadChatPhotoToSupabase(params: {
   chatId: string;
@@ -211,39 +211,21 @@ export async function uploadChatPhotoToSupabase(params: {
     return { ok: false, error: 'Oturum veya sohbet bilgisi eksik.' };
   }
 
-  try {
-    const filePath = buildChatPhotoStoragePath(params.chatId, supabaseUserId);
-    const { error: uploadError } = await supabase.storage
-      .from(CHAT_PHOTO_BUCKET)
-      .upload(filePath, params.blob, {
-        contentType: 'image/jpeg',
-        upsert: false,
-      });
-
-    if (uploadError) {
-      console.error('[Karşılaş Supabase] chat-photos upload error:', uploadError);
-      return {
-        ok: false,
-        error: 'Fotoğraf yüklenemedi. Lütfen bağlantını kontrol edip tekrar dene.',
-      };
-    }
-
-    const { data } = supabase.storage.from(CHAT_PHOTO_BUCKET).getPublicUrl(filePath);
-    const publicUrl = sanitizeChatImageUrl(data?.publicUrl);
-    if (!publicUrl) {
-      console.error('[Karşılaş Supabase] chat-photos getPublicUrl returned empty URL:', filePath);
-      return {
-        ok: false,
-        error: 'Fotoğraf bağlantısı oluşturulamadı.',
-      };
-    }
-
-    return { ok: true, publicUrl };
-  } catch (err) {
-    console.error('[Karşılaş Supabase] uploadChatPhotoToSupabase exception:', err);
+  const uploadRes = await uploadModeratedPhotoViaApi(params.blob, 'profile-photos');
+  if (!uploadRes.ok || !uploadRes.publicUrl) {
     return {
       ok: false,
-      error: 'Fotoğraf yüklenirken bir hata oluştu. Lütfen tekrar dene.',
+      error: uploadRes.error ?? 'Fotoğraf yüklenemedi. Lütfen bağlantını kontrol edip tekrar dene.',
     };
   }
+
+  const publicUrl = sanitizeChatImageUrl(uploadRes.publicUrl);
+  if (!publicUrl) {
+    return {
+      ok: false,
+      error: 'Fotoğraf bağlantısı oluşturulamadı.',
+    };
+  }
+
+  return { ok: true, publicUrl };
 }

@@ -83,7 +83,7 @@ export function SafetyPillarsCard() {
         <p className="flex items-start gap-2">
           <Clock className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0 mt-0.5" />
           <span>
-            Sohbetler 30 dk sonunda otomatik silinir; görünürlük kapandığında konumun anında
+            Sohbetler 10 dk sonunda otomatik silinir; görünürlük kapandığında konumun anında
             sıfırlanır.
           </span>
         </p>

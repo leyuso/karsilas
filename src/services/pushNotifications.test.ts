@@ -275,7 +275,7 @@ test('buildServerPushPayload creates exact Turkish titles, bodies, and unique pe
     nonce: 'd4e5f6',
   });
   assert.equal(matchPayload.title, 'Yeni Eşleşme');
-  assert.equal(matchPayload.body, 'Mert ile eşleştin! 30 dakikalık sohbet başladı.');
+  assert.equal(matchPayload.body, 'Mert ile eşleştin! 10 dakikalık sohbet başladı.');
   assert.equal(matchPayload.url, '/?tab=chat&match=match-99');
 
   const msg1 = buildServerPushPayload({
@@ -310,7 +310,7 @@ test('buildServerPushPayload creates exact Turkish titles, bodies, and unique pe
   assert.equal(msg2.title, 'Yeni Mesaj');
   assert.equal(msg2.body, 'Selin: İkinci mesaj da geliyor!');
   assert.equal(msgFallback.title, 'Yeni Mesaj');
-  assert.equal(msgFallback.body, '30 dakikalık sohbetinden yeni bir mesaj var.');
+  assert.equal(msgFallback.body, '10 dakikalık sohbetinden yeni bir mesaj var.');
   assert.equal(new Set([msg1.tag, msg2.tag, msgFallback.tag]).size, 3);
 });
 

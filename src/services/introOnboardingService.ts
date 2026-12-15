@@ -15,7 +15,7 @@ export const INTRO_ONBOARDING_SLIDES: readonly IntroSlideItem[] = [
   },
   {
     id: 'ephemeral',
-    title: '30 Dakikalık Anlık Sohbet',
+    title: '10 Dakikalık Anlık Sohbet',
     description:
       'Sadece o ana odaklanan, geri sayımlı ve samimi sohbetlerle yeni insanlarla tanış.',
   },

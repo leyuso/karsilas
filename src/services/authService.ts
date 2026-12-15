@@ -21,6 +21,7 @@ import {
   normalizeGender,
   saveLocalUserPhotoUrls,
   uploadCompressedPhotoBlobToSupabase,
+  uploadCompressedPhotoBlobWithResult,
 } from './betaSupabaseService';
 import {
   isValidPersistablePhotoUrl,
@@ -41,6 +42,7 @@ import {
 
 export interface AuthSession {
   userId: string;
+  username?: string | null;
   email: string;
   nickname: string;
   age?: number;
@@ -98,6 +100,7 @@ export interface AuthActionResult {
   error?: string;
   info?: string;
   session?: AuthSession;
+  recoveryCode?: string;
   redirecting?: boolean;
 }
 
@@ -547,8 +550,14 @@ export async function buildSessionFromSupabaseUser(
     });
   }
 
+  const resolvedUsername =
+    (profileRow?.username ?? '').trim() ||
+    (typeof user.user_metadata?.username === 'string' ? user.user_metadata.username.trim() : '') ||
+    null;
+
   return {
     userId: user.id,
+    username: resolvedUsername,
     email: user.email ?? '',
     nickname: resolvedNickname,
     age: resolvedAge,
@@ -675,6 +684,197 @@ export async function restoreSupabaseSession(): Promise<AuthSession | null> {
     // ignore transient session lookup errors
   }
   return null;
+}
+
+export interface UsernameSignUpPayload {
+  username: string;
+  password: string;
+  birthDate: string;
+  kvkkAccepted: boolean;
+  displayName?: string;
+  gender?: Gender | '';
+  profession?: string;
+}
+
+export async function signUpWithUsernameApi(
+  payload: UsernameSignUpPayload
+): Promise<AuthActionResult> {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
+  }
+
+  try {
+    const response = await fetch('/api/auth/username-signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: payload.username.trim().toLowerCase(),
+        password: payload.password,
+        birth_date: payload.birthDate.trim(),
+        kvkk_accepted: payload.kvkkAccepted,
+        display_name: payload.displayName?.trim() || undefined,
+        gender: payload.gender || undefined,
+        profession: payload.profession?.trim() || undefined,
+      }),
+    });
+
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      session?: { access_token?: string; refresh_token?: string };
+      recovery_code?: string;
+    };
+
+    if (!response.ok || !body.session?.access_token || !body.session?.refresh_token) {
+      return {
+        ok: false,
+        error: body.error || 'Hesap oluşturulamadı. Lütfen bilgilerini kontrol edip tekrar dene.',
+      };
+    }
+
+    const { data, error: sessionErr } = await supabase.auth.setSession({
+      access_token: body.session.access_token,
+      refresh_token: body.session.refresh_token,
+    });
+
+    if (sessionErr || !data.user) {
+      return {
+        ok: false,
+        error: 'Hesap oluşturuldu ancak oturum başlatılamadı. Lütfen giriş yap.',
+      };
+    }
+
+    const session = await buildSessionFromSupabaseUser(
+      data.user,
+      payload.displayName?.trim() || payload.username.trim().toLowerCase(),
+      undefined,
+      {
+        gender: normalizeGender(payload.gender) ?? undefined,
+        profession: payload.profession?.trim() || undefined,
+        birthDate: payload.birthDate.trim(),
+      }
+    );
+
+    return {
+      ok: true,
+      session: { ...session, isNewAccount: true },
+      recoveryCode: typeof body.recovery_code === 'string' ? body.recovery_code : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function recoverPasswordWithCodeApi(payload: {
+  username: string;
+  recoveryCode: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; newRecoveryCode?: string; error?: string }> {
+  const username = payload.username.trim().replace(/^@+/, '').toLowerCase();
+  const recoveryCode = payload.recoveryCode.trim().toUpperCase();
+  const newPassword = payload.newPassword;
+
+  if (!username || !recoveryCode) {
+    return { ok: false, error: 'Lütfen kullanıcı adını ve kurtarma kodunu gir.' };
+  }
+  if (newPassword.length < 6) {
+    return { ok: false, error: 'Yeni şifre en az 6 karakter olmalıdır.' };
+  }
+
+  try {
+    const response = await fetch('/api/auth/recover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username,
+        recovery_code: recoveryCode,
+        new_password: newPassword,
+      }),
+    });
+
+    const body = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      new_recovery_code?: string;
+      error?: string;
+    };
+
+    if (!response.ok || !body.ok) {
+      return {
+        ok: false,
+        error: body.error || 'Kullanıcı adı veya kurtarma kodu hatalı.',
+      };
+    }
+
+    return {
+      ok: true,
+      newRecoveryCode:
+        typeof body.new_recovery_code === 'string' ? body.new_recovery_code : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function signInWithIdentifierApi(payload: {
+  identifier: string;
+  password: string;
+}): Promise<AuthActionResult> {
+  const identifier = payload.identifier.trim();
+  if (!identifier) {
+    return { ok: false, error: 'Lütfen kullanıcı adını veya e-posta adresini gir.' };
+  }
+  const pwCheck = validateLoginPassword(payload.password);
+  if (!pwCheck.valid) {
+    return { ok: false, error: pwCheck.error };
+  }
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
+  }
+
+  try {
+    const response = await fetch('/api/auth/username-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier,
+        password: payload.password,
+      }),
+    });
+
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      session?: { access_token?: string; refresh_token?: string };
+    };
+
+    if (!response.ok || !body.session?.access_token || !body.session?.refresh_token) {
+      return {
+        ok: false,
+        error: body.error || 'Kullanıcı adı veya şifre hatalı.',
+      };
+    }
+
+    const { data, error: sessionErr } = await supabase.auth.setSession({
+      access_token: body.session.access_token,
+      refresh_token: body.session.refresh_token,
+    });
+
+    if (sessionErr || !data.user) {
+      return { ok: false, error: 'Oturum başlatılamadı. Lütfen tekrar dene.' };
+    }
+
+    const session = await buildSessionFromSupabaseUser(data.user);
+    return { ok: true, session };
+  } catch {
+    return {
+      ok: false,
+      error: 'Bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.',
+    };
+  }
 }
 
 export async function signInWithSupabase(
@@ -865,17 +1065,19 @@ export async function saveOnboardingPhotosForSession(
 
   try {
     const uploadedUrls: string[] = [];
+    let lastUploadError: string | undefined;
     for (let idx = 0; idx < selected.length; idx++) {
       const item = selected[idx];
       if (item.blob) {
-        const url = await uploadCompressedPhotoBlobToSupabase(
+        const res = await uploadCompressedPhotoBlobWithResult(
           session.userId,
           item.blob,
-          item.src,
-          idx
+          'avatars'
         );
-        if (url) {
-          uploadedUrls.push(url);
+        if (res.ok && res.publicUrl) {
+          uploadedUrls.push(res.publicUrl);
+        } else if (res.error) {
+          lastUploadError = res.error;
         }
       } else if (isValidPersistablePhotoUrl(item.src)) {
         uploadedUrls.push(item.src.trim());
@@ -886,7 +1088,7 @@ export async function saveOnboardingPhotosForSession(
       return {
         ok: false,
         photoUrls: [defaultGenderAvatar],
-        error: 'Fotoğraflar depolama alanına yüklenemedi. Lütfen tekrar dene.',
+        error: lastUploadError ?? 'Fotoğraflar depolama alanına yüklenemedi. Lütfen tekrar dene.',
       };
     }
 

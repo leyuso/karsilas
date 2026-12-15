@@ -152,6 +152,8 @@ export interface BehavioralSignals {
 
 export interface CurrentUserProfile {
   id: string;
+  /** Unique lowercase username (@handle) */
+  username?: string | null;
   /** Display name shown on cards & profile */
   firstName: string;
   lastInitial: string;
@@ -261,6 +263,7 @@ export interface ChatMessage {
   editedAt?: string | null;
   isDeleted?: boolean;
   isPinned?: boolean;
+  replyToId?: string | null;
   anomalyTriggered?: boolean;
   anomalyTriggers?: string[];
   scamWarningTriggered?: boolean;
@@ -277,10 +280,15 @@ export interface MatchThread {
   /** Server-controlled timer start timestamp (null while waiting for partner to join) */
   timerStartedAt?: number | null;
   expiresAt: number;
-  /** True once the mutual +30 min extension has been used */
+  /** True once the mutual +10 min extension has been used */
   extendedOnce?: boolean;
-  /** UUID of the user who requested the +30 min extension (null if none pending) */
+  /** UUID of the user who requested the +10 min extension (null if none pending) */
   extensionRequestedBy?: string | null;
+  /** True when the signed-in user is user_a on the matches row */
+  isCurrentUserA?: boolean;
+  chatThemeA?: ChatThemeKey;
+  chatThemeB?: ChatThemeKey;
+  /** Caller's own active chat theme (strictly independent from partner's theme) */
   chatTheme?: ChatThemeKey;
   unreadCount: number;
   messages: ChatMessage[];

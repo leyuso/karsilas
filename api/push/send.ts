@@ -211,12 +211,27 @@ function stripRedundantSenderPrefix(bodyText: string, senderName: string): strin
   return stripped || trimmedBody;
 }
 
+function extractMatchIdFromRelativeUrl(urlStr: string): string {
+  try {
+    const parsed = new URL(urlStr, 'https://karsilas.local');
+    const raw =
+      parsed.searchParams.get('chat') ||
+      parsed.searchParams.get('matchId') ||
+      parsed.searchParams.get('match') ||
+      '';
+    return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  } catch {
+    return '';
+  }
+}
+
 export function buildNormalizedPushPayload(params: {
   type: PushEventType;
   title?: unknown;
   body?: unknown;
   url?: unknown;
   messageId?: unknown;
+  matchId?: unknown;
   senderName?: unknown;
   nowMs?: number;
   nonce?: string;
@@ -242,9 +257,9 @@ export function buildNormalizedPushPayload(params: {
 
   const defaultBody =
     params.type === 'message'
-      ? '30 dakikalık sohbetinden yeni bir mesaj var.'
+      ? '10 dakikalık sohbetinden yeni bir mesaj var.'
       : params.type === 'match'
-        ? 'Yeni bir eşleşmen var! 30 dakikalık sohbet başladı.'
+        ? 'Yeni bir eşleşmen var! 10 dakikalık sohbet başladı.'
         : params.type === 'request'
           ? 'Yeni bir tanışma isteğin var.'
           : 'Arka plan bildirimleri sorunsuz çalışıyor!';
@@ -273,6 +288,11 @@ export function buildNormalizedPushPayload(params: {
       : rawBodyText;
   const body = sanitizeText(dedupedBodyText, maxBodyLen) || defaultBody;
   const url = sanitizeSafeRelativeUrl(params.url, defaultUrl);
+  const explicitMatchId =
+    typeof params.matchId === 'string'
+      ? params.matchId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
+      : '';
+  const safeMatchId = explicitMatchId || extractMatchIdFromRelativeUrl(url);
   const tag =
     params.type === 'message'
       ? `msg-${safeMessageId || nowMs}-${nonce}`
@@ -287,11 +307,13 @@ export function buildNormalizedPushPayload(params: {
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     messageId: safeMessageId || undefined,
+    matchId: safeMatchId || undefined,
     tag,
     data: {
       url,
       type: params.type,
       messageId: safeMessageId || undefined,
+      matchId: safeMatchId || undefined,
     },
   };
 }
@@ -387,6 +409,44 @@ export default async function handler(req: PushApiRequest, res: PushApiResponse)
           return res
             .status(403)
             .json({ ok: false, error: 'No active match between sender and recipient' });
+        }
+
+        // Suppress duplicate OS Web Push if recipient is actively viewing this exact chat screen
+        if (pushType === 'message') {
+          const matchedId =
+            extractMatchIdFromRelativeUrl(typeof body.url === 'string' ? body.url : '') ||
+            (Array.isArray(matchRows) && matchRows[0]?.id ? String(matchRows[0].id) : '');
+          if (matchedId) {
+            try {
+              const { data: recipientState } = await supabaseAdmin
+                .from('profiles')
+                .select('active_chat_match_id, last_seen_at')
+                .eq('id', recipientId)
+                .maybeSingle();
+              const activeChatId =
+                recipientState && typeof recipientState === 'object'
+                  ? String((recipientState as Record<string, unknown>).active_chat_match_id ?? '')
+                  : '';
+              const lastSeenRaw =
+                recipientState && typeof recipientState === 'object'
+                  ? String((recipientState as Record<string, unknown>).last_seen_at ?? '')
+                  : '';
+              const lastSeenMs = lastSeenRaw ? Date.parse(lastSeenRaw) : Number.NaN;
+              const isFreshHeartbeat = Number.isFinite(lastSeenMs) && Date.now() - lastSeenMs <= 120_000;
+              if (activeChatId === matchedId && isFreshHeartbeat) {
+                return res.status(200).json({
+                  ok: true,
+                  total: 0,
+                  sent: 0,
+                  failed: 0,
+                  reason: 'recipient_in_active_chat',
+                  errors: [],
+                });
+              }
+            } catch {
+              // Fail-open so push delivery still works if column check fails
+            }
+          }
         }
       }
     }

@@ -87,11 +87,13 @@ import {
   heartbeatMyPresenceRpc,
   joinMatchChatRpc,
   markIncomingMessagesReadInSupabase,
+  muteMeetupRequesterRpc,
   normalizeChatThemeKey,
   patchUserProfileFieldsInSupabase,
   reportUserInSupabase,
   sendMessageToSupabase,
   setAccountFrozenRpc,
+  setActiveChatScreenRpc,
   setMatchThemeRpc,
   setRadarVisibilityRpc,
   skipRadarProfileInSupabase,
@@ -373,6 +375,7 @@ export default function App() {
   const [undoSkipToast, setUndoSkipToast] = useState<{
     profileId: string;
     displayName: string;
+    token: number;
   } | null>(null);
   const undoSkipTimerRef = useRef<number | null>(null);
   const [proximityToast, setProximityToast] = useState<{
@@ -488,29 +491,48 @@ export default function App() {
     };
   }, [isAuthenticated, authSession?.userId]);
 
-  // Deep-link handling when opening the app from a Web Push notification (?tab=chat&matchId=...)
-  useEffect(() => {
-    if (!isAuthenticated || typeof window === 'undefined') return;
+  // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=notifications, ?tab=chats)
+  const applyAppDeepLink = useCallback((rawUrl: string) => {
     try {
-      const url = new URL(window.location.href);
+      const url = new URL(rawUrl, window.location.origin);
       const tabParam = url.searchParams.get('tab');
-      const matchParam = url.searchParams.get('matchId') || url.searchParams.get('match');
-      if (!tabParam && !matchParam) return;
+      const matchParam =
+        url.searchParams.get('chat') ||
+        url.searchParams.get('matchId') ||
+        url.searchParams.get('match');
+      if (!tabParam && !matchParam) return false;
 
+      const normalizedTab = tabParam === 'chats' ? 'chat' : tabParam;
       if (
-        tabParam === 'radar' ||
-        tabParam === 'chat' ||
-        tabParam === 'notifications' ||
-        tabParam === 'profile'
+        normalizedTab === 'radar' ||
+        normalizedTab === 'chat' ||
+        normalizedTab === 'notifications' ||
+        normalizedTab === 'profile'
       ) {
-        setActiveTab(tabParam);
+        setActiveTab(normalizedTab);
+        if (normalizedTab !== 'chat') {
+          setActiveMatchId(null);
+        }
       }
       if (matchParam) {
         setActiveTab('chat');
         setActiveMatchId(matchParam);
       }
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    try {
+      const handled = applyAppDeepLink(window.location.href);
+      if (!handled) return;
+
+      const url = new URL(window.location.href);
       url.searchParams.delete('tab');
+      url.searchParams.delete('chat');
       url.searchParams.delete('matchId');
       url.searchParams.delete('match');
       const nextSearch = url.searchParams.toString();
@@ -519,7 +541,7 @@ export default function App() {
     } catch {
       // ignore URL parsing errors
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, applyAppDeepLink]);
 
   const showToast = useCallback((message: string, durationMs = 3800) => {
     setToastMessage(message);
@@ -748,6 +770,7 @@ export default function App() {
 
         const hydratedProfile: CurrentUserProfile = {
           ...initialProfile,
+          username: profileRow.username ?? session.username ?? initialProfile.username ?? null,
           firstName: dbNickname,
           age:
             typeof profileRow.age === 'number' && profileRow.age >= 18 && profileRow.age < 120
@@ -1774,9 +1797,9 @@ export default function App() {
   markMatchIncomingMessagesReadRef.current = markMatchIncomingMessagesRead;
 
   // 4. Server-Enforced Chat Join (`join_match_chat`) + Lossless Merge of `public.messages`
-  // Only re-runs when `activeMatchId` or `isAuthenticated` changes — never clears existing messages.
+  // Re-fetches and merges deduplicated messages whenever entering/re-entering an active chat.
   useEffect(() => {
-    if (!activeMatchId || !isAuthenticated) return;
+    if (!activeMatchId || !isAuthenticated || activeTab !== 'chat') return;
     const activeMatch = matchesRef.current.find((m) => m.id === activeMatchId);
     const matchCreatedAt = activeMatch?.createdAt ?? Date.now();
 
@@ -1822,7 +1845,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeMatchId, isAuthenticated]);
+  }, [activeMatchId, activeTab, isAuthenticated]);
 
   // 4a. Dedicated, Stable Supabase Realtime Subscription for Active Chat `public.messages`
   // Isolated from radar/profile re-renders so incoming/outgoing messages are never dropped.
@@ -1842,6 +1865,7 @@ export default function App() {
             sender_id?: string;
             body?: string | null;
             image_url?: string | null;
+            reply_to_id?: string | null;
             created_at?: string;
             delivered_at?: string | null;
             is_read?: boolean | null;
@@ -1871,6 +1895,7 @@ export default function App() {
             senderId: String(row.sender_id ?? ''),
             text: body,
             imageUrl: null,
+            replyToId: row.reply_to_id ? String(row.reply_to_id) : null,
             createdAt: safeCreatedAt,
             deliveredAt:
               row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
@@ -1900,18 +1925,17 @@ export default function App() {
           prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
         );
 
-        if (
+        const isActivelyViewingThisChat =
           activeTabRef.current === 'chat' &&
           activeMatchIdRef.current === activeMatchId &&
-          (typeof document === 'undefined' || document.visibilityState === 'visible')
-        ) {
-          markMatchIncomingMessagesReadRef.current(activeMatchId);
-        }
+          (typeof document === 'undefined' || document.visibilityState === 'visible');
 
-        if (notifPrefsRef.current.messages) {
+        if (isActivelyViewingThisChat) {
+          markMatchIncomingMessagesReadRef.current(activeMatchId);
+        } else if (notifPrefsRef.current.messages) {
           triggerBrowserNotification(
             'Yeni Mesaj',
-            '30 dakikalık sohbetinden yeni bir mesaj var.',
+            '10 dakikalık sohbetinden yeni bir mesaj var.',
             `msg-${row.id || Date.now()}`
           );
         }
@@ -2073,6 +2097,80 @@ export default function App() {
       void heartbeatMyPresenceRpc(false);
     };
   }, [isAuthenticated, authSession?.userId, accountGateState]);
+
+  // 4b-3. Active Chat Screen Presence (`set_active_chat_screen`)
+  // Active room 25s refresh + `keepalive` teardown lives in `ChatScreen.tsx`;
+  // ensure non-chat tabs always clear `active_chat_match_id` cleanly.
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId || accountGateState !== 'ACTIVE') return;
+    if (activeTab !== 'chat' || !activeMatchId) {
+      void setActiveChatScreenRpc(null);
+    }
+  }, [isAuthenticated, authSession?.userId, accountGateState, activeTab, activeMatchId]);
+
+  useEffect(() => {
+    if (!isAuthenticated || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as
+        | {
+            type?: string;
+            url?: string;
+            payload?: {
+              type?: string;
+              title?: string;
+              body?: string;
+              url?: string;
+              matchId?: string;
+            };
+          }
+        | undefined;
+      if (!data?.type) return;
+
+      if (data.type === 'KARSILAS_NAVIGATE' && typeof data.url === 'string') {
+        applyAppDeepLink(data.url);
+        return;
+      }
+
+      if (data.type === 'KARSILAS_PUSH_FOREGROUND' && data.payload) {
+        const pushType = data.payload.type ?? 'message';
+        const pushMatchId = data.payload.matchId ?? '';
+        const viewingSameChat =
+          pushType === 'message' &&
+          activeTabRef.current === 'chat' &&
+          Boolean(pushMatchId) &&
+          activeMatchIdRef.current === pushMatchId &&
+          (typeof document === 'undefined' || document.visibilityState === 'visible');
+
+        if (viewingSameChat) return;
+
+        const mappedType =
+          pushType === 'request'
+            ? 'meetup_request'
+            : pushType === 'match'
+              ? 'match'
+              : 'message';
+
+        presentInAppNotification(
+          {
+            id: `sw_fg_${Date.now()}`,
+            type: mappedType,
+            title: data.payload.title || 'Karşılaş',
+            body: data.payload.body || 'Yeni bir bildirimin var.',
+            referenceId: pushMatchId || null,
+          },
+          { category: pushType === 'message' ? 'message' : 'match' }
+        );
+      }
+    };
+
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [isAuthenticated, applyAppDeepLink, presentInAppNotification]);
 
   // 4c. Active Chat Room Typing Broadcast Channel (`chat-room:<matchId>`)
   useEffect(() => {
@@ -2302,7 +2400,7 @@ export default function App() {
           if (notifPrefsRef.current.newMatches) {
             triggerBrowserNotification(
               'Yeni Eşleşme',
-              'Yeni bir karşılıklı onay aldın! 30 dk sohbet açıldı.',
+              'Yeni bir karşılıklı onay aldın! 10 dk sohbet açıldı.',
               `match-${row.id || Date.now()}`
             );
           }
@@ -2323,11 +2421,26 @@ export default function App() {
               expires_at?: string | null;
               extended_once?: boolean | null;
               extension_requested_by?: string | null;
-              chat_theme?: string | null;
+              chat_theme_a?: string | null;
+              chat_theme_b?: string | null;
+              deleted_by_a_at?: string | null;
+              deleted_by_b_at?: string | null;
             }
           | undefined;
         if (!row?.id) return;
         if (row.user_a !== currentUid && row.user_b !== currentUid) return;
+
+        const isUserA = row.user_a === currentUid;
+        const deletedByMe = isUserA ? Boolean(row.deleted_by_a_at) : Boolean(row.deleted_by_b_at);
+        if (deletedByMe) {
+          setMatches((prev) => prev.filter((m) => m.id !== row.id));
+          if (activeMatchIdRef.current === row.id) {
+            setActiveMatchId(null);
+          }
+          return;
+        }
+
+        const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
 
         const parsedTimerStart =
           row.timer_started_at === null
@@ -2354,8 +2467,14 @@ export default function App() {
                   ...(row.extension_requested_by !== undefined
                     ? { extensionRequestedBy: row.extension_requested_by }
                     : {}),
-                  ...(row.chat_theme !== undefined
-                    ? { chatTheme: normalizeChatThemeKey(row.chat_theme) }
+                  ...(myThemeRaw !== undefined
+                    ? { chatTheme: normalizeChatThemeKey(myThemeRaw) }
+                    : {}),
+                  ...(row.chat_theme_a !== undefined
+                    ? { chatThemeA: normalizeChatThemeKey(row.chat_theme_a) }
+                    : {}),
+                  ...(row.chat_theme_b !== undefined
+                    ? { chatThemeB: normalizeChatThemeKey(row.chat_theme_b) }
                     : {}),
                 }
           )
@@ -2415,18 +2534,27 @@ export default function App() {
                 ? 'countdown'
                 : 'match';
 
-          presentInAppNotification(
-            {
-              id: `banner_${enriched.id}`,
-              type: enriched.type,
-              title: enriched.title,
-              body: enriched.body,
-              avatarUrl: enriched.actorAvatarUrl,
-              referenceId: enriched.referenceId,
-              notificationId: enriched.id,
-            },
-            { category }
-          );
+          const isViewingSameChat =
+            enriched.type === 'message' &&
+            activeTabRef.current === 'chat' &&
+            Boolean(enriched.referenceId) &&
+            activeMatchIdRef.current === enriched.referenceId &&
+            (typeof document === 'undefined' || document.visibilityState === 'visible');
+
+          if (!isViewingSameChat) {
+            presentInAppNotification(
+              {
+                id: `banner_${enriched.id}`,
+                type: enriched.type,
+                title: enriched.title,
+                body: enriched.body,
+                avatarUrl: enriched.actorAvatarUrl,
+                referenceId: enriched.referenceId,
+                notificationId: enriched.id,
+              },
+              { category }
+            );
+          }
 
           if (enriched.type === 'match') {
             void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
@@ -2479,7 +2607,7 @@ export default function App() {
                 body:
                   threshold === 1
                     ? `${match.displayName} ile sohbetinin bitmesine 1 dakika kaldı.`
-                    : `${match.displayName} ile sohbetinin bitmesine 5 dakika kaldı.`,
+                    : `${match.displayName} ile sohbetinin bitmesine 2 dakika kaldı.`,
                 avatarUrl: match.avatarSrc,
                 referenceId: match.id,
               },
@@ -2536,6 +2664,13 @@ export default function App() {
       blockedIds,
     ]
   );
+
+  const showMixedGenderFallbackHint = useMemo(() => {
+    if (discoveryQueue.length === 0) return false;
+    if (user.gender !== 'male' && user.gender !== 'female') return false;
+    const preferredOpposite = user.gender === 'male' ? 'female' : 'male';
+    return discoveryQueue.some((p) => p.gender && p.gender !== preferredOpposite);
+  }, [discoveryQueue, user.gender]);
 
   const totalUnreadCount = useMemo(
     () => matches.reduce((sum, match) => sum + match.unreadCount, 0),
@@ -2733,13 +2868,32 @@ export default function App() {
     setIsRefreshingRadar(true);
     const startMs = Date.now();
 
+    const syncAuxiliaryData = async () => {
+      const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+      if (!uid) return;
+      const [freshMatches, freshNotifs] = await Promise.all([
+        fetchActiveMatchesFromSupabase(uid),
+        fetchNotificationsFromSupabase(uid),
+      ]);
+      if (freshMatches) {
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
+      }
+      if (freshNotifs) {
+        const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
+        setNotifications(filterNotificationsExcludingBlocked(freshNotifs, excluded));
+      }
+    };
+
     try {
       if (radarScopeRef.current === 'turkey') {
-        await refreshNearbyProfiles({
-          force: true,
-          syncOwnFirst: false,
-          scopeOverride: 'turkey',
-        });
+        await Promise.all([
+          refreshNearbyProfiles({
+            force: true,
+            syncOwnFirst: false,
+            scopeOverride: 'turkey',
+          }),
+          syncAuxiliaryData(),
+        ]);
         return;
       }
 
@@ -2752,7 +2906,10 @@ export default function App() {
       }
 
       const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
-      await syncGpsCoordinate(nextCoord, { fetchAfter: true, forceUpload: true });
+      await Promise.all([
+        syncGpsCoordinate(nextCoord, { fetchAfter: true, forceUpload: true }),
+        syncAuxiliaryData(),
+      ]);
     } finally {
       const elapsed = Date.now() - startMs;
       if (elapsed < 600) {
@@ -2799,13 +2956,14 @@ export default function App() {
       });
     }
 
-    setUndoSkipToast({ profileId, displayName: targetName });
+    setUndoSkipToast({ profileId, displayName: targetName, token: Date.now() });
     if (undoSkipTimerRef.current) {
       window.clearTimeout(undoSkipTimerRef.current);
     }
     undoSkipTimerRef.current = window.setTimeout(() => {
       setUndoSkipToast(null);
-    }, 5000);
+      undoSkipTimerRef.current = null;
+    }, 3000);
   };
 
   const handleRewindLastPass = (specificProfileId?: string) => {
@@ -2842,8 +3000,9 @@ export default function App() {
     });
     if (!res.ok || res.limitReached) {
       setWavedIds((prev) => prev.filter((id) => id !== profileId));
+      const trimmedServerErr = res.error?.trim();
       showToast(
-        res.error ||
+        trimmedServerErr ||
           (res.limitReached
             ? 'Günlük tanışma isteği limitine ulaştın. Yarın tekrar deneyebilirsin.'
             : 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.')
@@ -2861,7 +3020,7 @@ export default function App() {
         actorId: user.id,
         type: 'match',
         title: 'Eşleştiniz!',
-        body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
+        body: `${myName} ile eşleştin! 10 dakikalık sohbet başladı.`,
         status: 'info',
         referenceId: res.matchId ?? null,
       });
@@ -2869,15 +3028,15 @@ export default function App() {
         recipientId: profileId,
         type: 'match',
         title: 'Yeni Karşılaşma! ✨',
-        body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
-        url: '/?tab=chat',
+        body: `${myName} ile eşleştin! 10 dakikalık sohbet başladı.`,
+        url: res.matchId ? `/?chat=${res.matchId}` : '/?tab=chat',
       });
       void createNotificationInSupabase({
         userId: user.id,
         actorId: profileId,
         type: 'match',
         title: 'Eşleştiniz!',
-        body: `${targetName} ile eşleştin! 30 dakikalık sohbet başladı.`,
+        body: `${targetName} ile eşleştin! 10 dakikalık sohbet başladı.`,
         status: 'info',
         referenceId: res.matchId ?? null,
       });
@@ -2953,7 +3112,7 @@ export default function App() {
         actorId: user.id,
         type: 'match',
         title: 'Eşleştiniz!',
-        body: `${myName} tanışma isteğini kabul etti! 30 dakikalık sohbet başladı.`,
+        body: `${myName} tanışma isteğini kabul etti! 10 dakikalık sohbet başladı.`,
         status: 'info',
         referenceId: matchRes.matchId ?? null,
       });
@@ -2961,8 +3120,8 @@ export default function App() {
         recipientId: requesterId,
         type: 'match',
         title: 'Yeni Karşılaşma! ✨',
-        body: `${myName} ile eşleştin! 30 dakikalık sohbet başladı.`,
-        url: '/?tab=chat',
+        body: `${myName} ile eşleştin! 10 dakikalık sohbet başladı.`,
+        url: matchRes.matchId ? `/?chat=${matchRes.matchId}` : '/?tab=chat',
       });
 
       const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
@@ -2975,7 +3134,7 @@ export default function App() {
         if (targetMatch) {
           setActiveTab('chat');
           setActiveMatchId(targetMatch.id);
-          showToast(`${targetMatch.displayName} ile 30 dakikalık sohbet başladı!`);
+          showToast(`${targetMatch.displayName} ile 10 dakikalık sohbet başladı!`);
           return;
         }
       }
@@ -2998,6 +3157,18 @@ export default function App() {
       )
     );
     showToast('Tanışma isteği reddedildi.');
+  };
+
+  const handleMuteMeetupRequester = async (notification: AppNotification) => {
+    if (!notification.actorId) return;
+    const res = await muteMeetupRequesterRpc(notification.actorId);
+    if (!res.ok) {
+      showToast(res.error ?? 'İşlem tamamlanamadı. Lütfen tekrar dene.');
+      return;
+    }
+    await respondToMeetupRequestInSupabase(notification.id, 'rejected');
+    setNotifications((prev) => prev.filter((item) => item.id !== notification.id));
+    showToast('Bu kişiden artık tanışma isteği almayacaksın.');
   };
 
   const handleOpenNotification = (notification: AppNotification) => {
@@ -3080,7 +3251,8 @@ export default function App() {
 
   const handleSendMessage = async (
     matchId: string,
-    text: string
+    text: string,
+    replyToId?: string | null
   ): Promise<{ ok: boolean; error?: string }> => {
     const ts = Date.now();
     const targetMatch = matchesRef.current.find((m) => m.id === matchId);
@@ -3103,6 +3275,7 @@ export default function App() {
       senderId: senderUid,
       text: safeText,
       imageUrl: null,
+      replyToId: replyToId ?? null,
       createdAt: ts,
       deliveredAt: null,
       isRead: false,
@@ -3126,6 +3299,7 @@ export default function App() {
       matchId,
       senderId: senderUid,
       body: safeText,
+      replyToId: replyToId ?? null,
     });
 
     if (!sent.ok) {
@@ -3172,14 +3346,14 @@ export default function App() {
       ? messagePreview.length > 120
         ? `${messagePreview.slice(0, 119).trimEnd()}…`
         : messagePreview
-      : '30 dakikalık sohbetinden yeni bir mesaj var.';
+      : '10 dakikalık sohbetinden yeni bir mesaj var.';
     void triggerServerPushNotification({
       recipientId: targetMatch.profileId,
       type: 'message',
       title: myName,
       senderName: myName,
       body: cleanBody,
-      url: `/?tab=chat&matchId=${matchId}`,
+      url: `/?chat=${matchId}`,
       messageId: finalId,
     });
 
@@ -3210,7 +3384,7 @@ export default function App() {
     );
 
     if (res.extended || res.extendedOnce) {
-      showToast('Sohbet +30 dakika uzatıldı!');
+      showToast('Sohbet +10 dakika uzatıldı!');
     } else {
       showToast('Uzatma isteği gönderildi. Karşı tarafın onayı bekleniyor.');
     }
@@ -3491,13 +3665,58 @@ export default function App() {
     showToast(REPORT_CONFIRMATION_TOAST);
   };
 
+  const handleReportInappropriatePhoto = async (profile: {
+    id: string;
+    displayName?: string;
+    firstName?: string;
+    photos?: Array<{ src: string }>;
+    areaLabel?: string;
+  }) => {
+    const targetId = profile.id;
+    const resolvedName =
+      profile.displayName?.trim() || profile.firstName?.trim() || 'Engellenen Kullanıcı';
+    const resolvedAvatar = profile.photos?.[0]?.src ?? null;
+
+    setBlockedUserRecords((prev) => ({
+      ...prev,
+      [targetId]: {
+        id: targetId,
+        displayName: resolvedName,
+        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
+        areaLabel: profile.areaLabel || prev[targetId]?.areaLabel || '',
+      },
+    }));
+    if (!blockedIdsRef.current.includes(targetId)) {
+      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
+    }
+    if (!blockedPeerIdsRef.current.includes(targetId)) {
+      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
+    }
+    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    setProfiles((prev) => prev.filter((p) => p.id !== targetId));
+    setMatches((prev) => prev.filter((m) => m.profileId !== targetId));
+    clearLocalNotificationsForBlockedUser(targetId);
+
+    if (isAuthenticated && user.id) {
+      await blockAndReportUserInSupabase({
+        reporterId: user.id,
+        targetId,
+        reason: 'Uygunsuz profil fotoğrafı',
+      });
+    }
+    showToast('Uygunsuz fotoğraf bildirildi ve kullanıcı engellendi.');
+  };
+
   const handleUpdateProfile = async (
     updates: Partial<CurrentUserProfile>
   ): Promise<{ ok: boolean; error?: string }> => {
     const resolvedSupabaseUserId = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+    const { city: _ignoredCity, district: _ignoredDistrict, ...safeUpdates } = updates;
+    void _ignoredCity;
+    void _ignoredDistrict;
     const nextUser: CurrentUserProfile = {
       ...userRef.current,
-      ...updates,
+      ...safeUpdates,
       id: resolvedSupabaseUserId || userRef.current.id,
     };
 
@@ -3508,22 +3727,6 @@ export default function App() {
         console.error('[Karşılaş] Profil Supabase kaydı başarısız:', errMsg);
         showToast(`Değişiklikler kaydedilemedi: ${errMsg}`);
         return { ok: false, error: errMsg };
-      }
-
-      if (updates.city !== undefined || updates.district !== undefined) {
-        const cleanCity = normalizeTurkishCityName(nextUser.city) ?? null;
-        const cleanDistrict = nextUser.district?.trim() || null;
-        nextUser.city = cleanCity;
-        nextUser.district = cleanDistrict;
-        lastSyncedCityDistrictRef.current = `${cleanCity ?? ''}|${cleanDistrict ?? ''}`;
-        const cityRes = await updateMyCityDistrictRpc({
-          city: cleanCity,
-          district: cleanDistrict,
-        });
-        if (!cityRes.ok && cityRes.error) {
-          showToast(cityRes.error);
-          return { ok: false, error: cityRes.error };
-        }
       }
     }
 
@@ -3566,38 +3769,6 @@ export default function App() {
     showToast('Profilin güncellendi!');
     return { ok: true };
   };
-
-  const handleUpdateCity = useCallback(
-    async (nextCity: string | null) => {
-      const normalizedCity = normalizeTurkishCityName(nextCity) ?? null;
-      const currentDistrict = userRef.current.district ?? null;
-      const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
-
-      const nextUser: CurrentUserProfile = {
-        ...userRef.current,
-        city: normalizedCity,
-      };
-      userRef.current = nextUser;
-      setUser(nextUser);
-      lastSyncedCityDistrictRef.current = `${normalizedCity ?? ''}|${currentDistrict ?? ''}`;
-      if (uid) {
-        savePersistedUserPrefs(uid, { city: normalizedCity, district: currentDistrict });
-      }
-
-      if (isAuthenticated) {
-        const res = await updateMyCityDistrictRpc({
-          city: normalizedCity,
-          district: currentDistrict,
-        });
-        if (!res.ok) {
-          showToast(res.error ?? 'Şehir bilgisi güncellenemedi.');
-          return;
-        }
-      }
-      showToast(normalizedCity ? `Şehir ${normalizedCity} olarak güncellendi.` : 'Şehir bilgisi kaldırıldı.');
-    },
-    [authSession?.userId, isAuthenticated, showToast]
-  );
 
   const handleHydrateProfile = useCallback((hydrated: Partial<CurrentUserProfile>) => {
     setUser((prev) => {
@@ -3771,15 +3942,16 @@ export default function App() {
           onDismiss={() => setTopBanner(null)}
         />
 
-        {/* Interactive Permanent-Skip Undo Toast */}
+        {/* Interactive 3-Second Permanent-Skip Undo Toast with Countdown Bar */}
         {undoSkipToast && activeTab === 'radar' && (
           <div
+            key={undoSkipToast.token}
             role="status"
             aria-live="polite"
             data-testid="undo-skip-toast"
             className="absolute bottom-20 inset-x-4 z-[91] flex justify-center animate-toast-enter"
           >
-            <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/40 pl-4 pr-2.5 py-2 flex items-center gap-3 shadow-none">
+            <div className="relative overflow-hidden rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/40 pl-4 pr-2.5 py-2 flex items-center gap-3 shadow-none">
               <span className="text-xs font-medium text-slate-800 dark:text-[#F8FAFC]">
                 {undoSkipToast.displayName} geçildi
               </span>
@@ -3792,6 +3964,10 @@ export default function App() {
                 <RotateCcw className="w-3 h-3" strokeWidth={2.4} />
                 <span>Geri Al</span>
               </button>
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-neon-gradient animate-undo-shrink"
+              />
             </div>
           </div>
         )}
@@ -3884,6 +4060,7 @@ export default function App() {
                   radarScope={radarScope}
                   intentFilter={intentFilter}
                   queue={discoveryQueue}
+                  showMixedGenderFallbackHint={showMixedGenderFallbackHint}
                   canRewind={passedIds.length > 0}
                   proximityToast={proximityToast}
                   onActivateVisibility={() => handleActivateVisibility()}
@@ -3908,6 +4085,9 @@ export default function App() {
                   onRewind={() => handleRewindLastPass()}
                   onRefreshQueue={() => {
                     void handleRefreshRadar();
+                  }}
+                  onReportInappropriatePhoto={(profile) => {
+                    void handleReportInappropriatePhoto(profile);
                   }}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
@@ -3939,7 +4119,9 @@ export default function App() {
                     }
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
-                  onSendMessage={(matchId, text) => handleSendMessage(matchId, text)}
+                  onSendMessage={(matchId, text, replyToId) =>
+                    handleSendMessage(matchId, text, replyToId)
+                  }
                   onEditMessage={(matchId, messageId, newBody) =>
                     handleEditChatMessage(matchId, messageId, newBody)
                   }
@@ -3954,6 +4136,7 @@ export default function App() {
                   onEndChat={(match) => handleEndChat(match)}
                   onReportUser={handleReportChatUser}
                   onBlockUser={handleBlockChatUser}
+                  onNotify={showToast}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
                 />
               )}
@@ -3965,10 +4148,12 @@ export default function App() {
                   loading={notificationsLoading}
                   onAcceptRequest={handleAcceptMeetupRequest}
                   onRejectRequest={handleRejectMeetupRequest}
+                  onMuteRequester={handleMuteMeetupRequester}
                   onOpenNotification={handleOpenNotification}
                   onDeleteNotification={handleDeleteNotification}
                   onMarkAllRead={handleMarkAllNotificationsRead}
                   onClearAllNotifications={handleClearAllNotifications}
+                  onSwipeBack={() => handleRequestTabSwitch('radar')}
                 />
               )}
 
@@ -3984,7 +4169,6 @@ export default function App() {
                   pushSyncVersion={pushSyncVersion}
                   onChangeTheme={handleChangeTheme}
                   onUpdateProfile={handleUpdateProfile}
-                  onUpdateCity={handleUpdateCity}
                   onHydrateProfile={handleHydrateProfile}
                   onEditDirtyChange={(dirty) => {
                     profileEditDirtyRef.current = dirty;
@@ -3995,6 +4179,8 @@ export default function App() {
                       (item) => item !== id
                     );
                     setBlockedIds((prev) => prev.filter((item) => item !== id));
+                    setPassedIds((prev) => prev.filter((item) => item !== id));
+                    setWavedIds((prev) => prev.filter((item) => item !== id));
                     setBlockedUserRecords((prev) => {
                       if (!(id in prev)) return prev;
                       const next = { ...prev };
@@ -4002,7 +4188,9 @@ export default function App() {
                       return next;
                     });
                     if (isAuthenticated && user.id) {
-                      void unblockUserInSupabase(user.id, id);
+                      void unblockUserInSupabase(user.id, id).then(() => {
+                        void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
+                      });
                     }
                     showToast('Kullanıcının engeli kaldırıldı.');
                   }}

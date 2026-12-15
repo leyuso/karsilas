@@ -91,7 +91,7 @@ export interface ChatTimerSnapshot {
 }
 
 /**
- * Pure server-enforced 30-minute timer & mutual `+30 dk Uzat` state resolver.
+ * Pure server-enforced 10-minute timer & mutual `+10 dk Uzat` state resolver.
  */
 export function evaluateChatTimerState(
   match: Pick<MatchThread, 'timerStartedAt' | 'expiresAt' | 'extendedOnce' | 'extensionRequestedBy'>,
@@ -101,8 +101,8 @@ export function evaluateChatTimerState(
   if (match.timerStartedAt === null) {
     return {
       phase: 'waiting_for_partner',
-      remainingMs: 30 * 60 * 1000,
-      formattedTime: '30:00',
+      remainingMs: 10 * 60 * 1000,
+      formattedTime: '10:00',
       extensionState: 'hidden',
     };
   }

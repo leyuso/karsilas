@@ -133,15 +133,15 @@ export function filterNotificationsExcludingBlocked(
 }
 
 /**
- * Returns critical countdown warning threshold for 30-minute ephemeral chats:
+ * Returns critical countdown warning threshold for 10-minute ephemeral chats:
  * - `1` when <= 1 minute remaining (> 0)
- * - `5` when <= 5 minutes remaining (> 1 min)
+ * - `2` when <= 2 minutes remaining (> 1 min)
  * - `null` otherwise
  */
-export function getCountdownWarningThreshold(remainingMs: number): 5 | 1 | null {
+export function getCountdownWarningThreshold(remainingMs: number): 2 | 1 | null {
   if (remainingMs <= 0) return null;
   if (remainingMs <= ONE_MINUTE_MS) return 1;
-  if (remainingMs <= FIVE_MINUTES_MS) return 5;
+  if (remainingMs <= 2 * ONE_MINUTE_MS) return 2;
   return null;
 }
 

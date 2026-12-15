@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   Mail,
+  MapPin,
   Monitor,
   Moon,
   Palette,
@@ -42,7 +43,7 @@ import {
 import { validateFullName, validateProfession } from '../services/authService';
 import {
   fetchUserProfileFromSupabase,
-  uploadCompressedPhotoBlobToSupabase,
+  uploadCompressedPhotoBlobWithResult,
 } from '../services/betaSupabaseService';
 import {
   computeAdultAgeFromBirthDate,
@@ -52,7 +53,7 @@ import {
   sanitizeProfilePhotoUrls,
 } from '../services/radarDiscoveryService';
 import { APP_VERSION } from '../constants/appVersion';
-import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
+import { normalizeTurkishCityName } from '../constants/turkishCities';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import {
@@ -77,6 +78,8 @@ import {
 } from '../utils/pushNotifications';
 import { toSupabaseUuid } from '../utils/userId';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
+import { useSwipeBack } from '../hooks/useSwipeBack';
+import { validateUserTextSafety } from '../utils/contentSafety';
 
 const THEME_OPTIONS: ReadonlyArray<{
   id: ThemePreference;
@@ -160,7 +163,6 @@ export function ProfileScreen({
   const [editAge, setEditAge] = useState<string>(typeof user.age === 'number' ? String(user.age) : '');
   const [editGender, setEditGender] = useState<Gender | ''>(user.gender ?? '');
   const [editOccupation, setEditOccupation] = useState(user.occupation ?? '');
-  const [editCity, setEditCity] = useState<string>(() => normalizeTurkishCityName(user.city) ?? '');
   const [editIntent, setEditIntent] = useState<IntentId>(user.intent);
   const [editLiveNote, setEditLiveNote] = useState(user.liveNote);
   const [editPhotos, setEditPhotos] = useState<ManagedPhotoItem[]>(() =>
@@ -311,6 +313,7 @@ export function ProfileScreen({
             ];
 
       onHydrateProfile?.({
+        username: row.username ?? current.username ?? null,
         firstName: hydratedNickname,
         age: hydratedAge,
         birthDate: hydratedBirthDate,
@@ -329,7 +332,6 @@ export function ProfileScreen({
         setEditAge(typeof hydratedAge === 'number' ? String(hydratedAge) : '');
         setEditGender(hydratedGender ?? '');
         setEditOccupation(hydratedProfession ?? '');
-        setEditCity(hydratedCity ?? '');
         setEditIntent(hydratedIntent);
         setEditLiveNote(hydratedBio);
         setEditPhotos(
@@ -356,7 +358,6 @@ export function ProfileScreen({
     setEditAge(typeof user.age === 'number' ? String(user.age) : '');
     setEditGender(user.gender ?? '');
     setEditOccupation(user.occupation ?? '');
-    setEditCity(normalizeTurkishCityName(user.city) ?? '');
     setEditIntent(user.intent);
     setEditLiveNote(user.liveNote);
     setEditPhotos(extractValidEditablePhotos(user.photos, user.firstName));
@@ -366,14 +367,20 @@ export function ProfileScreen({
     void hydrateProfileFromSupabase({ populateEditForm: true });
   };
 
-  const handleRequestExitEdit = () => {
+  const handleRequestExitEdit = useCallback(() => {
     if (isEditDirty) {
       setDiscardConfirmOpen(true);
       return;
     }
     markEditDirty(false);
     setEditing(false);
-  };
+  }, [isEditDirty, markEditDirty]);
+
+  useSwipeBack({
+    enabled: editing && !discardConfirmOpen,
+    historyKey: 'profile-edit',
+    onSwipeBack: handleRequestExitEdit,
+  });
 
   const handleConfirmDiscardEdit = () => {
     setDiscardConfirmOpen(false);
@@ -425,6 +432,12 @@ export function ProfileScreen({
       return;
     }
 
+    const nameSafety = validateUserTextSafety(editNickname);
+    if (!nameSafety.ok) {
+      setEditError(nameSafety.error ?? 'Uygunsuz ifade tespit edildi.');
+      return;
+    }
+
     const trimmedAge = editAge.trim();
     let parsedAge: number | undefined = user.age;
     if (trimmedAge.length > 0) {
@@ -444,9 +457,23 @@ export function ProfileScreen({
       return;
     }
 
+    if (editOccupation.trim()) {
+      const profSafety = validateUserTextSafety(editOccupation);
+      if (!profSafety.ok) {
+        setEditError(profSafety.error ?? 'Uygunsuz ifade tespit edildi.');
+        return;
+      }
+    }
+
     const trimmedNote = editLiveNote.trim();
     if (trimmedNote.length < 4) {
       setEditError('Anlık not en az 4 karakter olmalıdır.');
+      return;
+    }
+
+    const noteSafety = validateUserTextSafety(trimmedNote);
+    if (!noteSafety.ok) {
+      setEditError(noteSafety.error ?? 'Uygunsuz ifade tespit edildi.');
       return;
     }
 
@@ -464,17 +491,16 @@ export function ProfileScreen({
       for (let idx = 0; idx < editPhotos.length; idx++) {
         const item = editPhotos[idx];
         if (item.blob) {
-          const uploadedUrl = await uploadCompressedPhotoBlobToSupabase(
+          const uploadRes = await uploadCompressedPhotoBlobWithResult(
             resolvedSupabaseUserId,
             item.blob,
-            item.src,
-            idx
+            'avatars'
           );
-          if (!uploadedUrl) {
-            setEditError('Fotoğraf yüklenemedi. Lütfen tekrar dene.');
+          if (!uploadRes.ok || !uploadRes.publicUrl) {
+            setEditError(uploadRes.error ?? 'Fotoğraf yüklenemedi. Lütfen tekrar dene.');
             return;
           }
-          finalUploadedUrls.push(uploadedUrl);
+          finalUploadedUrls.push(uploadRes.publicUrl);
         } else if (isValidPersistablePhotoUrl(item.src)) {
           finalUploadedUrls.push(item.src.trim());
         }
@@ -513,7 +539,6 @@ export function ProfileScreen({
         age: parsedAge,
         gender: resolvedGender,
         occupation: editOccupation.trim() || undefined,
-        city: normalizeTurkishCityName(editCity) ?? null,
         intent: editIntent,
         liveNote: trimmedNote,
         selectedAvatarId: resolvedSelectedAvatarId,
@@ -541,8 +566,12 @@ export function ProfileScreen({
 
   // Profile Edit View (NO Age Input, Nickname-Only + Compressed Photo Upload or 6 Abstract Avatars)
   if (editing) {
+    const resolvedAutoCity = normalizeTurkishCityName(user.city);
+    const resolvedAutoDistrict = user.district?.trim() || null;
     return (
-      <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]">
+      <div
+        className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]"
+      >
         <header className="ios-safe-top-header px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
           <button
             type="button"
@@ -772,29 +801,22 @@ export function ProfileScreen({
             />
           </div>
 
-          {/* City (81 Turkish Provinces) */}
+          {/* Auto-detected City / District (Read-only — synced exclusively via GPS RPC) */}
           <div>
-            <label htmlFor="edit-city" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
-              Şehir
-            </label>
-            <select
-              id="edit-city"
-              data-testid="edit-city-select"
-              value={editCity}
-              onChange={(e) => {
-                markEditDirty(true);
-                setEditCity(e.target.value);
-                setEditError(null);
-              }}
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+            <span className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
+              Konum
+            </span>
+            <div
+              data-testid="edit-auto-location-readonly"
+              className="w-full min-h-[46px] rounded-xl bg-slate-100/90 dark:bg-[#101426]/80 border border-slate-200/80 dark:border-white/10 px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
             >
-              <option value="">Şehir seç (opsiyonel)</option>
-              {TURKISH_CITIES.map((cityName) => (
-                <option key={cityName} value={cityName}>
-                  {cityName}
-                </option>
-              ))}
-            </select>
+              <MapPin className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
+              <span className="truncate">
+                {resolvedAutoCity
+                  ? `Otomatik konum: ${resolvedAutoCity}${resolvedAutoDistrict ? ` / ${resolvedAutoDistrict}` : ''}`
+                  : 'Konum izniyle otomatik belirlenir'}
+              </span>
+            </div>
           </div>
 
           {/* Strictly 4 Neutral Categories */}

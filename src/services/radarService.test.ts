@@ -17,9 +17,9 @@ import {
 } from '../data/demoProfiles';
 
 describe('radarService — V2 Indefinite Visibility, Distance Bands & Server-Enforced Ephemeral Chat', () => {
-  it('enforces 30-min ephemeral chat TTL and formats countdown cleanly', () => {
-    assert.equal(MATCH_TTL_MS, 30 * 60 * 1000);
-    assert.equal(formatChatCountdown(29 * 60 * 1000 + 5 * 1000), '29:05');
+  it('enforces 10-min ephemeral chat TTL and formats countdown cleanly', () => {
+    assert.equal(MATCH_TTL_MS, 10 * 60 * 1000);
+    assert.equal(formatChatCountdown(9 * 60 * 1000 + 5 * 1000), '09:05');
     assert.equal(formatChatCountdown(0), '00:00');
   });
 

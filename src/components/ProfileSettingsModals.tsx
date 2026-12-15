@@ -1,6 +1,7 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  AtSign,
   Bell,
   Briefcase,
   Building2,
@@ -46,8 +47,9 @@ import {
 } from '../services/complianceService';
 import { playNotificationChime } from '../services/notificationSoundService';
 import { translateAuthError } from '../utils/authErrors';
-import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
+import { normalizeTurkishCityName } from '../constants/turkishCities';
 import { SafetyPillarsCard } from './TrustGuardModals';
+import { useSwipeBack } from '../hooks/useSwipeBack';
 
 export type ProfileSettingsModalId =
   | null
@@ -142,7 +144,6 @@ export function ProfileSettingsModals({
   onUnblockUser,
   onUpdateNotificationPrefs,
   onOpenEditProfile,
-  onUpdateCity,
   hasPassword = true,
   onPasswordUpdated,
   onDeactivateAccount,
@@ -160,9 +161,12 @@ export function ProfileSettingsModals({
   // 3-tab legal hub
   const [legalTab, setLegalTab] = useState<LegalHubTab>('kvkk');
 
+  const isSyntheticInternalEmail = accountEmail.trim().toLowerCase().endsWith('@users.karsilas.internal');
+  const displayableEmail = isSyntheticInternalEmail ? '' : accountEmail;
+
   // Beta feedback & safety report state
   const [feedbackTopic, setFeedbackTopic] = useState<FeedbackTopicId>('beta_feedback');
-  const [feedbackEmail, setFeedbackEmail] = useState(accountEmail);
+  const [feedbackEmail, setFeedbackEmail] = useState(displayableEmail);
   const [feedbackDescription, setFeedbackDescription] = useState('');
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackRecords, setFeedbackRecords] = useState<FeedbackRecord[]>(() =>
@@ -179,7 +183,7 @@ export function ProfileSettingsModals({
 
   useEffect(() => {
     if (activeModal === 'help') {
-      setFeedbackEmail(accountEmail);
+      setFeedbackEmail(displayableEmail);
       setFeedbackError(null);
       setFeedbackRecords(loadFeedbackRecords());
     }
@@ -189,15 +193,9 @@ export function ProfileSettingsModals({
     if (activeModal === 'notifications' && typeof window !== 'undefined' && 'Notification' in window) {
       setNotifPermission(Notification.permission);
     }
-  }, [activeModal, accountEmail]);
+  }, [activeModal, displayableEmail]);
 
-  if (!activeModal) return null;
-
-  const isHardDeleteConfirmed =
-    deleteConfirmText.trim().toLocaleUpperCase('tr-TR') === 'SİL' ||
-    deleteConfirmText.trim().toUpperCase() === 'SIL';
-
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setNewPassword('');
     setConfirmPassword('');
     setPwError(null);
@@ -205,7 +203,22 @@ export function ProfileSettingsModals({
     setDeleteConfirmText('');
     setFeedbackError(null);
     onClose();
-  };
+  }, [onClose]);
+
+  useSwipeBack({
+    enabled: activeModal !== null,
+    historyKey: activeModal ? `profile-modal-${activeModal}` : undefined,
+    onSwipeBack: handleClose,
+  });
+
+  if (!activeModal) return null;
+
+  const isHardDeleteConfirmed =
+    deleteConfirmText.trim().toLocaleUpperCase('tr-TR') === 'SİL' ||
+    deleteConfirmText.trim().toUpperCase() === 'SIL';
+
+  const resolvedAutoCity = normalizeTurkishCityName(user.city);
+  const resolvedAutoDistrict = user.district?.trim() || null;
 
   const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -384,19 +397,35 @@ export function ProfileSettingsModals({
           {activeModal === 'account' && (
             <div className="space-y-3">
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.06]">
-                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <Mail className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    E-posta
-                  </span>
-                  <span className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                    {accountEmail}
-                  </span>
-                </div>
+                {user.username && (
+                  <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                      <AtSign className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
+                      Kullanıcı Adı
+                    </span>
+                    <span
+                      data-testid="account-modal-username"
+                      className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
+                    >
+                      @{user.username}
+                    </span>
+                  </div>
+                )}
+                {displayableEmail && (
+                  <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
+                      <Mail className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
+                      E-posta
+                    </span>
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                      {displayableEmail}
+                    </span>
+                  </div>
+                )}
                 <div className="px-3.5 py-3 flex items-center justify-between gap-3">
                   <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
                     <User className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Ad Soyad
+                    Görünen Ad
                   </span>
                   <span
                     data-testid="account-modal-name"
@@ -441,40 +470,19 @@ export function ProfileSettingsModals({
                     {user.occupation?.trim() || 'Belirtilmedi'}
                   </span>
                 </div>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <label
-                    htmlFor="account-modal-city-select"
-                    className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0"
-                  >
+                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
                     <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Şehir
-                  </label>
-                  {onUpdateCity ? (
-                    <select
-                      id="account-modal-city-select"
-                      data-testid="account-modal-city-select"
-                      value={normalizeTurkishCityName(user.city) ?? ''}
-                      onChange={(e) => {
-                        const nextCity = normalizeTurkishCityName(e.target.value) ?? null;
-                        void onUpdateCity(nextCity);
-                      }}
-                      className="max-w-[180px] min-h-[34px] rounded-lg bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 px-2.5 text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
-                    >
-                      <option value="">Belirtilmedi</option>
-                      {TURKISH_CITIES.map((cityName) => (
-                        <option key={cityName} value={cityName}>
-                          {cityName}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span
-                      data-testid="account-modal-city"
-                      className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                    >
-                      {normalizeTurkishCityName(user.city) || 'Belirtilmedi'}
-                    </span>
-                  )}
+                    Konum
+                  </span>
+                  <span
+                    data-testid="account-modal-city"
+                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate text-right"
+                  >
+                    {resolvedAutoCity
+                      ? `Otomatik konum: ${resolvedAutoCity}${resolvedAutoDistrict ? ` / ${resolvedAutoDistrict}` : ''}`
+                      : 'Konum izniyle otomatik belirlenir'}
+                  </span>
                 </div>
               </div>
 
@@ -654,13 +662,13 @@ export function ProfileSettingsModals({
                     {
                       key: 'messages',
                       title: 'Mesajlar',
-                      desc: 'Aktif 30 dakikalık sohbetlerden yeni mesaj geldiğinde uyar.',
+                      desc: 'Aktif 10 dakikalık sohbetlerden yeni mesaj geldiğinde uyar.',
                       Icon: Bell,
                     },
                     {
                       key: 'radarTimerReminder',
                       title: 'Sohbet Süre Uyarıları',
-                      desc: '30 dakikalık sohbette son 5 dakika ve son 1 dakika kaldığında hatırlat.',
+                      desc: '10 dakikalık sohbette son 2 dakika ve son 1 dakika kaldığında hatırlat.',
                       Icon: Clock,
                     },
                   ] as const
@@ -953,11 +961,11 @@ export function ProfileSettingsModals({
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        Yalnızca Aktif Oturum Konumu &amp; 30 dk Sohbet İmhası
+                        Yalnızca Aktif Oturum Konumu &amp; 10 dk Sohbet İmhası
                       </h3>
                       <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
                         Konumun yalnızca sen Görünürüm modunu açık tuttuğun sürece işlenir ve
-                        kapattığında anında sıfırlanır. Sohbet içerikleri 30 dakika sonunda
+                        kapattığında anında sıfırlanır. Sohbet içerikleri 10 dakika sonunda
                         otomatik olarak silinir.
                       </p>
                     </div>
@@ -1002,10 +1010,10 @@ export function ProfileSettingsModals({
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        30 dk Sohbet Silme vs. 2 Yıllık İzole 5651 Trafik Logları
+                        10 dk Sohbet Silme vs. 2 Yıllık İzole 5651 Trafik Logları
                       </h3>
                       <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Sohbet mesaj içerikleri 30 dakika sonunda otomatik silinir. Buna karşılık
+                        Sohbet mesaj içerikleri 10 dakika sonunda otomatik silinir. Buna karşılık
                         5651 sayılı Kanun ve 7590 sayılı düzenlemeler gereği zorunlu olan teknik
                         trafik kayıtları (IP adresi, kaynak/hedef port, zaman damgası ve SHA-256
                         hash bütünlüğü — mesaj içeriği hariç) izole güvenlik ortamında{' '}

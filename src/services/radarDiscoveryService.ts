@@ -34,6 +34,7 @@ const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
  */
 export interface RawSupabaseProfileRow {
   id: string;
+  username?: string | null;
   full_name?: string | null;
   nickname?: string | null;
   display_name?: string | null;

@@ -1,4 +1,9 @@
-import { supabase } from '../lib/supabase';
+import {
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
+  isSupabaseConfigured,
+  supabase,
+} from '../lib/supabase';
 import type {
   AccountGateState,
   AccountStatusResult,
@@ -161,12 +166,17 @@ export function extractTurkishRpcError(error: unknown, fallback: string): string
   return fallback;
 }
 
-const PROTECTED_PROFILE_COLUMNS = new Set(['is_premium', 'premium_expires_at']);
+const PROTECTED_PROFILE_COLUMNS = new Set([
+  'is_premium',
+  'premium_expires_at',
+  'city',
+  'district',
+]);
 
 /**
  * Executes an upsert/update against the signed-in user's own `public.profiles` row.
- * Never writes coordinates (`latitude`/`longitude`/`location`), `is_premium`, `premium_expires_at`,
- * or post-onboarding `birth_date` on `update` mode.
+ * Never writes coordinates (`latitude`/`longitude`/`location`), `city`, `district`,
+ * `is_premium`, `premium_expires_at`, or post-onboarding `birth_date` on `update` mode.
  */
 async function executeProfileWrite(
   mode: 'upsert' | 'update',
@@ -837,7 +847,7 @@ export async function compressImageFileToJpeg(file: File): Promise<{
     el.src = rawDataUrl;
   });
 
-  const maxDim = 900;
+  const maxDim = 1280;
   const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
   const width = Math.max(1, Math.round((img.width || maxDim) * scale));
   const height = Math.max(1, Math.round((img.height || maxDim) * scale));
@@ -851,7 +861,7 @@ export async function compressImageFileToJpeg(file: File): Promise<{
   }
   ctx.drawImage(img, 0, 0, width, height);
 
-  const quality = 0.78;
+  const quality = 0.8;
   const webpDataUrl = canvas.toDataURL('image/webp', quality);
   const supportsWebp = webpDataUrl.startsWith('data:image/webp');
   const mimeType = supportsWebp ? 'image/webp' : 'image/jpeg';
@@ -872,6 +882,95 @@ export async function compressImageFileToJpeg(file: File): Promise<{
   return { blob, dataUrl: compressedDataUrl, mimeType, extension };
 }
 
+async function blobToRawBase64(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('Görsel okunamadı.'));
+        return;
+      }
+      const commaIdx = reader.result.indexOf(',');
+      resolve(commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result);
+    };
+    reader.onerror = () => reject(new Error('Görsel okunamadı.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function normalizeUploadMime(rawMime: string): 'image/jpeg' | 'image/png' | 'image/webp' {
+  const lower = rawMime.trim().toLowerCase();
+  if (lower === 'image/png') return 'image/png';
+  if (lower === 'image/webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+/**
+ * Uploads an EXIF-stripped compressed image Blob strictly through the server-side
+ * Gemini Vision moderation endpoint (`POST /api/media/upload`) with the caller's JWT.
+ */
+export async function uploadModeratedPhotoViaApi(
+  blob: Blob,
+  bucket: 'avatars' | 'profile-photos' = 'avatars'
+): Promise<{ ok: boolean; publicUrl?: string; path?: string; error?: string }> {
+  if (!blob || blob.size === 0) {
+    return { ok: false, error: 'Geçersiz fotoğraf dosyası.' };
+  }
+  if (blob.size > MAX_PROFILE_PHOTO_BYTES) {
+    return { ok: false, error: 'Fotoğraf boyutu en fazla 5 MB olabilir.' };
+  }
+
+  try {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (sessionError || !accessToken) {
+      return { ok: false, error: 'Fotoğraf yüklemek için oturum açık olmalıdır.' };
+    }
+
+    const fileBase64 = await blobToRawBase64(blob);
+    const mimeType = normalizeUploadMime(blob.type || 'image/jpeg');
+
+    const response = await fetch('/api/media/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        bucket,
+        fileBase64,
+        mimeType,
+      }),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      publicUrl?: string;
+      path?: string;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.publicUrl) {
+      return {
+        ok: false,
+        error:
+          payload.error ||
+          (response.status === 422
+            ? 'Uygunsuz veya sakıncalı fotoğraf yüklenemez.'
+            : 'Fotoğraf depolama alanına yüklenemedi. Lütfen tekrar dene.'),
+      };
+    }
+
+    const publicUrl = resolveAvatarUrl(payload.publicUrl) ?? payload.publicUrl;
+    return { ok: true, publicUrl, path: payload.path };
+  } catch (err) {
+    console.error('uploadModeratedPhotoViaApi exception:', err);
+    return {
+      ok: false,
+      error: 'Fotoğraf yüklenirken bağlantı hatası oluştu. Lütfen tekrar dene.',
+    };
+  }
+}
+
 export async function uploadProfileAvatarToSupabase(
   userId: string,
   file: File,
@@ -888,37 +987,8 @@ export async function uploadProfileAvatarToSupabase(
   }
 
   try {
-    const { blob, mimeType, extension } = await compressImageFileToJpeg(file);
-    if (blob.size > MAX_PROFILE_PHOTO_BYTES) {
-      return { ok: false, error: 'Fotoğraf boyutu en fazla 5 MB olabilir.' };
-    }
-    const filePath = `${supabaseUserId}/avatar-${Date.now()}.${extension}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from('avatars')
-      .upload(filePath, blob, {
-        contentType: mimeType,
-        upsert: true,
-      });
-
-    if (uploadError) {
-      console.error('Supabase Storage avatars upload error:', uploadError);
-      return {
-        ok: false,
-        error: extractTurkishRpcError(
-          uploadError,
-          'Fotoğraf depolama alanına yüklenemedi. Lütfen tekrar dene.'
-        ),
-      };
-    }
-
-    const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-    const publicUrl = resolveAvatarUrl(data?.publicUrl);
-    if (!publicUrl) {
-      return { ok: false, error: 'Fotoğraf bağlantısı oluşturulamadı.' };
-    }
-
-    return { ok: true, publicUrl };
+    const { blob } = await compressImageFileToJpeg(file);
+    return await uploadModeratedPhotoViaApi(blob, 'avatars');
   } catch (err) {
     console.error('uploadProfileAvatarToSupabase exception:', err);
     return {
@@ -928,37 +998,26 @@ export async function uploadProfileAvatarToSupabase(
   }
 }
 
+export async function uploadCompressedPhotoBlobWithResult(
+  userId: string,
+  blob: Blob,
+  bucket: 'avatars' | 'profile-photos' = 'avatars'
+): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Fotoğraf yüklemek için oturum açık olmalıdır.' };
+  }
+  return uploadModeratedPhotoViaApi(blob, bucket);
+}
+
 export async function uploadCompressedPhotoBlobToSupabase(
   userId: string,
   blob: Blob,
   _fallbackDataUrl: string,
-  slotIndex = 0
+  _slotIndex = 0
 ): Promise<string | null> {
-  const supabaseUserId = toSupabaseUuid(userId);
-  if (!supabaseUserId) return null;
-  try {
-    const isWebp = blob.type === 'image/webp';
-    const ext = isWebp ? 'webp' : 'jpg';
-    const contentType = isWebp ? 'image/webp' : 'image/jpeg';
-    const filePath = `${supabaseUserId}/avatar-${Date.now()}-${slotIndex}.${ext}`;
-    const { error: uploadError } = await supabase.storage
-      .from('avatars')
-      .upload(filePath, blob, {
-        contentType,
-        upsert: true,
-      });
-
-    if (uploadError) {
-      console.error('Supabase Storage avatars blob upload error:', uploadError);
-      return null;
-    }
-
-    const { data } = supabase.storage.from('avatars').getPublicUrl(filePath);
-    return resolveAvatarUrl(data?.publicUrl);
-  } catch (err) {
-    console.error('uploadCompressedPhotoBlobToSupabase exception:', err);
-    return null;
-  }
+  const result = await uploadCompressedPhotoBlobWithResult(userId, blob, 'avatars');
+  return result.ok && result.publicUrl ? result.publicUrl : null;
 }
 
 export async function clearMyLocationInSupabase(_userId?: string): Promise<void> {
@@ -1321,6 +1380,80 @@ export async function sendMeetupRequestRpc(
   }
 }
 
+export async function muteMeetupRequesterRpc(
+  senderId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const senderUuid = toSupabaseUuid(senderId);
+  if (!senderUuid) return { ok: false, error: 'Kullanıcı kimliği bulunamadı.' };
+
+  try {
+    const { error } = await supabase.rpc('mute_meetup_requester', {
+      p_sender_id: senderUuid,
+    });
+    if (error) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'İstek kapatılamadı. Lütfen tekrar dene.'),
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'İstek kapatılamadı. Lütfen tekrar dene.'),
+    };
+  }
+}
+
+export async function setActiveChatScreenRpc(
+  matchId: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { error } = await supabase.rpc('set_active_chat_screen', {
+      p_match_id: matchId && matchId.trim() ? matchId.trim() : null,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Active chat status failed',
+    };
+  }
+}
+
+/**
+ * Mobile-safe `keepalive: true` RPC beacon to immediately clear/update `set_active_chat_screen`
+ * on `visibilitychange` (hidden), `pagehide`, or unmount without browser cancellation.
+ */
+export function sendActiveChatScreenKeepalive(
+  matchId: string | null,
+  accessToken: string | null
+): void {
+  if (!isSupabaseConfigured || !accessToken || typeof fetch === 'undefined') return;
+  const endpoint = `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/rpc/set_active_chat_screen`;
+  try {
+    void fetch(endpoint, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        p_match_id: matchId && matchId.trim() ? matchId.trim() : null,
+      }),
+    }).catch(() => {
+      // fail-silent on background teardown
+    });
+  } catch {
+    // ignore fetch teardown errors
+  }
+}
+
 export async function redeemPremiumCodeRpc(
   code: string
 ): Promise<{ ok: boolean; message: string }> {
@@ -1500,6 +1633,10 @@ export async function fetchActiveMatchesFromSupabase(
       extended_once?: boolean | null;
       extension_requested_by?: string | null;
       chat_theme?: string | null;
+      chat_theme_a?: string | null;
+      chat_theme_b?: string | null;
+      deleted_by_a_at?: string | null;
+      deleted_by_b_at?: string | null;
     };
 
     const { rows: matchRows, error } = await selectRowsWithMissingColumnFallback<RawMatchRow>(
@@ -1513,6 +1650,10 @@ export async function fetchActiveMatchesFromSupabase(
         'timer_started_at',
         'extended_once',
         'extension_requested_by',
+        'chat_theme_a',
+        'chat_theme_b',
+        'deleted_by_a_at',
+        'deleted_by_b_at',
         'chat_theme',
       ],
       (cols) =>
@@ -1526,7 +1667,12 @@ export async function fetchActiveMatchesFromSupabase(
 
     const nowMs = Date.now();
     const myMatches = matchRows.filter((row) => {
-      if (row.user_a !== supabaseUserId && row.user_b !== supabaseUserId) return false;
+      const isUserA = row.user_a === supabaseUserId;
+      const isUserB = row.user_b === supabaseUserId;
+      if (!isUserA && !isUserB) return false;
+      // Exclude chats soft-deleted by the signed-in caller
+      if (isUserA && row.deleted_by_a_at) return false;
+      if (isUserB && row.deleted_by_b_at) return false;
       // Keep matches whose timer hasn't started yet (timer_started_at === null) OR haven't expired
       if (row.timer_started_at === null) return true;
       if (!row.expires_at) return true;
@@ -1564,6 +1710,7 @@ export async function fetchActiveMatchesFromSupabase(
         edited_at?: string | null;
         is_deleted?: boolean | null;
         is_pinned?: boolean | null;
+        reply_to_id?: string | null;
       };
 
       const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMessageRow>(
@@ -1581,6 +1728,7 @@ export async function fetchActiveMatchesFromSupabase(
           'edited_at',
           'is_deleted',
           'is_pinned',
+          'reply_to_id',
         ],
         (cols) =>
           supabase
@@ -1610,6 +1758,7 @@ export async function fetchActiveMatchesFromSupabase(
             editedAt: raw.edited_at ?? null,
             isDeleted,
             isPinned: isDeleted ? false : Boolean(raw.is_pinned),
+            replyToId: raw.reply_to_id ? String(raw.reply_to_id) : null,
           });
           messagesByMatch.set(matchKey, list);
         }
@@ -1618,7 +1767,8 @@ export async function fetchActiveMatchesFromSupabase(
 
     return myMatches.map((row) => {
       const matchId = String(row.id);
-      const peerId = row.user_a === supabaseUserId ? String(row.user_b) : String(row.user_a);
+      const isUserA = row.user_a === supabaseUserId;
+      const peerId = isUserA ? String(row.user_b) : String(row.user_a);
       const peer = peerMap.get(peerId);
       const peerGender = normalizeGender(peer?.gender);
       const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
@@ -1630,6 +1780,8 @@ export async function fetchActiveMatchesFromSupabase(
             : undefined;
       const expiresMs = row.expires_at ? Date.parse(row.expires_at) : createdMs + MATCH_TTL_MS;
       const matchMessages = messagesByMatch.get(matchId) ?? [];
+      const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
+      const resolvedTheme = normalizeChatThemeKey(myThemeRaw ?? 'default');
 
       return {
         id: matchId,
@@ -1649,7 +1801,10 @@ export async function fetchActiveMatchesFromSupabase(
         expiresAt: Number.isFinite(expiresMs) ? expiresMs : Date.now() + MATCH_TTL_MS,
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
-        chatTheme: normalizeChatThemeKey(row.chat_theme),
+        isCurrentUserA: isUserA,
+        chatThemeA: normalizeChatThemeKey(row.chat_theme_a),
+        chatThemeB: normalizeChatThemeKey(row.chat_theme_b),
+        chatTheme: resolvedTheme,
         unreadCount: 0,
         messages: matchMessages,
         anomalyWarningActive: false,
@@ -1786,17 +1941,29 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
   }
 }
 
-export async function endMatchChatInSupabase(matchId: string): Promise<{ ok: boolean; error?: string }> {
+export async function deleteMyChatRpc(matchId: string): Promise<{ ok: boolean; error?: string }> {
   if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
   try {
-    const { error } = await supabase.from('matches').delete().eq('id', matchId);
+    const { error } = await supabase.rpc('delete_my_chat', {
+      p_match_id: matchId,
+    });
     if (error) {
-      return { ok: false, error: error.message };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Sohbet silinemedi. Lütfen tekrar dene.'),
+      };
     }
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Sohbet sonlandırılamadı.' };
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Sohbet silinemedi. Lütfen tekrar dene.'),
+    };
   }
+}
+
+export async function endMatchChatInSupabase(matchId: string): Promise<{ ok: boolean; error?: string }> {
+  return deleteMyChatRpc(matchId);
 }
 
 export function normalizeChatThemeKey(raw?: string | null): 'default' | 'midnight' | 'ocean' | 'sunset' | 'forest' | 'rose' {
@@ -1834,6 +2001,7 @@ export async function fetchMatchMessagesFromSupabase(
       edited_at?: string | null;
       is_deleted?: boolean | null;
       is_pinned?: boolean | null;
+      reply_to_id?: string | null;
     };
 
     const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMatchMessageRow>(
@@ -1851,6 +2019,7 @@ export async function fetchMatchMessagesFromSupabase(
         'edited_at',
         'is_deleted',
         'is_pinned',
+        'reply_to_id',
       ],
       (cols) =>
         supabase
@@ -1890,6 +2059,7 @@ export async function fetchMatchMessagesFromSupabase(
         editedAt: row.edited_at ?? null,
         isDeleted,
         isPinned: isDeleted ? false : Boolean(row.is_pinned),
+        replyToId: row.reply_to_id ? String(row.reply_to_id) : null,
         anomalyTriggered: anomalyScan.triggered,
         anomalyTriggers: anomalyScan.matchedTriggers,
         scamWarningTriggered: scamScan.detected,
@@ -1905,6 +2075,7 @@ export async function sendMessageToSupabase(params: {
   matchId: string;
   senderId: string;
   body: string;
+  replyToId?: string | null;
 }): Promise<{ ok: boolean; id?: string; deliveredAt?: string; error?: string }> {
   const senderUuid = toSupabaseUuid(params.senderId);
   if (!senderUuid) return { ok: false, error: 'Oturum bilgisi bulunamadı.' };
@@ -1920,6 +2091,7 @@ export async function sendMessageToSupabase(params: {
       delivered_at: nowIso,
       is_read: false,
       read_at: null,
+      ...(params.replyToId ? { reply_to_id: params.replyToId } : {}),
     };
 
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -2433,7 +2605,7 @@ export async function fetchAllBlockedPeerIdsFromSupabase(userId: string): Promis
 export async function blockAndReportUserInSupabase(params: {
   reporterId: string;
   targetId: string;
-  reason: ReportCategoryId;
+  reason: ReportCategoryId | string;
   matchId?: string;
 }): Promise<void> {
   await reportUserInSupabase({

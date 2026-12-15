@@ -1,6 +1,7 @@
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  BellOff,
   Briefcase,
   Check,
   CheckCheck,
@@ -19,6 +20,7 @@ import {
   formatRelativeTurkishTime,
   isInAppNotificationVisible,
 } from '../services/notificationService';
+import { useSwipeBack } from '../hooks/useSwipeBack';
 import { SafePortrait } from './SafePortrait';
 
 interface NotificationsScreenProps {
@@ -27,10 +29,12 @@ interface NotificationsScreenProps {
   loading?: boolean;
   onAcceptRequest: (notification: AppNotification) => Promise<void>;
   onRejectRequest: (notification: AppNotification) => Promise<void>;
+  onMuteRequester?: (notification: AppNotification) => Promise<void>;
   onOpenNotification: (notification: AppNotification) => void;
   onDeleteNotification: (notificationId: string) => void;
   onMarkAllRead: () => void;
   onClearAllNotifications: () => void;
+  onSwipeBack?: () => void;
 }
 
 const SWIPE_REVEAL_PX = -78;
@@ -42,6 +46,7 @@ function SwipeableNotificationRow({
   isBusy,
   onAccept,
   onReject,
+  onMuteRequester,
   onOpen,
   onDelete,
 }: {
@@ -50,6 +55,7 @@ function SwipeableNotificationRow({
   isBusy: boolean;
   onAccept: () => void;
   onReject: () => void;
+  onMuteRequester?: () => void;
   onOpen: () => void;
   onDelete: () => void;
 }) {
@@ -261,34 +267,49 @@ function SwipeableNotificationRow({
           </div>
         </div>
 
-        {/* Inline Accept / Reject buttons for pending meetup requests */}
+        {/* Inline Accept / Reject + Mute Requester buttons for incoming meetup requests */}
         {isPendingRequest && (
-          <div className="mt-3 pt-2.5 border-t border-slate-200/75 dark:border-white/[0.06] grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={isBusy}
-              data-testid={`notif-reject-${item.id}`}
-              onClick={onReject}
-              className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:border-white/12 text-xs font-semibold dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={2.3} />
-              <span>Reddet</span>
-            </button>
+          <div className="mt-3 pt-2.5 border-t border-slate-200/75 dark:border-white/[0.06] space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                data-testid={`notif-reject-${item.id}`}
+                onClick={onReject}
+                className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:border-white/12 text-xs font-semibold dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={2.3} />
+                <span>Reddet</span>
+              </button>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              data-testid={`notif-accept-${item.id}`}
-              onClick={onAccept}
-              className="min-h-[40px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
-            >
-              {isBusy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Check className="w-3.5 h-3.5" strokeWidth={2.6} />
-              )}
-              <span>Kabul Et</span>
-            </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                data-testid={`notif-accept-${item.id}`}
+                onClick={onAccept}
+                className="min-h-[40px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
+              >
+                {isBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" strokeWidth={2.6} />
+                )}
+                <span>Kabul Et</span>
+              </button>
+            </div>
+
+            {onMuteRequester && item.actorId && (
+              <button
+                type="button"
+                disabled={isBusy}
+                data-testid={`notif-mute-requester-${item.id}`}
+                onClick={onMuteRequester}
+                className="w-full min-h-[34px] px-3 rounded-xl bg-rose-50/70 hover:bg-rose-100/80 border border-rose-200/80 text-rose-700 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 dark:border-rose-400/25 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <BellOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
+                <span>Bu kişiden istek alma</span>
+              </button>
+            )}
           </div>
         )}
       </article>
@@ -302,14 +323,22 @@ export function NotificationsScreen({
   loading = false,
   onAcceptRequest,
   onRejectRequest,
+  onMuteRequester,
   onOpenNotification,
   onDeleteNotification,
   onMarkAllRead,
   onClearAllNotifications,
+  onSwipeBack,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useSwipeBack({
+    enabled: Boolean(onSwipeBack),
+    historyKey: 'notifications',
+    onSwipeBack: () => onSwipeBack?.(),
+  });
 
   const visibleNotifications = notifications.filter((item) => isInAppNotificationVisible(item));
   const unreadCount = visibleNotifications.reduce((acc, item) => (item.isRead ? acc : acc + 1), 0);
@@ -339,14 +368,19 @@ export function NotificationsScreen({
     };
   }, [menuOpen]);
 
-  const handleAction = async (notification: AppNotification, action: 'accept' | 'reject') => {
+  const handleAction = async (
+    notification: AppNotification,
+    action: 'accept' | 'reject' | 'mute'
+  ) => {
     if (processingId) return;
     setProcessingId(notification.id);
     try {
       if (action === 'accept') {
         await onAcceptRequest(notification);
-      } else {
+      } else if (action === 'reject') {
         await onRejectRequest(notification);
+      } else if (action === 'mute' && onMuteRequester) {
+        await onMuteRequester(notification);
       }
     } finally {
       setProcessingId(null);
@@ -463,6 +497,9 @@ export function NotificationsScreen({
               isBusy={processingId === item.id}
               onAccept={() => void handleAction(item, 'accept')}
               onReject={() => void handleAction(item, 'reject')}
+              onMuteRequester={
+                onMuteRequester ? () => void handleAction(item, 'mute') : undefined
+              }
               onOpen={() => onOpenNotification(item)}
               onDelete={() => onDeleteNotification(item.id)}
             />

@@ -2,6 +2,7 @@ import {
   memo,
   type FormEvent,
   type KeyboardEvent,
+  type TouchEvent as ReactTouchEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -15,6 +16,8 @@ import {
   ChevronDown,
   ChevronLeft,
   Clock,
+  Copy,
+  ExternalLink,
   Flag,
   Loader2,
   Lock,
@@ -28,6 +31,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Reply,
   Send,
   ShieldCheck,
   Trash2,
@@ -63,6 +67,19 @@ import {
   type ChatViewportLayoutState,
 } from '../utils/chatViewport';
 import { SafePortrait } from './SafePortrait';
+import { copyTextToClipboard } from '../utils/inAppBrowser';
+import { supabase } from '../lib/supabase';
+import {
+  sendActiveChatScreenKeepalive,
+  setActiveChatScreenRpc,
+} from '../services/betaSupabaseService';
+import { useSwipeBack } from '../hooks/useSwipeBack';
+import {
+  classifyLinkRisk,
+  extractMessageLinkSegments,
+  validateUserTextSafety,
+  type LinkRiskAssessment,
+} from '../utils/contentSafety';
 
 const CHAT_WALLPAPER_DARK_SVG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160' fill='none'%3E%3Cg stroke='%2300E5FF' stroke-opacity='0.045' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='34' cy='34' r='11'/%3E%3Ccircle cx='34' cy='34' r='5'/%3E%3Cpath d='M118 24c-5.5 0-10 4.2-10 9.5 0 7.2 10 16.5 10 16.5s10-9.3 10-16.5c0-5.3-4.5-9.5-10-9.5z'/%3E%3Ccircle cx='118' cy='33.5' r='3'/%3E%3Cpath d='M26 112h16v9a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-9z'/%3E%3Cpath d='M42 114h3a3 3 0 0 1 0 6h-3'/%3E%3Cpath d='M104 114a10 10 0 0 1 10-10h10a10 10 0 0 1 0 20h-4l-6 5v-5a10 10 0 0 1-10-10z'/%3E%3C/g%3E%3C/svg%3E")`;
 
@@ -169,7 +186,8 @@ const CHAT_THEME_LIST: ChatThemePreset[] = [
   CHAT_THEME_PRESETS.rose,
 ];
 
-const MAX_EDIT_MESSAGE_LENGTH = 1000;
+const MAX_CHAT_MESSAGE_LENGTH = 10000;
+const MAX_EDIT_MESSAGE_LENGTH = 10000;
 
 const MessageReceiptTicks = memo(function MessageReceiptTicks({
   status,
@@ -242,7 +260,7 @@ const ChatCountdownPill = memo(function ChatCountdownPill({
         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] tabular-nums shrink-0"
       >
         <Clock className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
-        <span>30:00</span>
+        <span>10:00</span>
       </span>
     );
   }
@@ -302,27 +320,76 @@ function ReminderIcon({ icon }: { icon: SafetyReminderIconKey }) {
   }
 }
 
+function MessageTextWithSafeLinks({
+  text,
+  isMine,
+  onOpenLinkWarning,
+}: {
+  text: string;
+  isMine: boolean;
+  onOpenLinkWarning: (href: string) => void;
+}) {
+  const segments = useMemo(() => extractMessageLinkSegments(text), [text]);
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.type === 'link' && segment.href ? (
+          <button
+            key={`${index}-${segment.href}`}
+            type="button"
+            data-testid="chat-message-link-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (segment.href) {
+                onOpenLinkWarning(segment.href);
+              }
+            }}
+            className={`inline underline underline-offset-2 break-all text-left font-medium cursor-pointer ${
+              isMine
+                ? 'text-cyan-200 hover:text-white'
+                : 'text-cyan-700 hover:text-cyan-900 dark:text-[#00E5FF] dark:hover:text-cyan-200'
+            }`}
+          >
+            {segment.text}
+          </button>
+        ) : (
+          <span key={index}>{segment.text}</span>
+        )
+      )}
+    </>
+  );
+}
+
 const ChatMessageBubble = memo(function ChatMessageBubble({
   item,
   isMine,
   theme,
   canOpenActions,
   highlighted,
+  quotedMessage,
+  quotedAuthorLabel,
   onOpenActions,
   onOpenReport,
+  onJumpToMessage,
+  onOpenLinkWarning,
 }: {
   item: GroupedMessageMeta;
   isMine: boolean;
   theme: ChatThemePreset;
   canOpenActions: boolean;
   highlighted: boolean;
+  quotedMessage?: ChatMessage | null;
+  quotedAuthorLabel?: string;
   onOpenActions: (msg: ChatMessage) => void;
   onOpenReport: () => void;
+  onJumpToMessage: (messageId: string) => void;
+  onOpenLinkWarning: (href: string) => void;
 }) {
   const { message: msg, isFirstInGroup, isLastInGroup, isEmojiOnly } = item;
   const isDeleted = Boolean(msg.isDeleted);
   const isPinned = Boolean(msg.isPinned) && !isDeleted;
   const isEdited = Boolean(msg.editedAt) && !isDeleted;
+  const hasReplyQuote = Boolean(msg.replyToId) && !isDeleted;
   const hasText = !isDeleted && Boolean(msg.text && msg.text.trim().length > 0);
 
   const spacingClass = isFirstInGroup ? 'mt-2' : 'mt-1';
@@ -345,7 +412,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
     minute: '2-digit',
   });
 
-  const isCompactTextBubble = hasText && !isEmojiOnly && !isEdited && !isPinned;
+  const isCompactTextBubble = hasText && !isEmojiOnly && !isEdited && !isPinned && !hasReplyQuote;
 
   const longPressTimerRef = useRef<number | null>(null);
   const cancelLongPress = () => {
@@ -414,8 +481,12 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             </div>
           ) : isCompactTextBubble ? (
             <>
-              <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words">
-                {msg.text}
+              <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words select-text">
+                <MessageTextWithSafeLinks
+                  text={msg.text ?? ''}
+                  isMine={isMine}
+                  onOpenLinkWarning={onOpenLinkWarning}
+                />
                 <span
                   aria-hidden="true"
                   className={`inline-block align-bottom ${isMine ? 'w-[50px]' : 'w-[34px]'}`}
@@ -444,15 +515,51 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
                 </div>
               )}
 
+              {hasReplyQuote && (
+                <button
+                  type="button"
+                  data-testid={`chat-reply-quote-${msg.id}`}
+                  onClick={() => {
+                    if (quotedMessage) {
+                      onJumpToMessage(quotedMessage.id);
+                    }
+                  }}
+                  className={`w-full mb-1.5 rounded-xl px-2.5 py-1.5 text-left border-l-2 transition-colors ${
+                    isMine
+                      ? 'bg-white/12 hover:bg-white/18 border-cyan-300 text-white'
+                      : 'bg-slate-100/90 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] border-cyan-500 dark:border-[#00E5FF] text-slate-800 dark:text-[#E2E8F0]'
+                  } ${quotedMessage ? 'cursor-pointer' : 'cursor-default'}`}
+                >
+                  <p className="text-[10px] font-bold opacity-85 truncate">
+                    {quotedAuthorLabel ?? 'Mesaj'}
+                  </p>
+                  <p
+                    className={`text-[11px] truncate mt-0.5 ${
+                      quotedMessage?.isDeleted ? 'italic opacity-75' : 'opacity-90'
+                    }`}
+                  >
+                    {quotedMessage
+                      ? quotedMessage.isDeleted
+                        ? 'Bu mesaj silindi'
+                        : quotedMessage.text || 'Mesaj'
+                      : 'Alıntılanan mesaj'}
+                  </p>
+                </button>
+              )}
+
               {hasText && (
                 <p
                   className={
                     isEmojiOnly
-                      ? 'text-2xl leading-snug tracking-wide'
-                      : 'text-[13.5px] leading-snug whitespace-pre-wrap break-words'
+                      ? 'text-2xl leading-snug tracking-wide select-text'
+                      : 'text-[13.5px] leading-snug whitespace-pre-wrap break-words select-text'
                   }
                 >
-                  {msg.text}
+                  <MessageTextWithSafeLinks
+                    text={msg.text ?? ''}
+                    isMine={isMine}
+                    onOpenLinkWarning={onOpenLinkWarning}
+                  />
                 </p>
               )}
 
@@ -514,6 +621,193 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   );
 });
 
+interface SwipeableChatListItemProps {
+  match: MatchThread;
+  peerDisplayName: string;
+  isWaitingStart: boolean;
+  remainingMs: number;
+  urgentListTimer: boolean;
+  suspended: boolean;
+  partnerOnline: boolean;
+  lastMsg?: ChatMessage;
+  onSelect: () => void;
+  onRequestDelete: () => void;
+}
+
+const SWIPE_DELETE_REVEAL_PX = 88;
+
+const SwipeableChatListItem = memo(function SwipeableChatListItem({
+  match,
+  peerDisplayName,
+  isWaitingStart,
+  remainingMs,
+  urgentListTimer,
+  suspended,
+  partnerOnline,
+  lastMsg,
+  onSelect,
+  onRequestDelete,
+}: SwipeableChatListItemProps) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const touchStartRef = useRef<{ x: number; y: number; baseOffset: number } | null>(null);
+  const swipedRef = useRef(false);
+
+  const handleTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    swipedRef.current = false;
+    touchStartRef.current = { x: t.clientX, y: t.clientY, baseOffset: offsetX };
+  };
+
+  const handleTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!isDragging && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+      touchStartRef.current = null;
+      return;
+    }
+    if (Math.abs(dx) > 8) {
+      swipedRef.current = true;
+      setIsDragging(true);
+      const next = Math.max(-SWIPE_DELETE_REVEAL_PX, Math.min(0, start.baseOffset + dx));
+      setOffsetX(next);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (!touchStartRef.current) return;
+    touchStartRef.current = null;
+    setIsDragging(false);
+    setOffsetX((prev) => (prev < -SWIPE_DELETE_REVEAL_PX / 2 ? -SWIPE_DELETE_REVEAL_PX : 0));
+  };
+
+  return (
+    <div
+      data-swipe-ignore="true"
+      className="relative rounded-2xl overflow-hidden bg-[#EF4444]"
+    >
+      {/* Revealed Delete Action behind card */}
+      <button
+        type="button"
+        data-testid={`chat-list-swipe-delete-${match.id}`}
+        onClick={() => {
+          setOffsetX(0);
+          onRequestDelete();
+        }}
+        className="absolute inset-y-0 right-0 w-[88px] bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer"
+      >
+        <Trash2 className="w-4 h-4" strokeWidth={2.2} />
+        <span>Sohbeti Sil</span>
+      </button>
+
+      {/* Foreground Chat Row */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: isDragging ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        className="relative z-10 w-full rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151A30] border border-slate-200/80 dark:border-white/[0.08] p-3 flex items-center gap-3"
+      >
+        <button
+          type="button"
+          data-testid={`chat-list-item-${match.id}`}
+          onClick={() => {
+            if (swipedRef.current) {
+              swipedRef.current = false;
+              return;
+            }
+            if (offsetX < 0) {
+              setOffsetX(0);
+              return;
+            }
+            onSelect();
+          }}
+          className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+        >
+          <div className="relative shrink-0">
+            <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
+              <SafePortrait
+                src={match.avatarSrc}
+                alt={peerDisplayName}
+                initials={peerDisplayName.slice(0, 1)}
+                loading="lazy"
+              />
+            </div>
+            {partnerOnline && (
+              <span
+                data-testid={`chat-list-online-dot-${match.id}`}
+                aria-label="Çevrimiçi"
+                className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#101426]"
+              />
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                data-testid={`chat-list-peer-name-${match.id}`}
+                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+              >
+                {peerDisplayName}
+              </span>
+              <span
+                className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                  isWaitingStart
+                    ? 'text-slate-500 dark:text-[#94A3B8]'
+                    : urgentListTimer
+                      ? 'text-amber-600 dark:text-[#FBBF24]'
+                      : 'text-cyan-600 dark:text-[#00E5FF]'
+                }`}
+              >
+                {isWaitingStart ? 'Hazır · 10:00' : formatChatCountdown(remainingMs)}
+              </span>
+            </div>
+            <p
+              data-testid={`chat-list-preview-${match.id}`}
+              className="text-xs text-slate-500 dark:text-[#94A3B8] truncate mt-0.5"
+            >
+              {suspended
+                ? 'Güvenlik incelemesi nedeniyle kilitli'
+                : lastMsg
+                  ? formatChatListLastMessagePreview(lastMsg)
+                  : 'Karşılıklı onay! İlk mesajı gönder.'}
+            </p>
+          </div>
+
+          {match.unreadCount > 0 && (
+            <span className="w-5 h-5 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums">
+              {match.unreadCount}
+            </span>
+          )}
+        </button>
+
+        {/* Accessible direct delete button for desktop / non-swipe users */}
+        <button
+          type="button"
+          data-testid={`chat-list-delete-btn-${match.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRequestDelete();
+          }}
+          aria-label="Sohbeti sil"
+          title="Sohbeti sil"
+          className="w-8 h-8 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 dark:text-[#64748B] dark:hover:text-[#F87171] dark:hover:bg-[#EF4444]/15 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        >
+          <Trash2 className="w-3.5 h-3.5" strokeWidth={2.1} />
+        </button>
+      </div>
+    </div>
+  );
+});
+
 interface ChatScreenProps {
   matches: MatchThread[];
   profiles: NearbyProfileRecord[];
@@ -529,7 +823,8 @@ interface ChatScreenProps {
   onDismissExpiredNotice: () => void;
   onSendMessage: (
     matchId: string,
-    text: string
+    text: string,
+    replyToId?: string | null
   ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
   onEditMessage?: (
     matchId: string,
@@ -556,6 +851,7 @@ interface ChatScreenProps {
     note: string
   ) => Promise<boolean | void> | boolean | void;
   onBlockUser: (match: MatchThread) => Promise<void> | void;
+  onNotify?: (message: string) => void;
   onGoToRadar: () => void;
 }
 
@@ -581,6 +877,7 @@ export function ChatScreen({
   onEndChat,
   onReportUser,
   onBlockUser,
+  onNotify,
   onGoToRadar,
 }: ChatScreenProps) {
   const [draft, setDraft] = useState('');
@@ -593,8 +890,10 @@ export function ChatScreen({
     {}
   );
 
-  // Chats List ("Sohbetler") Safety Reminders Modal
+  // Chats List ("Sohbetler") Safety Reminders Modal + Swipe Delete Target
   const [safetyRemindersModalOpen, setSafetyRemindersModalOpen] = useState(false);
+  const [listDeleteTarget, setListDeleteTarget] = useState<MatchThread | null>(null);
+  const [submittingListDelete, setSubmittingListDelete] = useState(false);
 
   // Active Chat Three-Dot Menu + End Chat / Report / Follow-Up Block / Block Modals
   const [menuOpen, setMenuOpen] = useState(false);
@@ -611,10 +910,12 @@ export function ChatScreen({
   const [requestingExtension, setRequestingExtension] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
 
-  // Chat Theme Picker + Message Edit / Delete / Pin state
+  // Chat Theme Picker + Reply + Link Warning + Message Edit / Delete / Pin state
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [updatingTheme, setUpdatingTheme] = useState(false);
   const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null);
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [pendingLinkWarning, setPendingLinkWarning] = useState<LinkRiskAssessment | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
@@ -748,12 +1049,12 @@ export function ChatScreen({
     };
   }, [activeMatchId, syncVisualViewport]);
 
-  // Auto-grow textarea cleanly up to 4 lines (~104px)
+  // Auto-grow textarea cleanly up to 5 lines (~128px) with internal vertical scrolling beyond that
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(104, Math.max(40, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(128, Math.max(40, el.scrollHeight))}px`;
   }, [draft, activeMatchId]);
 
   const scrollToBottom = useCallback((smooth = true) => {
@@ -808,6 +1109,8 @@ export function ChatScreen({
     setMenuOpen(false);
     setThemeMenuOpen(false);
     setActionMessage(null);
+    setReplyingTo(null);
+    setPendingLinkWarning(null);
     setEditingMessage(null);
     setEditDraft('');
     setEditError(null);
@@ -819,6 +1122,97 @@ export function ChatScreen({
     setBlockModalOpen(false);
     setIsNearBottom(true);
   }, [activeMatchId]);
+
+  // Keep the latest Supabase access token cached synchronously for mobile keepalive beacons
+  const latestAccessTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active) {
+        latestAccessTokenRef.current = data.session?.access_token ?? null;
+      }
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      latestAccessTokenRef.current = session?.access_token ?? null;
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // 45-second DB window active-chat push silence sync: refresh every 25s while visible,
+  // and immediately clear via `keepalive: true` on visibilitychange(hidden), pagehide, and unmount.
+  const openMatchId = activeMatch?.id ?? null;
+  useEffect(() => {
+    if (!openMatchId) return;
+
+    const isVisibleNow = () =>
+      typeof document === 'undefined' || document.visibilityState === 'visible';
+
+    if (isVisibleNow()) {
+      void setActiveChatScreenRpc(openMatchId);
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (!isVisibleNow()) return;
+      void setActiveChatScreenRpc(openMatchId);
+    }, 25_000);
+
+    const clearWithKeepalive = () => {
+      const token = latestAccessTokenRef.current;
+      if (token) {
+        sendActiveChatScreenKeepalive(null, token);
+      } else {
+        void setActiveChatScreenRpc(null);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        clearWithKeepalive();
+      } else if (document.visibilityState === 'visible') {
+        void setActiveChatScreenRpc(openMatchId);
+      }
+    };
+
+    const handlePageHide = () => {
+      clearWithKeepalive();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      clearWithKeepalive();
+    };
+  }, [openMatchId]);
+
+  useSwipeBack({
+    enabled:
+      Boolean(activeMatch) &&
+      !menuOpen &&
+      !themeMenuOpen &&
+      !actionMessage &&
+      !deletingMessage &&
+      !endChatModalOpen &&
+      !reportModalOpen &&
+      !postReportBlockPromptOpen &&
+      !blockModalOpen &&
+      !pendingLinkWarning &&
+      safetyAcknowledged,
+    historyKey: activeMatch ? `chat-room-${activeMatch.id}` : undefined,
+    onSwipeBack: () => {
+      if (!activeMatch) return;
+      onStopTyping?.(activeMatch.id);
+      onSelectMatch(null);
+    },
+  });
 
   useEffect(() => {
     return () => {
@@ -936,23 +1330,35 @@ export function ChatScreen({
     const trimmed = draft.trim();
     if (!trimmed) return;
 
+    const safetyCheck = validateUserTextSafety(trimmed);
+    if (!safetyCheck.ok) {
+      setModerationError(safetyCheck.error ?? 'Uygunsuz ifade tespit edildi.');
+      return;
+    }
+
     const modCheck = checkProfanityOrAbuse(trimmed);
     if (modCheck.blocked) {
       setModerationError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
       return;
     }
 
+    // Retain iOS WebKit virtual keyboard by focusing synchronously BEFORE any await
+    textareaRef.current?.focus({ preventScroll: true });
+
+    const replyTargetId = replyingTo?.id ?? null;
     setModerationError(null);
     onStopTyping?.(activeMatch.id);
     setSendingMessage(true);
     try {
-      const sendRes = await onSendMessage(activeMatch.id, trimmed);
+      const sendRes = await onSendMessage(activeMatch.id, trimmed, replyTargetId);
       if (sendRes && sendRes.ok === false) {
         setModerationError(sendRes.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.');
         return;
       }
       setDraft('');
+      setReplyingTo(null);
       scrollToBottom(true);
+      textareaRef.current?.focus({ preventScroll: true });
     } finally {
       setSendingMessage(false);
     }
@@ -960,6 +1366,7 @@ export function ChatScreen({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    textareaRef.current?.focus({ preventScroll: true });
     await submitCurrentMessage();
   };
 
@@ -980,8 +1387,43 @@ export function ChatScreen({
     [isChatLocked]
   );
 
+  const handleOpenLinkWarning = useCallback((href: string) => {
+    setPendingLinkWarning(classifyLinkRisk(href));
+  }, []);
+
+  const handleStartReplyMessage = (msg: ChatMessage) => {
+    setActionMessage(null);
+    setEditingMessage(null);
+    setReplyingTo(msg);
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  const handleCopyMessage = async (msg: ChatMessage) => {
+    const textToCopy = msg.text?.trim();
+    setActionMessage(null);
+    if (!textToCopy) return;
+    const copied = await copyTextToClipboard(textToCopy);
+    if (copied) {
+      onNotify?.('Mesaj kopyalandı.');
+    }
+  };
+
+  const handleConfirmDeleteChatFromList = async () => {
+    if (!listDeleteTarget || submittingListDelete) return;
+    setSubmittingListDelete(true);
+    try {
+      await onEndChat(listDeleteTarget);
+      setListDeleteTarget(null);
+    } finally {
+      setSubmittingListDelete(false);
+    }
+  };
+
   const handleStartEditMessage = (msg: ChatMessage) => {
     setActionMessage(null);
+    setReplyingTo(null);
     setEditingMessage(msg);
     setEditDraft(msg.text ?? '');
     setEditError(null);
@@ -1000,6 +1442,11 @@ export function ChatScreen({
     }
     if (trimmed.length > MAX_EDIT_MESSAGE_LENGTH) {
       setEditError(`Mesaj en fazla ${MAX_EDIT_MESSAGE_LENGTH} karakter olabilir.`);
+      return;
+    }
+    const safetyCheck = validateUserTextSafety(trimmed);
+    if (!safetyCheck.ok) {
+      setEditError(safetyCheck.error ?? 'Uygunsuz ifade tespit edildi.');
       return;
     }
     const modCheck = checkProfanityOrAbuse(trimmed);
@@ -1138,6 +1585,11 @@ export function ChatScreen({
             maxHeight: '100dvh',
           }
       : undefined;
+
+    const messagesById = new Map<string, ChatMessage>();
+    for (const m of activeMatch.messages) {
+      messagesById.set(m.id, m);
+    }
 
     return (
       <div
@@ -1359,7 +1811,7 @@ export function ChatScreen({
               className="mt-2.5 mx-auto w-fit max-w-full rounded-full bg-white/90 dark:bg-[#121829]/90 backdrop-blur-md border border-cyan-200 dark:border-[#00E5FF]/30 px-3.5 py-1.5 flex items-center gap-2 text-[11.5px] font-semibold text-slate-700 dark:text-[#E2E8F0]"
             >
               <Clock className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
-              <span>Karşı taraf katılınca 30 dk başlayacak</span>
+              <span>Karşı taraf katılınca 10 dk başlayacak</span>
             </div>
           )}
 
@@ -1370,7 +1822,7 @@ export function ChatScreen({
               className="mt-2.5 rounded-2xl bg-cyan-50/95 dark:bg-[#0F2438]/90 backdrop-blur-md border border-cyan-300 dark:border-[#00E5FF]/45 px-3 py-2.5 flex items-center justify-between gap-2.5 animate-toast-enter"
             >
               <p className="text-[11.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] leading-snug">
-                Karşı taraf sohbeti +30 dk uzatmak istiyor
+                Karşı taraf sohbeti +10 dk uzatmak istiyor
               </p>
               <button
                 type="button"
@@ -1379,7 +1831,7 @@ export function ChatScreen({
                 onClick={() => void handleTriggerExtension()}
                 className="min-h-[34px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
               >
-                {requestingExtension ? 'Onaylanıyor...' : 'Onayla (+30 dk)'}
+                {requestingExtension ? 'Onaylanıyor...' : 'Onayla (+10 dk)'}
               </button>
             </div>
           )}
@@ -1407,7 +1859,7 @@ export function ChatScreen({
                 className="min-h-[32px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-                <span>{requestingExtension ? 'Gönderiliyor...' : '+30 dk Uzat'}</span>
+                <span>{requestingExtension ? 'Gönderiliyor...' : '+10 dk Uzat'}</span>
               </button>
             </div>
           )}
@@ -1545,12 +1997,15 @@ export function ChatScreen({
                 const canOpenActions =
                   !isChatLocked &&
                   !item.message.isDeleted &&
-                  !item.message.id.startsWith('temp_out_') &&
-                  Boolean(
-                    isMine
-                      ? onEditMessage || onDeleteMessage || onTogglePinMessage
-                      : onTogglePinMessage
-                  );
+                  !item.message.id.startsWith('temp_out_');
+                const quotedMsg = item.message.replyToId
+                  ? (messagesById.get(item.message.replyToId) ?? null)
+                  : null;
+                const quotedAuthorLabel = quotedMsg
+                  ? quotedMsg.senderId === currentUserId
+                    ? 'Sen'
+                    : activeDisplayName
+                  : undefined;
                 return (
                   <ChatMessageBubble
                     key={item.message.id}
@@ -1559,8 +2014,12 @@ export function ChatScreen({
                     theme={activeThemePreset}
                     canOpenActions={canOpenActions}
                     highlighted={highlightedMessageId === item.message.id}
+                    quotedMessage={quotedMsg}
+                    quotedAuthorLabel={quotedAuthorLabel}
                     onOpenActions={handleOpenMessageActions}
                     onOpenReport={handleOpenReportModal}
+                    onJumpToMessage={handleScrollToMessage}
+                    onOpenLinkWarning={handleOpenLinkWarning}
                   />
                 );
               })}
@@ -1627,7 +2086,7 @@ export function ChatScreen({
               className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-4 py-3 flex items-center justify-center gap-2 text-xs font-semibold text-slate-600 dark:text-[#CBD5E1]"
             >
               <Lock className="w-4 h-4 text-red-500 dark:text-[#FCA5A5] shrink-0" strokeWidth={2.1} />
-              <span>30 dakikalık sohbet süresi doldu</span>
+              <span>10 dakikalık sohbet süresi doldu</span>
             </div>
           ) : (
             <>
@@ -1669,7 +2128,7 @@ export function ChatScreen({
                     }}
                     disabled={savingEdit}
                     placeholder="Mesajını düzenle..."
-                    className="w-full rounded-xl bg-slate-50 dark:bg-[#0B0F1F] border border-slate-200 dark:border-white/12 px-3 py-2 text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
+                    className="w-full max-h-[128px] overflow-y-auto rounded-xl bg-slate-50 dark:bg-[#0B0F1F] border border-slate-200 dark:border-white/12 px-3 py-2 text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
                   />
 
                   {editError && (
@@ -1711,6 +2170,31 @@ export function ChatScreen({
                 </form>
               )}
 
+              {replyingTo && !editingMessage && (
+                <div
+                  data-testid="chat-reply-preview-bar"
+                  className="rounded-2xl bg-white/95 dark:bg-[#11162B]/95 border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 animate-toast-enter"
+                >
+                  <div className="min-w-0 flex-1 border-l-2 border-cyan-500 dark:border-[#00E5FF] pl-2.5">
+                    <p className="text-[10.5px] font-bold text-cyan-700 dark:text-[#00E5FF] truncate">
+                      {replyingTo.senderId === currentUserId ? 'Sen' : activeDisplayName} yanıtlanıyor
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-[#CBD5E1] truncate mt-0.5">
+                      {replyingTo.isDeleted ? 'Bu mesaj silindi' : replyingTo.text}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="chat-reply-cancel-btn"
+                    onClick={() => setReplyingTo(null)}
+                    aria-label="Yanıtlamayı iptal et"
+                    className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  </button>
+                </div>
+              )}
+
               {moderationError && (
                 <p
                   role="alert"
@@ -1728,11 +2212,12 @@ export function ChatScreen({
                   chatViewport.isKeyboardOpen ? 'mb-1.5' : ''
                 }`}
               >
-                {/* Auto-growing Textarea (1 to 4 lines, 16px prevents iOS Safari auto-zoom) */}
+                {/* Auto-growing Textarea (up to 5 lines / 128px with scroll, 16px prevents iOS Safari auto-zoom, stays enabled during send so mobile keyboard stays open) */}
                 <textarea
                   ref={textareaRef}
                   rows={1}
                   enterKeyHint="send"
+                  maxLength={MAX_CHAT_MESSAGE_LENGTH}
                   data-testid="chat-message-input"
                   value={draft}
                   onKeyDown={handleTextareaKeyDown}
@@ -1741,7 +2226,7 @@ export function ChatScreen({
                     window.requestAnimationFrame(() => scrollToBottom(false));
                   }}
                   onChange={(e) => {
-                    const nextVal = e.target.value.slice(0, 500);
+                    const nextVal = e.target.value.slice(0, MAX_CHAT_MESSAGE_LENGTH);
                     setDraft(nextVal);
                     if (moderationError) setModerationError(null);
                     if (nextVal.trim().length > 0) {
@@ -1751,17 +2236,19 @@ export function ChatScreen({
                     }
                   }}
                   onBlur={() => onStopTyping?.(activeMatch.id)}
-                  disabled={isChatLocked || sendingMessage}
+                  disabled={isChatLocked}
                   placeholder={isPeerSuspended ? 'Sohbet kilitlendi' : 'Mesaj yaz...'}
                   aria-label="Mesaj yaz"
-                  className="flex-1 min-w-0 max-h-[104px] bg-transparent py-2 px-1 text-[16px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
+                  className="flex-1 min-w-0 max-h-[128px] overflow-y-auto bg-transparent py-2 px-1 text-[16px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
                 />
 
-                {/* Glowing Neon Send Button */}
+                {/* Glowing Neon Send Button (preventDefault on pointer/mouse down keeps mobile keyboard open) */}
                 <button
                   type="submit"
                   data-testid="chat-send-btn"
                   disabled={!canSend}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onPointerDown={(e) => e.preventDefault()}
                   aria-label="Mesaj gönder"
                   className={`w-10 h-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
                     canSend
@@ -1811,6 +2298,28 @@ export function ChatScreen({
                 </button>
               </div>
               <div className="p-2 space-y-1">
+                <button
+                  type="button"
+                  data-testid="chat-msg-action-reply"
+                  onClick={() => handleStartReplyMessage(actionMessage)}
+                  className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <Reply className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+                  <span>Yanıtla</span>
+                </button>
+
+                {actionMessage.text && actionMessage.text.trim().length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="chat-msg-action-copy"
+                    onClick={() => void handleCopyMessage(actionMessage)}
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <Copy className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2.1} />
+                    <span>Kopyala</span>
+                  </button>
+                )}
+
                 {actionMessage.senderId === currentUserId && onEditMessage && (
                   <button
                     type="button"
@@ -1859,6 +2368,112 @@ export function ChatScreen({
                     <span>Sil</span>
                   </button>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* In-App Link Security Warning Modal */}
+        {pendingLinkWarning && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-link-warning-title"
+            data-testid="chat-link-warning-modal"
+            onClick={() => setPendingLinkWarning(null)}
+            className="absolute inset-0 z-[97] bg-slate-900/55 dark:bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-amber-300 dark:border-amber-500/40 overflow-hidden animate-toast-enter"
+            >
+              <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      pendingLinkWarning.isHighRisk
+                        ? 'bg-red-50 dark:bg-[#EF4444]/18 border border-red-200 dark:border-[#EF4444]/40'
+                        : 'bg-amber-50 dark:bg-amber-500/18 border border-amber-200 dark:border-amber-500/40'
+                    }`}
+                  >
+                    <AlertTriangle
+                      className={`w-4 h-4 ${
+                        pendingLinkWarning.isHighRisk
+                          ? 'text-red-600 dark:text-[#F87171]'
+                          : 'text-amber-600 dark:text-[#FBBF24]'
+                      }`}
+                      strokeWidth={2.2}
+                    />
+                  </div>
+                  <h2
+                    id="chat-link-warning-title"
+                    className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+                  >
+                    Güvenlik Uyarısı
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingLinkWarning(null)}
+                  aria-label="Kapat"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3.5">
+                <p className="text-xs text-slate-700 dark:text-[#E2E8F0] leading-relaxed">
+                  Güvenlik Uyarısı: Bu bağlantı dolandırıcılık, sahte giriş veya virüs/zararlı dosya
+                  riski taşıyabilir. Güvenmediğin bağlantıları açma.
+                </p>
+
+                <div className="rounded-xl bg-slate-100 dark:bg-[#11162B] border border-slate-200 dark:border-white/10 px-3 py-2 text-[11.5px] font-mono text-slate-700 dark:text-[#CBD5E1] break-all">
+                  {pendingLinkWarning.href}
+                </div>
+
+                {pendingLinkWarning.isHighRisk && pendingLinkWarning.reasons.length > 0 && (
+                  <div
+                    role="alert"
+                    data-testid="chat-link-high-risk-banner"
+                    className="rounded-xl bg-red-50 dark:bg-[#EF4444]/15 border border-red-200 dark:border-[#EF4444]/40 px-3 py-2.5 space-y-1"
+                  >
+                    <p className="text-[11px] font-bold text-red-700 dark:text-[#FCA5A5]">
+                      Yüksek Riskli Bağlantı Tespit Edildi
+                    </p>
+                    {pendingLinkWarning.reasons.map((reason) => (
+                      <p key={reason} className="text-[11px] text-red-700/90 dark:text-[#FECACA]">
+                        • {reason}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    data-testid="chat-link-warning-cancel"
+                    onClick={() => setPendingLinkWarning(null)}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.08] dark:hover:bg-white/12 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-[#F8FAFC] cursor-pointer"
+                  >
+                    Vazgeç
+                  </button>
+                  <a
+                    href={pendingLinkWarning.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="chat-link-warning-open"
+                    onClick={() => setPendingLinkWarning(null)}
+                    className={`min-h-[44px] rounded-2xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold text-white transition-colors ${
+                      pendingLinkWarning.isHighRisk
+                        ? 'bg-[#EF4444] hover:bg-[#DC2626]'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                    }`}
+                  >
+                    <span>Riski Anlıyorum, Aç</span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  </a>
+                </div>
               </div>
             </div>
           </div>
@@ -2220,7 +2835,7 @@ export function ChatScreen({
                     Güvenlik ve Gizlilik Uyarısı
                   </h2>
                   <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                    30 dakikalık anlık sohbet kuralları
+                    10 dakikalık anlık sohbet kuralları
                   </p>
                 </div>
               </div>
@@ -2239,7 +2854,7 @@ export function ChatScreen({
                 </p>
                 <p>
                   • Bu sohbet{' '}
-                  <strong className="text-cyan-700 dark:text-[#00E5FF]">30 dakika sonunda otomatik silinir</strong>.
+                  <strong className="text-cyan-700 dark:text-[#00E5FF]">10 dakika sonunda otomatik silinir</strong>.
                   Şüpheli durumda sağ üstteki menüden anında şikayet edebilirsin.
                 </p>
               </div>
@@ -2302,7 +2917,7 @@ export function ChatScreen({
             className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none p-3 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
           >
             <span>
-              <strong className="text-slate-900 dark:text-[#F8FAFC]">{expiredPurgedMatchName}</strong> ile 30 dakikalık
+              <strong className="text-slate-900 dark:text-[#F8FAFC]">{expiredPurgedMatchName}</strong> ile 10 dakikalık
               sohbet süresi doldu ve temizlendi.
             </span>
             <button
@@ -2322,7 +2937,7 @@ export function ChatScreen({
             </div>
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz aktif sohbet yok</h2>
             <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5 max-w-[260px] leading-relaxed">
-              Radar&apos;da karşılıklı onay verdiğin kişilerle 30 dakikalık anlık sohbetlerin burada
+              Radar&apos;da karşılıklı onay verdiğin kişilerle 10 dakikalık anlık sohbetlerin burada
               görünür.
             </p>
             <button
@@ -2339,7 +2954,7 @@ export function ChatScreen({
             {matches.map((match) => {
               const isWaitingStart = match.timerStartedAt === null;
               const remainingMs = isWaitingStart
-                ? 30 * 60 * 1000
+                ? 10 * 60 * 1000
                 : Math.max(0, match.expiresAt - now);
               const urgentListTimer = !isWaitingStart && isWithinLastFiveMinutes(remainingMs);
               const lastMsg = match.messages[match.messages.length - 1];
@@ -2355,74 +2970,85 @@ export function ChatScreen({
               });
 
               return (
-                <button
+                <SwipeableChatListItem
                   key={match.id}
-                  type="button"
-                  data-testid={`chat-list-item-${match.id}`}
-                  onClick={() => onSelectMatch(match.id)}
-                  className="w-full rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151A30] border border-slate-200/80 dark:border-white/[0.08] p-3 flex items-center gap-3 text-left transition-colors cursor-pointer"
-                >
-                  <div className="relative shrink-0">
-                    <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
-                      <SafePortrait
-                        src={match.avatarSrc}
-                        alt={peerDisplayName}
-                        initials={peerDisplayName.slice(0, 1)}
-                        loading="lazy"
-                      />
-                    </div>
-                    {partnerOnline && (
-                      <span
-                        data-testid={`chat-list-online-dot-${match.id}`}
-                        aria-label="Çevrimiçi"
-                        className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#101426]"
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        data-testid={`chat-list-peer-name-${match.id}`}
-                        className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
-                      >
-                        {peerDisplayName}
-                      </span>
-                      <span
-                        className={`text-[11px] font-semibold tabular-nums shrink-0 ${
-                          isWaitingStart
-                            ? 'text-slate-500 dark:text-[#94A3B8]'
-                            : urgentListTimer
-                              ? 'text-amber-600 dark:text-[#FBBF24]'
-                              : 'text-cyan-600 dark:text-[#00E5FF]'
-                        }`}
-                      >
-                        {isWaitingStart ? 'Hazır · 30:00' : formatChatCountdown(remainingMs)}
-                      </span>
-                    </div>
-                    <p
-                      data-testid={`chat-list-preview-${match.id}`}
-                      className="text-xs text-slate-500 dark:text-[#94A3B8] truncate mt-0.5"
-                    >
-                      {suspended
-                        ? 'Güvenlik incelemesi nedeniyle kilitli'
-                        : lastMsg
-                          ? formatChatListLastMessagePreview(lastMsg)
-                          : 'Karşılıklı onay! İlk mesajı gönder.'}
-                    </p>
-                  </div>
-
-                  {match.unreadCount > 0 && (
-                    <span className="w-5 h-5 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums">
-                      {match.unreadCount}
-                    </span>
-                  )}
-                </button>
+                  match={match}
+                  peerDisplayName={peerDisplayName}
+                  isWaitingStart={isWaitingStart}
+                  remainingMs={remainingMs}
+                  urgentListTimer={urgentListTimer}
+                  suspended={suspended}
+                  partnerOnline={partnerOnline}
+                  lastMsg={lastMsg}
+                  onSelect={() => onSelectMatch(match.id)}
+                  onRequestDelete={() => setListDeleteTarget(match)}
+                />
               );
             })}
           </div>
         )}
       </main>
+
+      {/* Delete Chat From List Confirmation Modal (per-user soft delete) */}
+      {listDeleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="chat-list-delete-title"
+          data-testid="chat-list-delete-modal"
+          className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+        >
+          <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
+              <h2
+                id="chat-list-delete-title"
+                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]"
+              >
+                Sohbeti Sil
+              </h2>
+              <button
+                type="button"
+                onClick={() => setListDeleteTarget(null)}
+                aria-label="Kapat"
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4">
+              <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                  {resolveMatchPeerDisplayName(
+                    listDeleteTarget.displayName,
+                    profiles.find((p) => p.id === listDeleteTarget.profileId)
+                  )}
+                </strong>{' '}
+                ile olan bu sohbeti listenden silmek istediğine emin misin? Bu işlem sadece senin
+                ekranından silinir.
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="chat-list-delete-cancel-btn"
+                  onClick={() => setListDeleteTarget(null)}
+                  className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
+                >
+                  İptal
+                </button>
+                <button
+                  type="button"
+                  data-testid="chat-list-delete-confirm-btn"
+                  disabled={submittingListDelete}
+                  onClick={() => void handleConfirmDeleteChatFromList()}
+                  className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                >
+                  {submittingListDelete ? 'Siliniyor...' : 'Sohbeti Sil'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Chats List Safety Reminders Modal */}
       {safetyRemindersModalOpen && (

@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  AtSign,
   Calendar,
   Check,
   CheckCircle2,
@@ -13,18 +14,18 @@ import {
   Loader2,
   Lock,
   Mail,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import type { Gender } from '../types/radar';
 import {
   UNDERAGE_WARNING_MESSAGE,
   calculateAgeFromBirthDate,
-  checkPasswordStrength,
+  recoverPasswordWithCodeApi,
   requestPasswordReset,
-  signInWithSupabase,
+  signInWithIdentifierApi,
   signInWithSupabaseGoogle,
-  signUpWithSupabase,
-  validateBetaSignUp,
+  signUpWithUsernameApi,
   type AuthSession,
 } from '../services/authService';
 import { LEGAL_HUB_URLS } from '../services/complianceService';
@@ -35,6 +36,11 @@ import {
   hasTurkishEmailCharacters,
   translateAuthError,
 } from '../utils/authErrors';
+import {
+  normalizeUsername,
+  validateUserTextSafety,
+  validateUsername,
+} from '../utils/contentSafety';
 
 function GoogleBrandIcon() {
   return (
@@ -83,20 +89,34 @@ export function AuthScreen({
   const [tab, setTab] = useState<AuthTab>(initialTab);
 
   // Login & Forgot Password state
-  const [loginEmail, setLoginEmail] = useState('');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
+  const [forgotMethod, setForgotMethod] = useState<'code' | 'email'>('code');
   const [resetEmail, setResetEmail] = useState('');
   const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+  const [recoverUsername, setRecoverUsername] = useState('');
+  const [recoverCode, setRecoverCode] = useState('');
+  const [recoverNewPassword, setRecoverNewPassword] = useState('');
+  const [showRecoverPw, setShowRecoverPw] = useState(false);
+  const [rotatedRecoveryCode, setRotatedRecoveryCode] = useState<string | null>(null);
+  const [copiedRecoveryCode, setCopiedRecoveryCode] = useState(false);
 
-  // Step 1 Registration ("Katıl") state
+  // One-time post-signup KVKK recovery code modal state
+  const [pendingRecoveryModal, setPendingRecoveryModal] = useState<{
+    session: AuthSession;
+    recoveryCode: string;
+  } | null>(null);
+
+  // Step 1 Registration ("Katıl") state — KVKK-friendly Username + Password (no personal email required)
+  const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState<Gender | ''>('');
   const [birthDate, setBirthDate] = useState('');
-  const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPw, setShowSignupPw] = useState(false);
+  const [kvkkAccepted, setKvkkAccepted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -138,22 +158,12 @@ export function AuthScreen({
     return { isUnderage: age < 18, isFuture: false, isAdult: age >= 18 };
   }, [birthDate]);
 
-  // Real-time 5-rule strong password validation
-  const passwordStrength = useMemo(
-    () => checkPasswordStrength(signupPassword),
-    [signupPassword]
-  );
+  const usernameValidation = useMemo(() => {
+    if (!username.trim()) return { ok: false, error: undefined as string | undefined };
+    return validateUsername(username);
+  }, [username]);
 
-  const passwordRules = useMemo(
-    () => [
-      { key: 'minLength', label: 'En az 8 karakter', satisfied: passwordStrength.minLength },
-      { key: 'hasUppercase', label: '1 büyük harf (A-Z)', satisfied: passwordStrength.hasUppercase },
-      { key: 'hasLowercase', label: '1 küçük harf (a-z)', satisfied: passwordStrength.hasLowercase },
-      { key: 'hasNumber', label: '1 rakam (0-9)', satisfied: passwordStrength.hasNumber },
-      { key: 'hasSpecial', label: '1 özel karakter (!@#...)', satisfied: passwordStrength.hasSpecial },
-    ],
-    [passwordStrength]
-  );
+  const isSignupPasswordValid = signupPassword.length >= 6;
 
   const switchTab = (next: AuthTab) => {
     setTab(next);
@@ -167,22 +177,30 @@ export function AuthScreen({
     e.preventDefault();
     setError(null);
 
-    const trimmedEmail = loginEmail.trim();
-    if (hasTurkishEmailCharacters(trimmedEmail)) {
+    const trimmedIdentifier = loginIdentifier.trim().replace(/^@+/, '');
+    if (!trimmedIdentifier) {
+      setError('Lütfen kullanıcı adını veya e-posta adresini gir.');
+      return;
+    }
+    if (trimmedIdentifier.includes('@') && hasTurkishEmailCharacters(trimmedIdentifier)) {
       setError(TURKISH_EMAIL_CHAR_ERROR);
+      return;
+    }
+    if (!loginPassword) {
+      setError('Lütfen şifreni gir.');
       return;
     }
 
     setSubmitting(true);
 
-    const res = await signInWithSupabase({
-      email: trimmedEmail,
+    const res = await signInWithIdentifierApi({
+      identifier: trimmedIdentifier,
       password: loginPassword,
     });
 
     setSubmitting(false);
     if (!res.ok || !res.session) {
-      setError(translateAuthError(res.error, trimmedEmail));
+      setError(res.error || 'Kullanıcı adı veya şifre hatalı.');
       return;
     }
 
@@ -193,6 +211,40 @@ export function AuthScreen({
     e.preventDefault();
     setError(null);
     setResetSuccess(null);
+
+    if (forgotMethod === 'code') {
+      const cleanUser = recoverUsername.trim().replace(/^@+/, '').toLowerCase();
+      const cleanCode = recoverCode.trim().toUpperCase();
+      if (!cleanUser || !cleanCode) {
+        setError('Lütfen kullanıcı adını ve kurtarma kodunu gir.');
+        return;
+      }
+      if (recoverNewPassword.length < 6) {
+        setError('Yeni şifre en az 6 karakter olmalıdır.');
+        return;
+      }
+
+      setSubmitting(true);
+      const res = await recoverPasswordWithCodeApi({
+        username: cleanUser,
+        recoveryCode: cleanCode,
+        newPassword: recoverNewPassword,
+      });
+      setSubmitting(false);
+
+      if (!res.ok) {
+        setError(res.error || 'Kullanıcı adı veya kurtarma kodu hatalı.');
+        return;
+      }
+
+      setRotatedRecoveryCode(res.newRecoveryCode ?? null);
+      setCopiedRecoveryCode(false);
+      setResetSuccess('Şifren başarıyla güncellendi! Yeni tek kullanımlık kurtarma kodunu kaydet.');
+      setLoginIdentifier(cleanUser);
+      setRecoverCode('');
+      setRecoverNewPassword('');
+      return;
+    }
 
     const trimmedEmail = resetEmail.trim();
     if (hasTurkishEmailCharacters(trimmedEmail)) {
@@ -213,8 +265,44 @@ export function AuthScreen({
     setResetSuccess(res.message ?? 'Şifre sıfırlama bağlantısı e-posta adresine gönderildi.');
   };
 
+  const handleCopyRecoveryCode = async (code: string) => {
+    await copyTextToClipboard(code);
+    setCopiedRecoveryCode(true);
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+    }
+    copyResetTimerRef.current = window.setTimeout(() => {
+      setCopiedRecoveryCode(false);
+      copyResetTimerRef.current = null;
+    }, 2000);
+  };
+
   const handleSignUpSubmit = async (e: FormEvent) => {
     e.preventDefault();
+
+    const uCheck = validateUsername(username);
+    if (!uCheck.ok) {
+      setError(uCheck.error ?? 'Geçerli bir kullanıcı adı gir.');
+      return;
+    }
+
+    const cleanDisplayName = fullName.trim();
+    if (cleanDisplayName.length > 0) {
+      if (cleanDisplayName.length < 2) {
+        setError('Görünen ad en az 2 karakter olmalıdır.');
+        return;
+      }
+      const safety = validateUserTextSafety(cleanDisplayName);
+      if (!safety.ok) {
+        setError(safety.error ?? 'Uygunsuz ifade kullanılamaz.');
+        return;
+      }
+    }
+
+    if (!gender) {
+      setError('Lütfen cinsiyetini seç.');
+      return;
+    }
 
     if (birthDateStatus.isUnderage) {
       setError(UNDERAGE_WARNING_MESSAGE);
@@ -224,22 +312,18 @@ export function AuthScreen({
       setError('Doğum tarihi ileri bir tarih olamaz.');
       return;
     }
-
-    const trimmedEmail = signupEmail.trim();
-    if (hasTurkishEmailCharacters(trimmedEmail)) {
-      setError(TURKISH_EMAIL_CHAR_ERROR);
+    if (!birthDateStatus.isAdult) {
+      setError('Lütfen doğum tarihini seç.');
       return;
     }
 
-    const validation = validateBetaSignUp({
-      fullName,
-      gender,
-      birthDate,
-      email: trimmedEmail,
-      password: signupPassword,
-    });
-    if (!validation.valid) {
-      setError(translateAuthError(validation.error, trimmedEmail));
+    if (!isSignupPasswordValid) {
+      setError('Şifre en az 6 karakter olmalıdır.');
+      return;
+    }
+
+    if (!kvkkAccepted) {
+      setError('Devam etmek için KVKK Aydınlatma Metni onayını işaretle.');
       return;
     }
 
@@ -247,18 +331,30 @@ export function AuthScreen({
     setSubmitting(true);
     onBeginSignUp?.();
 
-    const res = await signUpWithSupabase({
-      fullName,
-      gender,
-      birthDate,
-      email: trimmedEmail,
+    const normalizedUser = normalizeUsername(username);
+    const res = await signUpWithUsernameApi({
+      username: normalizedUser,
       password: signupPassword,
+      birthDate,
+      kvkkAccepted: true,
+      displayName: cleanDisplayName || normalizedUser,
+      gender,
     });
 
     setSubmitting(false);
     if (!res.ok || !res.session) {
       onSignUpFailed?.();
-      setError(translateAuthError(res.error, trimmedEmail));
+      setError(res.error || 'Hesap oluşturulamadı. Lütfen tekrar dene.');
+      return;
+    }
+
+    // If server returned a one-time KVKK recovery code, show it once before entering Step 2
+    if (res.recoveryCode) {
+      setCopiedRecoveryCode(false);
+      setPendingRecoveryModal({
+        session: res.session,
+        recoveryCode: res.recoveryCode,
+      });
       return;
     }
 
@@ -283,12 +379,16 @@ export function AuthScreen({
       setGoogleLoading(false);
       onAuthenticated(res.session);
     }
-    // When `res.redirecting` is true, Supabase OAuth navigates to Google and returns to
-    // `window.location.origin` where `supabase.auth.onAuthStateChange` completes sign-in.
   };
 
   const isSignupBlocked =
-    submitting || googleLoading || !gender || !birthDateStatus.isAdult || !passwordStrength.valid;
+    submitting ||
+    googleLoading ||
+    !usernameValidation.ok ||
+    !gender ||
+    !birthDateStatus.isAdult ||
+    !isSignupPasswordValid ||
+    !kvkkAccepted;
 
   const handleCopyCurrentLink = async () => {
     const targetUrl = typeof window !== 'undefined' ? window.location.href : '';
@@ -481,13 +581,60 @@ export function AuthScreen({
                 </div>
               </div>
 
-              {/* 1. Ad Soyad */}
+              {/* 1. Kullanıcı Adı (KVKK-friendly — kişisel e-posta gerektirmez) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-username"
+                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+                >
+                  Kullanıcı Adı
+                </label>
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                  <AtSign
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="signup-username"
+                    data-testid="signup-username-input"
+                    type="text"
+                    maxLength={24}
+                    placeholder="ornek.kullanici"
+                    value={username}
+                    onChange={(e) => {
+                      const clean = e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, '');
+                      setUsername(clean);
+                      setError(null);
+                    }}
+                    aria-describedby="signup-username-helper"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="username"
+                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                  />
+                </div>
+                <p
+                  id="signup-username-helper"
+                  data-testid="signup-username-helper"
+                  className={`text-[11px] leading-snug px-0.5 ${
+                    username.length > 0 && !usernameValidation.ok
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-slate-500 dark:text-[#94A3B8]'
+                  }`}
+                >
+                  {username.length > 0 && !usernameValidation.ok
+                    ? usernameValidation.error
+                    : 'Kişisel e-posta gerekmez · 3-24 karakter (a-z, 0-9, ., _)'}
+                </p>
+              </div>
+
+              {/* 1b. Görünen Ad (İsteğe bağlı — boşsa kullanıcı adı kullanılır) */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="signup-full-name"
                   className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
-                  Ad Soyad
+                  Görünen Ad <span className="font-normal text-slate-400">(İsteğe bağlı)</span>
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
                   <User
@@ -499,7 +646,7 @@ export function AuthScreen({
                     data-testid="signup-fullname-input"
                     type="text"
                     maxLength={50}
-                    placeholder="Adınız ve soyadınız"
+                    placeholder="Kartında görünecek adın"
                     value={fullName}
                     onChange={(e) => {
                       setFullName(e.target.value);
@@ -515,7 +662,7 @@ export function AuthScreen({
                   data-testid="signup-fullname-helper"
                   className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
                 >
-                  Profilinde görünecek adın · en az 2 karakter
+                  Boş bırakırsan kullanıcı adın profil adın olarak görünür.
                 </p>
               </div>
 
@@ -667,44 +814,7 @@ export function AuthScreen({
                 )}
               </div>
 
-              {/* 5. E-posta */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="signup-email"
-                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
-                >
-                  E-posta
-                </label>
-                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
-                  <Mail
-                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    strokeWidth={2}
-                  />
-                  <input
-                    id="signup-email"
-                    data-testid="signup-email-input"
-                    type="email"
-                    placeholder="E-posta adresiniz"
-                    value={signupEmail}
-                    onChange={(e) => {
-                      setSignupEmail(e.target.value);
-                      setError(null);
-                    }}
-                    aria-describedby="signup-email-helper"
-                    autoComplete="email"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
-                  />
-                </div>
-                <p
-                  id="signup-email-helper"
-                  data-testid="signup-email-helper"
-                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
-                >
-                  Hesabına giriş yapmak için geçerli e-posta adresin.
-                </p>
-              </div>
-
-              {/* 5. Şifre (Strong password policy — checklist revealed once typing begins) */}
+              {/* 4. Şifre (En az 6 karakter) */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="signup-password"
@@ -721,17 +831,13 @@ export function AuthScreen({
                     id="signup-password"
                     data-testid="signup-password-input"
                     type={showSignupPw ? 'text' : 'password'}
-                    placeholder="Güçlü bir şifre oluşturun"
+                    placeholder="En az 6 karakterlik şifre oluştur"
                     value={signupPassword}
                     onChange={(e) => {
                       setSignupPassword(e.target.value);
                       setError(null);
                     }}
-                    aria-describedby={
-                      signupPassword.length > 0
-                        ? 'signup-password-helper signup-password-rules'
-                        : 'signup-password-helper'
-                    }
+                    aria-describedby="signup-password-helper"
                     autoComplete="new-password"
                     className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
@@ -748,40 +854,44 @@ export function AuthScreen({
                 <p
                   id="signup-password-helper"
                   data-testid="signup-password-helper"
-                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
+                  className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5 flex items-center gap-1.5"
                 >
-                  Hesabına giriş yapmak için geçerli bir şifre oluştur.
+                  {signupPassword.length > 0 && isSignupPasswordValid && (
+                    <Check className="w-3 h-3 shrink-0 text-emerald-600 dark:text-[#10B981]" strokeWidth={2.8} />
+                  )}
+                  <span>Hesabına giriş yapmak için geçerli bir şifre oluştur (en az 6 karakter).</span>
                 </p>
-
-                {signupPassword.length > 0 && (
-                  <ul
-                    id="signup-password-rules"
-                    data-testid="signup-password-rules"
-                    className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 px-0.5 animate-toast-enter"
-                  >
-                    {passwordRules.map((rule) => (
-                      <li
-                        key={rule.key}
-                        data-testid={`pw-rule-${rule.key}`}
-                        data-satisfied={rule.satisfied ? 'true' : 'false'}
-                        className={`flex items-center gap-1.5 text-[11px] leading-snug transition-colors ${
-                          rule.key === 'hasSpecial' ? 'col-span-2' : ''
-                        } ${rule.satisfied ? 'text-emerald-600 dark:text-[#10B981]' : 'text-slate-500 dark:text-[#94A3B8]'}`}
-                      >
-                        {rule.satisfied ? (
-                          <Check className="w-3 h-3 shrink-0 text-emerald-600 dark:text-[#10B981]" strokeWidth={2.8} />
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            className="w-1.5 h-1.5 mx-[3px] rounded-full bg-slate-400/60 dark:bg-[#94A3B8]/45 shrink-0"
-                          />
-                        )}
-                        <span>{rule.label}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
+
+              {/* 5. KVKK Onayı */}
+              <label
+                htmlFor="signup-kvkk-checkbox"
+                className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
+              >
+                <input
+                  id="signup-kvkk-checkbox"
+                  data-testid="signup-kvkk-checkbox"
+                  type="checkbox"
+                  checked={kvkkAccepted}
+                  onChange={(e) => {
+                    setKvkkAccepted(e.target.checked);
+                    setError(null);
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
+                />
+                <span className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+                  <a
+                    href={LEGAL_HUB_URLS.kvkk}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2"
+                  >
+                    KVKK Aydınlatma Metni
+                  </a>
+                  &apos;ni okudum, 18 yaşından büyüğüm ve onaylıyorum.
+                </span>
+              </label>
 
               {error && !birthDateStatus.isUnderage && !birthDateStatus.isFuture && (
                 <p
@@ -815,7 +925,7 @@ export function AuthScreen({
             <form
               onSubmit={handleForgotSubmit}
               data-testid="forgot-password-form"
-              className="space-y-4"
+              className="space-y-3.5"
               noValidate
             >
               <button
@@ -825,6 +935,7 @@ export function AuthScreen({
                   setForgotMode(false);
                   setError(null);
                   setResetSuccess(null);
+                  setRotatedRecoveryCode(null);
                 }}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer transition-colors"
               >
@@ -833,40 +944,181 @@ export function AuthScreen({
               </button>
 
               <div className="space-y-1">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">Şifre Sıfırlama</h2>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">
+                  Şifre Sıfırlama
+                </h2>
                 <p className="text-[11.5px] text-slate-600 dark:text-[#94A3B8] leading-relaxed">
-                  Kayıtlı e-posta adresini gir; şifreni yenilemen için güvenli bağlantı gönderelim.
+                  {forgotMethod === 'code'
+                    ? 'Kullanıcı adın ve kayıt sırasında aldığın tek kullanımlık kurtarma koduyla şifreni hemen yenile.'
+                    : 'Kayıtlı e-posta adresini gir; şifreni yenilemen için güvenli bağlantı gönderelim.'}
                 </p>
               </div>
 
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="reset-email"
-                  className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/10">
+                <button
+                  type="button"
+                  data-testid="forgot-method-code"
+                  onClick={() => {
+                    setForgotMethod('code');
+                    setError(null);
+                    setResetSuccess(null);
+                  }}
+                  className={`min-h-[36px] rounded-lg text-[11.5px] font-semibold transition-all cursor-pointer ${
+                    forgotMethod === 'code'
+                      ? 'bg-white dark:bg-[#161D36] text-slate-900 dark:text-[#F8FAFC] shadow-sm'
+                      : 'text-slate-500 dark:text-[#94A3B8]'
+                  }`}
                 >
-                  E-posta
-                </label>
-                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
-                  <Mail
-                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    strokeWidth={2}
-                  />
-                  <input
-                    id="reset-email"
-                    data-testid="forgot-email-input"
-                    type="email"
-                    placeholder="E-posta adresiniz"
-                    value={resetEmail}
-                    onChange={(e) => {
-                      setResetEmail(e.target.value);
-                      setError(null);
-                      setResetSuccess(null);
-                    }}
-                    autoComplete="email"
-                    className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
-                  />
-                </div>
+                  Kurtarma Kodu
+                </button>
+                <button
+                  type="button"
+                  data-testid="forgot-method-email"
+                  onClick={() => {
+                    setForgotMethod('email');
+                    setError(null);
+                    setResetSuccess(null);
+                    setRotatedRecoveryCode(null);
+                  }}
+                  className={`min-h-[36px] rounded-lg text-[11.5px] font-semibold transition-all cursor-pointer ${
+                    forgotMethod === 'email'
+                      ? 'bg-white dark:bg-[#161D36] text-slate-900 dark:text-[#F8FAFC] shadow-sm'
+                      : 'text-slate-500 dark:text-[#94A3B8]'
+                  }`}
+                >
+                  E-posta ile
+                </button>
               </div>
+
+              {forgotMethod === 'code' ? (
+                <>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="recover-username"
+                      className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+                    >
+                      Kullanıcı Adı
+                    </label>
+                    <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                      <AtSign
+                        className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                      />
+                      <input
+                        id="recover-username"
+                        data-testid="recover-username-input"
+                        type="text"
+                        placeholder="ornek.kullanici"
+                        value={recoverUsername}
+                        onChange={(e) => {
+                          setRecoverUsername(
+                            e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, '')
+                          );
+                          setError(null);
+                        }}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        autoComplete="username"
+                        className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="recover-code"
+                      className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+                    >
+                      Kurtarma Kodu
+                    </label>
+                    <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                      <ShieldCheck
+                        className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                      />
+                      <input
+                        id="recover-code"
+                        data-testid="recover-code-input"
+                        type="text"
+                        placeholder="KRS-XXXX-XXXX-XXXX"
+                        value={recoverCode}
+                        onChange={(e) => {
+                          setRecoverCode(e.target.value.toUpperCase());
+                          setError(null);
+                        }}
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                        className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 font-mono text-sm tracking-wider text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="recover-new-password"
+                      className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+                    >
+                      Yeni Şifre
+                    </label>
+                    <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                      <KeyRound
+                        className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                      />
+                      <input
+                        id="recover-new-password"
+                        data-testid="recover-new-password-input"
+                        type={showRecoverPw ? 'text' : 'password'}
+                        placeholder="En az 6 karakterlik yeni şifre"
+                        value={recoverNewPassword}
+                        onChange={(e) => {
+                          setRecoverNewPassword(e.target.value);
+                          setError(null);
+                        }}
+                        autoComplete="new-password"
+                        className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRecoverPw((prev) => !prev)}
+                        aria-label={showRecoverPw ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
+                      >
+                        {showRecoverPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="reset-email"
+                    className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
+                  >
+                    E-posta
+                  </label>
+                  <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                    <Mail
+                      className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={2}
+                    />
+                    <input
+                      id="reset-email"
+                      data-testid="forgot-email-input"
+                      type="email"
+                      placeholder="E-posta adresiniz"
+                      value={resetEmail}
+                      onChange={(e) => {
+                        setResetEmail(e.target.value);
+                        setError(null);
+                        setResetSuccess(null);
+                      }}
+                      autoComplete="email"
+                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                    />
+                  </div>
+                </div>
+              )}
 
               {error && (
                 <p
@@ -879,14 +1131,39 @@ export function AuthScreen({
               )}
 
               {resetSuccess && (
-                <p
+                <div
                   role="status"
                   data-testid="forgot-success-banner"
-                  className="flex items-start gap-2 text-xs font-medium text-emerald-700 dark:text-[#A7F3D0] bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/35 rounded-xl px-3 py-2 leading-relaxed"
+                  className="space-y-2.5 text-xs font-medium text-emerald-700 dark:text-[#A7F3D0] bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/35 rounded-xl px-3 py-2.5 leading-relaxed"
                 >
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#10B981] shrink-0 mt-0.5" />
-                  <span>{resetSuccess}</span>
-                </p>
+                  <div className="flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-[#10B981] shrink-0 mt-0.5" />
+                    <span>{resetSuccess}</span>
+                  </div>
+                  {rotatedRecoveryCode && (
+                    <div className="rounded-xl bg-white/90 dark:bg-[#070913]/90 border border-emerald-300/60 dark:border-emerald-400/30 p-2.5 space-y-2">
+                      <p className="text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1]">
+                        Yeni Kurtarma Kodun:
+                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <code
+                          data-testid="rotated-recovery-code"
+                          className="select-all font-mono text-sm font-bold tracking-wider text-slate-900 dark:text-[#00E5FF]"
+                        >
+                          {rotatedRecoveryCode}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyRecoveryCode(rotatedRecoveryCode)}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-[11px] font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>{copiedRecoveryCode ? 'Kopyalandı ✓' : 'Kopyala'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               <button
@@ -898,10 +1175,14 @@ export function AuthScreen({
                 {submitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Gönderiliyor...</span>
+                    <span>İşleniyor...</span>
                   </>
                 ) : (
-                  <span>Sıfırlama Bağlantısı Gönder</span>
+                  <span>
+                    {forgotMethod === 'code'
+                      ? 'Şifreyi Sıfırla'
+                      : 'Sıfırlama Bağlantısı Gönder'}
+                  </span>
                 )}
               </button>
             </form>
@@ -909,36 +1190,38 @@ export function AuthScreen({
             <form onSubmit={handleLoginSubmit} className="space-y-4" noValidate>
               <div className="space-y-1.5">
                 <label
-                  htmlFor="login-email"
+                  htmlFor="login-identifier"
                   className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                 >
-                  E-posta
+                  Kullanıcı Adı veya E-posta
                 </label>
                 <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
-                  <Mail
+                  <AtSign
                     className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={2}
                   />
                   <input
-                    id="login-email"
+                    id="login-identifier"
                     data-testid="login-email-input"
-                    type="email"
-                    placeholder="E-posta adresiniz"
-                    value={loginEmail}
+                    type="text"
+                    placeholder="kullanici.adi veya e-posta"
+                    value={loginIdentifier}
                     onChange={(e) => {
-                      setLoginEmail(e.target.value);
+                      setLoginIdentifier(e.target.value);
                       setError(null);
                     }}
-                    aria-describedby="login-email-helper"
-                    autoComplete="email"
+                    aria-describedby="login-identifier-helper"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="username"
                     className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
                 </div>
                 <p
-                  id="login-email-helper"
+                  id="login-identifier-helper"
                   className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug px-0.5"
                 >
-                  Kayıt sırasında kullandığın e-posta adresi.
+                  Kayıtlı kullanıcı adın veya e-posta adresin.
                 </p>
               </div>
 
@@ -990,14 +1273,22 @@ export function AuthScreen({
                       type="button"
                       data-testid="forgot-password-btn"
                       onClick={() => {
-                        setResetEmail(loginEmail);
+                        const trimmed = loginIdentifier.trim().replace(/^@+/, '');
+                        if (trimmed.includes('@')) {
+                          setResetEmail(trimmed);
+                          setForgotMethod('email');
+                        } else {
+                          setRecoverUsername(trimmed.toLowerCase());
+                          setForgotMethod('code');
+                        }
                         setError(null);
                         setResetSuccess(null);
+                        setRotatedRecoveryCode(null);
                         setForgotMode(true);
                       }}
                       className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold text-cyan-700 hover:text-cyan-800 dark:text-[#00E5FF] dark:hover:text-[#7CF0FF] transition-colors cursor-pointer"
                     >
-                      Şifremi Unuttum?
+                      Şifremi Unuttum (Kurtarma Kodu)
                     </button>
                   </div>
                 </div>
@@ -1052,6 +1343,85 @@ export function AuthScreen({
         </div>
         </div>
       </div>
+
+      {/* One-Time KVKK Recovery Code Modal (shown once after username signup) */}
+      {pendingRecoveryModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="recovery-code-modal-title"
+          data-testid="kvkk-recovery-code-modal"
+          className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-[#00E5FF]/30 p-5 space-y-4 shadow-2xl animate-toast-enter">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
+              </div>
+              <div>
+                <h2
+                  id="recovery-code-modal-title"
+                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]"
+                >
+                  Tek Kullanımlık Kurtarma Kodun
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+                  Sadece bir kez gösterilir
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 dark:bg-[#070913] border border-slate-200 dark:border-white/12 p-3.5 text-center space-y-2.5">
+              <code
+                data-testid="signup-recovery-code-value"
+                className="block select-all font-mono text-base font-bold tracking-wider text-slate-900 dark:text-[#00E5FF]"
+              >
+                {pendingRecoveryModal.recoveryCode}
+              </code>
+              <button
+                type="button"
+                data-testid="copy-recovery-code-btn"
+                onClick={() => void handleCopyRecoveryCode(pendingRecoveryModal.recoveryCode)}
+                className={`w-full min-h-[42px] rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  copiedRecoveryCode
+                    ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-white hover:bg-slate-100 dark:bg-[#161D36] dark:hover:bg-[#1E2747] border border-slate-200 dark:border-white/15 text-slate-900 dark:text-[#F8FAFC]'
+                }`}
+              >
+                {copiedRecoveryCode ? (
+                  <>
+                    <Check className="w-4 h-4" strokeWidth={2.4} />
+                    <span>Kopyalandı ✓</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <span>Kopyala</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-400/25 rounded-2xl p-3 leading-relaxed">
+              Bu kurtarma kodunu güvenli bir yere kaydet. E-posta olmadan şifreni unutursan yalnızca
+              bu kodla sıfırlayabilirsin.
+            </p>
+
+            <button
+              type="button"
+              data-testid="confirm-recovery-code-continue-btn"
+              onClick={() => {
+                const sess = pendingRecoveryModal.session;
+                setPendingRecoveryModal(null);
+                onSignedUp(sess);
+              }}
+              className="w-full min-h-[48px] rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] text-white font-bold text-sm cursor-pointer transition-all"
+            >
+              Kaydettim, Devam Et
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -344,16 +344,74 @@ self.addEventListener('push', (event) => {
     // Keep safe defaults so showNotification ALWAYS executes on iOS Safari PWA
   }
 
+  const matchId =
+    (payload.data && (payload.data.matchId || payload.data.match_id)) ||
+    payload.matchId ||
+    payload.match_id ||
+    null;
+  const senderId =
+    (payload.data && (payload.data.senderId || payload.data.sender_id)) ||
+    payload.senderId ||
+    payload.sender_id ||
+    null;
+
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon,
-      badge,
-      tag: uniqueTag,
-      renotify: true,
-      silent: false,
-      data: { url: targetUrl, type: pushType },
-    })
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        const visibleClients = clientList.filter((client) => {
+          try {
+            return (
+              new URL(client.url).origin === self.location.origin &&
+              (client.focused || client.visibilityState === 'visible')
+            );
+          } catch {
+            return false;
+          }
+        });
+
+        if (visibleClients.length > 0) {
+          for (const client of visibleClients) {
+            try {
+              client.postMessage({
+                type: 'KARSILAS_PUSH_FOREGROUND',
+                payload: {
+                  title,
+                  body,
+                  url: targetUrl,
+                  type: pushType,
+                  matchId,
+                  senderId,
+                },
+              });
+            } catch {
+              // ignore postMessage failure
+            }
+          }
+          return undefined;
+        }
+
+        return self.registration.showNotification(title, {
+          body,
+          icon,
+          badge,
+          tag: uniqueTag,
+          renotify: true,
+          silent: false,
+          data: { url: targetUrl, type: pushType, matchId },
+        });
+      })
+      .catch(() =>
+        self.registration.showNotification(title, {
+          body,
+          icon,
+          badge,
+          tag: uniqueTag,
+          renotify: true,
+          silent: false,
+          data: { url: targetUrl, type: pushType, matchId },
+        })
+      )
   );
 });
 
@@ -369,8 +427,15 @@ self.addEventListener('notificationclick', (event) => {
           try {
             const clientOrigin = new URL(client.url).origin;
             if (clientOrigin === self.location.origin) {
-              if ('navigate' in client && targetUrl !== '/') {
-                void client.navigate(targetUrl).catch(() => {});
+              try {
+                client.postMessage({
+                  type: 'KARSILAS_NAVIGATE',
+                  url: targetUrl,
+                });
+              } catch {
+                if ('navigate' in client && targetUrl !== '/') {
+                  void client.navigate(targetUrl).catch(() => {});
+                }
               }
               return client.focus();
             }

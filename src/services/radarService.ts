@@ -18,8 +18,8 @@ import {
 export const VISIBILITY_PERSIST_STORAGE_KEY = 'karsilas_visibility_active_v1';
 export const VISIBILITY_UNTIL_STORAGE_KEY = 'karsilas_visibility_until_v1';
 
-/** Strictly 30-minute ephemeral lifetime for every matched conversation */
-export const MATCH_TTL_MS = 30 * 60 * 1000;
+/** Strictly 10-minute ephemeral lifetime for every matched conversation */
+export const MATCH_TTL_MS = 10 * 60 * 1000;
 
 export function formatDisplayName(nickname: string, _legacyInitial?: string): string {
   return nickname.trim() || 'Misafir';
@@ -200,8 +200,9 @@ export function getDiscoveryQueue(
     return true;
   });
 
-  if (isTurkeyScope) {
-    return filtered.map((p) => toDiscoveryCard(p, 'turkey'));
+  // Preserve exact server ordering from get_nearby_radar_profiles (opposite-gender priority + fallback)
+  if (isTurkeyScope || filtered.every((p) => p.fromNearbyRpc === true)) {
+    return filtered.map((p) => toDiscoveryCard(p, input.radarScope));
   }
 
   return filtered
@@ -305,7 +306,7 @@ export function purgeExpiredMatches(
   const purgedMatchIds: string[] = [];
 
   for (const match of matches) {
-    // Do not auto-purge a chat that hasn't started its 30-min timer yet (waiting for partner)
+    // Do not auto-purge a chat that hasn't started its 10-min timer yet (waiting for partner)
     if (match.timerStartedAt === null) {
       activeMatches.push(match);
       continue;

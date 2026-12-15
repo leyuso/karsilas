@@ -10,12 +10,12 @@ import {
   resolveAccountDisplayAge,
 } from './chatSafetyService.ts';
 
-test('isWithinLastFiveMinutes returns true strictly for (0, 300000] ms', () => {
+test('isWithinLastFiveMinutes returns true strictly for (0, 120000] ms (last 2 minutes)', () => {
   assert.equal(isWithinLastFiveMinutes(LAST_FIVE_MINUTES_MS), true);
-  assert.equal(isWithinLastFiveMinutes(4 * 60 * 1000 + 59 * 1000), true);
+  assert.equal(isWithinLastFiveMinutes(1 * 60 * 1000 + 59 * 1000), true);
   assert.equal(isWithinLastFiveMinutes(1000), true);
   assert.equal(isWithinLastFiveMinutes(LAST_FIVE_MINUTES_MS + 1), false);
-  assert.equal(isWithinLastFiveMinutes(25 * 60 * 1000), false);
+  assert.equal(isWithinLastFiveMinutes(8 * 60 * 1000), false);
   assert.equal(isWithinLastFiveMinutes(0), false);
   assert.equal(isWithinLastFiveMinutes(-5000), false);
   assert.equal(isWithinLastFiveMinutes(Number.NaN), false);
@@ -45,6 +45,6 @@ test('safety reminders and warning copy match exact Turkish specifications', () 
   assert.equal(CHAT_REPORT_REASONS.length, 4);
   assert.equal(
     CHAT_LAST_5_MIN_WARNING_TEXT,
-    'Sohbetin bitmesine son 5 dakika kaldı. Süre dolduğunda mesajlar otomatik olarak silinecek.'
+    'Sohbetin bitmesine son 2 dakika kaldı. Süre dolduğunda mesajlar otomatik olarak silinecek.'
   );
 });

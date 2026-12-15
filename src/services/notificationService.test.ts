@@ -97,10 +97,10 @@ describe('notificationService — real-time notifications, Turkish timestamps & 
     assert.equal(computeUnreadNotificationCount([unreadMessage, unreadMatch]), 1);
   });
 
-  it('detects 5-minute and 1-minute countdown warning thresholds for 30-min chats', () => {
-    assert.equal(getCountdownWarningThreshold(20 * 60_000), null);
-    assert.equal(getCountdownWarningThreshold(5 * 60_000), 5);
-    assert.equal(getCountdownWarningThreshold(2 * 60_000), 5);
+  it('detects 2-minute and 1-minute countdown warning thresholds for 10-min chats', () => {
+    assert.equal(getCountdownWarningThreshold(5 * 60_000), null);
+    assert.equal(getCountdownWarningThreshold(2 * 60_000), 2);
+    assert.equal(getCountdownWarningThreshold(90_000), 2);
     assert.equal(getCountdownWarningThreshold(60_000), 1);
     assert.equal(getCountdownWarningThreshold(15_000), 1);
     assert.equal(getCountdownWarningThreshold(0), null);

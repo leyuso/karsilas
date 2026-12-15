@@ -1,12 +1,14 @@
 import {
   type KeyboardEvent,
   type PointerEvent,
+  type TouchEvent,
   useEffect,
   useRef,
   useState,
 } from 'react';
 import {
   Briefcase,
+  Flag,
   Globe2,
   Hand,
   History,
@@ -54,6 +56,7 @@ interface RadarScreenProps {
   radarScope: RadarScope;
   intentFilter: IntentFilter;
   queue: DiscoveryCardProfile[];
+  showMixedGenderFallbackHint?: boolean;
   canRewind: boolean;
   proximityToast: { id: string; profileName: string } | null;
   onActivateVisibility: () => Promise<void> | void;
@@ -66,12 +69,14 @@ interface RadarScreenProps {
   onPass: (profileId: string) => void;
   onWave: (profileId: string) => void;
   onRewind: () => void;
-  onRefreshQueue: () => void;
+  onRefreshQueue: () => Promise<void> | void;
+  onReportInappropriatePhoto?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
 }
 
 const COMMIT_EXIT_DURATION_MS = 270;
+const PULL_REFRESH_THRESHOLD_PX = 65;
 
 export function RadarScreen({
   isVisible,
@@ -85,6 +90,7 @@ export function RadarScreen({
   radarScope,
   intentFilter,
   queue,
+  showMixedGenderFallbackHint = false,
   canRewind,
   proximityToast,
   onActivateVisibility,
@@ -98,6 +104,7 @@ export function RadarScreen({
   onWave,
   onRewind,
   onRefreshQueue,
+  onReportInappropriatePhoto,
   onDismissProximityToast,
   onClickProximityToast,
 }: RadarScreenProps) {
@@ -109,6 +116,14 @@ export function RadarScreen({
   const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
+  const [photoReportMenuOpen, setPhotoReportMenuOpen] = useState(false);
+  const [reportingPhoto, setReportingPhoto] = useState(false);
+
+  // Pull-to-refresh state
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const mainContainerRef = useRef<HTMLElement | null>(null);
+  const pullTouchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -126,6 +141,7 @@ export function RadarScreen({
     setDragOffset({ x: 0, y: 0 });
     setIsDragging(false);
     setExitDirection(null);
+    setPhotoReportMenuOpen(false);
   }, [topCard?.id]);
 
   useEffect(() => {
@@ -246,6 +262,59 @@ export function RadarScreen({
     } else {
       setIsDragging(false);
       setDragOffset({ x: 0, y: 0 });
+    }
+  };
+
+  const handlePullTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (isPullRefreshing || isRefreshingRadar || e.touches.length !== 1) return;
+    const scrollTop = mainContainerRef.current?.scrollTop ?? 0;
+    if (scrollTop > 0) return;
+    const touch = e.touches[0];
+    pullTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handlePullTouchMove = (e: TouchEvent<HTMLElement>) => {
+    const start = pullTouchStartRef.current;
+    if (!start || isPullRefreshing || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (dy <= 0 || Math.abs(dx) > Math.abs(dy) * 0.85) {
+      if (pullDistance > 0) setPullDistance(0);
+      return;
+    }
+
+    const damped = Math.min(96, Math.round(dy * 0.55));
+    if (damped > 8) {
+      setPullDistance(damped);
+    }
+  };
+
+  const handlePullTouchEnd = async () => {
+    pullTouchStartRef.current = null;
+    if (pullDistance >= PULL_REFRESH_THRESHOLD_PX && !isPullRefreshing) {
+      setIsPullRefreshing(true);
+      setPullDistance(48);
+      try {
+        await onRefreshQueue();
+      } finally {
+        setIsPullRefreshing(false);
+        setPullDistance(0);
+      }
+    } else {
+      setPullDistance(0);
+    }
+  };
+
+  const handleConfirmReportInappropriatePhoto = async () => {
+    if (!topCard || !onReportInappropriatePhoto || reportingPhoto) return;
+    setReportingPhoto(true);
+    try {
+      await onReportInappropriatePhoto(topCard);
+      setPhotoReportMenuOpen(false);
+    } finally {
+      setReportingPhoto(false);
     }
   };
 
@@ -420,8 +489,44 @@ export function RadarScreen({
         </div>
       </header>
 
-      {/* Main Discovery Canvas */}
-      <main className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2.5 pb-2.5 overflow-hidden">
+      {/* Main Discovery Canvas (supports Pull-to-Refresh when at top) */}
+      <main
+        ref={mainContainerRef}
+        onTouchStart={handlePullTouchStart}
+        onTouchMove={handlePullTouchMove}
+        onTouchEnd={() => void handlePullTouchEnd()}
+        onTouchCancel={() => {
+          pullTouchStartRef.current = null;
+          setPullDistance(0);
+        }}
+        className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2.5 pb-2.5 overflow-hidden"
+      >
+        {(pullDistance > 0 || isPullRefreshing) && (
+          <div
+            data-testid="radar-pull-refresh-indicator"
+            style={{
+              height: `${isPullRefreshing ? 40 : Math.min(48, pullDistance * 0.65)}px`,
+            }}
+            className="flex items-center justify-center overflow-hidden transition-[height] duration-150 shrink-0"
+          >
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 dark:bg-[#101426]/95 border border-cyan-200 dark:border-[#00E5FF]/35 text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF]">
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  isPullRefreshing || pullDistance >= PULL_REFRESH_THRESHOLD_PX ? 'animate-spin' : ''
+                }`}
+                strokeWidth={2.2}
+              />
+              <span>
+                {isPullRefreshing
+                  ? 'Yenileniyor...'
+                  : pullDistance >= PULL_REFRESH_THRESHOLD_PX
+                    ? 'Yenilemek için bırak'
+                    : 'Yenilemek için aşağı çek'}
+              </span>
+            </span>
+          </div>
+        )}
+
         {/* Proximity Micro-Toast */}
         {proximityToast && isVisible && (
           <div className="mb-2 rounded-2xl bg-white dark:bg-[#101426] border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 shadow-none animate-toast-enter shrink-0">
@@ -665,8 +770,18 @@ export function RadarScreen({
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
           <div className="relative flex-1 min-h-0 flex flex-col">
             {nearbyCountBadge.visible && (
-              <div className="flex justify-center pb-2 shrink-0">
+              <div className="flex justify-center pb-1.5 shrink-0">
                 {renderNearbyActiveCounterPill()}
+              </div>
+            )}
+            {showMixedGenderFallbackHint && (
+              <div
+                data-testid="radar-mixed-gender-hint"
+                className="flex justify-center pb-1.5 shrink-0"
+              >
+                <span className="inline-flex items-center px-3 py-1 rounded-full bg-violet-50/90 dark:bg-violet-500/12 border border-violet-200/80 dark:border-violet-400/25 text-[10.5px] font-medium text-violet-700 dark:text-violet-200 text-center leading-tight">
+                  Bölgede karşı cinsten profil az olduğu için diğer profiller de gösteriliyor
+                </span>
               </div>
             )}
             <div className="relative flex-1 min-h-0 flex flex-col">
@@ -743,25 +858,72 @@ export function RadarScreen({
                   </div>
                 )}
 
-                {/* Top-Left Subtle Rewind Pill */}
-                {canRewind && (
-                  <button
-                    type="button"
-                    data-testid="radar-rewind-btn"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRewind();
-                    }}
-                    aria-label="Son geçilen kartı geri al"
-                    className={`absolute ${
-                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                    } left-3.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 hover:bg-[#101426] active:scale-95 border border-white/15 shadow-none text-[11px] font-semibold text-[#F8FAFC] transition-colors cursor-pointer`}
-                  >
-                    <RotateCcw className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.3} />
-                    <span>Geri Al</span>
-                  </button>
-                )}
+                {/* Top-Left Subtle Rewind & Quick Photo Safety Action */}
+                <div
+                  className={`absolute ${
+                    topPhotos.length > 1 ? 'top-5' : 'top-3.5'
+                  } left-3.5 z-20 flex items-center gap-1.5`}
+                >
+                  {canRewind && (
+                    <button
+                      type="button"
+                      data-testid="radar-rewind-btn"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRewind();
+                      }}
+                      aria-label="Son geçilen kartı geri al"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 hover:bg-[#101426] active:scale-95 border border-white/15 shadow-none text-[11px] font-semibold text-[#F8FAFC] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.3} />
+                      <span>Geri Al</span>
+                    </button>
+                  )}
+
+                  {onReportInappropriatePhoto && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        data-testid="radar-report-photo-trigger"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPhotoReportMenuOpen((prev) => !prev);
+                        }}
+                        aria-label="Uygunsuz fotoğraf bildir"
+                        title="Uygunsuz Fotoğrafı Bildir & Engelle"
+                        className="w-7 h-7 rounded-full bg-[#0b0d17]/80 hover:bg-rose-600/90 active:scale-95 border border-white/15 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Flag className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      </button>
+
+                      {photoReportMenuOpen && (
+                        <div
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          data-testid="radar-report-photo-menu"
+                          className="absolute left-0 top-9 w-56 rounded-2xl bg-[#0D101D]/96 border border-rose-400/35 p-2 shadow-xl animate-toast-enter"
+                        >
+                          <button
+                            type="button"
+                            disabled={reportingPhoto}
+                            data-testid="radar-report-photo-confirm"
+                            onClick={() => void handleConfirmReportInappropriatePhoto()}
+                            className="w-full min-h-[38px] px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/35 text-[11.5px] font-semibold text-rose-200 flex items-center gap-2 text-left transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <Flag className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={2.2} />
+                            <span>
+                              {reportingPhoto
+                                ? 'Bildiriliyor...'
+                                : 'Uygunsuz Fotoğrafı Bildir & Engelle'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Top-Right Clean Location / Distance & Presence Badge — NEVER "Türkiye", null, NaN, or 0 m */}
                 {(() => {

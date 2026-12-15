@@ -25,6 +25,7 @@
     --neon-cyan: #00E5FF;
     --neon-violet: #8B5CF6;
     --neon-magenta: #EC4899;
+    --neon-coral: #FF5E7E;
     --trust-emerald: #10B981;
   }
 
@@ -180,6 +181,20 @@
 
 .animate-toast-enter {
   animation: toast-enter 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes undo-countdown-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-undo-shrink {
+  transform-origin: left center;
+  animation: undo-countdown-shrink 3000ms linear forwards;
 }
 
 @keyframes neon-ring-expand {

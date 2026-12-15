@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { detectImageMagicBytes } from '../../src/utils/contentSafety';
+import { detectImageMagicBytes } from '../../src/utils/contentSafety.js';
 import type { ApiRequest, ApiResponse } from '../auth/username-signup';
 
 export const ALLOWED_MEDIA_BUCKETS = new Set(['avatars', 'profile-photos']);

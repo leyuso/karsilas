@@ -16,7 +16,6 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
-  ShieldAlert,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -49,8 +48,6 @@ interface RadarScreenProps {
   isLocating: boolean;
   isRefreshingLocation: boolean;
   isRefreshingRadar: boolean;
-  activeBlindZoneLabel: string | null;
-  inBlindZone?: boolean;
   locationPermissionDenied: boolean;
   nearbyActiveCount: number | null;
   nearbyCountPermission: NearbyCountPermissionState;
@@ -70,7 +67,6 @@ interface RadarScreenProps {
   onWave: (profileId: string) => void;
   onRewind: () => void;
   onRefreshQueue: () => void;
-  onOpenBlindZones: () => void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
 }
@@ -83,8 +79,6 @@ export function RadarScreen({
   isLocating,
   isRefreshingLocation,
   isRefreshingRadar,
-  activeBlindZoneLabel,
-  inBlindZone = false,
   locationPermissionDenied,
   nearbyActiveCount,
   nearbyCountPermission,
@@ -104,7 +98,6 @@ export function RadarScreen({
   onWave,
   onRewind,
   onRefreshQueue,
-  onOpenBlindZones,
   onDismissProximityToast,
   onClickProximityToast,
 }: RadarScreenProps) {
@@ -114,7 +107,6 @@ export function RadarScreen({
   const secondPhotos = secondCard && Array.isArray(secondCard.photos) ? secondCard.photos : [];
   const topDisplayName = topCard?.displayName?.trim() || 'Kullanıcı';
   const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
-  const isInBlindZone = Boolean(inBlindZone || activeBlindZoneLabel);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
 
@@ -486,7 +478,7 @@ export function RadarScreen({
         </div>
 
         {/* Slim Horizontal 4-Category Filter Chips */}
-        {(isTurkeyScope || (isVisible && !isInBlindZone && !locationPermissionDenied)) && (
+        {(isTurkeyScope || (isVisible && !locationPermissionDenied)) && (
           <div
             role="tablist"
             aria-label="Aktivite filtresi"
@@ -559,38 +551,8 @@ export function RadarScreen({
               <span>Konum İznini Tekrar Dene</span>
             </button>
           </div>
-        ) : !isTurkeyScope && isInBlindZone ? (
-          /* State 2: Active Blind Zone Pause */
-          <div
-            data-testid="blind-zone-pause-state"
-            className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
-          >
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-[#10B981]/12 border border-emerald-200 dark:border-[#10B981]/30 shadow-none flex items-center justify-center mb-3.5">
-              <ShieldAlert className="w-7 h-7 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
-            </div>
-
-            {renderNearbyActiveCounterPill('mb-3.5')}
-
-            <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">Kör Bölge Koruması Aktif</h2>
-            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
-              Kör bölge içindesin, konumun şu an gizli.
-              {activeBlindZoneLabel && (
-                <>
-                  {' '}
-                  (<strong className="text-slate-900 dark:text-[#F8FAFC]">{activeBlindZoneLabel}</strong>)
-                </>
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={onOpenBlindZones}
-              className="mt-5 min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] dark:hover:bg-white/10 shadow-none transition-colors cursor-pointer"
-            >
-              Kör Bölgeleri Yönet
-            </button>
-          </div>
         ) : !isTurkeyScope && !isVisible ? (
-          /* State 3: Invisible Mode (only for nearby scopes) */
+          /* State 2: Invisible Mode (only for nearby scopes) */
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-4">
             <div className="relative w-24 h-24 flex items-center justify-center mb-4">
               <span className="absolute inset-0 rounded-full border border-cyan-500/30 dark:border-[#00E5FF]/25" />

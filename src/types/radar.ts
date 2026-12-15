@@ -47,7 +47,7 @@ export const DISTANCE_BAND_OPTIONS: readonly {
 }[] = [
   { id: 'very_close', label: 'Çok yakında', hint: 'Aynı mekan ve yakın sokak' },
   { id: 'nearby', label: 'Yakın çevrede', hint: 'Yürüme mesafesi' },
-  { id: 'area', label: 'Aynı semtte', hint: 'Semt geneli' },
+  { id: 'area', label: 'Türkiye Geneli', hint: 'Türkiye geneli' },
 ];
 
 export const VISIBILITY_DURATION_OPTIONS: readonly {

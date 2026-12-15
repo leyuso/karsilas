@@ -72,7 +72,7 @@ export const DISTANCE_BAND_RANK: Record<DistanceBand, number> = {
 export const DISTANCE_BAND_LABELS: Record<DistanceBand, string> = {
   very_close: 'Çok yakında',
   nearby: 'Yakın çevrede',
-  area: 'Aynı semtte',
+  area: 'Türkiye Geneli',
 };
 
 /**
@@ -88,7 +88,13 @@ export function normalizeDistanceBand(raw?: unknown): DistanceBand {
     if (trimmed === 'nearby' || trimmed === 'yakın çevrede' || trimmed === 'yakin cevrede') {
       return 'nearby';
     }
-    if (trimmed === 'area' || trimmed === 'aynı semtte' || trimmed === 'ayni semtte') {
+    if (
+      trimmed === 'area' ||
+      trimmed === 'türkiye geneli' ||
+      trimmed === 'turkiye geneli' ||
+      trimmed === 'aynı semtte' ||
+      trimmed === 'ayni semtte'
+    ) {
       return 'area';
     }
     const numeric = Number(trimmed);

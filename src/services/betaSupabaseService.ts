@@ -2,7 +2,6 @@ import { supabase } from '../lib/supabase';
 import type {
   AccountGateState,
   AccountStatusResult,
-  BlindZone,
   ChatMessage,
   CurrentUserProfile,
   DistanceBand,
@@ -153,9 +152,6 @@ export function extractTurkishRpcError(error: unknown, fallback: string): string
   if (lower.includes('frozen')) {
     return 'Hesabın şu an dondurulmuş durumda.';
   }
-  if (lower.includes('blind_zone') || lower.includes('blind zone')) {
-    return 'Kör bölge içindesin, konumun şu an gizli.';
-  }
   if (lower.includes('permission denied') || lower.includes('row-level security') || lower.includes('rls')) {
     return 'Bu işlem için yetkin bulunmuyor.';
   }
@@ -248,7 +244,6 @@ export async function ensureUserProfileUpsert(params: {
   distanceBand?: DistanceBand;
   radarScope?: RadarScope;
   radiusMeters?: RadiusMeters;
-  selectiveVisibility?: boolean;
   theme?: string;
   kvkkAcceptedAt?: string;
   onboardingCompleted?: boolean;
@@ -302,7 +297,6 @@ export async function ensureUserProfileUpsert(params: {
       ...(typeof params.onboardingCompleted === 'boolean'
         ? { onboarding_completed: params.onboardingCompleted }
         : {}),
-      selective_visibility: params.selectiveVisibility,
       theme: params.theme,
       kvkk_accepted_at: params.kvkkAcceptedAt,
       updated_at: new Date().toISOString(),
@@ -327,7 +321,6 @@ export async function patchUserProfileFieldsInSupabase(params: {
   distanceBand?: DistanceBand;
   radarScope?: RadarScope;
   radiusMeters?: RadiusMeters;
-  selectiveVisibility?: boolean;
   theme?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(params.userId);
@@ -353,9 +346,6 @@ export async function patchUserProfileFieldsInSupabase(params: {
   if (params.avatarUrl !== undefined) payload.avatar_url = params.avatarUrl;
   if (params.photos !== undefined) payload.photos = sanitizeProfilePhotoUrls(params.photos);
   if (params.radarScope !== undefined) payload.radar_scope = normalizeRadarScope(params.radarScope);
-  if (params.selectiveVisibility !== undefined) {
-    payload.selective_visibility = params.selectiveVisibility;
-  }
   if (params.theme !== undefined) {
     payload.theme = params.theme;
   }
@@ -1370,119 +1360,6 @@ export async function undoLastPassInSupabase(
       .eq('action', 'pass');
   } catch {
     // ignore
-  }
-}
-
-/**
- * Hardened V2 Blind Zone RPCs (zero direct table queries):
- * - `list_my_blind_zones()`
- * - `add_blind_zone({ p_label, p_lat, p_lng, p_radius_meters })`
- * - `delete_blind_zone({ p_zone_id })`
- */
-export async function fetchBlindZonesFromSupabase(
-  _userId?: string
-): Promise<BlindZone[] | null> {
-  try {
-    const { data, error } = await supabase.rpc('list_my_blind_zones');
-    if (error || !Array.isArray(data)) return null;
-
-    return data.map((row: Record<string, unknown>) => {
-      const label = String(row.label ?? 'Kör Bölge');
-      const lower = label.toLocaleLowerCase('tr-TR');
-      const category: 'home' | 'work' | 'other' = lower.includes('ev')
-        ? 'home'
-        : lower.includes('iş') || lower.includes('ofis')
-          ? 'work'
-          : 'other';
-
-      return {
-        id: String(row.id ?? ''),
-        label,
-        category,
-        radiusMeters: Number(row.radius_meters) || 250,
-        enabled: true,
-        simulatedInside: false,
-      };
-    });
-  } catch {
-    return null;
-  }
-}
-
-export async function addBlindZoneInSupabase(params: {
-  userId?: string;
-  label: string;
-  radiusMeters: number;
-  lat: number;
-  lng: number;
-}): Promise<{ ok: boolean; zone?: BlindZone; error?: string }> {
-  if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
-    return { ok: false, error: 'Geçerli GPS konumu alınamadı.' };
-  }
-
-  try {
-    const { data, error } = await supabase.rpc('add_blind_zone', {
-      p_label: params.label.trim(),
-      p_lat: params.lat,
-      p_lng: params.lng,
-      p_radius_meters: params.radiusMeters,
-    });
-
-    if (error) {
-      return { ok: false, error: error.message || 'Kör bölge kaydedilemedi.' };
-    }
-
-    const row = (Array.isArray(data) ? data[0] : data) as
-      | { id?: string; label?: string; radius_meters?: number }
-      | string
-      | null
-      | undefined;
-
-    const zoneId =
-      typeof row === 'string'
-        ? row
-        : row && typeof row === 'object' && row.id
-          ? String(row.id)
-          : `bz_${Date.now()}`;
-    const zoneLabel =
-      row && typeof row === 'object' && row.label ? String(row.label) : params.label.trim();
-    const zoneRadius =
-      row && typeof row === 'object' && row.radius_meters
-        ? Number(row.radius_meters)
-        : params.radiusMeters;
-
-    const lower = zoneLabel.toLocaleLowerCase('tr-TR');
-    return {
-      ok: true,
-      zone: {
-        id: zoneId,
-        label: zoneLabel,
-        category: lower.includes('ev') ? 'home' : lower.includes('iş') ? 'work' : 'other',
-        radiusMeters: zoneRadius,
-        enabled: true,
-        simulatedInside: false,
-      },
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Kör bölge eklenemedi.',
-    };
-  }
-}
-
-export async function deleteBlindZoneInSupabase(zoneId: string): Promise<{ ok: boolean; error?: string }> {
-  if (!zoneId) return { ok: false, error: 'Kör bölge kimliği eksik.' };
-  try {
-    const { error } = await supabase.rpc('delete_blind_zone', {
-      p_zone_id: zoneId,
-    });
-    if (error) {
-      return { ok: false, error: error.message };
-    }
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Kör bölge silinemedi.' };
   }
 }
 

@@ -6,21 +6,15 @@ import {
   Briefcase,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
-  EyeOff,
   FileText,
   HelpCircle,
-  Home,
   KeyRound,
   LogOut,
   Mail,
-  MapPin,
   Monitor,
   Moon,
   Palette,
   Pencil,
-  Plus,
-  Radio,
   Send,
   Share2,
   Sun,
@@ -29,12 +23,9 @@ import {
   UserX,
 } from 'lucide-react';
 import {
-  DISTANCE_BAND_OPTIONS,
   INTENT_OPTIONS,
   getIntentMeta,
-  type BlindZone,
   type CurrentUserProfile,
-  type DistanceBand,
   type Gender,
   type IntentId,
 } from '../types/radar';
@@ -86,8 +77,6 @@ import {
 import { toSupabaseUuid } from '../utils/userId';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
 
-const BLIND_ZONE_RADIUS_OPTIONS = [100, 250, 500, 1000] as const;
-
 const THEME_OPTIONS: ReadonlyArray<{
   id: ThemePreference;
   label: string;
@@ -101,9 +90,6 @@ const THEME_OPTIONS: ReadonlyArray<{
 interface ProfileScreenProps {
   user: CurrentUserProfile;
   accountEmail: string;
-  distanceBand: DistanceBand;
-  selectiveVisibilityEnabled: boolean;
-  blindZones: BlindZone[];
   blockedUsers: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
@@ -114,10 +100,6 @@ interface ProfileScreenProps {
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
-  onChangeDistanceBand: (band: DistanceBand) => void;
-  onToggleSelectiveVisibility: () => void;
-  onAddCurrentLocationBlindZone: (label: string, radiusMeters: number) => Promise<void>;
-  onDeleteBlindZone: (id: string) => void;
   onUnblockUser: (profileId: string) => void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
@@ -151,9 +133,6 @@ function resolveInitialPresetAvatarId(user: CurrentUserProfile): string | null {
 export function ProfileScreen({
   user,
   accountEmail,
-  distanceBand,
-  selectiveVisibilityEnabled,
-  blindZones,
   blockedUsers,
   notificationPrefs,
   themePreference,
@@ -162,10 +141,6 @@ export function ProfileScreen({
   onUpdateProfile,
   onHydrateProfile,
   onEditDirtyChange,
-  onChangeDistanceBand,
-  onToggleSelectiveVisibility,
-  onAddCurrentLocationBlindZone,
-  onDeleteBlindZone,
   onUnblockUser,
   onUpdateNotificationPrefs,
   onDeactivateAccount,
@@ -206,12 +181,6 @@ export function ProfileScreen({
       onEditDirtyChange?.(false);
     };
   }, [onEditDirtyChange]);
-
-  const [blindZonesExpanded, setBlindZonesExpanded] = useState(false);
-  const [addingZone, setAddingZone] = useState(false);
-  const [newZoneLabel, setNewZoneLabel] = useState('');
-  const [newZoneRadius, setNewZoneRadius] = useState<number>(250);
-  const [savingZone, setSavingZone] = useState(false);
 
   const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
 
@@ -547,17 +516,6 @@ export function ProfileScreen({
     } finally {
       setSavingProfile(false);
     }
-  };
-
-  const handleAddZoneSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = newZoneLabel.trim();
-    if (trimmed.length < 2) return;
-    setSavingZone(true);
-    await onAddCurrentLocationBlindZone(trimmed, newZoneRadius);
-    setSavingZone(false);
-    setNewZoneLabel('');
-    setAddingZone(false);
   };
 
   // Profile Edit View (NO Age Input, Nickname-Only + Compressed Photo Upload or 6 Abstract Avatars)
@@ -1030,233 +988,10 @@ export function ProfileScreen({
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
-          </div>
-        </section>
 
-        {/* SECTION 2: Radar ve Görünürlük */}
-        <section aria-label="Radar ve Görünürlük" data-testid="profile-section-radar">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
-            Radar ve Görünürlük
-          </h2>
-
-          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
-            {/* Fixed Privacy-Preserving Distance Bands (No exact meters) */}
-            <div className="px-4 py-3.5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                    <Radio className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
-                  </div>
-                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Mesafe Bandı</span>
-                </div>
-                <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                  {DISTANCE_BAND_OPTIONS.find((b) => b.id === distanceBand)?.hint ?? 'Yakın çevre'}
-                </span>
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-label="Radar mesafe bandı"
-                data-testid="radar-distance-band-options"
-                className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-[#070913]/85 border border-slate-200/80 dark:border-white/[0.07]"
-              >
-                {DISTANCE_BAND_OPTIONS.map((option) => {
-                  const active = distanceBand === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-testid={`distance-band-${option.id}`}
-                      onClick={() => onChangeDistanceBand(option.id)}
-                      className={`min-h-[38px] px-1.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer shadow-none ${
-                        active
-                          ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
-                          : 'border border-transparent text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-white/70 dark:hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Selective Visibility (Free for everyone) */}
-            <div className="px-4 py-3.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 shadow-none flex items-center justify-center shrink-0">
-                  <EyeOff className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] block">
-                    Seçici Görünürlük
-                  </span>
-                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">
-                    Yalnızca Tanışalım dediğim kişiler beni görsün.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                role="switch"
-                data-testid="selective-visibility-toggle"
-                aria-checked={selectiveVisibilityEnabled}
-                aria-label="Seçici Görünürlük"
-                onClick={onToggleSelectiveVisibility}
-                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none cursor-pointer border-0 overflow-hidden ${
-                  selectiveVisibilityEnabled
-                    ? 'bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border'
-                    : 'bg-slate-300 dark:bg-white/15'
-                }`}
-              >
-                <span
-                  className={`block w-5 h-5 rounded-full bg-white border border-slate-200/80 dark:border-transparent shadow-none transition-transform ${
-                    selectiveVisibilityEnabled ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Real PostGIS Ev / İş Kör Bölgeleri */}
-            <div>
-              <button
-                type="button"
-                data-testid="blind-zones-accordion-btn"
-                aria-expanded={blindZonesExpanded}
-                onClick={() => setBlindZonesExpanded((prev) => !prev)}
-                className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
-                    <Home className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Ev / İş Kör Bölgeleri</p>
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">
-                      {blindZones.length > 0
-                        ? `${blindZones.length} kayıtlı koruma bölgesi`
-                        : 'Henüz kör bölge eklenmedi'}
-                    </p>
-                  </div>
-                </div>
-                {blindZonesExpanded ? (
-                  <ChevronUp className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
-                )}
-              </button>
-
-              {blindZonesExpanded && (
-                <div className="px-4 pb-3.5 pt-2 space-y-2.5 bg-slate-50 dark:bg-[#0A0D18]/65">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">
-                      Bu alanlara girdiğinde konumun otomatik gizlenir.
-                    </p>
-                    <button
-                      type="button"
-                      data-testid="add-blind-zone-toggle"
-                      onClick={() => setAddingZone((prev) => !prev)}
-                      className="min-h-[32px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 dark:bg-[#10B981]/14 dark:hover:bg-[#10B981]/22 dark:border-transparent text-[11px] font-semibold text-emerald-700 dark:text-[#10B981] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      <span>Kör Bölge Ekle</span>
-                    </button>
-                  </div>
-
-                  {addingZone && (
-                    <form
-                      onSubmit={handleAddZoneSubmit}
-                      data-testid="add-blind-zone-form"
-                      className="rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 p-3 space-y-2.5"
-                    >
-                      <p className="text-[11px] font-semibold text-slate-700 dark:text-[#CBD5E1] flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-[#10B981]" />
-                        <span>Şu Anki Konumu Kör Bölge Ekle</span>
-                      </p>
-
-                      <input
-                        type="text"
-                        value={newZoneLabel}
-                        onChange={(e) => setNewZoneLabel(e.target.value)}
-                        placeholder="Etiket (ör. Ev, İş, Okul)"
-                        aria-label="Kör bölge etiketi"
-                        className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-lg bg-slate-50 dark:bg-[#070913] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-emerald-500 dark:focus:border-[#10B981]"
-                      />
-
-                      <div className="space-y-1">
-                        <span className="text-[10.5px] text-slate-500 dark:text-[#94A3B8]">Koruma Yarıçapı</span>
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {BLIND_ZONE_RADIUS_OPTIONS.map((r) => (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => setNewZoneRadius(r)}
-                              className={`min-h-[32px] rounded-lg text-[11px] font-semibold border cursor-pointer tabular-nums ${
-                                newZoneRadius === r
-                                  ? 'bg-emerald-50 border-emerald-500 text-emerald-700 dark:bg-[#10B981]/18 dark:border-[#10B981] dark:text-[#10B981]'
-                                  : 'bg-slate-50 border-slate-200 text-slate-600 dark:bg-[#070913] dark:border-white/[0.08] dark:text-[#94A3B8]'
-                              }`}
-                            >
-                              {r >= 1000 ? '1 km' : `${r} m`}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={savingZone || newZoneLabel.trim().length < 2}
-                        className="w-full min-h-[38px] rounded-lg bg-emerald-600 dark:bg-[#10B981] hover:brightness-105 text-white dark:text-[#070913] text-xs font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        {savingZone ? 'Konum kaydediliyor...' : 'Şu Anki Konumu Kaydet'}
-                      </button>
-                    </form>
-                  )}
-
-                  {blindZones.length === 0 ? (
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] py-1">
-                      Kayıtlı kör bölge yok. Ev veya iş yerindeyken tek tıkla ekleyebilirsin.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {blindZones.map((zone) => (
-                        <div
-                          key={zone.id}
-                          className="rounded-xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                              {zone.label}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">
-                              {zone.radiusMeters >= 1000
-                                ? `${zone.radiusMeters / 1000} km yarıçap · Aktif koruma`
-                                : `${zone.radiusMeters} m yarıçap · Aktif koruma`}
-                            </p>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => onDeleteBlindZone(zone.id)}
-                            aria-label={`${zone.label} kör bölgesini sil`}
-                            className="w-8 h-8 flex items-center justify-center text-slate-400 dark:text-[#94A3B8] hover:text-red-500 dark:hover:text-[#EF4444] transition-colors cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Engellenen Kullanıcılar */}
             <button
               type="button"
+              data-testid="profile-blocked-users-row"
               onClick={() => setActiveModal('blocked')}
               className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
@@ -1278,7 +1013,7 @@ export function ProfileScreen({
           </div>
         </section>
 
-        {/* SECTION 3: Görünüm (Aydınlık / Karanlık / Sistem) */}
+        {/* SECTION 2: Görünüm (Aydınlık / Karanlık / Sistem) */}
         <section aria-label="Görünüm" data-testid="profile-section-appearance">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Görünüm

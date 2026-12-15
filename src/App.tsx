@@ -4,10 +4,8 @@ import type {
   AccountGateState,
   AppNotification,
   AppTab,
-  BlindZone,
   ChatMessage,
   CurrentUserProfile,
-  DistanceBand,
   IntentFilter,
   LiveGpsCoordinate,
   MatchThread,
@@ -17,8 +15,6 @@ import type {
   TopBannerNotification,
 } from './types/radar';
 import {
-  canActivateVisibility,
-  getActiveTriggeredBlindZone,
   getDiscoveryQueue,
   loadPersistedVisibility,
   purgeExpiredMatches,
@@ -49,8 +45,6 @@ import {
   findPresetAvatar,
   formatPresetAvatarValue,
   getDefaultAvatarForGender,
-  loadSelectiveVisibilityPref,
-  saveSelectiveVisibilityPref,
 } from './services/complianceService';
 import { resolveUploadedPhotoUrl } from './services/avatarUrlService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
@@ -66,19 +60,16 @@ import {
   triggerServerPushNotification,
 } from './utils/pushNotifications';
 import {
-  addBlindZoneInSupabase,
   blockAndReportUserInSupabase,
   blockUserInSupabase,
   buildBlockedUsersSummary,
   checkMyAccountStatusRpc,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
-  deleteBlindZoneInSupabase,
   endMatchChatInSupabase,
   ensureUserProfileUpsert,
   fetchActiveMatchesFromSupabase,
   fetchAllBlockedPeerIdsFromSupabase,
-  fetchBlindZonesFromSupabase,
   fetchBlockedUsersFromSupabase,
   fetchMatchMessagesFromSupabase,
   fetchNearbyActiveUsersCountRpc,
@@ -123,9 +114,6 @@ import {
 import {
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   RADAR_POLL_INTERVAL_MS,
-  distanceBandToLegacyMeters,
-  getDistanceBandLabel,
-  normalizeDistanceBand,
   normalizeProfileGender,
   normalizeProfileIntent,
   normalizeRadarScope,
@@ -319,14 +307,7 @@ export default function App() {
   const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
-  const [distanceBand, setDistanceBand] = useState<DistanceBand>('nearby');
   const [radarScope, setRadarScope] = useState<RadarScope>('turkey');
-  const [selectiveVisibilityEnabled, setSelectiveVisibilityEnabled] = useState<boolean>(() =>
-    loadSelectiveVisibilityPref()
-  );
-  const [blindZones, setBlindZones] = useState<BlindZone[]>([]);
-  const [serverBlindZoneLabel, setServerBlindZoneLabel] = useState<string | null>(null);
-  const [serverInBlindZone, setServerInBlindZone] = useState<boolean>(false);
 
   const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
@@ -402,8 +383,6 @@ export default function App() {
   userRef.current = user;
   const liveCoordsRef = useRef<LiveGpsCoordinate>(liveCoords);
   liveCoordsRef.current = liveCoords;
-  const distanceBandRef = useRef<DistanceBand>(distanceBand);
-  distanceBandRef.current = distanceBand;
   const radarScopeRef = useRef<RadarScope>(radarScope);
   radarScopeRef.current = radarScope;
   const intentFilterRef = useRef<IntentFilter>(intentFilter);
@@ -414,7 +393,6 @@ export default function App() {
     ok: boolean;
     throttled?: boolean;
     radarClosed?: boolean;
-    inBlindZone?: boolean;
     error?: string;
   }> | null>(null);
   const nearbyRefreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -596,25 +574,6 @@ export default function App() {
       userRef.current = initialProfile;
       setUser(initialProfile);
 
-      if (localPrefs.distanceBand) {
-        const normalizedBand = normalizeDistanceBand(localPrefs.distanceBand);
-        distanceBandRef.current = normalizedBand;
-        setDistanceBand(normalizedBand);
-      } else if (typeof localPrefs.radiusMeters === 'number') {
-        const normalizedBand = normalizeDistanceBand(localPrefs.radiusMeters);
-        distanceBandRef.current = normalizedBand;
-        setDistanceBand(normalizedBand);
-      } else if (session.radiusMeters) {
-        const normalizedBand = normalizeDistanceBand(session.radiusMeters);
-        distanceBandRef.current = normalizedBand;
-        setDistanceBand(normalizedBand);
-      }
-
-      if (typeof localPrefs.selectiveVisibilityEnabled === 'boolean') {
-        setSelectiveVisibilityEnabled(localPrefs.selectiveVisibilityEnabled);
-        saveSelectiveVisibilityPref(localPrefs.selectiveVisibilityEnabled);
-      }
-
       if (typeof localPrefs.themePreference === 'string' && localPrefs.themePreference.trim()) {
         setThemePreference(parseThemePreference(localPrefs.themePreference));
       }
@@ -623,7 +582,6 @@ export default function App() {
       const [
         accountStatus,
         profileRow,
-        zones,
         activeMatches,
         loadedNotifications,
         loadedBlockedUsers,
@@ -631,7 +589,6 @@ export default function App() {
       ] = await Promise.all([
         checkMyAccountStatusRpc(),
         fetchUserProfileFromSupabase(supabaseUid),
-        fetchBlindZonesFromSupabase(supabaseUid),
         fetchActiveMatchesFromSupabase(supabaseUid),
         fetchNotificationsFromSupabase(supabaseUid),
         fetchBlockedUsersFromSupabase(supabaseUid),
@@ -644,8 +601,6 @@ export default function App() {
       setRadarScope('turkey');
       intentFilterRef.current = 'all';
       setIntentFilter('all');
-      setServerInBlindZone(false);
-      setServerBlindZoneLabel(null);
 
       const isServerFrozen =
         accountStatus?.account_state === 'FROZEN' ||
@@ -752,18 +707,6 @@ export default function App() {
           savePersistedVisibility(profileRow.is_visible);
         }
 
-        const rawBand = profileRow.radius_meters ?? profileRow.radar_radius;
-        if (rawBand !== undefined && rawBand !== null) {
-          const normalizedDbBand = normalizeDistanceBand(rawBand);
-          distanceBandRef.current = normalizedDbBand;
-          setDistanceBand(normalizedDbBand);
-        }
-
-        if (typeof profileRow.selective_visibility === 'boolean') {
-          setSelectiveVisibilityEnabled(profileRow.selective_visibility);
-          saveSelectiveVisibilityPref(profileRow.selective_visibility);
-        }
-
         if (typeof profileRow.theme === 'string' && profileRow.theme.trim()) {
           setThemePreference(parseThemePreference(profileRow.theme));
         }
@@ -773,12 +716,6 @@ export default function App() {
           gender: dbGender,
           category: dbIntent,
           selectedAvatarId: effectivePreset?.id ?? null,
-          ...(rawBand !== undefined && rawBand !== null
-            ? { distanceBand: normalizeDistanceBand(rawBand) }
-            : {}),
-          ...(typeof profileRow.selective_visibility === 'boolean'
-            ? { selectiveVisibilityEnabled: profileRow.selective_visibility }
-            : {}),
           ...(typeof profileRow.theme === 'string' && profileRow.theme.trim()
             ? { themePreference: parseThemePreference(profileRow.theme) }
             : {}),
@@ -793,7 +730,6 @@ export default function App() {
         setUser(fallbackOnboardingProfile);
       }
 
-      if (zones) setBlindZones(zones);
       if (activeMatches) {
         setMatches((prev) => mergeMatchesPreservingMessages(prev, activeMatches));
       }
@@ -904,8 +840,6 @@ export default function App() {
         setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
         setAccountGateState('ACTIVE');
-        setServerInBlindZone(false);
-        setServerBlindZoneLabel(null);
         radarScopeRef.current = 'turkey';
         setRadarScope('turkey');
         intentFilterRef.current = 'all';
@@ -1124,7 +1058,6 @@ export default function App() {
       ok: boolean;
       throttled?: boolean;
       radarClosed?: boolean;
-      inBlindZone?: boolean;
       error?: string;
     }> => {
       if (!isVisibleRef.current) {
@@ -1152,11 +1085,6 @@ export default function App() {
 
       const task = (async () => {
         const res = await updateUserLocationRpc({ lat: target.lat, lng: target.lng });
-        if (res.inBlindZone) {
-          setServerInBlindZone(true);
-          setProfiles([]);
-          return res;
-        }
         if (res.radarClosed) {
           forceRadarOffFromServer(
             options?.silent ? undefined : 'Radar kapalı · Konumun gizli tutuluyor.'
@@ -1164,7 +1092,6 @@ export default function App() {
           return res;
         }
         if (res.ok) {
-          setServerInBlindZone(false);
           lastLocationUploadRef.current = { lat: target.lat, lng: target.lng, at: Date.now() };
         } else if (!options?.silent && res.error) {
           showToast(res.error);
@@ -1182,28 +1109,21 @@ export default function App() {
 
   // 3b. Nearby Active Users Count via hardened `get_nearby_radar_profiles` (only when visible)
   const refreshNearbyActiveCount = useCallback(
-    async (options?: { bandOverride?: DistanceBand; scopeOverride?: RadarScope }) => {
+    async (options?: { scopeOverride?: RadarScope }) => {
       const uid = userRef.current.id || authSession?.userId;
       if (!uid || !isVisibleRef.current) return;
 
-      const activeBand = options?.bandOverride ?? distanceBandRef.current;
       const activeScope = options?.scopeOverride ?? radarScopeRef.current;
       const currentCoords = liveCoordsRef.current;
       const res = await fetchNearbyActiveUsersCountRpc({
         currentUserId: uid,
         lat: currentCoords?.lat,
         lng: currentCoords?.lng,
-        band: activeBand,
         scope: activeScope,
         category: intentFilterRef.current,
         blockedIds: blockedIdsRef.current,
       });
 
-      if (res.inBlindZone) {
-        setServerInBlindZone(true);
-        setNearbyActiveCount(0);
-        return;
-      }
       if (res.radarClosed) {
         forceRadarOffFromServer();
         return;
@@ -1223,7 +1143,6 @@ export default function App() {
       syncOwnFirst?: boolean;
       forceLocationUpload?: boolean;
       force?: boolean;
-      bandOverride?: DistanceBand;
       scopeOverride?: RadarScope;
       categoryOverride?: IntentFilter;
     }) => {
@@ -1242,7 +1161,6 @@ export default function App() {
         return;
       }
 
-      const activeBand = options?.bandOverride ?? distanceBandRef.current;
       const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
 
       const explicitGps = options?.coords?.source === 'gps' ? options.coords : null;
@@ -1267,31 +1185,18 @@ export default function App() {
             force: options?.forceLocationUpload,
             silent: true,
           });
-          if (activeScope !== 'turkey' && (locRes.radarClosed || locRes.inBlindZone)) return;
+          if (activeScope !== 'turkey' && locRes.radarClosed) return;
         }
 
         const res = await fetchNearbyUsersViaRpc({
           currentUserId: uid,
           lat: pLat,
           lng: pLng,
-          band: activeBand,
           scope: activeScope,
           category: activeCategory,
         });
 
         lastNearbyRefreshAtRef.current = Date.now();
-
-        if (activeScope === 'turkey') {
-          setServerInBlindZone(false);
-          setServerBlindZoneLabel(null);
-        } else if (res.inBlindZone) {
-          setServerInBlindZone(true);
-          setProfiles([]);
-          setNearbyActiveCount(0);
-          return;
-        } else {
-          setServerInBlindZone(false);
-        }
 
         if (activeScope !== 'turkey' && res.radarClosed) {
           forceRadarOffFromServer();
@@ -1335,8 +1240,6 @@ export default function App() {
       }
 
       if (normalized === 'turkey') {
-        setServerInBlindZone(false);
-        setServerBlindZoneLabel(null);
         setLocationPermissionDenied(false);
         await refreshNearbyProfiles({
           force: true,
@@ -2490,12 +2393,6 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [activeMatchId, presentInAppNotification, forceRadarOffFromServer]);
 
-  const localTriggeredBlindZone = useMemo(
-    () => getActiveTriggeredBlindZone(blindZones),
-    [blindZones]
-  );
-  const activeBlindZoneLabel = serverBlindZoneLabel ?? localTriggeredBlindZone?.label ?? null;
-
   const matchedProfileIds = useMemo(() => matches.map((m) => m.profileId), [matches]);
 
   const discoveryQueue = useMemo(
@@ -2503,8 +2400,8 @@ export default function App() {
       getDiscoveryQueue(profiles, {
         user,
         isVisible,
-        blindZones,
-        distanceBand,
+        blindZones: [],
+        distanceBand: 'area',
         radarScope,
         intentFilter,
         mockGpsDetected: false,
@@ -2517,8 +2414,6 @@ export default function App() {
       profiles,
       user,
       isVisible,
-      blindZones,
-      distanceBand,
       radarScope,
       intentFilter,
       passedIds,
@@ -2608,7 +2503,6 @@ export default function App() {
           : completedUser.photos?.[0]?.src,
         radarScope: 'turkey',
         onboardingCompleted: true,
-        radiusMeters: distanceBandToLegacyMeters(distanceBandRef.current),
       });
       void refreshNearbyProfiles({
         force: true,
@@ -2621,15 +2515,6 @@ export default function App() {
   };
 
   const handleActivateVisibility = async () => {
-    const check = canActivateVisibility(user, blindZones);
-    if (!check.allowed && check.reason === 'blind_zone') {
-      showToast(
-        `Şu an '${check.activeBlindZoneLabel}' kör bölgesi içindesin, konumun gizli tutuluyor.`
-      );
-      return;
-    }
-
-    setServerBlindZoneLabel(null);
     setIsLocating(true);
     const posRes = await requestCurrentGpsPosition({ forceFresh: true });
     setIsLocating(false);
@@ -3366,41 +3251,6 @@ export default function App() {
     showToast(REPORT_CONFIRMATION_TOAST);
   };
 
-  const handleAddCurrentLocationBlindZone = async (label: string, zoneRadius: number) => {
-    if (!isAuthenticated) return;
-    let lat = liveCoords.lat;
-    let lng = liveCoords.lng;
-
-    const pos = await requestCurrentGpsPosition();
-    if (pos.ok && pos.coord) {
-      lat = pos.coord.lat;
-      lng = pos.coord.lng;
-      setLiveCoords(pos.coord);
-    }
-
-    const res = await addBlindZoneInSupabase({
-      userId: user.id,
-      label,
-      radiusMeters: zoneRadius,
-      lat,
-      lng,
-    });
-    if (res.ok && res.zone) {
-      setBlindZones((prev) => [res.zone!, ...prev]);
-      showToast(`'${label}' kör bölgesi şu anki konumunla kaydedildi.`);
-    } else {
-      showToast(res.error ?? 'Kör bölge eklenemedi.');
-    }
-  };
-
-  const handleDeleteBlindZone = (id: string) => {
-    setBlindZones((prev) => prev.filter((z) => z.id !== id));
-    if (isAuthenticated) {
-      void deleteBlindZoneInSupabase(id);
-    }
-    showToast('Kör bölge kaldırıldı.');
-  };
-
   const handleUpdateProfile = async (
     updates: Partial<CurrentUserProfile>
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -3412,7 +3262,7 @@ export default function App() {
     };
 
     if (isAuthenticated) {
-      const res = await updateUserProfileInSupabase(nextUser, distanceBandRef.current);
+      const res = await updateUserProfileInSupabase(nextUser, 'area');
       if (!res.ok) {
         const errMsg = res.error ?? 'Bilinmeyen veritabanı hatası.';
         console.error('[Karşılaş] Profil Supabase kaydı başarısız:', errMsg);
@@ -3467,21 +3317,6 @@ export default function App() {
     });
   }, []);
 
-  const handleChangeDistanceBand = (nextBand: DistanceBand) => {
-    distanceBandRef.current = nextBand;
-    setDistanceBand(nextBand);
-    const legacyMeters = distanceBandToLegacyMeters(nextBand);
-    const uid = userRef.current.id || authSession?.userId;
-    if (uid) {
-      savePersistedUserPrefs(uid, { distanceBand: nextBand, radiusMeters: legacyMeters });
-      setAuthSession((prev) => (prev ? { ...prev, radiusMeters: legacyMeters } : prev));
-    }
-    if (isAuthenticated && uid && isVisibleRef.current) {
-      void refreshNearbyProfiles({ bandOverride: nextBand, syncOwnFirst: false, force: true });
-    }
-    showToast(`Mesafe bandı "${getDistanceBandLabel(nextBand)}" olarak ayarlandı.`);
-  };
-
   const handleRequestTabSwitch = (nextTab: AppTab) => {
     if (nextTab === activeTab) return;
     if (activeTab === 'profile' && profileEditDirtyRef.current) {
@@ -3489,28 +3324,6 @@ export default function App() {
       return;
     }
     setActiveTab(nextTab);
-  };
-
-  const handleToggleSelectiveVisibility = () => {
-    const next = !selectiveVisibilityEnabled;
-    setSelectiveVisibilityEnabled(next);
-    saveSelectiveVisibilityPref(next);
-    const uid = userRef.current.id || authSession?.userId;
-    if (uid) {
-      savePersistedUserPrefs(uid, { selectiveVisibilityEnabled: next });
-      if (isAuthenticated) {
-        void patchUserProfileFieldsInSupabase({
-          userId: uid,
-          nickname: userRef.current.firstName || authSession?.nickname,
-          selectiveVisibility: next,
-        });
-      }
-    }
-    showToast(
-      next
-        ? 'Seçici Görünürlük açıldı — Yalnızca Tanışalım dediğin kişiler seni görebilir.'
-        : 'Seçici Görünürlük kapatıldı.'
-    );
   };
 
   const handleChangeTheme = useCallback(
@@ -3538,8 +3351,6 @@ export default function App() {
     }
     setAuthSession(null);
     setAccountGateState('ACTIVE');
-    setServerInBlindZone(false);
-    setServerBlindZoneLabel(null);
     radarScopeRef.current = 'turkey';
     setRadarScope('turkey');
     intentFilterRef.current = 'all';
@@ -3618,7 +3429,6 @@ export default function App() {
     }
     setAuthSession(null);
     setAccountGateState('ACTIVE');
-    setServerInBlindZone(false);
     setUser(createEmptyUserProfile());
     isVisibleRef.current = false;
     setIsVisible(false);
@@ -3630,7 +3440,6 @@ export default function App() {
     blockedIdsRef.current = [];
     blockedPeerIdsRef.current = [];
     setTopBanner(null);
-    setBlindZones([]);
     setActiveMatchId(null);
     setActiveTab('radar');
     showToast('Hesabın ve tüm profil verilerin kalıcı olarak silindi.');
@@ -3764,8 +3573,6 @@ export default function App() {
                   isLocating={isLocating}
                   isRefreshingLocation={isRefreshingLocation}
                   isRefreshingRadar={isRefreshingRadar}
-                  activeBlindZoneLabel={activeBlindZoneLabel}
-                  inBlindZone={serverInBlindZone}
                   locationPermissionDenied={locationPermissionDenied}
                   nearbyActiveCount={nearbyActiveCount}
                   nearbyCountPermission={nearbyCountPermission}
@@ -3797,7 +3604,6 @@ export default function App() {
                   onRefreshQueue={() => {
                     void handleRefreshRadar();
                   }}
-                  onOpenBlindZones={() => handleRequestTabSwitch('profile')}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
                     setIntentFilter('all');
@@ -3855,9 +3661,6 @@ export default function App() {
                 <ProfileScreen
                   user={user}
                   accountEmail={authSession.email}
-                  distanceBand={distanceBand}
-                  selectiveVisibilityEnabled={selectiveVisibilityEnabled}
-                  blindZones={blindZones}
                   blockedUsers={blockedUsersSummary}
                   notificationPrefs={notificationPrefs}
                   themePreference={themePreference}
@@ -3868,10 +3671,6 @@ export default function App() {
                   onEditDirtyChange={(dirty) => {
                     profileEditDirtyRef.current = dirty;
                   }}
-                  onChangeDistanceBand={handleChangeDistanceBand}
-                  onToggleSelectiveVisibility={handleToggleSelectiveVisibility}
-                  onAddCurrentLocationBlindZone={handleAddCurrentLocationBlindZone}
-                  onDeleteBlindZone={handleDeleteBlindZone}
                   onUnblockUser={(id) => {
                     blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== id);
                     blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter(

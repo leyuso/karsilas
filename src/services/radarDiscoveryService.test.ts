@@ -59,7 +59,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
 
     assert.equal(getDistanceBandLabel('very_close'), 'Çok yakında');
     assert.equal(getDistanceBandLabel('nearby'), 'Yakın çevrede');
-    assert.equal(getDistanceBandLabel('area'), 'Aynı semtte');
+    assert.equal(getDistanceBandLabel('area'), 'Türkiye Geneli');
 
     assert.equal(normalizeRadiusMeters(50), 50);
     assert.equal(normalizeRadiusMeters(150), 150);
@@ -74,10 +74,10 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(formatApproximateDistanceLabel(0), 'Çok yakında');
     assert.equal(formatApproximateDistanceLabel(120), 'Çok yakında');
     assert.equal(formatApproximateDistanceLabel(350), 'Yakın çevrede');
-    assert.equal(formatApproximateDistanceLabel(900), 'Aynı semtte');
+    assert.equal(formatApproximateDistanceLabel(900), 'Türkiye Geneli');
     assert.equal(formatApproximateDistanceLabel('very_close'), 'Çok yakında');
     assert.equal(formatApproximateDistanceLabel('nearby'), 'Yakın çevrede');
-    assert.equal(formatApproximateDistanceLabel('area'), 'Aynı semtte');
+    assert.equal(formatApproximateDistanceLabel('area'), 'Türkiye Geneli');
   });
 
   test('detects server Radar closed and silent update_user_location throttle responses cleanly', () => {
@@ -183,7 +183,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(queueAll[1].displayName, 'Kullanıcı');
     assert.equal(queueAll[1].distanceLabel, 'Yakın çevrede');
     assert.equal(queueAll[2].displayName, 'Emre Demir');
-    assert.equal(queueAll[2].distanceLabel, 'Aynı semtte');
+    assert.equal(queueAll[2].distanceLabel, 'Türkiye Geneli');
 
     // Specific category filter ('coffee') matches Bilal Yalçın only
     const queueCoffee = getDiscoveryQueue(mapped, {

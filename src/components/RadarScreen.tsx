@@ -763,9 +763,9 @@ export function RadarScreen({
                   </button>
                 )}
 
-                {/* Top-Right Clean Location / Distance Badge — NEVER "Türkiye", null, NaN, or 0 m */}
+                {/* Top-Right Clean Location / Distance & Presence Badge — NEVER "Türkiye", null, NaN, or 0 m */}
                 {(() => {
-                  const isPassive = topCard.isOnline === false;
+                  const isOnline = topCard.isOnline === true;
                   const sanitizeBadge = (val?: string | null): string => {
                     const trimmed = (val ?? '').trim();
                     if (!trimmed) return '';
@@ -792,48 +792,34 @@ export function RadarScreen({
                       sanitizeBadge(topCard.district) ||
                       sanitizeBadge(topCard.city);
 
-                  if (!badgeText) {
-                    if (isPassive) return null;
-                    return (
-                      <div
-                        data-testid="radar-card-online-only"
-                        data-online-state="active"
-                        aria-label="Çevrimiçi"
-                        className={`pointer-events-none absolute ${
-                          topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                        } right-3.5 z-10 inline-flex items-center justify-center p-2 rounded-full bg-[#0b0d17]/80 border border-white/15 shadow-none`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          data-testid="radar-card-online-dot"
-                          className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
-                        />
-                      </div>
-                    );
-                  }
+                  const dotClassName = isOnline
+                    ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] shrink-0'
+                    : 'w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)] shrink-0';
 
                   return (
                     <div
                       data-testid="radar-card-distance"
-                      data-online-state={isPassive ? 'passive' : 'active'}
+                      data-online-state={isOnline ? 'active' : 'offline'}
+                      aria-label={
+                        badgeText
+                          ? `${badgeText} · ${isOnline ? 'Aktif' : 'Çevrimdışı'}`
+                          : isOnline
+                            ? 'Aktif'
+                            : 'Çevrimdışı'
+                      }
                       className={`pointer-events-none absolute ${
                         topPhotos.length > 1 ? 'top-5' : 'top-3.5'
                       } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-[65%]`}
                     >
-                      {!isPassive ? (
-                        <span
-                          aria-hidden="true"
-                          data-testid="radar-card-online-dot"
-                          className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
-                        />
-                      ) : (
-                        <MapPin
-                          data-testid="radar-card-distance-pin"
-                          className="w-3.5 h-3.5 text-slate-300 shrink-0"
-                          strokeWidth={2.2}
-                        />
-                      )}
-                      <span className="truncate">{badgeText}</span>
+                      <span
+                        aria-hidden="true"
+                        data-testid="radar-card-online-dot"
+                        data-online-state={isOnline ? 'active' : 'offline'}
+                        className={dotClassName}
+                      />
+                      <span className="truncate">
+                        {badgeText || (isOnline ? 'Aktif' : 'Çevrimdışı')}
+                      </span>
                     </div>
                   );
                 })()}
@@ -894,14 +880,25 @@ export function RadarScreen({
                           <span className="font-normal text-white/85">, {topCard.age}</span>
                         )}
                       </h2>
-                      {topCard.isOnline === false && (
+                      <span
+                        data-testid="radar-card-online-status"
+                        data-online-state={topCard.isOnline === true ? 'active' : 'offline'}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold whitespace-nowrap shrink-0 ${
+                          topCard.isOnline === true
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                            : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                        }`}
+                      >
                         <span
-                          data-testid="radar-card-passive-status"
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10.5px] font-medium text-slate-200/90 whitespace-nowrap shrink-0"
-                        >
-                          Yakın zamanda aktifti
-                        </span>
-                      )}
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            topCard.isOnline === true
+                              ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+                              : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]'
+                          }`}
+                        />
+                        <span>{topCard.isOnline === true ? 'Aktif' : 'Çevrimdışı'}</span>
+                      </span>
                     </div>
 
                     {topCard.occupation && (

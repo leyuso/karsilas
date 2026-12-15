@@ -1395,6 +1395,29 @@ export async function undoLastPassInSupabase(
   }
 }
 
+/**
+ * Real foreground presence heartbeat via hardened `heartbeat_my_presence(p_online boolean)` RPC.
+ * Fail-silent on network hiccups so it never throws or blocks the UI.
+ */
+export async function heartbeatMyPresenceRpc(
+  online: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { error } = await supabase.rpc('heartbeat_my_presence', {
+      p_online: online,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Presence heartbeat failed',
+    };
+  }
+}
+
 const PRESENCE_WRITE_COOLDOWN_MS = 15_000;
 let lastPresenceWrite: { uid: string; online: boolean; at: number } | null = null;
 let presenceWriteInFlight: Promise<{ ok: boolean; error?: string }> | null = null;

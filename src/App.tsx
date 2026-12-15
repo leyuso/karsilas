@@ -78,6 +78,7 @@ import {
   fetchUserProfileFromSupabase,
   type BlockedUserRecord,
   handleChatExtensionRpc,
+  heartbeatMyPresenceRpc,
   joinMatchChatRpc,
   markIncomingMessagesReadInSupabase,
   patchUserProfileFieldsInSupabase,
@@ -92,7 +93,6 @@ import {
   updateMyCityDistrictRpc,
   updateRadarScopeInSupabase,
   updateUserLocationRpc,
-  updateUserOnlinePresenceInSupabase,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
 import {
@@ -1921,16 +1921,9 @@ export default function App() {
         }
       });
 
-    const pushPresenceDb = (online: boolean) => {
-      void updateUserOnlinePresenceInSupabase(currentUid, online, userRef.current.firstName);
-    };
-
-    pushPresenceDb(true);
-
     const heartbeatTimer = window.setInterval(() => {
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      pushPresenceDb(true);
       void presenceChannel.track({
         user_id: currentUid,
         online_at: new Date().toISOString(),
@@ -1940,10 +1933,8 @@ export default function App() {
     const handleVisibilityChange = () => {
       if (cancelled) return;
       if (document.visibilityState === 'hidden') {
-        pushPresenceDb(false);
         void presenceChannel.untrack();
       } else {
-        pushPresenceDb(true);
         void presenceChannel.track({
           user_id: currentUid,
           online_at: new Date().toISOString(),
@@ -1956,14 +1947,12 @@ export default function App() {
 
     const handleWindowFocus = () => {
       if (cancelled) return;
-      pushPresenceDb(true);
       if (activeTabRef.current === 'chat' && activeMatchIdRef.current) {
         markMatchIncomingMessagesRead(activeMatchIdRef.current);
       }
     };
 
     const handleBeforeUnload = () => {
-      pushPresenceDb(false);
       void presenceChannel.untrack();
     };
 
@@ -1977,11 +1966,52 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      pushPresenceDb(false);
       void presenceChannel.untrack();
       void supabase.removeChannel(presenceChannel);
     };
   }, [isAuthenticated, authSession?.userId, markMatchIncomingMessagesRead]);
+
+  // 4b-2. Real Foreground Presence Heartbeat (`heartbeat_my_presence` RPC — 60s visible-only)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId || accountGateState !== 'ACTIVE') return;
+
+    let cancelled = false;
+    const isVisibleNow = () =>
+      typeof document === 'undefined' || document.visibilityState === 'visible';
+
+    if (isVisibleNow()) {
+      void heartbeatMyPresenceRpc(true);
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (cancelled || !isVisibleNow()) return;
+      void heartbeatMyPresenceRpc(true);
+    }, 60_000);
+
+    const handleVisibility = () => {
+      if (cancelled) return;
+      if (document.visibilityState === 'visible') {
+        void heartbeatMyPresenceRpc(true);
+      } else if (document.visibilityState === 'hidden') {
+        void heartbeatMyPresenceRpc(false);
+      }
+    };
+
+    const handlePageHide = () => {
+      void heartbeatMyPresenceRpc(false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      void heartbeatMyPresenceRpc(false);
+    };
+  }, [isAuthenticated, authSession?.userId, accountGateState]);
 
   // 4c. Active Chat Room Typing Broadcast Channel (`chat-room:<matchId>`)
   useEffect(() => {
@@ -3423,6 +3453,7 @@ export default function App() {
 
   const handleLogout = async () => {
     if (isAuthenticated && user.id) {
+      await heartbeatMyPresenceRpc(false);
       await clearMyLocationInSupabase(user.id);
       await signOutAccount();
     }

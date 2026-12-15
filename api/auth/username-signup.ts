@@ -4,7 +4,7 @@ import {
   containsTurkishProfanity,
   normalizeUsername,
   validateUsername,
-} from '../../src/utils/contentSafety';
+} from '../../src/utils/contentSafety.js';
 
 export interface ApiRequest {
   method?: string;

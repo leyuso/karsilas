@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase.js';
 import {
   containsTurkishProfanity,
   normalizeUsername,

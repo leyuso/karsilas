@@ -122,7 +122,11 @@ export function sanitizeChatImageUrl(raw: unknown): string | null {
 export function formatChatListLastMessagePreview(message: {
   text?: string | null;
   imageUrl?: string | null;
+  isDeleted?: boolean | null;
 }): string {
+  if (message.isDeleted) {
+    return 'Bu mesaj silindi';
+  }
   const trimmedText = (message.text ?? '').trim();
   if (message.imageUrl) {
     return trimmedText ? `📷 ${trimmedText}` : '📷 Fotoğraf';

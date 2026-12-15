@@ -80,7 +80,7 @@ export function AuthScreen({
   initialError = null,
   onClearInitialError,
 }: AuthScreenProps) {
-  const [tab, setTab] = useState<AuthTab>(initialError ? 'login' : initialTab);
+  const [tab, setTab] = useState<AuthTab>(initialTab);
 
   // Login & Forgot Password state
   const [loginEmail, setLoginEmail] = useState('');
@@ -115,8 +115,11 @@ export function AuthScreen({
   }, []);
 
   useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
     if (initialError) {
-      setTab('login');
       setForgotMode(false);
       setError(initialError);
     }
@@ -263,13 +266,13 @@ export function AuthScreen({
     onSignedUp(res.session);
   };
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (mode: 'login' | 'signup') => {
     if (submitting || googleLoading) return;
     setError(null);
     setResetSuccess(null);
     setGoogleLoading(true);
 
-    const res = await signInWithSupabaseGoogle();
+    const res = await signInWithSupabaseGoogle(mode);
     if (!res.ok) {
       setGoogleLoading(false);
       setError(translateAuthError(res.error));
@@ -357,7 +360,7 @@ export function AuthScreen({
           type="button"
           disabled={submitting || googleLoading}
           data-testid={`google-signin-btn-${mode}`}
-          onClick={() => void handleGoogleSignIn()}
+          onClick={() => void handleGoogleSignIn(mode)}
           className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#161C34] active:scale-[0.99] border border-slate-200 hover:border-cyan-500/50 dark:border-white/15 dark:hover:border-[#00E5FF]/45 text-slate-900 dark:text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
         >
           {googleLoading ? (

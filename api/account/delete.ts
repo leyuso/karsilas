@@ -1,0 +1,333 @@
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+
+export interface AccountDeleteRequest {
+  method?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+export interface AccountDeleteResponse {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => AccountDeleteResponse;
+  json: (payload: unknown) => unknown;
+}
+
+export type AccountDeleteMode = 'full' | 'unregistered_only';
+
+export const UNREGISTERED_MAX_AGE_MS = 15 * 60 * 1000;
+export const ACCOUNT_STORAGE_BUCKETS = ['profile-photos', 'avatars', 'chat-photos'] as const;
+const STORAGE_REMOVE_BATCH_SIZE = 100;
+
+export function extractBearerToken(
+  headers?: Record<string, string | string[] | undefined>
+): string | null {
+  if (!headers) return null;
+  const raw = headers.authorization ?? headers.Authorization;
+  const header = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof header !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  const token = match?.[1]?.trim();
+  return token && token.length > 0 ? token : null;
+}
+
+export function parseDeleteMode(rawBody: unknown): {
+  valid: boolean;
+  mode: AccountDeleteMode;
+} {
+  if (rawBody === undefined || rawBody === null || rawBody === '') {
+    return { valid: true, mode: 'full' };
+  }
+
+  let parsed: unknown = rawBody;
+  if (typeof rawBody === 'string') {
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      return { valid: false, mode: 'full' };
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { valid: false, mode: 'full' };
+  }
+
+  const modeVal = (parsed as { mode?: unknown }).mode;
+  if (modeVal === undefined || modeVal === null || modeVal === 'full') {
+    return { valid: true, mode: 'full' };
+  }
+  if (modeVal === 'unregistered_only') {
+    return { valid: true, mode: 'unregistered_only' };
+  }
+  return { valid: false, mode: 'full' };
+}
+
+export interface UnregisteredEligibilityInput {
+  user: Pick<User, 'id' | 'created_at' | 'app_metadata' | 'identities'>;
+  profile: { onboarding_completed?: boolean | null } | null;
+  matchCount: number;
+  messageCount: number;
+  nowMs?: number;
+}
+
+/**
+ * Strict server-side guard for `mode === 'unregistered_only'`.
+ * ONLY allows automatic cleanup of freshly created OAuth accounts that have not completed
+ * registration and have zero social activity (0 matches, 0 messages, no email/password identity).
+ */
+export function evaluateUnregisteredOnlyEligibility(input: UnregisteredEligibilityInput): {
+  eligible: boolean;
+  reason?: string;
+} {
+  const { user, profile, matchCount, messageCount } = input;
+  const nowMs = input.nowMs ?? Date.now();
+
+  if (profile && profile.onboarding_completed === true) {
+    return { eligible: false, reason: 'onboarding_completed' };
+  }
+
+  const providers = new Set<string>();
+  if (typeof user.app_metadata?.provider === 'string') {
+    providers.add(user.app_metadata.provider.toLowerCase());
+  }
+  if (Array.isArray(user.app_metadata?.providers)) {
+    for (const p of user.app_metadata.providers) {
+      if (typeof p === 'string') providers.add(p.toLowerCase());
+    }
+  }
+  if (Array.isArray(user.identities)) {
+    for (const identity of user.identities) {
+      if (typeof identity?.provider === 'string') {
+        providers.add(identity.provider.toLowerCase());
+      }
+    }
+  }
+  if (providers.has('email')) {
+    return { eligible: false, reason: 'has_email_password_identity' };
+  }
+
+  const createdMs = user.created_at ? Date.parse(user.created_at) : NaN;
+  if (!Number.isFinite(createdMs) || nowMs - createdMs > UNREGISTERED_MAX_AGE_MS || createdMs > nowMs + 60_000) {
+    return { eligible: false, reason: 'account_too_old' };
+  }
+
+  if (matchCount > 0 || messageCount > 0) {
+    return { eligible: false, reason: 'has_existing_activity' };
+  }
+
+  return { eligible: true };
+}
+
+async function listBucketPathsRecursive(
+  adminClient: SupabaseClient,
+  bucket: string,
+  prefix: string,
+  depth = 0
+): Promise<string[]> {
+  if (depth > 3) return [];
+  const collected: string[] = [];
+  let offset = 0;
+  const limit = 100;
+
+  for (let page = 0; page < 20; page++) {
+    const { data, error } = await adminClient.storage.from(bucket).list(prefix, {
+      limit,
+      offset,
+    });
+    if (error || !Array.isArray(data) || data.length === 0) {
+      break;
+    }
+
+    for (const entry of data) {
+      if (!entry?.name) continue;
+      const fullPath = `${prefix}/${entry.name}`;
+      // Supabase Storage folder entries have `id === null` and no metadata
+      if (entry.id === null && !entry.metadata) {
+        const nested = await listBucketPathsRecursive(adminClient, bucket, fullPath, depth + 1);
+        collected.push(...nested);
+      } else {
+        collected.push(fullPath);
+      }
+    }
+
+    if (data.length < limit) break;
+    offset += limit;
+  }
+
+  return collected;
+}
+
+async function cleanupUserStorageBuckets(
+  adminClient: SupabaseClient,
+  userId: string
+): Promise<void> {
+  for (const bucket of ACCOUNT_STORAGE_BUCKETS) {
+    try {
+      const paths = await listBucketPathsRecursive(adminClient, bucket, userId);
+      for (let i = 0; i < paths.length; i += STORAGE_REMOVE_BATCH_SIZE) {
+        const batch = paths.slice(i, i + STORAGE_REMOVE_BATCH_SIZE);
+        if (batch.length > 0) {
+          await adminClient.storage.from(bucket).remove(batch);
+        }
+      }
+    } catch {
+      // Fail-safe if bucket or folder is empty / absent
+    }
+  }
+}
+
+export interface DeleteAccountHandlerDeps {
+  env?: Record<string, string | undefined>;
+  createAdminClient?: (url: string, serviceRoleKey: string) => SupabaseClient;
+  createUserClient?: (url: string, anonKey: string, bearerToken: string) => SupabaseClient;
+  cleanupStorage?: (adminClient: SupabaseClient, userId: string) => Promise<void>;
+  nowMs?: () => number;
+}
+
+export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) {
+  return async function handleAccountDelete(
+    req: AccountDeleteRequest,
+    res: AccountDeleteResponse
+  ) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return res.status(405).json({
+        deleted: false,
+        error: 'Yalnızca POST isteği desteklenir.',
+      });
+    }
+
+    const token = extractBearerToken(req.headers);
+    if (!token) {
+      return res.status(401).json({
+        deleted: false,
+        error: 'Oturum doğrulaması gerekli. Lütfen tekrar giriş yap.',
+      });
+    }
+
+    const modeParse = parseDeleteMode(req.body);
+    if (!modeParse.valid) {
+      return res.status(400).json({
+        deleted: false,
+        error: 'Geçersiz hesap silme isteği.',
+      });
+    }
+    const mode = modeParse.mode;
+
+    const env = deps.env ?? process.env;
+    const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim();
+    const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const anonKey = (env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+
+    if (!supabaseUrl || !serviceRoleKey || !anonKey) {
+      return res.status(500).json({
+        deleted: false,
+        error: 'Sunucu yapılandırması eksik. Hesap silme işlemi şu an gerçekleştirilemiyor.',
+      });
+    }
+
+    const adminClient = deps.createAdminClient
+      ? deps.createAdminClient(supabaseUrl, serviceRoleKey)
+      : createClient(supabaseUrl, serviceRoleKey, {
+          auth: { autoRefreshToken: false, persistSession: false },
+        });
+
+    const { data: userData, error: authError } = await adminClient.auth.getUser(token);
+    const verifiedUser = userData?.user;
+    if (authError || !verifiedUser?.id) {
+      return res.status(401).json({
+        deleted: false,
+        error: 'Oturum geçersiz veya süresi dolmuş. Lütfen tekrar giriş yap.',
+      });
+    }
+
+    const userId = verifiedUser.id;
+
+    if (mode === 'unregistered_only') {
+      const [profileRes, matchesRes, messagesRes] = await Promise.all([
+        adminClient
+          .from('profiles')
+          .select('id, onboarding_completed')
+          .eq('id', userId)
+          .maybeSingle(),
+        adminClient
+          .from('matches')
+          .select('id', { count: 'exact', head: true })
+          .or(`user_a.eq.${userId},user_b.eq.${userId}`),
+        adminClient
+          .from('messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('sender_id', userId),
+      ]);
+
+      if (profileRes.error || matchesRes.error || messagesRes.error) {
+        return res.status(500).json({
+          deleted: false,
+          error: 'Hesap durumu doğrulanamadı. Güvenlik nedeniyle silme işlemi iptal edildi.',
+        });
+      }
+
+      const eligibility = evaluateUnregisteredOnlyEligibility({
+        user: verifiedUser,
+        profile: profileRes.data as { onboarding_completed?: boolean | null } | null,
+        matchCount: matchesRes.count ?? 0,
+        messageCount: messagesRes.count ?? 0,
+        nowMs: deps.nowMs ? deps.nowMs() : Date.now(),
+      });
+
+      if (!eligibility.eligible) {
+        return res.status(403).json({
+          deleted: false,
+          error: 'Bu hesap otomatik kayıt temizleme koşullarına uymuyor.',
+        });
+      }
+    }
+
+    // Step 1: Delete public.* user data via user-scoped `delete_my_account` RPC
+    const userClient = deps.createUserClient
+      ? deps.createUserClient(supabaseUrl, anonKey, token)
+      : createClient(supabaseUrl, anonKey, {
+          auth: { autoRefreshToken: false, persistSession: false },
+          global: {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
+        });
+
+    const { error: rpcError } = await userClient.rpc('delete_my_account');
+    if (rpcError) {
+      const lowerMsg = (rpcError.message ?? '').toLowerCase();
+      const isMissingProfileInUnregistered =
+        mode === 'unregistered_only' &&
+        (lowerMsg.includes('not found') ||
+          lowerMsg.includes('bulunamad') ||
+          lowerMsg.includes('no rows'));
+      if (!isMissingProfileInUnregistered) {
+        return res.status(500).json({
+          deleted: false,
+          error: 'Hesap verileri temizlenirken bir hata oluştu. Lütfen tekrar dene.',
+        });
+      }
+    }
+
+    // Step 2: Remove all files in `${userId}/` across profile-photos, avatars, chat-photos
+    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
+    await runStorageCleanup(adminClient, userId);
+
+    // Step 3: Permanently delete the Supabase Auth user (`auth.users`)
+    const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId);
+    if (deleteAuthError) {
+      return res.status(500).json({
+        deleted: false,
+        error: 'Kimlik hesabı silinemedi. Lütfen tekrar dene veya destek ile iletişime geç.',
+      });
+    }
+
+    return res.status(200).json({ deleted: true });
+  };
+}
+
+export default createDeleteAccountHandler();

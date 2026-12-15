@@ -5,6 +5,7 @@ import type {
   AppNotification,
   AppTab,
   ChatMessage,
+  ChatThemeKey,
   CurrentUserProfile,
   IntentFilter,
   LiveGpsCoordinate,
@@ -28,6 +29,8 @@ import {
 } from './services/trustSafetyService';
 import {
   buildSessionFromSupabaseUser,
+  clearOAuthIntent,
+  readValidOAuthIntent,
   restoreSupabaseSession,
   signOutAccount,
   type AuthSession,
@@ -67,6 +70,9 @@ import {
   checkMyAccountStatusRpc,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
+  deleteMessageRpc,
+  deleteMyAccountViaApi,
+  editMessageRpc,
   endMatchChatInSupabase,
   ensureUserProfileUpsert,
   fetchActiveMatchesFromSupabase,
@@ -81,13 +87,16 @@ import {
   heartbeatMyPresenceRpc,
   joinMatchChatRpc,
   markIncomingMessagesReadInSupabase,
+  normalizeChatThemeKey,
   patchUserProfileFieldsInSupabase,
   reportUserInSupabase,
   sendMessageToSupabase,
   setAccountFrozenRpc,
+  setMatchThemeRpc,
   setRadarVisibilityRpc,
   skipRadarProfileInSupabase,
   swipeUserRpc,
+  togglePinMessageRpc,
   unblockUserInSupabase,
   undoLastPassInSupabase,
   updateMyCityDistrictRpc,
@@ -297,6 +306,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [accountGateState, setAccountGateState] = useState<AccountGateState>('ACTIVE');
+  const [hasPassword, setHasPassword] = useState<boolean>(true);
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
   const isSigningUpRef = useRef<boolean>(false);
   const [user, setUser] = useState<CurrentUserProfile>(() => createEmptyUserProfile());
@@ -599,6 +609,49 @@ export default function App() {
         fetchAllBlockedPeerIdsFromSupabase(supabaseUid),
       ]);
       setNotificationsLoading(false);
+
+      setHasPassword(
+        typeof accountStatus?.has_password === 'boolean' ? accountStatus.has_password : true
+      );
+
+      // Guard against direct Google OAuth login with an unregistered account
+      const oauthIntent = readValidOAuthIntent();
+      if (oauthIntent) {
+        clearOAuthIntent();
+      }
+      const isUnregisteredOrIncomplete =
+        accountStatus?.account_state === 'ONBOARDING_REQUIRED' ||
+        accountStatus?.account_state === 'NOT_REGISTERED';
+      if (oauthIntent === 'login' && isUnregisteredOrIncomplete) {
+        try {
+          await deleteMyAccountViaApi('unregistered_only');
+        } catch {
+          // Best-effort cleanup of newly auto-provisioned unregistered Google auth row
+        }
+        await signOutAccount();
+        setAuthSession(null);
+        setAccountGateState('ACTIVE');
+        setHasPassword(true);
+        setUser(createEmptyUserProfile());
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        savePersistedVisibility(false);
+        setProfiles([]);
+        setMatches([]);
+        setNotifications([]);
+        setBlockedIds([]);
+        setBlockedUserRecords({});
+        blockedIdsRef.current = [];
+        blockedPeerIdsRef.current = [];
+        setTopBanner(null);
+        setActiveMatchId(null);
+        setActiveTab('radar');
+        setAuthInitialTab('signup');
+        setRecoveryAuthError(
+          "Bu Google hesabıyla kayıtlı bir üyelik bulunamadı. Önce 'Kayıt Ol' sekmesinden üye olmalısın."
+        );
+        return;
+      }
 
       // Always initialize launch/login/signup Radar scope strictly to Türkiye Geneli ('turkey') & category 'all'
       radarScopeRef.current = 'turkey';
@@ -1793,21 +1846,26 @@ export default function App() {
             delivered_at?: string | null;
             is_read?: boolean | null;
             read_at?: string | null;
+            edited_at?: string | null;
+            is_deleted?: boolean | null;
+            is_pinned?: boolean | null;
           }
         | undefined;
       if (!row?.id || !row.match_id) return;
 
-      const body = String(row.body ?? '');
+      const isDeleted = Boolean(row.is_deleted);
+      const body = isDeleted ? '' : String(row.body ?? '');
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
-      const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
+      const scamScan = !isDeleted && body ? detectScamOrOffPlatformContent(body) : { detected: false };
 
       setMatches((prev) =>
         prev.map((match) => {
           if (match.id !== row.match_id) return match;
-          const anomalyScan = body
-            ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
-            : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
+          const anomalyScan =
+            !isDeleted && body
+              ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
+              : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
           const incoming: ChatMessage = {
             id: String(row.id),
             senderId: String(row.sender_id ?? ''),
@@ -1818,6 +1876,9 @@ export default function App() {
               row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
             isRead: Boolean(row.is_read || row.read_at),
             readAt: row.read_at ?? null,
+            editedAt: row.edited_at ?? null,
+            isDeleted,
+            isPinned: isDeleted ? false : Boolean(row.is_pinned),
             anomalyTriggered: anomalyScan.triggered,
             anomalyTriggers: anomalyScan.matchedTriggers,
             scamWarningTriggered: scamScan.detected,
@@ -2262,6 +2323,7 @@ export default function App() {
               expires_at?: string | null;
               extended_once?: boolean | null;
               extension_requested_by?: string | null;
+              chat_theme?: string | null;
             }
           | undefined;
         if (!row?.id) return;
@@ -2291,6 +2353,9 @@ export default function App() {
                     : {}),
                   ...(row.extension_requested_by !== undefined
                     ? { extensionRequestedBy: row.extension_requested_by }
+                    : {}),
+                  ...(row.chat_theme !== undefined
+                    ? { chatTheme: normalizeChatThemeKey(row.chat_theme) }
                     : {}),
                 }
           )
@@ -3151,6 +3216,124 @@ export default function App() {
     }
   };
 
+  const handleEditChatMessage = async (
+    matchId: string,
+    messageId: string,
+    newBody: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const trimmed = newBody.trim();
+    if (!trimmed) return { ok: false, error: 'Mesaj metni boş olamaz.' };
+    if (isAuthenticated) {
+      const res = await editMessageRpc(messageId, trimmed);
+      if (!res.ok) {
+        const msg = res.error ?? 'Mesaj düzenlenemedi.';
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+    const editedIso = new Date().toISOString();
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id !== matchId
+          ? m
+          : {
+              ...m,
+              messages: m.messages.map((msg) =>
+                msg.id === messageId ? { ...msg, text: trimmed, editedAt: editedIso } : msg
+              ),
+            }
+      )
+    );
+    return { ok: true };
+  };
+
+  const handleDeleteChatMessage = async (
+    matchId: string,
+    messageId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isAuthenticated) {
+      const res = await deleteMessageRpc(messageId);
+      if (!res.ok) {
+        const msg = res.error ?? 'Mesaj silinemedi.';
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id !== matchId
+          ? m
+          : {
+              ...m,
+              messages: m.messages.map((msg) =>
+                msg.id === messageId
+                  ? {
+                      ...msg,
+                      text: '',
+                      imageUrl: null,
+                      isDeleted: true,
+                      isPinned: false,
+                      scamWarningTriggered: false,
+                      anomalyTriggered: false,
+                    }
+                  : msg
+              ),
+            }
+      )
+    );
+    showToast('Mesaj silindi.');
+    return { ok: true };
+  };
+
+  const handleTogglePinChatMessage = async (
+    matchId: string,
+    messageId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isAuthenticated) {
+      const res = await togglePinMessageRpc(messageId);
+      if (!res.ok) {
+        const msg = res.error ?? 'Sabitleme güncellenemedi.';
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+    let nextPinnedState = true;
+    setMatches((prev) =>
+      prev.map((m) => {
+        if (m.id !== matchId) return m;
+        const target = m.messages.find((msg) => msg.id === messageId);
+        nextPinnedState = !Boolean(target?.isPinned);
+        return {
+          ...m,
+          messages: m.messages.map((msg) =>
+            msg.id === messageId ? { ...msg, isPinned: nextPinnedState } : msg
+          ),
+        };
+      })
+    );
+    showToast(nextPinnedState ? 'Mesaj sabitlendi.' : 'Mesaj sabitlemesi kaldırıldı.');
+    return { ok: true };
+  };
+
+  const handleSelectChatTheme = async (
+    matchId: string,
+    theme: ChatThemeKey
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const normalized = normalizeChatThemeKey(theme);
+    if (isAuthenticated) {
+      const res = await setMatchThemeRpc(matchId, normalized);
+      if (!res.ok) {
+        const msg = res.error ?? 'Sohbet teması güncellenemedi.';
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+    setMatches((prev) =>
+      prev.map((m) => (m.id === matchId ? { ...m, chatTheme: normalized } : m))
+    );
+    return { ok: true };
+  };
+
   const handleEndChat = async (match: MatchThread) => {
     setMatches((prev) => prev.filter((m) => m.id !== match.id));
     if (activeMatchIdRef.current === match.id) {
@@ -3451,7 +3634,16 @@ export default function App() {
     [setThemePreference, authSession?.userId, authSession?.nickname, isAuthenticated]
   );
 
+  const refreshAccountStatus = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const status = await checkMyAccountStatusRpc();
+    if (status && typeof status.has_password === 'boolean') {
+      setHasPassword(status.has_password);
+    }
+  }, [isAuthenticated]);
+
   const handleLogout = async () => {
+    clearOAuthIntent();
     if (isAuthenticated && user.id) {
       await heartbeatMyPresenceRpc(false);
       await clearMyLocationInSupabase(user.id);
@@ -3459,6 +3651,7 @@ export default function App() {
     }
     setAuthSession(null);
     setAccountGateState('ACTIVE');
+    setHasPassword(true);
     radarScopeRef.current = 'turkey';
     setRadarScope('turkey');
     intentFilterRef.current = 'all';
@@ -3521,7 +3714,7 @@ export default function App() {
       return;
     }
 
-    // Hard Delete: call hardened `delete_my_account` RPC & sign out + clear local keys
+    // Hard Delete: call verified server API `/api/account/delete` (RPC + Storage + auth.users)
     if (isAuthenticated && user.id) {
       const delRes = await deleteAccountProfileAndSignOut(user.id);
       if (!delRes.ok) {
@@ -3529,15 +3722,18 @@ export default function App() {
         return;
       }
     }
+    clearOAuthIntent();
     try {
       window.localStorage.removeItem(NOTIF_STORAGE_KEY);
       window.localStorage.removeItem(CHAT_SAFETY_ACK_STORAGE_KEY);
       window.localStorage.removeItem(FEEDBACK_STORAGE_KEY);
+      window.localStorage.removeItem('karsilas_osm_geocode_cache_v1');
     } catch {
       // ignore
     }
     setAuthSession(null);
     setAccountGateState('ACTIVE');
+    setHasPassword(true);
     setUser(createEmptyUserProfile());
     isVisibleRef.current = false;
     setIsVisible(false);
@@ -3551,7 +3747,7 @@ export default function App() {
     setTopBanner(null);
     setActiveMatchId(null);
     setActiveTab('radar');
-    showToast('Hesabın ve tüm profil verilerin kalıcı olarak silindi.');
+    showToast('Hesabın ve tüm verilerin kalıcı olarak silindi.');
   };
 
   const blockedUsersSummary = useMemo(
@@ -3744,6 +3940,16 @@ export default function App() {
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
                   onSendMessage={(matchId, text) => handleSendMessage(matchId, text)}
+                  onEditMessage={(matchId, messageId, newBody) =>
+                    handleEditChatMessage(matchId, messageId, newBody)
+                  }
+                  onDeleteMessage={(matchId, messageId) =>
+                    handleDeleteChatMessage(matchId, messageId)
+                  }
+                  onTogglePinMessage={(matchId, messageId) =>
+                    handleTogglePinChatMessage(matchId, messageId)
+                  }
+                  onSelectChatTheme={(matchId, theme) => handleSelectChatTheme(matchId, theme)}
                   onRequestExtension={(matchId) => handleRequestChatExtension(matchId)}
                   onEndChat={(match) => handleEndChat(match)}
                   onReportUser={handleReportChatUser}
@@ -3770,6 +3976,8 @@ export default function App() {
                 <ProfileScreen
                   user={user}
                   accountEmail={authSession.email}
+                  hasPassword={hasPassword}
+                  onPasswordUpdated={refreshAccountStatus}
                   blockedUsers={blockedUsersSummary}
                   notificationPrefs={notificationPrefs}
                   themePreference={themePreference}

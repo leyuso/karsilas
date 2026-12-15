@@ -143,3 +143,74 @@ test('mergeMatchesPreservingMessages never collapses existing thread history to 
   );
   assert.equal(merged[0].messages[2].isRead, true);
 });
+
+test('mergeRealtimeMessageRow merges edited text, pinned toggle, and soft-deleted state cleanly', () => {
+  const base: ChatMessage[] = [
+    msg({
+      id: 'm1',
+      senderId: 'user-a',
+      text: 'İlk metin',
+      createdAt: 1000,
+      isPinned: false,
+      editedAt: null,
+      isDeleted: false,
+    }),
+  ];
+
+  // 1. Edit message
+  const afterEdit = mergeRealtimeMessageRow(
+    base,
+    msg({
+      id: 'm1',
+      senderId: 'user-a',
+      text: 'Düzenlenmiş metin',
+      createdAt: 1000,
+      editedAt: '2026-12-15T10:01:00.000Z',
+    })
+  );
+  assert.equal(afterEdit[0].text, 'Düzenlenmiş metin');
+  assert.equal(afterEdit[0].editedAt, '2026-12-15T10:01:00.000Z');
+  assert.equal(afterEdit[0].isDeleted, false);
+
+  // 2. Pin then unpin message
+  const afterPin = mergeRealtimeMessageRow(
+    afterEdit,
+    msg({
+      id: 'm1',
+      senderId: 'user-a',
+      text: 'Düzenlenmiş metin',
+      createdAt: 1000,
+      isPinned: true,
+    })
+  );
+  assert.equal(afterPin[0].isPinned, true);
+
+  const afterUnpin = mergeRealtimeMessageRow(
+    afterPin,
+    msg({
+      id: 'm1',
+      senderId: 'user-a',
+      text: 'Düzenlenmiş metin',
+      createdAt: 1000,
+      isPinned: false,
+    })
+  );
+  assert.equal(afterUnpin[0].isPinned, false);
+
+  // 3. Soft delete clears text & forces isPinned=false
+  const afterDelete = mergeRealtimeMessageRow(
+    afterPin,
+    msg({
+      id: 'm1',
+      senderId: 'user-a',
+      text: '',
+      createdAt: 1000,
+      isDeleted: true,
+      isPinned: true,
+    })
+  );
+  assert.equal(afterDelete[0].isDeleted, true);
+  assert.equal(afterDelete[0].text, '');
+  assert.equal(afterDelete[0].isPinned, false);
+});
+

@@ -36,6 +36,10 @@ describe('radarService — V2 Indefinite Visibility, Distance Bands & Server-Enf
       ...baseProfiles[1],
       id: 'band_close_user',
       distanceBand: 'very_close' as const,
+      areaLabel: '',
+      formattedDistanceLabel: '',
+      district: null,
+      city: null,
     };
 
     const onlyVeryClose = getDiscoveryQueue([areaProfile, closeProfile], {

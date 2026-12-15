@@ -1499,6 +1499,7 @@ export async function fetchActiveMatchesFromSupabase(
       timer_started_at?: string | null;
       extended_once?: boolean | null;
       extension_requested_by?: string | null;
+      chat_theme?: string | null;
     };
 
     const { rows: matchRows, error } = await selectRowsWithMissingColumnFallback<RawMatchRow>(
@@ -1512,6 +1513,7 @@ export async function fetchActiveMatchesFromSupabase(
         'timer_started_at',
         'extended_once',
         'extension_requested_by',
+        'chat_theme',
       ],
       (cols) =>
         supabase
@@ -1559,11 +1561,27 @@ export async function fetchActiveMatchesFromSupabase(
         delivered_at?: string | null;
         is_read?: boolean | null;
         read_at?: string | null;
+        edited_at?: string | null;
+        is_deleted?: boolean | null;
+        is_pinned?: boolean | null;
       };
 
       const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMessageRow>(
         'messages',
-        ['id', 'match_id', 'sender_id', 'body', 'image_url', 'created_at', 'delivered_at', 'is_read', 'read_at'],
+        [
+          'id',
+          'match_id',
+          'sender_id',
+          'body',
+          'image_url',
+          'created_at',
+          'delivered_at',
+          'is_read',
+          'read_at',
+          'edited_at',
+          'is_deleted',
+          'is_pinned',
+        ],
         (cols) =>
           supabase
             .from('messages')
@@ -1578,16 +1596,20 @@ export async function fetchActiveMatchesFromSupabase(
           const matchKey = String(raw.match_id);
           const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
           const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
+          const isDeleted = Boolean(raw.is_deleted);
           const list = messagesByMatch.get(matchKey) ?? [];
           list.push({
             id: String(raw.id),
             senderId: String(raw.sender_id ?? ''),
-            text: String(raw.body ?? ''),
+            text: isDeleted ? '' : String(raw.body ?? ''),
             imageUrl: null,
             createdAt: safeCreatedAt,
             deliveredAt: raw.delivered_at ?? raw.created_at ?? new Date(safeCreatedAt).toISOString(),
             isRead: Boolean(raw.is_read || raw.read_at),
             readAt: raw.read_at ?? null,
+            editedAt: raw.edited_at ?? null,
+            isDeleted,
+            isPinned: isDeleted ? false : Boolean(raw.is_pinned),
           });
           messagesByMatch.set(matchKey, list);
         }
@@ -1627,6 +1649,7 @@ export async function fetchActiveMatchesFromSupabase(
         expiresAt: Number.isFinite(expiresMs) ? expiresMs : Date.now() + MATCH_TTL_MS,
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
+        chatTheme: normalizeChatThemeKey(row.chat_theme),
         unreadCount: 0,
         messages: matchMessages,
         anomalyWarningActive: false,
@@ -1776,6 +1799,23 @@ export async function endMatchChatInSupabase(matchId: string): Promise<{ ok: boo
   }
 }
 
+export function normalizeChatThemeKey(raw?: string | null): 'default' | 'midnight' | 'ocean' | 'sunset' | 'forest' | 'rose' {
+  switch ((raw ?? '').trim().toLowerCase()) {
+    case 'midnight':
+      return 'midnight';
+    case 'ocean':
+      return 'ocean';
+    case 'sunset':
+      return 'sunset';
+    case 'forest':
+      return 'forest';
+    case 'rose':
+      return 'rose';
+    default:
+      return 'default';
+  }
+}
+
 export async function fetchMatchMessagesFromSupabase(
   matchId: string,
   matchCreatedAt: number
@@ -1791,11 +1831,27 @@ export async function fetchMatchMessagesFromSupabase(
       delivered_at?: string | null;
       is_read?: boolean | null;
       read_at?: string | null;
+      edited_at?: string | null;
+      is_deleted?: boolean | null;
+      is_pinned?: boolean | null;
     };
 
     const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMatchMessageRow>(
       'messages',
-      ['id', 'match_id', 'sender_id', 'body', 'image_url', 'created_at', 'delivered_at', 'is_read', 'read_at'],
+      [
+        'id',
+        'match_id',
+        'sender_id',
+        'body',
+        'image_url',
+        'created_at',
+        'delivered_at',
+        'is_read',
+        'read_at',
+        'edited_at',
+        'is_deleted',
+        'is_pinned',
+      ],
       (cols) =>
         supabase
           .from('messages')
@@ -1812,13 +1868,15 @@ export async function fetchMatchMessagesFromSupabase(
     }
 
     return rows.map((row) => {
-      const text = String(row.body ?? '');
+      const isDeleted = Boolean(row.is_deleted);
+      const text = isDeleted ? '' : String(row.body ?? '');
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
-      const scamScan = text ? detectScamOrOffPlatformContent(text) : { detected: false };
-      const anomalyScan = text
-        ? scanMessageForAnomaly(text, matchCreatedAt, safeCreatedAt)
-        : { triggered: false, matchedTriggers: [] as string[] };
+      const scamScan = !isDeleted && text ? detectScamOrOffPlatformContent(text) : { detected: false };
+      const anomalyScan =
+        !isDeleted && text
+          ? scanMessageForAnomaly(text, matchCreatedAt, safeCreatedAt)
+          : { triggered: false, matchedTriggers: [] as string[] };
 
       return {
         id: String(row.id),
@@ -1829,6 +1887,9 @@ export async function fetchMatchMessagesFromSupabase(
         deliveredAt: row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
         isRead: Boolean(row.is_read || row.read_at),
         readAt: row.read_at ?? null,
+        editedAt: row.edited_at ?? null,
+        isDeleted,
+        isPinned: isDeleted ? false : Boolean(row.is_pinned),
         anomalyTriggered: anomalyScan.triggered,
         anomalyTriggers: anomalyScan.matchedTriggers,
         scamWarningTriggered: scamScan.detected,
@@ -2388,31 +2449,80 @@ export async function blockAndReportUserInSupabase(params: {
   });
 }
 
+export async function deleteMyAccountViaApi(
+  mode: 'full' | 'unregistered_only' = 'full'
+): Promise<{ ok: boolean; status?: number; error?: string }> {
+  try {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (sessionError || !accessToken) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Oturum doğrulanamadı. Lütfen tekrar giriş yapıp dene.',
+      };
+    }
+
+    const response = await fetch('/api/account/delete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ mode }),
+    });
+
+    const payload = (await response.json().catch(() => null)) as
+      | { deleted?: boolean; error?: string }
+      | null;
+
+    if (!response.ok || payload?.deleted !== true) {
+      return {
+        ok: false,
+        status: response.status,
+        error:
+          payload?.error?.trim() ||
+          'Hesabın kalıcı olarak silinemedi. Lütfen tekrar dene.',
+      };
+    }
+
+    return { ok: true, status: response.status };
+  } catch {
+    return {
+      ok: false,
+      error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
 export async function deleteAccountProfileAndSignOut(
   userId: string
 ): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(userId);
-  if (supabaseUserId) {
-    try {
-      await setRadarVisibilityRpc({ visible: false });
-      const { error } = await supabase.rpc('delete_my_account');
-      if (error) {
-        return {
-          ok: false,
-          error: extractTurkishRpcError(error, 'Hesap silinemedi. Lütfen tekrar dene.'),
-        };
-      }
-    } catch (err) {
-      return {
-        ok: false,
-        error: extractTurkishRpcError(err, 'Hesap silinemedi. Lütfen tekrar dene.'),
-      };
-    }
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Geçerli bir hesap oturumu bulunamadı.' };
   }
+
+  // Best-effort turn radar visibility off before server-side deletion
+  try {
+    await setRadarVisibilityRpc({ visible: false });
+  } catch {
+    // non-fatal; server delete_my_account clears location rows
+  }
+
+  const apiRes = await deleteMyAccountViaApi('full');
+  if (!apiRes.ok) {
+    // Strictly do NOT fall back to silent local sign-out if /api/account/delete failed
+    return {
+      ok: false,
+      error: apiRes.error ?? 'Hesabın kalıcı olarak silinemedi. Lütfen tekrar dene.',
+    };
+  }
+
   try {
     await supabase.auth.signOut();
   } catch {
-    // ignore signOut failure after account deletion
+    // ignore signOut failure after server-side auth.users deletion
   }
   return { ok: true };
 }

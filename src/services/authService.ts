@@ -509,16 +509,20 @@ export async function buildSessionFromSupabaseUser(
   cacheUserNickname(user.id, resolvedNickname);
   saveLocalUserPhotoUrls(user.id, persistedPhotoUrls);
 
+  const pendingOAuthIntent = readValidOAuthIntent();
+  const skipPrematureProfileCreate = pendingOAuthIntent === 'login' && !profileRow;
+
   const needsProfileSync =
-    !profileRow ||
-    !(profileRow.display_name ?? '').trim() ||
-    !(profileRow.nickname ?? '').trim() ||
-    (resolvedAge !== undefined && profileRow.age !== resolvedAge) ||
-    (rawBirthDate !== undefined && !profileRow.birth_date) ||
-    (resolvedProfession !== undefined && !(profileRow.profession ?? '').trim()) ||
-    !(profileRow.category ?? '').trim() ||
-    !(profileRow.bio ?? '').trim() ||
-    (persistedPhotoUrls.length > 0 && !(profileRow.avatar_url ?? '').trim());
+    !skipPrematureProfileCreate &&
+    (!profileRow ||
+      !(profileRow.display_name ?? '').trim() ||
+      !(profileRow.nickname ?? '').trim() ||
+      (resolvedAge !== undefined && profileRow.age !== resolvedAge) ||
+      (rawBirthDate !== undefined && !profileRow.birth_date) ||
+      (resolvedProfession !== undefined && !(profileRow.profession ?? '').trim()) ||
+      !(profileRow.category ?? '').trim() ||
+      !(profileRow.bio ?? '').trim() ||
+      (persistedPhotoUrls.length > 0 && !(profileRow.avatar_url ?? '').trim()));
 
   if (needsProfileSync) {
     await ensureUserProfileUpsert({
@@ -563,17 +567,75 @@ export async function buildSessionFromSupabaseUser(
   };
 }
 
+export const OAUTH_INTENT_STORAGE_KEY = 'karsilas_oauth_intent';
+export const OAUTH_INTENT_TTL_MS = 5 * 60 * 1000;
+export type OAuthAuthIntent = 'login' | 'signup';
+
+export function parseStoredOAuthIntent(
+  raw: string | null | undefined,
+  nowMs: number = Date.now()
+): OAuthAuthIntent | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as { intent?: unknown; ts?: unknown };
+    if (parsed.intent !== 'login' && parsed.intent !== 'signup') return null;
+    if (typeof parsed.ts !== 'number' || !Number.isFinite(parsed.ts)) return null;
+    if (nowMs - parsed.ts > OAUTH_INTENT_TTL_MS || parsed.ts > nowMs + 60_000) {
+      return null;
+    }
+    return parsed.intent;
+  } catch {
+    return null;
+  }
+}
+
+export function saveOAuthIntent(intent: OAuthAuthIntent, nowMs: number = Date.now()): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(
+        OAUTH_INTENT_STORAGE_KEY,
+        JSON.stringify({ intent, ts: nowMs })
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readValidOAuthIntent(nowMs: number = Date.now()): OAuthAuthIntent | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(OAUTH_INTENT_STORAGE_KEY);
+    return parseStoredOAuthIntent(raw, nowMs);
+  } catch {
+    return null;
+  }
+}
+
+export function clearOAuthIntent(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(OAUTH_INTENT_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 /**
  * Initiates native Supabase Google OAuth flow.
- * Redirects to Google and returns to `window.location.origin`, where
- * `supabase.auth.onAuthStateChange` establishes the active session.
+ * Redirects to Google and returns to `window.location.origin` (zero query params appended),
+ * storing the user's tab intent (`login` | `signup`) in `localStorage` for 5 minutes.
  */
-export async function signInWithSupabaseGoogle(): Promise<AuthActionResult> {
+export async function signInWithSupabaseGoogle(
+  intent: OAuthAuthIntent = 'login'
+): Promise<AuthActionResult> {
   if (!isSupabaseConfigured) {
     return { ok: false, error: MISSING_CONFIG_ERROR };
   }
 
   try {
+    saveOAuthIntent(intent);
     const redirectTo =
       typeof window !== 'undefined' ? window.location.origin : undefined;
     const { error } = await supabase.auth.signInWithOAuth({
@@ -582,6 +644,7 @@ export async function signInWithSupabaseGoogle(): Promise<AuthActionResult> {
     });
 
     if (error) {
+      clearOAuthIntent();
       return {
         ok: false,
         error: mapSupabaseAuthError(
@@ -593,6 +656,7 @@ export async function signInWithSupabaseGoogle(): Promise<AuthActionResult> {
 
     return { ok: true, redirecting: true };
   } catch {
+    clearOAuthIntent();
     return {
       ok: false,
       error: 'Google ile giriş başlatılamadı. İnternet bağlantını kontrol edip tekrar dene.',
@@ -918,6 +982,31 @@ export async function updateAccountPassword(
       return { ok: false, error: translateAuthError(error) };
     }
     return { ok: true, message: 'Şifren başarıyla güncellendi.' };
+  } catch {
+    return {
+      ok: false,
+      error: 'Bağlantı hatası oluştu. İnternet bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export async function createAccountPassword(
+  newPassword: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; error?: string; message?: string }> {
+  if (newPassword.length < 6) {
+    return { ok: false, error: 'Şifre en az 6 karakter olmalıdır.' };
+  }
+  if (newPassword !== confirmPassword) {
+    return { ok: false, error: 'Girdiğin şifreler birbiriyle eşleşmiyor.' };
+  }
+
+  try {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { ok: false, error: translateAuthError(error) };
+    }
+    return { ok: true, message: 'Şifren oluşturuldu.' };
   } catch {
     return {
       ok: false,

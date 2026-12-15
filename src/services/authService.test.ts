@@ -6,6 +6,7 @@ import {
   checkPasswordStrength,
   mapSupabaseAuthError,
   normalizeEmail,
+  parseStoredOAuthIntent,
   validateBetaSignIn,
   validateBetaSignUp,
   validateBirthDate,
@@ -156,11 +157,35 @@ describe('authService — Katıl / Giriş Yap validation', () => {
   it('maps Supabase Auth errors to natural Turkish user-facing copy', () => {
     assert.equal(
       mapSupabaseAuthError('Invalid login credentials'),
-      'E-posta veya şifre hatalı.'
+      'E-posta adresi veya şifre hatalı.'
     );
-    assert.ok(mapSupabaseAuthError('User already registered').includes('zaten var'));
+    assert.ok(mapSupabaseAuthError('User already registered').includes('zaten bulunuyor'));
     assert.ok(mapSupabaseAuthError('Unsupported provider: provider is not enabled').includes('Google'));
     assert.ok(mapSupabaseAuthError('access_denied').includes('iptal'));
     assert.ok(mapSupabaseAuthError('Email rate limit exceeded').includes('Çok fazla'));
+  });
+
+  it('parseStoredOAuthIntent validates intent values and enforces 5-minute TTL', () => {
+    const now = 1_700_000_000_000;
+    assert.equal(
+      parseStoredOAuthIntent(JSON.stringify({ intent: 'login', ts: now - 60_000 }), now),
+      'login'
+    );
+    assert.equal(
+      parseStoredOAuthIntent(JSON.stringify({ intent: 'signup', ts: now - 10_000 }), now),
+      'signup'
+    );
+    // Expired (> 5 minutes)
+    assert.equal(
+      parseStoredOAuthIntent(JSON.stringify({ intent: 'login', ts: now - 6 * 60_000 }), now),
+      null
+    );
+    // Invalid intent or malformed JSON
+    assert.equal(
+      parseStoredOAuthIntent(JSON.stringify({ intent: 'other', ts: now }), now),
+      null
+    );
+    assert.equal(parseStoredOAuthIntent('not-json', now), null);
+    assert.equal(parseStoredOAuthIntent(null, now), null);
   });
 });

@@ -11,6 +11,7 @@ import {
 import {
   AlertTriangle,
   Ban,
+  Check,
   ChevronDown,
   ChevronLeft,
   Clock,
@@ -20,13 +21,19 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  MoreHorizontal,
   MoreVertical,
+  Palette,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Send,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { ChatMessage, MatchThread, NearbyProfileRecord } from '../types/radar';
+import type { ChatMessage, ChatThemeKey, MatchThread, NearbyProfileRecord } from '../types/radar';
 import { formatChatCountdown } from '../services/radarService';
 import { SCAM_SAFETY_WARNING_TEXT } from '../services/trustSafetyService';
 import { LEGAL_HUB_URLS, checkProfanityOrAbuse } from '../services/complianceService';
@@ -60,6 +67,109 @@ import { SafePortrait } from './SafePortrait';
 const CHAT_WALLPAPER_DARK_SVG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160' fill='none'%3E%3Cg stroke='%2300E5FF' stroke-opacity='0.045' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='34' cy='34' r='11'/%3E%3Ccircle cx='34' cy='34' r='5'/%3E%3Cpath d='M118 24c-5.5 0-10 4.2-10 9.5 0 7.2 10 16.5 10 16.5s10-9.3 10-16.5c0-5.3-4.5-9.5-10-9.5z'/%3E%3Ccircle cx='118' cy='33.5' r='3'/%3E%3Cpath d='M26 112h16v9a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-9z'/%3E%3Cpath d='M42 114h3a3 3 0 0 1 0 6h-3'/%3E%3Cpath d='M104 114a10 10 0 0 1 10-10h10a10 10 0 0 1 0 20h-4l-6 5v-5a10 10 0 0 1-10-10z'/%3E%3C/g%3E%3C/svg%3E")`;
 
 const CHAT_WALLPAPER_LIGHT_SVG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160' fill='none'%3E%3Cg stroke='%230F172A' stroke-opacity='0.04' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='34' cy='34' r='11'/%3E%3Ccircle cx='34' cy='34' r='5'/%3E%3Cpath d='M118 24c-5.5 0-10 4.2-10 9.5 0 7.2 10 16.5 10 16.5s10-9.3 10-16.5c0-5.3-4.5-9.5-10-9.5z'/%3E%3Ccircle cx='118' cy='33.5' r='3'/%3E%3Cpath d='M26 112h16v9a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-9z'/%3E%3Cpath d='M42 114h3a3 3 0 0 1 0 6h-3'/%3E%3Cpath d='M104 114a10 10 0 0 1 10-10h10a10 10 0 0 1 0 20h-4l-6 5v-5a10 10 0 0 1-10-10z'/%3E%3C/g%3E%3C/svg%3E")`;
+
+interface ChatThemePreset {
+  key: ChatThemeKey;
+  label: string;
+  swatchClass: string;
+  canvasBgClass: string;
+  footerFadeClass: string;
+  mineBubbleClass: string;
+  theirsBubbleClass: string;
+  pinBannerAccentClass: string;
+}
+
+const CHAT_THEME_PRESETS: Record<ChatThemeKey, ChatThemePreset> = {
+  default: {
+    key: 'default',
+    label: 'Varsayılan',
+    swatchClass: 'from-[#0F3D4C] via-[#1A2B52] to-[#26235C]',
+    canvasBgClass: 'bg-[#F5F7FA] dark:bg-[#090D16]',
+    footerFadeClass:
+      'from-[#F5F7FA] via-[#F5F7FA]/95 to-transparent dark:from-[#090D16] dark:via-[#090D16]/95 dark:to-transparent',
+    mineBubbleClass:
+      'bg-gradient-to-br from-[#0F3D4C] via-[#1A2B52] to-[#26235C] border border-cyan-400/25 text-white',
+    theirsBubbleClass:
+      'bg-white dark:bg-[#141B2D] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F1F5F9]',
+    pinBannerAccentClass: 'text-cyan-600 dark:text-[#00E5FF]',
+  },
+  midnight: {
+    key: 'midnight',
+    label: 'Gece Yarısı',
+    swatchClass: 'from-[#1E1B4B] via-[#312E81] to-[#4C1D95]',
+    canvasBgClass: 'bg-[#EEF0FA] dark:bg-[#08091C]',
+    footerFadeClass:
+      'from-[#EEF0FA] via-[#EEF0FA]/95 to-transparent dark:from-[#08091C] dark:via-[#08091C]/95 dark:to-transparent',
+    mineBubbleClass:
+      'bg-gradient-to-br from-[#312E81] via-[#3B2F7E] to-[#5B21B6] border border-indigo-400/30 text-white',
+    theirsBubbleClass:
+      'bg-white/95 dark:bg-[#151733] border border-indigo-200/80 dark:border-indigo-400/18 text-slate-900 dark:text-[#EEF2FF]',
+    pinBannerAccentClass: 'text-indigo-600 dark:text-indigo-300',
+  },
+  ocean: {
+    key: 'ocean',
+    label: 'Okyanus',
+    swatchClass: 'from-[#0369A1] via-[#0284C7] to-[#0E7490]',
+    canvasBgClass: 'bg-[#ECF7FB] dark:bg-[#06131D]',
+    footerFadeClass:
+      'from-[#ECF7FB] via-[#ECF7FB]/95 to-transparent dark:from-[#06131D] dark:via-[#06131D]/95 dark:to-transparent',
+    mineBubbleClass:
+      'bg-gradient-to-br from-[#0369A1] via-[#0284C7] to-[#0F766E] border border-sky-300/35 text-white',
+    theirsBubbleClass:
+      'bg-white/95 dark:bg-[#0D2130] border border-sky-200/80 dark:border-sky-400/20 text-slate-900 dark:text-[#E0F2FE]',
+    pinBannerAccentClass: 'text-sky-600 dark:text-sky-300',
+  },
+  sunset: {
+    key: 'sunset',
+    label: 'Gün Batımı',
+    swatchClass: 'from-[#EA580C] via-[#DB2777] to-[#9333EA]',
+    canvasBgClass: 'bg-[#FDF4F0] dark:bg-[#170C14]',
+    footerFadeClass:
+      'from-[#FDF4F0] via-[#FDF4F0]/95 to-transparent dark:from-[#170C14] dark:via-[#170C14]/95 dark:to-transparent',
+    mineBubbleClass:
+      'bg-gradient-to-br from-[#C2410C] via-[#BE185D] to-[#7E22CE] border border-orange-300/30 text-white',
+    theirsBubbleClass:
+      'bg-white/95 dark:bg-[#261522] border border-orange-200/80 dark:border-pink-400/20 text-slate-900 dark:text-[#FFF1F2]',
+    pinBannerAccentClass: 'text-orange-600 dark:text-amber-300',
+  },
+  forest: {
+    key: 'forest',
+    label: 'Orman',
+    swatchClass: 'from-[#065F46] via-[#047857] to-[#0F766E]',
+    canvasBgClass: 'bg-[#EDF7F2] dark:bg-[#071511]',
+    footerFadeClass:
+      'from-[#EDF7F2] via-[#EDF7F2]/95 to-transparent dark:from-[#071511] dark:via-[#071511]/95 dark:to-transparent',
+    mineBubbleClass:
+      'bg-gradient-to-br from-[#065F46] via-[#047857] to-[#115E59] border border-emerald-400/30 text-white',
+    theirsBubbleClass:
+      'bg-white/95 dark:bg-[#10241D] border border-emerald-200/80 dark:border-emerald-400/20 text-slate-900 dark:text-[#ECFDF5]',
+    pinBannerAccentClass: 'text-emerald-600 dark:text-emerald-300',
+  },
+  rose: {
+    key: 'rose',
+    label: 'Gül',
+    swatchClass: 'from-[#BE123C] via-[#DB2777] to-[#9D174D]',
+    canvasBgClass: 'bg-[#FDF2F6] dark:bg-[#180B13]',
+    footerFadeClass:
+      'from-[#FDF2F6] via-[#FDF2F6]/95 to-transparent dark:from-[#180B13] dark:via-[#180B13]/95 dark:to-transparent',
+    mineBubbleClass:
+      'bg-gradient-to-br from-[#BE123C] via-[#E11D48] to-[#9D174D] border border-rose-300/30 text-white',
+    theirsBubbleClass:
+      'bg-white/95 dark:bg-[#281320] border border-rose-200/80 dark:border-rose-400/20 text-slate-900 dark:text-[#FFF1F2]',
+    pinBannerAccentClass: 'text-rose-600 dark:text-rose-300',
+  },
+};
+
+const CHAT_THEME_LIST: ChatThemePreset[] = [
+  CHAT_THEME_PRESETS.default,
+  CHAT_THEME_PRESETS.midnight,
+  CHAT_THEME_PRESETS.ocean,
+  CHAT_THEME_PRESETS.sunset,
+  CHAT_THEME_PRESETS.forest,
+  CHAT_THEME_PRESETS.rose,
+];
+
+const MAX_EDIT_MESSAGE_LENGTH = 1000;
 
 const MessageReceiptTicks = memo(function MessageReceiptTicks({
   status,
@@ -195,14 +305,25 @@ function ReminderIcon({ icon }: { icon: SafetyReminderIconKey }) {
 const ChatMessageBubble = memo(function ChatMessageBubble({
   item,
   isMine,
+  theme,
+  canOpenActions,
+  highlighted,
+  onOpenActions,
   onOpenReport,
 }: {
   item: GroupedMessageMeta;
   isMine: boolean;
+  theme: ChatThemePreset;
+  canOpenActions: boolean;
+  highlighted: boolean;
+  onOpenActions: (msg: ChatMessage) => void;
   onOpenReport: () => void;
 }) {
   const { message: msg, isFirstInGroup, isLastInGroup, isEmojiOnly } = item;
-  const hasText = Boolean(msg.text && msg.text.trim().length > 0);
+  const isDeleted = Boolean(msg.isDeleted);
+  const isPinned = Boolean(msg.isPinned) && !isDeleted;
+  const isEdited = Boolean(msg.editedAt) && !isDeleted;
+  const hasText = !isDeleted && Boolean(msg.text && msg.text.trim().length > 0);
 
   const spacingClass = isFirstInGroup ? 'mt-2' : 'mt-1';
   const tailClass = isLastInGroup
@@ -211,29 +332,87 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
       : 'rounded-2xl rounded-bl-sm'
     : 'rounded-2xl';
 
-  const bubbleSurfaceClass = isMine
-    ? 'bg-gradient-to-br from-[#0F3D4C] via-[#1A2B52] to-[#26235C] border border-cyan-400/25 text-white'
-    : 'bg-white dark:bg-[#141B2D] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F1F5F9]';
+  const bubbleSurfaceClass = isDeleted
+    ? isMine
+      ? 'bg-slate-200/80 dark:bg-white/[0.06] border border-slate-300/70 dark:border-white/10 text-slate-500 dark:text-[#94A3B8]'
+      : 'bg-white/75 dark:bg-[#141B2D]/70 border border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-[#94A3B8]'
+    : isMine
+      ? theme.mineBubbleClass
+      : theme.theirsBubbleClass;
 
   const timeString = new Date(msg.createdAt).toLocaleTimeString('tr-TR', {
     hour: '2-digit',
     minute: '2-digit',
   });
 
-  const isCompactTextBubble = hasText && !isEmojiOnly;
+  const isCompactTextBubble = hasText && !isEmojiOnly && !isEdited && !isPinned;
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+  const startLongPress = () => {
+    if (!canOpenActions || isDeleted) return;
+    cancelLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      onOpenActions(msg);
+    }, 450);
+  };
 
   return (
     <div className={spacingClass}>
-      <div className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+      <div
+        className={`flex items-end gap-1 group ${isMine ? 'justify-end' : 'justify-start'}`}
+      >
+        {isMine && canOpenActions && !isDeleted && (
+          <button
+            type="button"
+            data-testid={`chat-msg-actions-btn-${msg.id}`}
+            onClick={() => onOpenActions(msg)}
+            aria-label="Mesaj seçenekleri"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:text-[#94A3B8]/75 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0 mb-0.5"
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={2.2} />
+          </button>
+        )}
+
         <div
           data-testid={`chat-bubble-${msg.id}`}
           data-group-first={isFirstInGroup ? 'true' : 'false'}
           data-group-last={isLastInGroup ? 'true' : 'false'}
-          className={`relative w-fit max-w-[78%] break-words [overflow-wrap:anywhere] shadow-none ${tailClass} ${bubbleSurfaceClass} ${
-            isEmojiOnly ? 'px-2.5 py-1' : 'px-2.5 py-1.5'
-          }`}
+          data-deleted={isDeleted ? 'true' : 'false'}
+          data-pinned={isPinned ? 'true' : 'false'}
+          data-edited={isEdited ? 'true' : 'false'}
+          onTouchStart={startLongPress}
+          onTouchEnd={cancelLongPress}
+          onTouchMove={cancelLongPress}
+          onTouchCancel={cancelLongPress}
+          onContextMenu={(e) => {
+            if (!canOpenActions || isDeleted) return;
+            e.preventDefault();
+            onOpenActions(msg);
+          }}
+          className={`relative w-fit max-w-[78%] break-words [overflow-wrap:anywhere] shadow-none transition-shadow ${tailClass} ${bubbleSurfaceClass} ${
+            isEmojiOnly && !isDeleted ? 'px-2.5 py-1' : 'px-2.5 py-1.5'
+          } ${highlighted ? 'ring-2 ring-cyan-400 dark:ring-[#00E5FF]' : ''}`}
         >
-          {isCompactTextBubble ? (
+          {isDeleted ? (
+            <div className="flex items-end gap-2">
+              <p
+                data-testid={`chat-deleted-text-${msg.id}`}
+                className="text-[12.5px] italic leading-snug select-none"
+              >
+                Bu mesaj silindi
+              </p>
+              <span className="inline-flex items-center gap-0.5 text-[10px] leading-none opacity-70 tabular-nums select-none shrink-0">
+                <span>{timeString}</span>
+              </span>
+            </div>
+          ) : isCompactTextBubble ? (
             <>
               <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words">
                 {msg.text}
@@ -253,12 +432,24 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             </>
           ) : (
             <>
+              {isPinned && (
+                <div
+                  data-testid={`chat-pin-indicator-${msg.id}`}
+                  className={`inline-flex items-center gap-1 text-[10px] font-semibold mb-0.5 ${
+                    isMine ? 'text-white/85' : theme.pinBannerAccentClass
+                  }`}
+                >
+                  <Pin className="w-2.5 h-2.5 shrink-0" strokeWidth={2.3} />
+                  <span>Sabitlendi</span>
+                </div>
+              )}
+
               {hasText && (
                 <p
                   className={
                     isEmojiOnly
                       ? 'text-2xl leading-snug tracking-wide'
-                      : 'px-1.5 pt-1.5 text-[13.5px] leading-snug whitespace-pre-wrap break-words'
+                      : 'text-[13.5px] leading-snug whitespace-pre-wrap break-words'
                   }
                 >
                   {msg.text}
@@ -266,19 +457,36 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
               )}
 
               <div
-                className={`flex items-center justify-end gap-0.5 text-[10px] leading-none opacity-75 tabular-nums select-none mt-0.5 ${
+                className={`flex items-center justify-end gap-1 text-[10px] leading-none opacity-75 tabular-nums select-none mt-1 ${
                   isMine ? 'text-white' : 'text-slate-500 dark:text-[#94A3B8]'
                 }`}
               >
+                {isEdited && (
+                  <span data-testid={`chat-edited-badge-${msg.id}`} className="italic opacity-90">
+                    (düzenlendi)
+                  </span>
+                )}
                 <span>{timeString}</span>
                 {isMine && <MessageReceiptTicks status={resolveMessageReceiptStatus(msg)} />}
               </div>
             </>
           )}
         </div>
+
+        {!isMine && canOpenActions && !isDeleted && (
+          <button
+            type="button"
+            data-testid={`chat-msg-actions-btn-${msg.id}`}
+            onClick={() => onOpenActions(msg)}
+            aria-label="Mesaj seçenekleri"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:text-[#94A3B8]/75 dark:hover:text-white dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0 mb-0.5"
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={2.2} />
+          </button>
+        )}
       </div>
 
-      {msg.scamWarningTriggered && (
+      {!isDeleted && msg.scamWarningTriggered && (
         <div
           role="alert"
           data-testid="chat-scam-warning-card"
@@ -323,6 +531,23 @@ interface ChatScreenProps {
     matchId: string,
     text: string
   ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
+  onEditMessage?: (
+    matchId: string,
+    messageId: string,
+    newBody: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteMessage?: (
+    matchId: string,
+    messageId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onTogglePinMessage?: (
+    matchId: string,
+    messageId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSelectChatTheme?: (
+    matchId: string,
+    theme: ChatThemeKey
+  ) => Promise<{ ok: boolean; error?: string }>;
   onRequestExtension: (matchId: string) => Promise<void> | void;
   onEndChat: (match: MatchThread) => Promise<void> | void;
   onReportUser: (
@@ -348,6 +573,10 @@ export function ChatScreen({
   onSelectMatch,
   onDismissExpiredNotice,
   onSendMessage,
+  onEditMessage,
+  onDeleteMessage,
+  onTogglePinMessage,
+  onSelectChatTheme,
   onRequestExtension,
   onEndChat,
   onReportUser,
@@ -382,6 +611,19 @@ export function ChatScreen({
   const [requestingExtension, setRequestingExtension] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
 
+  // Chat Theme Picker + Message Edit / Delete / Pin state
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [updatingTheme, setUpdatingTheme] = useState(false);
+  const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null);
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingMessage, setDeletingMessage] = useState<ChatMessage | null>(null);
+  const [submittingDelete, setSubmittingDelete] = useState(false);
+  const [togglingPinId, setTogglingPinId] = useState<string | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+
   // Smart scroll & iOS visualViewport keyboard geometry (height + offsetTop)
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [chatViewport, setChatViewport] = useState<ChatViewportLayoutState>({
@@ -393,7 +635,10 @@ export function ChatScreen({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const themeMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const viewportBaselineHeightRef = useRef<number>(0);
   const prevKeyboardOpenRef = useRef<boolean>(false);
 
@@ -561,6 +806,13 @@ export function ChatScreen({
   useEffect(() => {
     setModerationError(null);
     setMenuOpen(false);
+    setThemeMenuOpen(false);
+    setActionMessage(null);
+    setEditingMessage(null);
+    setEditDraft('');
+    setEditError(null);
+    setDeletingMessage(null);
+    setHighlightedMessageId(null);
     setEndChatModalOpen(false);
     setReportModalOpen(false);
     setPostReportBlockPromptOpen(false);
@@ -569,14 +821,33 @@ export function ChatScreen({
   }, [activeMatchId]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen && !themeMenuOpen) return;
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (menuOpen && menuContainerRef.current && !menuContainerRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (
+        themeMenuOpen &&
+        themeMenuContainerRef.current &&
+        !themeMenuContainerRef.current.contains(target)
+      ) {
+        setThemeMenuOpen(false);
       }
     };
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        setThemeMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('touchstart', handlePointerDown);
@@ -586,7 +857,7 @@ export function ChatScreen({
       document.removeEventListener('touchstart', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, themeMenuOpen]);
 
   const handleAcknowledgeSafety = () => {
     saveChatSafetyAcknowledged();
@@ -699,6 +970,128 @@ export function ChatScreen({
     }
   };
 
+  const handleOpenMessageActions = useCallback(
+    (msg: ChatMessage) => {
+      if (isChatLocked || msg.isDeleted || msg.id.startsWith('temp_out_')) return;
+      setMenuOpen(false);
+      setThemeMenuOpen(false);
+      setActionMessage(msg);
+    },
+    [isChatLocked]
+  );
+
+  const handleStartEditMessage = (msg: ChatMessage) => {
+    setActionMessage(null);
+    setEditingMessage(msg);
+    setEditDraft(msg.text ?? '');
+    setEditError(null);
+    window.requestAnimationFrame(() => {
+      editTextareaRef.current?.focus();
+    });
+  };
+
+  const handleSaveEditMessage = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!activeMatch || !editingMessage || savingEdit) return;
+    const trimmed = editDraft.trim();
+    if (!trimmed) {
+      setEditError('Mesaj metni boş olamaz.');
+      return;
+    }
+    if (trimmed.length > MAX_EDIT_MESSAGE_LENGTH) {
+      setEditError(`Mesaj en fazla ${MAX_EDIT_MESSAGE_LENGTH} karakter olabilir.`);
+      return;
+    }
+    const modCheck = checkProfanityOrAbuse(trimmed);
+    if (modCheck.blocked) {
+      setEditError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
+      return;
+    }
+    if (trimmed === (editingMessage.text ?? '').trim()) {
+      setEditingMessage(null);
+      setEditDraft('');
+      setEditError(null);
+      return;
+    }
+    if (!onEditMessage) return;
+
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const res = await onEditMessage(activeMatch.id, editingMessage.id, trimmed);
+      if (res && !res.ok) {
+        setEditError(res.error ?? 'Mesaj düzenlenemedi.');
+        return;
+      }
+      setEditingMessage(null);
+      setEditDraft('');
+      setEditError(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteMessage = async () => {
+    if (!activeMatch || !deletingMessage || submittingDelete || !onDeleteMessage) return;
+    setSubmittingDelete(true);
+    try {
+      const res = await onDeleteMessage(activeMatch.id, deletingMessage.id);
+      if (res && res.ok) {
+        if (editingMessage?.id === deletingMessage.id) {
+          setEditingMessage(null);
+          setEditDraft('');
+          setEditError(null);
+        }
+        setDeletingMessage(null);
+      }
+    } finally {
+      setSubmittingDelete(false);
+    }
+  };
+
+  const handleTogglePin = async (msg: ChatMessage) => {
+    if (!activeMatch || !onTogglePinMessage || togglingPinId || msg.isDeleted) return;
+    setActionMessage(null);
+    setTogglingPinId(msg.id);
+    try {
+      await onTogglePinMessage(activeMatch.id, msg.id);
+    } finally {
+      setTogglingPinId(null);
+    }
+  };
+
+  const handleSelectTheme = async (themeKey: ChatThemeKey) => {
+    if (!activeMatch || !onSelectChatTheme || updatingTheme) return;
+    setThemeMenuOpen(false);
+    if ((activeMatch.chatTheme ?? 'default') === themeKey) return;
+    setUpdatingTheme(true);
+    try {
+      await onSelectChatTheme(activeMatch.id, themeKey);
+    } finally {
+      setUpdatingTheme(false);
+    }
+  };
+
+  const handleScrollToMessage = (messageId: string) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(messageId)
+        : messageId.replace(/"/g, '\\"');
+    const target = container.querySelector<HTMLElement>(`[data-testid="chat-bubble-${escapedId}"]`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMessageId(messageId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(null);
+      highlightTimerRef.current = null;
+    }, 1800);
+  };
+
   // ============================================================================
   // ACTIVE CHAT CONVERSATION VIEW (V2 Redesign)
   // ============================================================================
@@ -709,6 +1102,12 @@ export function ChatScreen({
     const showFiveMinBanner =
       isLastFiveMinutes && !dismissedFiveMinBanners[activeMatch.id];
     const safetyCardDismissed = Boolean(dismissedSafetyCards[activeMatch.id]);
+    const activeThemeKey: ChatThemeKey = activeMatch.chatTheme ?? 'default';
+    const activeThemePreset = CHAT_THEME_PRESETS[activeThemeKey] ?? CHAT_THEME_PRESETS.default;
+
+    const pinnedMessages = activeMatch.messages.filter((m) => m.isPinned && !m.isDeleted);
+    const activePinnedMessage =
+      pinnedMessages.length > 0 ? pinnedMessages[pinnedMessages.length - 1] : null;
 
     const activePartnerOnline = isPartnerOnline({
       partnerId: activeMatch.profileId,
@@ -743,9 +1142,10 @@ export function ChatScreen({
     return (
       <div
         data-testid="active-chat-container"
+        data-chat-theme={activeThemePreset.key}
         data-keyboard-open={chatViewport.isKeyboardOpen ? 'true' : 'false'}
         style={mobileFixedStyle}
-        className="fixed left-0 right-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 flex flex-col bg-[#F5F7FA] dark:bg-[#090D16] overflow-hidden z-50 sm:z-auto"
+        className={`fixed left-0 right-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 flex flex-col ${activeThemePreset.canvasBgClass} overflow-hidden z-50 sm:z-auto transition-colors duration-200`}
       >
         {/* Subtle Repeating Vector Wallpaper */}
         <div
@@ -824,12 +1224,82 @@ export function ChatScreen({
           <div className="flex items-center gap-1.5 shrink-0">
             <ChatCountdownPill phase={timerState.phase} remainingMs={remainingMs} />
 
+            {/* Chat Theme Picker */}
+            {onSelectChatTheme && !isChatLocked && (
+              <div ref={themeMenuContainerRef} className="relative z-50 shrink-0">
+                <button
+                  type="button"
+                  data-testid="active-chat-theme-btn"
+                  disabled={updatingTheme}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setThemeMenuOpen((prev) => !prev);
+                  }}
+                  aria-label="Sohbet teması"
+                  aria-haspopup="menu"
+                  aria-expanded={themeMenuOpen}
+                  className="w-9 h-9 rounded-full bg-slate-100/90 hover:bg-slate-200/90 border border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-white/[0.06] dark:border-white/10 dark:hover:border-[#00E5FF]/45 dark:text-[#CBD5E1] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Palette className="w-4 h-4" strokeWidth={2.1} />
+                </button>
+
+                {themeMenuOpen && (
+                  <div
+                    role="menu"
+                    data-testid="active-chat-theme-menu"
+                    className="absolute right-0 top-11 w-52 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/15 shadow-none p-2 z-50 animate-toast-enter"
+                  >
+                    <p className="px-2 pb-1.5 text-[11px] font-bold text-slate-500 dark:text-[#94A3B8]">
+                      Sohbet Teması
+                    </p>
+                    <div className="space-y-1">
+                      {CHAT_THEME_LIST.map((preset) => {
+                        const selected = preset.key === activeThemePreset.key;
+                        return (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            data-testid={`chat-theme-option-${preset.key}`}
+                            onClick={() => void handleSelectTheme(preset.key)}
+                            className={`w-full min-h-[38px] px-2.5 rounded-xl flex items-center justify-between gap-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-cyan-50 text-slate-900 dark:bg-[#00E5FF]/14 dark:text-white'
+                                : 'text-slate-700 hover:bg-slate-100 dark:text-[#CBD5E1] dark:hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                aria-hidden="true"
+                                className={`w-4 h-4 rounded-full bg-gradient-to-br ${preset.swatchClass} ring-1 ring-black/10 dark:ring-white/20 shrink-0`}
+                              />
+                              <span className="truncate">{preset.label}</span>
+                            </span>
+                            {selected && (
+                              <Check
+                                className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                                strokeWidth={2.5}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Three-Dot Menu (Sohbeti Bitir, Şikayet Et, Engelle) */}
             <div ref={menuContainerRef} className="relative z-50 shrink-0">
               <button
                 type="button"
                 data-testid="active-chat-menu-btn"
-                onClick={() => setMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  setThemeMenuOpen(false);
+                  setMenuOpen((prev) => !prev);
+                }}
                 aria-label="Sohbet seçenekleri"
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
@@ -965,6 +1435,47 @@ export function ChatScreen({
               </button>
             </div>
           )}
+
+          {/* Pinned Message Bar */}
+          {activePinnedMessage && (
+            <div
+              data-testid="chat-pinned-bar"
+              className="mt-2 rounded-2xl bg-white/95 dark:bg-[#121829]/95 backdrop-blur-md border border-slate-200 dark:border-white/12 px-3 py-2 flex items-center gap-2.5"
+            >
+              <button
+                type="button"
+                data-testid="chat-pinned-bar-jump"
+                onClick={() => handleScrollToMessage(activePinnedMessage.id)}
+                className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+              >
+                <Pin
+                  className={`w-3.5 h-3.5 shrink-0 ${activeThemePreset.pinBannerAccentClass}`}
+                  strokeWidth={2.2}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-[#94A3B8] leading-none">
+                    Sabitlenen Mesaj
+                  </p>
+                  <p className="text-xs font-medium text-slate-800 dark:text-[#F1F5F9] truncate mt-0.5">
+                    {activePinnedMessage.text}
+                  </p>
+                </div>
+              </button>
+              {onTogglePinMessage && !isChatLocked && (
+                <button
+                  type="button"
+                  data-testid="chat-pinned-bar-unpin"
+                  disabled={togglingPinId === activePinnedMessage.id}
+                  onClick={() => void handleTogglePin(activePinnedMessage)}
+                  aria-label="Sabitlemeyi kaldır"
+                  title="Sabitlemeyi kaldır"
+                  className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 hover:text-slate-800 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <PinOff className="w-3.5 h-3.5" strokeWidth={2.1} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Scrollable Message Canvas */}
@@ -1029,14 +1540,30 @@ export function ChatScreen({
 
             {/* Smart Grouped Messages */}
             <div className="pb-2">
-              {groupedMessages.map((item) => (
-                <ChatMessageBubble
-                  key={item.message.id}
-                  item={item}
-                  isMine={item.message.senderId === currentUserId}
-                  onOpenReport={handleOpenReportModal}
-                />
-              ))}
+              {groupedMessages.map((item) => {
+                const isMine = item.message.senderId === currentUserId;
+                const canOpenActions =
+                  !isChatLocked &&
+                  !item.message.isDeleted &&
+                  !item.message.id.startsWith('temp_out_') &&
+                  Boolean(
+                    isMine
+                      ? onEditMessage || onDeleteMessage || onTogglePinMessage
+                      : onTogglePinMessage
+                  );
+                return (
+                  <ChatMessageBubble
+                    key={item.message.id}
+                    item={item}
+                    isMine={isMine}
+                    theme={activeThemePreset}
+                    canOpenActions={canOpenActions}
+                    highlighted={highlightedMessageId === item.message.id}
+                    onOpenActions={handleOpenMessageActions}
+                    onOpenReport={handleOpenReportModal}
+                  />
+                );
+              })}
             </div>
 
             {isPartnerTyping && !isChatLocked && (
@@ -1087,7 +1614,7 @@ export function ChatScreen({
         {/* One-Handed Floating Pill Composer OR Locked Expiry Banner */}
         <footer
           data-testid="active-chat-footer"
-          className={`relative z-30 px-3 pt-2 bg-gradient-to-t from-[#F5F7FA] via-[#F5F7FA]/95 to-transparent dark:from-[#090D16] dark:via-[#090D16]/95 dark:to-transparent shrink-0 space-y-2 ${
+          className={`relative z-30 px-3 pt-2 bg-gradient-to-t ${activeThemePreset.footerFadeClass} shrink-0 space-y-2 ${
             chatViewport.isKeyboardOpen
               ? 'pb-0'
               : 'pb-[max(10px,env(safe-area-inset-bottom))]'
@@ -1104,6 +1631,86 @@ export function ChatScreen({
             </div>
           ) : (
             <>
+              {editingMessage && (
+                <form
+                  onSubmit={(e) => void handleSaveEditMessage(e)}
+                  data-testid="chat-inline-edit-bar"
+                  className="rounded-2xl bg-white dark:bg-[#11162B] border border-cyan-300 dark:border-[#00E5FF]/40 p-2.5 space-y-2 animate-toast-enter"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-cyan-700 dark:text-[#00E5FF]">
+                      <Pencil className="w-3.5 h-3.5" strokeWidth={2.2} />
+                      <span>Mesajı Düzenle</span>
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="chat-edit-cancel-btn"
+                      onClick={() => {
+                        setEditingMessage(null);
+                        setEditDraft('');
+                        setEditError(null);
+                      }}
+                      aria-label="Düzenlemeyi iptal et"
+                      className="w-6 h-6 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </button>
+                  </div>
+
+                  <textarea
+                    ref={editTextareaRef}
+                    rows={2}
+                    maxLength={MAX_EDIT_MESSAGE_LENGTH}
+                    data-testid="chat-edit-textarea"
+                    value={editDraft}
+                    onChange={(e) => {
+                      setEditDraft(e.target.value.slice(0, MAX_EDIT_MESSAGE_LENGTH));
+                      if (editError) setEditError(null);
+                    }}
+                    disabled={savingEdit}
+                    placeholder="Mesajını düzenle..."
+                    className="w-full rounded-xl bg-slate-50 dark:bg-[#0B0F1F] border border-slate-200 dark:border-white/12 px-3 py-2 text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
+                  />
+
+                  {editError && (
+                    <p
+                      role="alert"
+                      data-testid="chat-edit-error"
+                      className="text-[11px] font-medium text-red-700 dark:text-[#FCA5A5]"
+                    >
+                      {editError}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
+                      {editDraft.length}/{MAX_EDIT_MESSAGE_LENGTH}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMessage(null);
+                          setEditDraft('');
+                          setEditError(null);
+                        }}
+                        className="min-h-[32px] px-3 rounded-xl bg-slate-100 dark:bg-white/[0.08] text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+                      >
+                        İptal
+                      </button>
+                      <button
+                        type="submit"
+                        data-testid="chat-edit-save-btn"
+                        disabled={savingEdit || !editDraft.trim()}
+                        className="min-h-[32px] px-3.5 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-xs font-bold text-white cursor-pointer disabled:opacity-55"
+                      >
+                        {savingEdit ? 'Kaydediliyor...' : 'Kaydet'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
               {moderationError && (
                 <p
                   role="alert"
@@ -1172,6 +1779,145 @@ export function ChatScreen({
             </>
           )}
         </footer>
+
+        {/* Mobile-Friendly Message Action Sheet */}
+        {actionMessage && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-msg-action-title"
+            data-testid="chat-msg-action-sheet"
+            onClick={() => setActionMessage(null)}
+            className="absolute inset-0 z-[94] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter"
+            >
+              <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <h2
+                  id="chat-msg-action-title"
+                  className="text-xs font-bold text-slate-600 dark:text-[#CBD5E1] truncate"
+                >
+                  {actionMessage.text || 'Mesaj Seçenekleri'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActionMessage(null)}
+                  aria-label="Kapat"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-2 space-y-1">
+                {actionMessage.senderId === currentUserId && onEditMessage && (
+                  <button
+                    type="button"
+                    data-testid="chat-msg-action-edit"
+                    onClick={() => handleStartEditMessage(actionMessage)}
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+                    <span>Düzenle</span>
+                  </button>
+                )}
+
+                {onTogglePinMessage && (
+                  <button
+                    type="button"
+                    data-testid="chat-msg-action-pin"
+                    onClick={() => void handleTogglePin(actionMessage)}
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-left text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  >
+                    {actionMessage.isPinned ? (
+                      <>
+                        <PinOff className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" strokeWidth={2.1} />
+                        <span>Sabitlemeyi Kaldır</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+                        <span>Sabitle</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {actionMessage.senderId === currentUserId && onDeleteMessage && (
+                  <button
+                    type="button"
+                    data-testid="chat-msg-action-delete"
+                    onClick={() => {
+                      const target = actionMessage;
+                      setActionMessage(null);
+                      setDeletingMessage(target);
+                    }}
+                    className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-left text-xs font-semibold text-red-600 dark:text-[#F87171] hover:bg-red-50 dark:hover:bg-[#EF4444]/15 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4 text-red-600 dark:text-[#EF4444] shrink-0" strokeWidth={2.1} />
+                    <span>Sil</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete Message Confirmation Modal */}
+        {deletingMessage && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-delete-msg-modal-title"
+            data-testid="chat-delete-msg-modal"
+            className="absolute inset-0 z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          >
+            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+              <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <h2
+                  id="chat-delete-msg-modal-title"
+                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]"
+                >
+                  Mesajı Sil
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setDeletingMessage(null)}
+                  aria-label="Kapat"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-4">
+                <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                  Bu mesajı silmek istediğine emin misin? Silinen mesaj sohbette &ldquo;Bu mesaj
+                  silindi&rdquo; olarak görünür.
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="chat-delete-msg-cancel-btn"
+                    onClick={() => setDeletingMessage(null)}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
+                  >
+                    İptal
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="chat-delete-msg-confirm-btn"
+                    disabled={submittingDelete}
+                    onClick={() => void handleConfirmDeleteMessage()}
+                    className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                  >
+                    {submittingDelete ? 'Siliniyor...' : 'Sil'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* End Chat Confirmation Modal */}
         {endChatModalOpen && (

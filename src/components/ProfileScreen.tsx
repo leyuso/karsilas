@@ -95,6 +95,8 @@ interface ProfileScreenProps {
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
   pushSyncVersion?: number;
+  hasPassword?: boolean;
+  onPasswordUpdated?: () => Promise<void> | void;
   onChangeTheme: (next: ThemePreference) => void;
   onUpdateProfile: (
     updates: Partial<CurrentUserProfile>
@@ -139,6 +141,8 @@ export function ProfileScreen({
   notificationPrefs,
   themePreference,
   pushSyncVersion = 0,
+  hasPassword = true,
+  onPasswordUpdated,
   onChangeTheme,
   onUpdateProfile,
   onUpdateCity,
@@ -1019,6 +1023,7 @@ export function ProfileScreen({
 
             <button
               type="button"
+              data-testid="profile-password-row"
               onClick={() => setActiveModal('password')}
               className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
             >
@@ -1026,7 +1031,9 @@ export function ProfileScreen({
                 <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
                   <KeyRound className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
                 </div>
-                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Şifre Değiştir</span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                  {hasPassword ? 'Şifre Değiştir' : 'Şifre Oluştur'}
+                </span>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
@@ -1452,6 +1459,8 @@ export function ProfileScreen({
         onUpdateNotificationPrefs={onUpdateNotificationPrefs}
         onOpenEditProfile={openEdit}
         onUpdateCity={onUpdateCity}
+        hasPassword={hasPassword}
+        onPasswordUpdated={onPasswordUpdated}
         onDeactivateAccount={onDeactivateAccount}
         onNotify={onNotify}
       />

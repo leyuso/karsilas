@@ -120,21 +120,39 @@ function mergeSingleMessageMetadata(prev: ChatMessage, incoming: ChatMessage): C
   const nextIsRead = Boolean(prev.isRead || incoming.isRead || incoming.readAt);
   const nextReadAt = incoming.readAt ?? prev.readAt ?? null;
   const nextDeliveredAt = incoming.deliveredAt ?? prev.deliveredAt ?? null;
+  const nextIsDeleted = Boolean(prev.isDeleted || incoming.isDeleted);
+  const nextEditedAt =
+    incoming.editedAt !== undefined ? incoming.editedAt : (prev.editedAt ?? null);
+  const nextIsPinned = nextIsDeleted
+    ? false
+    : incoming.isPinned !== undefined
+      ? Boolean(incoming.isPinned)
+      : Boolean(prev.isPinned);
 
   return {
     ...prev,
     ...incoming,
-    text: incoming.text || prev.text,
-    imageUrl: incoming.imageUrl !== undefined ? incoming.imageUrl : prev.imageUrl,
+    text: nextIsDeleted ? '' : incoming.text || prev.text,
+    imageUrl: nextIsDeleted
+      ? null
+      : incoming.imageUrl !== undefined
+        ? incoming.imageUrl
+        : prev.imageUrl,
     deliveredAt: nextDeliveredAt,
     isRead: nextIsRead,
     readAt: nextReadAt,
-    anomalyTriggered: Boolean(prev.anomalyTriggered || incoming.anomalyTriggered),
-    anomalyTriggers:
-      incoming.anomalyTriggers && incoming.anomalyTriggers.length > 0
+    editedAt: nextEditedAt,
+    isDeleted: nextIsDeleted,
+    isPinned: nextIsPinned,
+    anomalyTriggered: nextIsDeleted ? false : Boolean(prev.anomalyTriggered || incoming.anomalyTriggered),
+    anomalyTriggers: nextIsDeleted
+      ? []
+      : incoming.anomalyTriggers && incoming.anomalyTriggers.length > 0
         ? incoming.anomalyTriggers
         : prev.anomalyTriggers,
-    scamWarningTriggered: Boolean(prev.scamWarningTriggered || incoming.scamWarningTriggered),
+    scamWarningTriggered: nextIsDeleted
+      ? false
+      : Boolean(prev.scamWarningTriggered || incoming.scamWarningTriggered),
   };
 }
 

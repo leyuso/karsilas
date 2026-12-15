@@ -28,7 +28,11 @@ import {
   X,
 } from 'lucide-react';
 import { GENDER_LABELS, type CurrentUserProfile } from '../types/radar';
-import { checkPasswordStrength, updateAccountPassword } from '../services/authService';
+import {
+  checkPasswordStrength,
+  createAccountPassword,
+  updateAccountPassword,
+} from '../services/authService';
 import { resolveAccountDisplayAge } from '../services/chatSafetyService';
 import {
   FEEDBACK_TOPICS,
@@ -121,6 +125,8 @@ interface ProfileSettingsModalsProps {
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
+  hasPassword?: boolean;
+  onPasswordUpdated?: () => Promise<void> | void;
   onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
   onNotify: (message: string) => void;
 }
@@ -137,6 +143,8 @@ export function ProfileSettingsModals({
   onUpdateNotificationPrefs,
   onOpenEditProfile,
   onUpdateCity,
+  hasPassword = true,
+  onPasswordUpdated,
   onDeactivateAccount,
   onNotify,
 }: ProfileSettingsModalsProps) {
@@ -204,7 +212,9 @@ export function ProfileSettingsModals({
     setPwError(null);
     setPwSuccess(null);
     setPwLoading(true);
-    const result = await updateAccountPassword(newPassword, confirmPassword);
+    const result = hasPassword
+      ? await updateAccountPassword(newPassword, confirmPassword)
+      : await createAccountPassword(newPassword, confirmPassword);
     setPwLoading(false);
 
     if (!result.ok) {
@@ -212,11 +222,13 @@ export function ProfileSettingsModals({
       return;
     }
 
-    const msg = result.message ?? 'Şifren başarıyla güncellendi.';
+    const msg =
+      result.message ?? (hasPassword ? 'Şifren başarıyla güncellendi.' : 'Şifren oluşturuldu.');
     setPwSuccess(msg);
     setNewPassword('');
     setConfirmPassword('');
     onNotify(msg);
+    await onPasswordUpdated?.();
   };
 
   const handleToggleNotif = (key: keyof NotificationPrefs) => {
@@ -264,7 +276,7 @@ export function ProfileSettingsModals({
   const modalTitle: Record<Exclude<ProfileSettingsModalId, null>, string> = {
     blocked: 'Engellenen Kullanıcılar',
     account: 'Hesap Bilgileri',
-    password: 'Şifre Değiştir',
+    password: hasPassword ? 'Şifre Değiştir' : 'Şifre Oluştur',
     notifications: 'Bildirim Ayarları',
     help: 'Yardım ve Destek',
     privacy: 'Gizlilik ve Şartlar',
@@ -482,7 +494,9 @@ export function ProfileSettingsModals({
           {activeModal === 'password' && (
             <form onSubmit={handlePasswordSubmit} className="space-y-3.5">
               <p className="text-xs text-slate-500 dark:text-[#94A3B8] leading-relaxed">
-                Hesap güvenliğin için güçlü bir şifre belirle.
+                {hasPassword
+                  ? 'Hesap güvenliğin için güçlü bir şifre belirle.'
+                  : 'Hesabın için en az 6 karakterlik yeni bir şifre oluştur.'}
               </p>
 
               <div>
@@ -499,7 +513,7 @@ export function ProfileSettingsModals({
                     type={showNewPw ? 'text' : 'password'}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Güçlü bir şifre oluşturun"
+                    placeholder={hasPassword ? 'Güçlü bir şifre oluşturun' : 'En az 6 karakter'}
                     autoComplete="new-password"
                     className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   />
@@ -513,7 +527,8 @@ export function ProfileSettingsModals({
                   </button>
                 </div>
 
-                {newPassword.length > 0 &&
+                {hasPassword &&
+                  newPassword.length > 0 &&
                   (() => {
                     const pw = checkPasswordStrength(newPassword);
                     return (
@@ -599,9 +614,16 @@ export function ProfileSettingsModals({
               <button
                 type="submit"
                 disabled={pwLoading}
+                data-testid="password-modal-submit-btn"
                 className="w-full min-h-[46px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-none dark:shadow-neon-dual text-white font-semibold text-sm transition-all cursor-pointer disabled:opacity-60"
               >
-                {pwLoading ? 'Güncelleniyor...' : 'Şifreyi Güncelle'}
+                {pwLoading
+                  ? hasPassword
+                    ? 'Güncelleniyor...'
+                    : 'Oluşturuluyor...'
+                  : hasPassword
+                    ? 'Şifreyi Güncelle'
+                    : 'Şifre Oluştur'}
               </button>
             </form>
           )}

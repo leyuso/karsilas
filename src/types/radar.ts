@@ -247,6 +247,8 @@ export interface DiscoveryCardProfile {
   priorityBadgeText?: string;
 }
 
+export type ChatThemeKey = 'default' | 'midnight' | 'ocean' | 'sunset' | 'forest' | 'rose';
+
 export interface ChatMessage {
   id: string;
   senderId: string;
@@ -256,6 +258,9 @@ export interface ChatMessage {
   deliveredAt?: string | null;
   isRead?: boolean;
   readAt?: string | null;
+  editedAt?: string | null;
+  isDeleted?: boolean;
+  isPinned?: boolean;
   anomalyTriggered?: boolean;
   anomalyTriggers?: string[];
   scamWarningTriggered?: boolean;
@@ -276,6 +281,7 @@ export interface MatchThread {
   extendedOnce?: boolean;
   /** UUID of the user who requested the +30 min extension (null if none pending) */
   extensionRequestedBy?: string | null;
+  chatTheme?: ChatThemeKey;
   unreadCount: number;
   messages: ChatMessage[];
   anomalyWarningActive: boolean;

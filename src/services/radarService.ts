@@ -6,6 +6,7 @@ import type {
   IntentFilter,
   MatchThread,
   NearbyProfileRecord,
+  RadarScope,
 } from '../types/radar';
 import { calculateBehavioralRisk } from './trustSafetyService';
 import {
@@ -82,6 +83,7 @@ export interface DiscoveryQueueInput {
   isVisible: boolean;
   blindZones: BlindZone[];
   distanceBand?: DistanceBand;
+  radarScope?: RadarScope;
   intentFilter: IntentFilter;
   mockGpsDetected?: boolean;
   passedIds: string[];
@@ -93,7 +95,20 @@ export interface DiscoveryQueueInput {
 export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProfile {
   const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
   const bandLabel = getDistanceBandLabel(band);
-  const resolvedDistanceLabel = profile.formattedDistanceLabel ?? bandLabel;
+  const cleanArea = (profile.areaLabel ?? '').trim();
+  const rawFormatted = (profile.formattedDistanceLabel ?? '').trim();
+  const isInvalidLabel =
+    !rawFormatted ||
+    rawFormatted.toLowerCase() === 'null' ||
+    rawFormatted.includes('NaN') ||
+    rawFormatted === '0 m';
+  const resolvedDistanceLabel =
+    profile.isOnline === false
+      ? (!isInvalidLabel ? rawFormatted : cleanArea || 'Türkiye')
+      : !isInvalidLabel
+        ? rawFormatted
+        : cleanArea || bandLabel;
+
   return {
     id: profile.id,
     displayName: (profile.firstName ?? '').trim() || 'Kullanıcı',
@@ -104,7 +119,7 @@ export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProf
     intent: profile.intent,
     hasExplicitCategory: profile.hasExplicitCategory,
     liveNote: profile.liveNote ?? '',
-    areaLabel: profile.areaLabel ?? '',
+    areaLabel: cleanArea || (profile.isOnline === false ? 'Türkiye' : ''),
     distanceBand: band,
     distanceMeters: profile.distanceMeters ?? null,
     formattedDistanceLabel: resolvedDistanceLabel,
@@ -123,13 +138,14 @@ export function getDiscoveryQueue(
   profiles: NearbyProfileRecord[],
   input: DiscoveryQueueInput
 ): DiscoveryCardProfile[] {
-  if (!input.isVisible) {
+  const isTurkeyScope = input.radarScope === 'turkey';
+  if (!isTurkeyScope && !input.isVisible) {
     return [];
   }
   if (input.mockGpsDetected) {
     return [];
   }
-  if (getActiveTriggeredBlindZone(input.blindZones)) {
+  if (!isTurkeyScope && getActiveTriggeredBlindZone(input.blindZones)) {
     return [];
   }
 
@@ -141,20 +157,25 @@ export function getDiscoveryQueue(
     ...input.blockedIds,
   ]);
 
-  return profiles
-    .filter((profile) => {
-      if (profile.status !== 'active') return false;
-      if (excludedIds.has(profile.id)) return false;
-      if (!profile.fromNearbyRpc) {
-        const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
-        if (DISTANCE_BAND_RANK[band] > maxRank) return false;
-      }
-      if (input.intentFilter !== 'all') {
-        if (profile.hasExplicitCategory === false) return false;
-        if (profile.intent !== input.intentFilter) return false;
-      }
-      return true;
-    })
+  const filtered = profiles.filter((profile) => {
+    if (profile.status !== 'active') return false;
+    if (excludedIds.has(profile.id)) return false;
+    if (!isTurkeyScope && !profile.fromNearbyRpc) {
+      const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
+      if (DISTANCE_BAND_RANK[band] > maxRank) return false;
+    }
+    if (input.intentFilter !== 'all') {
+      if (profile.hasExplicitCategory === false) return false;
+      if (profile.intent !== input.intentFilter) return false;
+    }
+    return true;
+  });
+
+  if (isTurkeyScope) {
+    return filtered.map(toDiscoveryCard);
+  }
+
+  return filtered
     .sort((a, b) => {
       const riskA = calculateBehavioralRisk(a);
       const riskB = calculateBehavioralRisk(b);

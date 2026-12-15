@@ -392,6 +392,7 @@ export function buildRegistrationProfilePayload(params: {
     statusNote: 'Şu an yakın çevrede sohbete açığım.',
     avatarUrl: cleanPhotos[0] ?? null,
     photos: cleanPhotos,
+    radarScope: 'turkey' as const,
     kvkkAcceptedAt: params.kvkkAcceptedAt ?? new Date().toISOString(),
   };
 }
@@ -535,6 +536,7 @@ export async function buildSessionFromSupabaseUser(
         ? formatPresetAvatarValue(savedPresetAvatar.id)
         : (persistedPhotoUrls[0] ?? null),
       photos: persistedPhotoUrls,
+      radarScope: !profileRow ? 'turkey' : undefined,
       kvkkAcceptedAt: !profileRow
         ? (overrides?.kvkkAcceptedAt ?? new Date().toISOString())
         : undefined,
@@ -682,6 +684,7 @@ export async function signUpWithSupabase(
           gender,
           profession: profession ?? null,
           birth_date: birthDate,
+          radar_scope: 'turkey',
           kvkk_accepted_at: kvkkAcceptedAt,
         },
       },

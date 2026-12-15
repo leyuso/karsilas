@@ -31,8 +31,8 @@ import {
   validateProfilePhotoFile,
 } from './betaSupabaseService';
 import { SUPABASE_CLIENT_URL as SUPABASE_URL } from '../lib/supabase';
-import { getDiscoveryQueue, toDiscoveryCard } from './radarService';
-import type { CurrentUserProfile } from '../types/radar';
+import { getDiscoveryQueue } from './radarService';
+import { RADAR_SCOPE_OPTIONS, type CurrentUserProfile } from '../types/radar';
 
 const dummyViewer: CurrentUserProfile = {
   id: 'user-a',
@@ -394,6 +394,24 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
         label: 'Çevrendekileri görmek için konum izni ver',
       }
     );
+
+    assert.deepEqual(
+      formatNearbyActiveCountBadge({ count: null, permissionState: 'prompt', scope: 'turkey' }),
+      {
+        visible: false,
+        tone: 'empty',
+        label: '',
+      }
+    );
+
+    assert.deepEqual(
+      formatNearbyActiveCountBadge({ count: 5, permissionState: 'prompt', scope: 'turkey' }),
+      {
+        visible: true,
+        tone: 'active',
+        label: 'Türkiye genelinde 5 kişi',
+      }
+    );
   });
 
   test('uses 5-minute foreground refresh interval and maps wrapped SETOF jsonb rows cleanly', () => {
@@ -457,32 +475,63 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(coffeeQueue.length, 0);
   });
 
-  test('normalizes Radar scopes, formats clean distances (320 m / 1.8 km / district), and detects blind zones', () => {
+  test('defaults Radar scopes to turkey, uses renamed Turkish labels, and formats active/passive distances cleanly', () => {
+    assert.deepEqual(
+      RADAR_SCOPE_OPTIONS.map((o) => ({ id: o.id, label: o.label })),
+      [
+        { id: 'turkey', label: 'Türkiye Geneli' },
+        { id: 'near_5km', label: 'Yakın Çevrede' },
+        { id: 'near_500m', label: 'Çok Yakında' },
+      ]
+    );
+
     assert.equal(normalizeRadarScope('near_500m'), 'near_500m');
+    assert.equal(normalizeRadarScope('Çok Yakında'), 'near_500m');
     assert.equal(normalizeRadarScope('near_5km'), 'near_5km');
+    assert.equal(normalizeRadarScope('Yakın Çevrede'), 'near_5km');
     assert.equal(normalizeRadarScope('turkey'), 'turkey');
-    assert.equal(normalizeRadarScope('invalid'), 'near_500m');
-    assert.equal(normalizeRadarScope(null), 'near_500m');
+    assert.equal(normalizeRadarScope('Türkiye Geneli'), 'turkey');
+    assert.equal(normalizeRadarScope('invalid'), 'turkey');
+    assert.equal(normalizeRadarScope(null), 'turkey');
 
     assert.equal(radarScopeToRadiusMeters('near_500m'), 500);
     assert.equal(radarScopeToRadiusMeters('near_5km'), 5000);
     assert.equal(radarScopeToRadiusMeters('turkey'), 2000000);
 
     assert.equal(
-      formatRadarDistanceLabel({ distanceMeters: 320, scope: 'near_500m' }),
+      formatRadarDistanceLabel({ distanceMeters: 320, scope: 'near_500m', isOnline: true }),
       '320 m'
     );
     assert.equal(
-      formatRadarDistanceLabel({ distanceMeters: 1840, scope: 'near_5km' }),
+      formatRadarDistanceLabel({ distanceMeters: 1840, scope: 'near_5km', isOnline: true }),
       '1.8 km'
     );
     assert.equal(
-      formatRadarDistanceLabel({ distanceMeters: null, district: 'Kadıköy', scope: 'turkey' }),
+      formatRadarDistanceLabel({
+        distanceMeters: null,
+        district: 'Kadıköy',
+        scope: 'turkey',
+        isOnline: false,
+      }),
       'Kadıköy'
     );
     assert.equal(
-      formatRadarDistanceLabel({ distanceMeters: null, district: null, scope: 'turkey' }),
-      'Türkiye Geneli'
+      formatRadarDistanceLabel({
+        distanceMeters: null,
+        district: null,
+        scope: 'turkey',
+        isOnline: false,
+      }),
+      'Türkiye'
+    );
+    assert.equal(
+      formatRadarDistanceLabel({
+        distanceMeters: 0,
+        district: '',
+        scope: 'turkey',
+        isOnline: false,
+      }),
+      'Türkiye'
     );
 
     assert.equal(isBlindZoneError('Kör bölge içindesin, konumun gizli'), true);
@@ -490,11 +539,11 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(isBlindZoneError('Network timeout'), false);
   });
 
-  test('maps get_nearby_radar_profiles fields including cover_photo, distance_meters, and has_chatted_before notice', () => {
+  test('preserves backend active-first ordering and renders passive users without GPS/visibility in turkey scope', () => {
     const mapped = mapNearbyUsersRpcRows(
       [
         {
-          user_id: 'peer-chatted',
+          user_id: 'peer-active-far',
           display_name: 'Ayşe Yılmaz',
           age: 27,
           gender: 'female',
@@ -504,20 +553,36 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
           cover_photo: 'https://cdn.example.com/ayse.jpg',
           is_online: true,
           last_seen_at: '2026-12-15T10:00:00.000Z',
-          distance_meters: 320,
+          distance_meters: 3200,
           has_chatted_before: true,
           previous_chat_notice: 'Bu kişiyle daha önce eşleştin ve konuştun',
         },
         {
-          user_id: 'peer-turkey-nulls',
+          user_id: 'peer-passive-district',
+          display_name: 'Kerem Demir',
+          age: 30,
+          gender: 'male',
+          category: 'cowork',
+          status_note: 'Çankaya tarafındayım',
+          district: 'Çankaya',
+          cover_photo: null,
+          is_online: false,
+          last_seen_at: '2026-11-01T10:00:00.000Z',
+          distance_meters: null,
+          has_chatted_before: false,
+          previous_chat_notice: null,
+        },
+        {
+          user_id: 'peer-passive-empty-district',
           display_name: null,
           age: null,
           gender: null,
           category: null,
           status_note: null,
-          district: 'Çankaya',
+          district: null,
           cover_photo: null,
           is_online: false,
+          last_seen_at: null,
           distance_meters: null,
           has_chatted_before: false,
           previous_chat_notice: null,
@@ -526,20 +591,48 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       { currentUserId: 'viewer-1', requestedScope: 'turkey' }
     );
 
-    assert.equal(mapped.length, 2);
-    const card1 = toDiscoveryCard(mapped[0]);
-    assert.equal(card1.displayName, 'Ayşe Yılmaz');
-    assert.equal(card1.formattedDistanceLabel, '320 m');
-    assert.equal(card1.hasChattedBefore, true);
-    assert.equal(card1.previousChatNotice, 'Bu kişiyle daha önce eşleştin ve konuştun');
-    assert.equal(card1.photos[0]?.src, 'https://cdn.example.com/ayse.jpg');
+    assert.equal(mapped.length, 3);
+    assert.deepEqual(
+      mapped.map((m) => m.id),
+      ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
+    );
 
-    const card2 = toDiscoveryCard(mapped[1]);
-    assert.equal(card2.displayName, 'Kullanıcı');
-    assert.equal(card2.age, undefined);
-    assert.equal(card2.formattedDistanceLabel, 'Çankaya');
-    assert.equal(card2.hasChattedBefore, false);
-    assert.equal(card2.previousChatNotice, null);
+    // Even when viewer is invisible (isVisible: false), turkey scope queue returns all active + passive cards in exact backend order
+    const queue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: false,
+      blindZones: [],
+      radarScope: 'turkey',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+
+    assert.equal(queue.length, 3);
+    assert.deepEqual(
+      queue.map((c) => c.id),
+      ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
+    );
+
+    assert.equal(queue[0].displayName, 'Ayşe Yılmaz');
+    assert.equal(queue[0].isOnline, true);
+    assert.equal(queue[0].formattedDistanceLabel, '3.2 km');
+    assert.equal(queue[0].hasChattedBefore, true);
+    assert.equal(queue[0].previousChatNotice, 'Bu kişiyle daha önce eşleştin ve konuştun');
+    assert.equal(queue[0].photos[0]?.src, 'https://cdn.example.com/ayse.jpg');
+
+    assert.equal(queue[1].displayName, 'Kerem Demir');
+    assert.equal(queue[1].isOnline, false);
+    assert.equal(queue[1].formattedDistanceLabel, 'Çankaya');
+
+    assert.equal(queue[2].displayName, 'Kullanıcı');
+    assert.equal(queue[2].isOnline, false);
+    assert.equal(queue[2].age, undefined);
+    assert.equal(queue[2].formattedDistanceLabel, 'Türkiye');
+    assert.equal(queue[2].hasChattedBefore, false);
+    assert.equal(queue[2].previousChatNotice, null);
   });
 
   test('validates profile photo MIME type (JPEG/PNG/WebP only) and 5 MB limit', () => {

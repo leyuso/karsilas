@@ -246,10 +246,12 @@ export async function ensureUserProfileUpsert(params: {
   avatarId?: string | null;
   photos?: string[];
   distanceBand?: DistanceBand;
+  radarScope?: RadarScope;
   radiusMeters?: RadiusMeters;
   selectiveVisibility?: boolean;
   theme?: string;
   kvkkAcceptedAt?: string;
+  onboardingCompleted?: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     const supabaseUserId = toSupabaseUuid(params.userId);
@@ -257,10 +259,14 @@ export async function ensureUserProfileUpsert(params: {
       formNickname: params.displayName ?? params.nickname,
     });
     const cleanNote = params.statusNote?.trim() || null;
+    const cleanBirthDate =
+      typeof params.birthDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.birthDate.trim())
+        ? params.birthDate.trim()
+        : undefined;
     const parsedAge =
       typeof params.age === 'number' && params.age >= 18 && params.age < 120
         ? Math.round(params.age)
-        : (computeAdultAgeFromBirthDate(params.birthDate) ?? null);
+        : (computeAdultAgeFromBirthDate(cleanBirthDate) ?? undefined);
 
     const hasPhotoArgs =
       params.photos !== undefined ||
@@ -282,8 +288,8 @@ export async function ensureUserProfileUpsert(params: {
       display_name: cleanName,
       nickname: cleanName,
       full_name: cleanName,
-      age: parsedAge,
-      birth_date: params.birthDate || null,
+      ...(parsedAge !== undefined ? { age: parsedAge } : {}),
+      ...(cleanBirthDate ? { birth_date: cleanBirthDate } : {}),
       profession: params.profession?.trim() || null,
       category: params.category ?? 'coffee',
       bio: cleanNote,
@@ -292,6 +298,10 @@ export async function ensureUserProfileUpsert(params: {
       avatar_url: persistedAvatarUrl,
       photos: cleanPhotos,
       gender: params.gender ?? null,
+      ...(params.radarScope ? { radar_scope: normalizeRadarScope(params.radarScope) } : {}),
+      ...(typeof params.onboardingCompleted === 'boolean'
+        ? { onboarding_completed: params.onboardingCompleted }
+        : {}),
       selective_visibility: params.selectiveVisibility,
       theme: params.theme,
       kvkk_accepted_at: params.kvkkAcceptedAt,
@@ -956,7 +966,7 @@ export async function fetchNearbyUsersViaRpc(params: {
     return { profiles: [] };
   }
 
-  const safeScope = normalizeRadarScope(params.scope ?? 'near_500m');
+  const safeScope = normalizeRadarScope(params.scope ?? 'turkey');
   const safeBand = normalizeDistanceBand(params.band ?? (safeScope === 'near_500m' ? 'nearby' : 'area'));
   const radiusMeters = radarScopeToRadiusMeters(safeScope);
   const pCategory = params.category && params.category !== 'all' ? params.category : null;
@@ -980,8 +990,8 @@ export async function fetchNearbyUsersViaRpc(params: {
       }
       return {
         profiles: [],
-        radarClosed: closed,
-        inBlindZone,
+        radarClosed: safeScope === 'turkey' ? false : closed,
+        inBlindZone: safeScope === 'turkey' ? false : inBlindZone,
         error: extractTurkishRpcError(error, 'Yakındaki kullanıcılar alınamadı.'),
       };
     }
@@ -989,7 +999,7 @@ export async function fetchNearbyUsersViaRpc(params: {
     // Handle object wrapper `{ in_blind_zone: true, profiles: [...] }` if returned
     if (data && !Array.isArray(data) && typeof data === 'object') {
       const record = data as { in_blind_zone?: unknown; profiles?: unknown; rows?: unknown };
-      if (record.in_blind_zone === true) {
+      if (safeScope !== 'turkey' && record.in_blind_zone === true) {
         return { profiles: [], inBlindZone: true };
       }
       const nestedRows = parseNearbyProfilesRpcData(record.profiles ?? record.rows ?? []);
@@ -1003,7 +1013,7 @@ export async function fetchNearbyUsersViaRpc(params: {
     }
 
     const rpcRows = parseNearbyProfilesRpcData(data);
-    if (rpcRows.some((r) => r.in_blind_zone === true)) {
+    if (safeScope !== 'turkey' && rpcRows.some((r) => r.in_blind_zone === true)) {
       return { profiles: [], inBlindZone: true };
     }
     if (rpcRows.length === 0) {

@@ -17,7 +17,11 @@ import {
   checkProfanityOrAbuse,
   findPresetAvatar,
 } from '../services/complianceService';
-import { validateFullName } from '../services/authService';
+import {
+  calculateAgeFromBirthDate,
+  validateBirthDate,
+  validateFullName,
+} from '../services/authService';
 import { uploadProfileAvatarToSupabase } from '../services/betaSupabaseService';
 import {
   isPushSupported,
@@ -40,6 +44,8 @@ export function OnboardingFlow({
   const [step, setStep] = useState<1 | 2>(1);
   const [nickname, setNickname] = useState(initialUser.firstName);
   const [occupation, setOccupation] = useState(initialUser.occupation ?? '');
+  const needsBirthDate = !initialUser.birthDate;
+  const [birthDate, setBirthDate] = useState(initialUser.birthDate ?? '');
   const [avatarSrc, setAvatarSrc] = useState(
     initialUser.photos[0]?.src || ABSTRACT_AVATARS[0].src
   );
@@ -77,6 +83,13 @@ export function OnboardingFlow({
       setError(nameCheck.error ?? 'Ad Soyad en az 2 karakter olmalıdır.');
       return;
     }
+    if (needsBirthDate) {
+      const birthCheck = validateBirthDate(birthDate);
+      if (!birthCheck.valid) {
+        setError(birthCheck.error ?? 'Lütfen geçerli bir doğum tarihi seçin (18+).');
+        return;
+      }
+    }
     setError(null);
     setStep(2);
   };
@@ -99,12 +112,16 @@ export function OnboardingFlow({
     }
 
     const matchedPreset = findPresetAvatar(avatarSrc);
+    const resolvedBirthDate = (birthDate.trim() || initialUser.birthDate || '').trim() || undefined;
+    const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
 
     onComplete(
       {
         ...initialUser,
         firstName: nickname.trim(),
         lastInitial: '',
+        birthDate: resolvedBirthDate,
+        age: computedAge !== null && computedAge >= 18 ? computedAge : initialUser.age,
         occupation: occupation.trim() || undefined,
         selectedAvatarId: matchedPreset ? matchedPreset.id : null,
         photos: [
@@ -284,6 +301,36 @@ export function OnboardingFlow({
                 className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
               />
             </div>
+
+            {needsBirthDate && (
+              <div>
+                <label
+                  htmlFor="onboarding-birth-date"
+                  className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+                >
+                  Doğum Tarihi (18+)
+                </label>
+                <input
+                  id="onboarding-birth-date"
+                  type="date"
+                  value={birthDate}
+                  min="1920-01-01"
+                  max={(() => {
+                    const d = new Date();
+                    d.setFullYear(d.getFullYear() - 18);
+                    return d.toISOString().slice(0, 10);
+                  })()}
+                  onChange={(e) => {
+                    setBirthDate(e.target.value);
+                    setError(null);
+                  }}
+                  className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF] [color-scheme:dark]"
+                />
+                <p className="text-[11px] text-[#94A3B8] mt-1">
+                  Yaşın profilinde otomatik hesaplanır.
+                </p>
+              </div>
+            )}
 
             {error && (
               <p role="alert" className="text-xs font-medium text-[#FCA5A5]">

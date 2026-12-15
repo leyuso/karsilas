@@ -126,29 +126,49 @@ export function getDistanceBandLabel(band?: unknown): string {
 
 export function normalizeRadarScope(raw?: unknown): RadarScope {
   if (typeof raw === 'string') {
-    const clean = raw.trim().toLowerCase();
-    if (clean === 'near_500m' || clean === '500m' || clean === 'very_close' || clean === 'nearby') {
+    const clean = raw.trim().toLocaleLowerCase('tr-TR');
+    if (
+      clean === 'near_500m' ||
+      clean === '500m' ||
+      clean === 'very_close' ||
+      clean === 'çok yakında' ||
+      clean === 'cok yakinda'
+    ) {
       return 'near_500m';
     }
-    if (clean === 'near_5km' || clean === '5km' || clean === 'area') {
+    if (
+      clean === 'near_5km' ||
+      clean === '5km' ||
+      clean === 'nearby' ||
+      clean === 'area' ||
+      clean === 'yakın çevrede' ||
+      clean === 'yakin cevrede'
+    ) {
       return 'near_5km';
     }
-    if (clean === 'turkey' || clean === 'tr' || clean === 'turkiye' || clean === 'türkiye') {
+    if (
+      clean === 'turkey' ||
+      clean === 'tr' ||
+      clean === 'turkiye' ||
+      clean === 'türkiye' ||
+      clean === 'türkiye geneli' ||
+      clean === 'turkiye geneli'
+    ) {
       return 'turkey';
     }
   }
-  return 'near_500m';
+  return 'turkey';
 }
 
 export function radarScopeToRadiusMeters(scope: RadarScope): number {
   switch (scope) {
     case 'near_5km':
       return 5000;
-    case 'turkey':
-      return 2000000;
     case 'near_500m':
-    default:
       return 500;
+    case 'turkey':
+    default:
+      return 2000000;
   }
 }
 
@@ -157,9 +177,24 @@ export function formatRadarDistanceLabel(params: {
   district?: string | null;
   scope?: RadarScope;
   fallbackBand?: DistanceBand;
+  isOnline?: boolean;
 }): string {
-  const { distanceMeters, district, scope = 'near_500m', fallbackBand } = params;
-  if (typeof distanceMeters === 'number' && Number.isFinite(distanceMeters) && distanceMeters >= 0) {
+  const { distanceMeters, district, scope = 'turkey', fallbackBand, isOnline } = params;
+  const cleanDistrict = (district ?? '').trim();
+
+  // Passive users never display raw 0 m / null / NaN — show district or Türkiye fallback
+  if (isOnline === false) {
+    return cleanDistrict || 'Türkiye';
+  }
+
+  if (
+    typeof distanceMeters === 'number' &&
+    Number.isFinite(distanceMeters) &&
+    distanceMeters >= 0
+  ) {
+    if (distanceMeters === 0 && scope === 'turkey') {
+      return cleanDistrict || 'Türkiye';
+    }
     if (distanceMeters < 1000) {
       const rounded = Math.max(10, Math.round(distanceMeters / 10) * 10);
       return `${rounded} m`;
@@ -167,9 +202,9 @@ export function formatRadarDistanceLabel(params: {
     const km = (distanceMeters / 1000).toFixed(1).replace(/\.0$/, '');
     return `${km} km`;
   }
-  const cleanDistrict = (district ?? '').trim();
+
   if (scope === 'turkey') {
-    return cleanDistrict || 'Türkiye Geneli';
+    return cleanDistrict || 'Türkiye';
   }
   if (cleanDistrict) return cleanDistrict;
   return getDistanceBandLabel(fallbackBand);
@@ -560,7 +595,7 @@ export function mapNearbyUsersRpcRows(
   } = {}
 ): NearbyProfileRecord[] {
   const nowMs = options.nowMs ?? Date.now();
-  const scope: RadarScope = options.requestedScope ?? 'near_500m';
+  const scope: RadarScope = options.requestedScope ?? 'turkey';
   const seenIds = new Set<string>();
   const mapped: NearbyProfileRecord[] = [];
 
@@ -622,13 +657,16 @@ export function mapNearbyUsersRpcRows(
       (enriched?.location_name ?? '').trim() ||
       '';
 
+    const isOnline = typeof row.is_online === 'boolean' ? row.is_online : undefined;
+
     const formattedDistanceLabel =
-      distanceMeters !== null || options.requestedScope
+      distanceMeters !== null || options.requestedScope || isOnline === false
         ? formatRadarDistanceLabel({
             distanceMeters,
             district: districtLabel,
             scope,
             fallbackBand: distanceBand,
+            isOnline,
           })
         : getDistanceBandLabel(distanceBand);
 
@@ -727,8 +765,8 @@ export function mapNearbyUsersRpcRows(
       serverDistanceMeters:
         distanceMeters !== null ? Math.round(distanceMeters) : distanceBandToLegacyMeters(distanceBand),
       fromNearbyRpc: true,
-      areaLabel: districtLabel || (scope === 'turkey' ? 'Türkiye Geneli' : 'Yakın Çevre'),
-      isOnline: typeof row.is_online === 'boolean' ? row.is_online : undefined,
+      areaLabel: districtLabel || (scope === 'turkey' ? 'Türkiye' : 'Yakın Çevre'),
+      isOnline,
       lastSeenAt: recencyIso,
       hasChattedBefore,
       previousChatNotice,
@@ -742,6 +780,11 @@ export function mapNearbyUsersRpcRows(
       uniqueReporterIds: [],
       reports: [],
     });
+  }
+
+  // In Türkiye Geneli scope, preserve backend active-first ordering strictly without client re-sorting
+  if (options.requestedScope === 'turkey') {
+    return mapped;
   }
 
   return mapped.sort((a, b) => {
@@ -779,7 +822,26 @@ export function parseNearbyActiveCountRpcResult(raw: unknown): number | null {
 export function formatNearbyActiveCountBadge(params: {
   count: number | null;
   permissionState: NearbyCountPermissionState;
+  scope?: RadarScope;
 }): NearbyCountBadgeState {
+  if (params.scope === 'turkey') {
+    if (typeof params.count === 'number' && Number.isFinite(params.count)) {
+      const safeCount = Math.max(0, Math.floor(params.count));
+      if (safeCount > 0) {
+        return {
+          visible: true,
+          tone: 'active',
+          label: `Türkiye genelinde ${safeCount} kişi`,
+        };
+      }
+    }
+    return {
+      visible: false,
+      tone: 'empty',
+      label: '',
+    };
+  }
+
   if (typeof params.count === 'number' && Number.isFinite(params.count)) {
     const safeCount = Math.max(0, Math.floor(params.count));
     if (safeCount > 0) {

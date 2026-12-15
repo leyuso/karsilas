@@ -11,9 +11,9 @@ export const RADAR_SCOPE_OPTIONS: readonly {
   label: string;
   radiusMeters: number;
 }[] = [
-  { id: 'near_500m', label: '500 m', radiusMeters: 500 },
-  { id: 'near_5km', label: '5 km', radiusMeters: 5000 },
   { id: 'turkey', label: 'Türkiye Geneli', radiusMeters: 2000000 },
+  { id: 'near_5km', label: 'Yakın Çevrede', radiusMeters: 5000 },
+  { id: 'near_500m', label: 'Çok Yakında', radiusMeters: 500 },
 ];
 
 export type AccountGateState =

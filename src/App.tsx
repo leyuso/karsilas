@@ -320,7 +320,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
   const [distanceBand, setDistanceBand] = useState<DistanceBand>('nearby');
-  const [radarScope, setRadarScope] = useState<RadarScope>('near_500m');
+  const [radarScope, setRadarScope] = useState<RadarScope>('turkey');
   const [selectiveVisibilityEnabled, setSelectiveVisibilityEnabled] = useState<boolean>(() =>
     loadSelectiveVisibilityPref()
   );
@@ -639,11 +639,13 @@ export default function App() {
       ]);
       setNotificationsLoading(false);
 
-      const resolvedRadarScope = normalizeRadarScope(
-        accountStatus?.radar_scope ?? profileRow?.radar_scope
-      );
-      radarScopeRef.current = resolvedRadarScope;
-      setRadarScope(resolvedRadarScope);
+      // Always initialize launch/login/signup Radar scope strictly to Türkiye Geneli ('turkey') & category 'all'
+      radarScopeRef.current = 'turkey';
+      setRadarScope('turkey');
+      intentFilterRef.current = 'all';
+      setIntentFilter('all');
+      setServerInBlindZone(false);
+      setServerBlindZoneLabel(null);
 
       const isServerFrozen =
         accountStatus?.account_state === 'FROZEN' ||
@@ -903,6 +905,11 @@ export default function App() {
         setPendingPhotoSetup(false);
         setAccountGateState('ACTIVE');
         setServerInBlindZone(false);
+        setServerBlindZoneLabel(null);
+        radarScopeRef.current = 'turkey';
+        setRadarScope('turkey');
+        intentFilterRef.current = 'all';
+        setIntentFilter('all');
         setAuthSession(null);
         setIsVisible(false);
         savePersistedVisibility(false);
@@ -1208,7 +1215,8 @@ export default function App() {
     [authSession?.userId, forceRadarOffFromServer]
   );
 
-  // 3. Live Nearby User Discovery via hardened `get_nearby_radar_profiles` (deduped + debounced)
+  // 3. Live Radar Discovery via hardened `get_nearby_radar_profiles` (deduped + debounced)
+  // In 'turkey' scope, fetches immediately without requiring GPS permission or isVisible === true.
   const refreshNearbyProfiles = useCallback(
     async (options?: {
       coords?: LiveGpsCoordinate;
@@ -1220,7 +1228,10 @@ export default function App() {
       categoryOverride?: IntentFilter;
     }) => {
       const uid = userRef.current.id || authSession?.userId;
-      if (!isVisibleRef.current || !uid) return;
+      if (!uid) return;
+
+      const activeScope = options?.scopeOverride ?? radarScopeRef.current;
+      if (activeScope !== 'turkey' && !isVisibleRef.current) return;
 
       if (nearbyRefreshInFlightRef.current && !options?.force) {
         return nearbyRefreshInFlightRef.current;
@@ -1232,23 +1243,37 @@ export default function App() {
       }
 
       const activeBand = options?.bandOverride ?? distanceBandRef.current;
-      const activeScope = options?.scopeOverride ?? radarScopeRef.current;
       const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
-      const activeCoords = options?.coords ?? liveCoordsRef.current;
+
+      const explicitGps = options?.coords?.source === 'gps' ? options.coords : null;
+      const realGpsCoord =
+        explicitGps ??
+        (countCoordsRef.current
+          ? { lat: countCoordsRef.current.lat, lng: countCoordsRef.current.lng }
+          : liveCoordsRef.current.source === 'gps'
+            ? { lat: liveCoordsRef.current.lat, lng: liveCoordsRef.current.lng }
+            : null);
+
+      const pLat =
+        realGpsCoord?.lat ??
+        (activeScope !== 'turkey' && options?.coords ? options.coords.lat : null);
+      const pLng =
+        realGpsCoord?.lng ??
+        (activeScope !== 'turkey' && options?.coords ? options.coords.lng : null);
 
       const task = (async () => {
-        if (options?.syncOwnFirst) {
+        if (options?.syncOwnFirst && isVisibleRef.current && realGpsCoord) {
           const locRes = await pushUserLocationToServer(options?.coords, {
             force: options?.forceLocationUpload,
             silent: true,
           });
-          if (locRes.radarClosed || locRes.inBlindZone) return;
+          if (activeScope !== 'turkey' && (locRes.radarClosed || locRes.inBlindZone)) return;
         }
 
         const res = await fetchNearbyUsersViaRpc({
           currentUserId: uid,
-          lat: activeCoords?.lat,
-          lng: activeCoords?.lng,
+          lat: pLat,
+          lng: pLng,
           band: activeBand,
           scope: activeScope,
           category: activeCategory,
@@ -1256,15 +1281,19 @@ export default function App() {
 
         lastNearbyRefreshAtRef.current = Date.now();
 
-        if (res.inBlindZone) {
+        if (activeScope === 'turkey') {
+          setServerInBlindZone(false);
+          setServerBlindZoneLabel(null);
+        } else if (res.inBlindZone) {
           setServerInBlindZone(true);
           setProfiles([]);
           setNearbyActiveCount(0);
           return;
+        } else {
+          setServerInBlindZone(false);
         }
-        setServerInBlindZone(false);
 
-        if (res.radarClosed) {
+        if (activeScope !== 'turkey' && res.radarClosed) {
           forceRadarOffFromServer();
           return;
         }
@@ -1298,10 +1327,62 @@ export default function App() {
 
       const uid = userRef.current.id || authSession?.userId;
       if (isAuthenticated && uid) {
-        const saveRes = await updateRadarScopeInSupabase(uid, normalized);
-        if (!saveRes.ok && saveRes.error) {
-          showToast(saveRes.error);
+        void updateRadarScopeInSupabase(uid, normalized).then((saveRes) => {
+          if (!saveRes.ok && saveRes.error) {
+            showToast(saveRes.error);
+          }
+        });
+      }
+
+      if (normalized === 'turkey') {
+        setServerInBlindZone(false);
+        setServerBlindZoneLabel(null);
+        setLocationPermissionDenied(false);
+        await refreshNearbyProfiles({
+          force: true,
+          syncOwnFirst: false,
+          scopeOverride: 'turkey',
+        });
+        return;
+      }
+
+      // Nearby scopes ('near_500m' / 'near_5km'): only request GPS if coordinates are missing
+      const hasRealGps = Boolean(countCoordsRef.current || liveCoordsRef.current.source === 'gps');
+      if (!hasRealGps) {
+        setIsLocating(true);
+        const posRes = await requestCurrentGpsPosition({ forceFresh: true });
+        setIsLocating(false);
+
+        if (!posRes.ok || !posRes.coord) {
+          if (posRes.errorReason === 'permission_denied') {
+            setNearbyCountPermission('denied');
+            setLocationPermissionDenied(true);
+            showToast('Yakındaki kişileri görmek için konum izni ver.');
+          } else {
+            showToast('Konum şu an alınamadı. Lütfen tekrar dene.');
+          }
+          return;
         }
+
+        liveCoordsRef.current = posRes.coord;
+        countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+        setLiveCoords(posRes.coord);
+        setNearbyCountPermission('granted');
+        setLocationPermissionDenied(false);
+        void reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng).then((district) => {
+          liveLocationLabelRef.current = district;
+          setLiveLocationLabel(district);
+        });
+
+        if (isVisibleRef.current) {
+          await refreshNearbyProfiles({
+            force: true,
+            coords: posRes.coord,
+            syncOwnFirst: true,
+            scopeOverride: normalized,
+          });
+        }
+        return;
       }
 
       if (isVisibleRef.current) {
@@ -1428,7 +1509,7 @@ export default function App() {
 
       if (countCoordsRef.current || liveCoordsRef.current.source === 'gps') {
         setNearbyCountPermission('granted');
-      } else if (isVisibleRef.current) {
+      } else if (isVisibleRef.current && radarScopeRef.current !== 'turkey') {
         void readCoordsForDistrictLabel();
       } else {
         setNearbyCountPermission('prompt');
@@ -1537,9 +1618,50 @@ export default function App() {
     };
   }, [isVisible, isAuthenticated, syncGpsCoordinate, refreshNearbyProfiles, forceRadarOffFromServer]);
 
+  // Instant Türkiye Geneli discovery fetch on boot/login/onboarding completion — zero GPS blocking
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !authSession?.userId ||
+      accountGateState !== 'ACTIVE' ||
+      pendingPhotoSetup ||
+      !user.onboardingCompleted
+    ) {
+      return;
+    }
+    if (radarScope !== 'turkey') return;
+
+    void refreshNearbyProfiles({
+      force: true,
+      syncOwnFirst: false,
+      scopeOverride: 'turkey',
+      categoryOverride: intentFilterRef.current,
+    });
+
+    const turkeyPollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (activeTabRef.current !== 'radar') return;
+      if (radarScopeRef.current !== 'turkey') return;
+      void refreshNearbyProfiles({ syncOwnFirst: false, scopeOverride: 'turkey' });
+    }, RADAR_POLL_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(turkeyPollTimer);
+    };
+  }, [
+    isAuthenticated,
+    authSession?.userId,
+    accountGateState,
+    pendingPhotoSetup,
+    user.onboardingCompleted,
+    radarScope,
+    refreshNearbyProfiles,
+  ]);
+
   // On Radar mount (with Visibility ON) & foreground 30s polling (pauses automatically when tab is hidden)
   useEffect(() => {
     if (!isVisible || !isAuthenticated || !authSession?.userId) return;
+    if (radarScope === 'turkey') return;
     let cancelled = false;
 
     const runInitialMountSync = async () => {
@@ -1576,7 +1698,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isVisible, isAuthenticated, authSession?.userId, refreshNearbyProfiles]);
+  }, [isVisible, isAuthenticated, authSession?.userId, radarScope, refreshNearbyProfiles]);
 
   // Visibility & Network Resume Resilience (pauses hidden polling, reconnects Realtime + refreshes on resume/online)
   useEffect(() => {
@@ -1625,8 +1747,14 @@ export default function App() {
         }
       );
 
-      if (isVisibleRef.current && activeTabRef.current === 'radar') {
-        void refreshNearbyProfiles({ syncOwnFirst: true, forceLocationUpload: false });
+      if (
+        activeTabRef.current === 'radar' &&
+        (isVisibleRef.current || radarScopeRef.current === 'turkey')
+      ) {
+        void refreshNearbyProfiles({
+          syncOwnFirst: isVisibleRef.current && radarScopeRef.current !== 'turkey',
+          forceLocationUpload: false,
+        });
       }
     };
 
@@ -2377,6 +2505,7 @@ export default function App() {
         isVisible,
         blindZones,
         distanceBand,
+        radarScope,
         intentFilter,
         mockGpsDetected: false,
         passedIds,
@@ -2390,6 +2519,7 @@ export default function App() {
       isVisible,
       blindZones,
       distanceBand,
+      radarScope,
       intentFilter,
       passedIds,
       wavedIds,
@@ -2424,33 +2554,22 @@ export default function App() {
     await hydrateLiveUserData(session);
   };
 
-  const triggerPostSignupLocationSync = useCallback(async () => {
-    const posRes = await requestCurrentGpsPosition();
-    if (!posRes.ok || !posRes.coord) return;
-
-    liveCoordsRef.current = posRes.coord;
-    countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
-    setLiveCoords(posRes.coord);
-    setNearbyCountPermission('granted');
-    setLocationPermissionDenied(false);
-
-    const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
-    liveLocationLabelRef.current = district;
-    setLiveLocationLabel(district);
-
-    if (isVisibleRef.current) {
-      await pushUserLocationToServer(posRes.coord, { force: true, silent: true });
-      await refreshNearbyProfiles({ coords: posRes.coord, syncOwnFirst: false });
-    }
-  }, [pushUserLocationToServer, refreshNearbyProfiles]);
-
   const handleCompletePhotoSetup = async (updatedSession: AuthSession, uploadedCount: number) => {
     isSigningUpRef.current = false;
     setPendingPhotoSetup(false);
     setAuthSession(updatedSession);
     await hydrateLiveUserData(updatedSession);
+    radarScopeRef.current = 'turkey';
+    setRadarScope('turkey');
+    intentFilterRef.current = 'all';
+    setIntentFilter('all');
     setActiveTab('radar');
-    void triggerPostSignupLocationSync();
+    void refreshNearbyProfiles({
+      force: true,
+      syncOwnFirst: false,
+      scopeOverride: 'turkey',
+      categoryOverride: 'all',
+    });
     showToast(
       uploadedCount > 0
         ? `Hoş geldin, ${updatedSession.nickname}! Profil fotoğrafların kaydedildi.`
@@ -2462,13 +2581,22 @@ export default function App() {
     userRef.current = completedUser;
     setUser(completedUser);
     setAccountGateState('ACTIVE');
+    radarScopeRef.current = 'turkey';
+    setRadarScope('turkey');
+    intentFilterRef.current = 'all';
+    setIntentFilter('all');
     cacheUserNickname(completedUser.id, completedUser.firstName);
     if (isAuthenticated) {
+      const existingProfile = await fetchUserProfileFromSupabase(completedUser.id);
       const chosenPreset = findPresetAvatar(completedUser.selectedAvatarId);
+      const initialBirthDate =
+        !existingProfile?.birth_date && completedUser.birthDate
+          ? completedUser.birthDate
+          : undefined;
       await ensureUserProfileUpsert({
         userId: completedUser.id,
         nickname: completedUser.firstName,
-        birthDate: completedUser.birthDate,
+        birthDate: initialBirthDate,
         age: completedUser.age,
         gender: completedUser.gender,
         profession: completedUser.occupation,
@@ -2478,9 +2606,16 @@ export default function App() {
         avatarUrl: chosenPreset
           ? formatPresetAvatarValue(chosenPreset.id)
           : completedUser.photos?.[0]?.src,
+        radarScope: 'turkey',
+        onboardingCompleted: true,
         radiusMeters: distanceBandToLegacyMeters(distanceBandRef.current),
       });
-      void triggerPostSignupLocationSync();
+      void refreshNearbyProfiles({
+        force: true,
+        syncOwnFirst: false,
+        scopeOverride: 'turkey',
+        categoryOverride: 'all',
+      });
     }
     setActiveTab('radar');
   };
@@ -2529,6 +2664,13 @@ export default function App() {
     setWavedIds([]);
     if (isAuthenticated) {
       await setRadarVisibilityRpc({ visible: false });
+      if (radarScopeRef.current === 'turkey') {
+        void refreshNearbyProfiles({
+          force: true,
+          syncOwnFirst: false,
+          scopeOverride: 'turkey',
+        });
+      }
     }
   };
 
@@ -2577,11 +2719,21 @@ export default function App() {
   };
 
   const handleRefreshRadar = async () => {
-    if (!isVisibleRef.current || !isAuthenticated || isRefreshingRadar) return;
+    if (!isAuthenticated || isRefreshingRadar) return;
+    if (radarScopeRef.current !== 'turkey' && !isVisibleRef.current) return;
     setIsRefreshingRadar(true);
     const startMs = Date.now();
 
     try {
+      if (radarScopeRef.current === 'turkey') {
+        await refreshNearbyProfiles({
+          force: true,
+          syncOwnFirst: false,
+          scopeOverride: 'turkey',
+        });
+        return;
+      }
+
       const posRes = await requestCurrentGpsPosition({ forceFresh: true });
       if (!posRes.ok && posRes.errorReason === 'permission_denied') {
         setLocationPermissionDenied(true);
@@ -3387,6 +3539,11 @@ export default function App() {
     setAuthSession(null);
     setAccountGateState('ACTIVE');
     setServerInBlindZone(false);
+    setServerBlindZoneLabel(null);
+    radarScopeRef.current = 'turkey';
+    setRadarScope('turkey');
+    intentFilterRef.current = 'all';
+    setIntentFilter('all');
     isVisibleRef.current = false;
     setIsVisible(false);
     setProfiles([]);
@@ -3626,7 +3783,7 @@ export default function App() {
                   onSelectIntentFilter={(nextCategory) => {
                     intentFilterRef.current = nextCategory;
                     setIntentFilter(nextCategory);
-                    if (isVisibleRef.current) {
+                    if (isVisibleRef.current || radarScopeRef.current === 'turkey') {
                       void refreshNearbyProfiles({
                         force: true,
                         syncOwnFirst: false,

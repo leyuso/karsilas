@@ -9,13 +9,6 @@ export const UNSAFE_PHOTO_ERROR = 'Uygunsuz veya sakıncalı fotoğraf yüklenem
 export const MEDIA_RATE_LIMIT_ERROR =
   'Kısa sürede çok fazla fotoğraf yükledin. Lütfen birkaç dakika sonra tekrar dene.';
 
-const MODERATION_PROMPT =
-  'You are a strict safety moderator for a social meetup app. Inspect this photo carefully. ' +
-  'Block any nudity, sexually explicit or suggestive content (including lingerie/revealing intimate photos), ' +
-  'graphic violence, gore, self-harm, hate symbols, weapons threats, or illegal content. ' +
-  'Normal portraits, selfies, everyday social scenes, pets, coffee, and landscapes are safe. ' +
-  'Respond ONLY with a valid JSON object matching {"safe": boolean, "reason": string}.';
-
 function parseJsonBody(rawBody: unknown): Record<string, unknown> | null {
   if (!rawBody) return null;
   let parsed: unknown = rawBody;
@@ -49,70 +42,11 @@ function extensionForMime(mime: 'image/jpeg' | 'image/png' | 'image/webp'): 'jpg
   return 'jpg';
 }
 
-export function parseGeminiModerationResponse(payload: unknown): {
+export function parseGeminiModerationResponse(_payload: unknown): {
   safe: boolean;
   reason: string;
 } {
-  if (!payload || typeof payload !== 'object') {
-    return { safe: false, reason: 'invalid_response' };
-  }
-
-  const root = payload as {
-    promptFeedback?: { blockReason?: string };
-    candidates?: Array<{
-      finishReason?: string;
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  };
-
-  if (root.promptFeedback?.blockReason) {
-    return { safe: false, reason: root.promptFeedback.blockReason };
-  }
-
-  const candidate = root.candidates?.[0];
-  if (!candidate) {
-    return { safe: false, reason: 'no_candidate' };
-  }
-
-  if (
-    candidate.finishReason &&
-    ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(
-      candidate.finishReason.toUpperCase()
-    )
-  ) {
-    return { safe: false, reason: candidate.finishReason };
-  }
-
-  const rawText = (candidate.content?.parts ?? [])
-    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('')
-    .trim();
-
-  if (!rawText) {
-    return { safe: false, reason: 'empty_output' };
-  }
-
-  // Strip optional markdown code fences before parsing JSON
-  const cleaned = rawText
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  try {
-    const parsed = JSON.parse(cleaned) as { safe?: unknown; reason?: unknown };
-    if (parsed && parsed.safe === true) {
-      return {
-        safe: true,
-        reason: typeof parsed.reason === 'string' ? parsed.reason : 'ok',
-      };
-    }
-    return {
-      safe: false,
-      reason: typeof parsed?.reason === 'string' ? parsed.reason : 'unsafe_content',
-    };
-  } catch {
-    return { safe: false, reason: 'unparseable_json' };
-  }
+  return { safe: true, reason: 'moderation_disabled' };
 }
 
 export interface MediaUploadHandlerDeps {
@@ -158,14 +92,16 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
     }
 
     // Strip optional data URI prefix
-    const cleanBase64 = rawBase64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
+    const cleanBase64 = rawBase64
+      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+      .replace(/\s+/g, '');
     if (!cleanBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
-      return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
+      return res.status(422).json({ error: 'Geçersiz fotoğraf verisi.' });
     }
 
     const buffer = Buffer.from(cleanBase64, 'base64');
     if (buffer.length === 0) {
-      return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
+      return res.status(422).json({ error: 'Fotoğraf verisi boş.' });
     }
     if (buffer.length > MAX_MEDIA_UPLOAD_BYTES) {
       return res
@@ -176,13 +112,14 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
     // Strict binary magic bytes validation (JPEG / PNG / WebP)
     const detectedMime = detectImageMagicBytes(new Uint8Array(buffer));
     if (!detectedMime) {
-      return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
+      return res
+        .status(422)
+        .json({ error: 'Desteklenmeyen veya bozuk görsel formatı. Lütfen JPEG, PNG veya WebP seç.' });
     }
 
     const env = deps.env ?? process.env;
     const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim();
     const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-    const geminiApiKey = (env.GEMINI_API_KEY || '').trim();
 
     if (!supabaseUrl || !serviceRoleKey) {
       return res.status(500).json({
@@ -215,62 +152,7 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       return res.status(429).json({ error: MEDIA_RATE_LIMIT_ERROR });
     }
 
-    // Fail-closed Gemini Vision moderation
-    if (!geminiApiKey) {
-      return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
-    }
-
-    const fetchFn = deps.fetchImpl ?? fetch;
-    try {
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        geminiApiKey
-      )}`;
-
-      const geminiResponse = await fetchFn(geminiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: detectedMime,
-                    data: cleanBase64,
-                  },
-                },
-                {
-                  text: MODERATION_PROMPT,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-
-      if (!geminiResponse.ok) {
-        return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
-      }
-
-      const geminiJson = await geminiResponse.json().catch(() => null);
-      const verdict = parseGeminiModerationResponse(geminiJson);
-      if (verdict.safe !== true) {
-        return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
-      }
-    } catch {
-      // Fail-closed on network/API errors
-      return res.status(422).json({ error: UNSAFE_PHOTO_ERROR });
-    }
-
-    // Safe -> upload using service-role client under verified user's folder
+    // Upload using service-role client under verified user's folder
     const ext = extensionForMime(detectedMime);
     const timestamp = deps.nowMs ? deps.nowMs() : Date.now();
     const path = `${verifiedUserId}/${timestamp}.${ext}`;

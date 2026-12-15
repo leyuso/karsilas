@@ -92,22 +92,46 @@ export interface DiscoveryQueueInput {
   blockedIds: string[];
 }
 
-export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProfile {
+function cleanCardLocationValue(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  const lower = trimmed.toLocaleLowerCase('tr-TR');
+  if (
+    lower === 'türkiye' ||
+    lower === 'turkiye' ||
+    lower === 'turkey' ||
+    lower === 'yakın çevre' ||
+    lower === 'yakin cevre' ||
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower.includes('nan') ||
+    lower === '0 m'
+  ) {
+    return '';
+  }
+  return trimmed;
+}
+
+export function toDiscoveryCard(
+  profile: NearbyProfileRecord,
+  scope?: RadarScope
+): DiscoveryCardProfile {
   const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
   const bandLabel = getDistanceBandLabel(band);
-  const cleanArea = (profile.areaLabel ?? '').trim();
-  const rawFormatted = (profile.formattedDistanceLabel ?? '').trim();
-  const isInvalidLabel =
-    !rawFormatted ||
-    rawFormatted.toLowerCase() === 'null' ||
-    rawFormatted.includes('NaN') ||
-    rawFormatted === '0 m';
-  const resolvedDistanceLabel =
-    profile.isOnline === false
-      ? (!isInvalidLabel ? rawFormatted : cleanArea || 'Türkiye')
-      : !isInvalidLabel
-        ? rawFormatted
-        : cleanArea || bandLabel;
+  const cleanCity = cleanCardLocationValue(profile.city);
+  const cleanDistrict = cleanCardLocationValue(profile.district);
+  const cleanArea = cleanCardLocationValue(profile.areaLabel);
+  const cleanFormatted = cleanCardLocationValue(profile.formattedDistanceLabel);
+
+  let resolvedDistanceLabel: string;
+  if (scope === 'turkey') {
+    resolvedDistanceLabel = cleanCity || cleanDistrict || cleanArea || '';
+  } else if (scope === 'near_500m' || scope === 'near_5km') {
+    resolvedDistanceLabel = cleanFormatted || cleanDistrict || cleanCity || '';
+  } else {
+    resolvedDistanceLabel =
+      cleanFormatted || cleanCity || cleanDistrict || cleanArea || (profile.isOnline === false ? '' : bandLabel);
+  }
 
   return {
     id: profile.id,
@@ -119,7 +143,9 @@ export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProf
     intent: profile.intent,
     hasExplicitCategory: profile.hasExplicitCategory,
     liveNote: profile.liveNote ?? '',
-    areaLabel: cleanArea || (profile.isOnline === false ? 'Türkiye' : ''),
+    city: cleanCity || null,
+    district: cleanDistrict || null,
+    areaLabel: cleanCity || cleanDistrict || cleanArea || '',
     distanceBand: band,
     distanceMeters: profile.distanceMeters ?? null,
     formattedDistanceLabel: resolvedDistanceLabel,
@@ -160,6 +186,9 @@ export function getDiscoveryQueue(
   const filtered = profiles.filter((profile) => {
     if (profile.status !== 'active') return false;
     if (excludedIds.has(profile.id)) return false;
+    if ((input.radarScope === 'near_500m' || input.radarScope === 'near_5km') && profile.isOnline === false) {
+      return false;
+    }
     if (!isTurkeyScope && !profile.fromNearbyRpc) {
       const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
       if (DISTANCE_BAND_RANK[band] > maxRank) return false;
@@ -172,7 +201,7 @@ export function getDiscoveryQueue(
   });
 
   if (isTurkeyScope) {
-    return filtered.map(toDiscoveryCard);
+    return filtered.map((p) => toDiscoveryCard(p, 'turkey'));
   }
 
   return filtered
@@ -182,6 +211,9 @@ export function getDiscoveryQueue(
       if (riskA.shouldDemote !== riskB.shouldDemote) {
         return riskA.shouldDemote ? 1 : -1;
       }
+      if (typeof a.distanceMeters === 'number' && typeof b.distanceMeters === 'number') {
+        return a.distanceMeters - b.distanceMeters;
+      }
       const rankA = DISTANCE_BAND_RANK[normalizeDistanceBand(a.distanceBand ?? a.serverDistanceMeters)];
       const rankB = DISTANCE_BAND_RANK[normalizeDistanceBand(b.distanceBand ?? b.serverDistanceMeters)];
       if (rankA !== rankB) {
@@ -189,7 +221,7 @@ export function getDiscoveryQueue(
       }
       return b.sessionExpiresAt - a.sessionExpiresAt;
     })
-    .map(toDiscoveryCard);
+    .map((p) => toDiscoveryCard(p, input.radarScope));
 }
 
 export interface WaveActionResult {

@@ -763,20 +763,62 @@ export function RadarScreen({
                   </button>
                 )}
 
-                {/* Top-Right Clean Distance / District Badge (Active vs Passive — NEVER null, NaN, or 0 m) */}
+                {/* Top-Right Clean Location / Distance Badge — NEVER "Türkiye", null, NaN, or 0 m */}
                 {(() => {
                   const isPassive = topCard.isOnline === false;
-                  const badgeText = isPassive
-                    ? topCard.formattedDistanceLabel || topCard.areaLabel || 'Türkiye'
-                    : topCard.formattedDistanceLabel || topCard.distanceBandLabel || topCard.areaLabel;
-                  if (!badgeText) return null;
+                  const sanitizeBadge = (val?: string | null): string => {
+                    const trimmed = (val ?? '').trim();
+                    if (!trimmed) return '';
+                    const lower = trimmed.toLocaleLowerCase('tr-TR');
+                    if (
+                      lower === 'türkiye' ||
+                      lower === 'turkiye' ||
+                      lower === 'turkey' ||
+                      lower === 'null' ||
+                      lower === 'undefined' ||
+                      lower.includes('nan') ||
+                      lower === '0 m'
+                    ) {
+                      return '';
+                    }
+                    return trimmed;
+                  };
+
+                  const badgeText = isTurkeyScope
+                    ? sanitizeBadge(topCard.city) ||
+                      sanitizeBadge(topCard.district) ||
+                      sanitizeBadge(topCard.formattedDistanceLabel)
+                    : sanitizeBadge(topCard.formattedDistanceLabel) ||
+                      sanitizeBadge(topCard.district) ||
+                      sanitizeBadge(topCard.city);
+
+                  if (!badgeText) {
+                    if (isPassive) return null;
+                    return (
+                      <div
+                        data-testid="radar-card-online-only"
+                        data-online-state="active"
+                        aria-label="Çevrimiçi"
+                        className={`pointer-events-none absolute ${
+                          topPhotos.length > 1 ? 'top-5' : 'top-3.5'
+                        } right-3.5 z-10 inline-flex items-center justify-center p-2 rounded-full bg-[#0b0d17]/80 border border-white/15 shadow-none`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          data-testid="radar-card-online-dot"
+                          className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                        />
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       data-testid="radar-card-distance"
                       data-online-state={isPassive ? 'passive' : 'active'}
                       className={`pointer-events-none absolute ${
                         topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                      } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC]`}
+                      } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-[65%]`}
                     >
                       {!isPassive ? (
                         <span
@@ -791,7 +833,7 @@ export function RadarScreen({
                           strokeWidth={2.2}
                         />
                       )}
-                      <span>{badgeText}</span>
+                      <span className="truncate">{badgeText}</span>
                     </div>
                   );
                 })()}

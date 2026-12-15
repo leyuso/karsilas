@@ -9,6 +9,7 @@ import type {
 } from '../types/radar';
 import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService';
 import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
+import { normalizeTurkishCityName } from '../constants/turkishCities';
 
 export { resolveAvatarUrl };
 
@@ -47,6 +48,7 @@ export interface RawSupabaseProfileRow {
   avatar_url?: string | null;
   photos?: string[] | string | null;
   location_name?: string | null;
+  city?: string | null;
   district?: string | null;
   is_visible?: boolean | null;
   selective_visibility?: boolean | null;
@@ -178,19 +180,46 @@ export function radarScopeToRadiusMeters(scope: RadarScope): number {
   }
 }
 
+function cleanNonGenericLocationLabel(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  const lower = trimmed.toLocaleLowerCase('tr-TR');
+  if (
+    lower === 'türkiye' ||
+    lower === 'turkiye' ||
+    lower === 'turkey' ||
+    lower === 'yakın çevre' ||
+    lower === 'yakin cevre' ||
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'nan' ||
+    lower === '0 m'
+  ) {
+    return '';
+  }
+  return trimmed;
+}
+
 export function formatRadarDistanceLabel(params: {
   distanceMeters?: number | null;
+  city?: string | null;
   district?: string | null;
   scope?: RadarScope;
   fallbackBand?: DistanceBand;
   isOnline?: boolean;
 }): string {
-  const { distanceMeters, district, scope = 'turkey', fallbackBand, isOnline } = params;
-  const cleanDistrict = (district ?? '').trim();
+  const { distanceMeters, city, district, scope = 'turkey', isOnline } = params;
+  const cleanCity = normalizeTurkishCityName(city) || cleanNonGenericLocationLabel(city);
+  const cleanDistrict = cleanNonGenericLocationLabel(district);
 
-  // Passive users never display raw 0 m / null / NaN — show district or Türkiye fallback
+  // In Türkiye Geneli scope: show city -> else district -> else '' (NEVER "Türkiye", null, or "0 m")
+  if (scope === 'turkey') {
+    return cleanCity || cleanDistrict || '';
+  }
+
+  // Passive users never display raw 0 m / null / NaN — show district or city if available, else ''
   if (isOnline === false) {
-    return cleanDistrict || 'Türkiye';
+    return cleanDistrict || cleanCity || '';
   }
 
   if (
@@ -198,22 +227,19 @@ export function formatRadarDistanceLabel(params: {
     Number.isFinite(distanceMeters) &&
     distanceMeters >= 0
   ) {
-    if (distanceMeters === 0 && scope === 'turkey') {
-      return cleanDistrict || 'Türkiye';
-    }
+    let distStr: string;
     if (distanceMeters < 1000) {
       const rounded = Math.max(10, Math.round(distanceMeters / 10) * 10);
-      return `${rounded} m`;
+      distStr = `~${rounded} m`;
+    } else {
+      const km = (distanceMeters / 1000).toFixed(1).replace(/\.0$/, '');
+      distStr = `${km} km`;
     }
-    const km = (distanceMeters / 1000).toFixed(1).replace(/\.0$/, '');
-    return `${km} km`;
+    const locSuffix = cleanDistrict || cleanCity;
+    return locSuffix ? `${distStr} · ${locSuffix}` : distStr;
   }
 
-  if (scope === 'turkey') {
-    return cleanDistrict || 'Türkiye';
-  }
-  if (cleanDistrict) return cleanDistrict;
-  return getDistanceBandLabel(fallbackBand);
+  return cleanDistrict || cleanCity || '';
 }
 
 export function isBlindZoneError(message?: string | null): boolean {
@@ -332,6 +358,7 @@ export interface NearbyUserRpcRow {
   updated_at?: string | null;
   visible_until?: string | null;
   location_name?: string | null;
+  city?: string | null;
   district?: string | null;
   has_chatted_before?: boolean | null;
   previous_chat_notice?: string | null;
@@ -650,25 +677,48 @@ export function mapNearbyUsersRpcRows(
     const distanceMeters =
       rawDistanceMeters !== null && rawDistanceMeters >= 0 ? rawDistanceMeters : null;
 
+    const isOnline = typeof row.is_online === 'boolean' ? row.is_online : undefined;
+
+    // In nearby scopes ('near_500m' / 'near_5km'), strictly honor 500 m / 5 km active results (no passive/distant leaks)
+    if (options.requestedScope === 'near_500m' || options.requestedScope === 'near_5km') {
+      if (isOnline === false) continue;
+      const maxRadiusMeters = radarScopeToRadiusMeters(options.requestedScope);
+      if (distanceMeters !== null && distanceMeters > maxRadiusMeters) continue;
+    }
+
     const distanceBand = row.distance_band
       ? normalizeDistanceBand(row.distance_band)
       : distanceMeters !== null
         ? radiusToDistanceBand(distanceMeters)
         : normalizeDistanceBand(options.requestedBand ?? 'nearby');
 
-    const districtLabel =
-      (row.district ?? '').trim() ||
-      (row.location_name ?? '').trim() ||
-      (enriched?.district ?? '').trim() ||
-      (enriched?.location_name ?? '').trim() ||
+    const cityLabel =
+      normalizeTurkishCityName(row.city) ||
+      normalizeTurkishCityName(enriched?.city) ||
+      cleanNonGenericLocationLabel(row.city) ||
+      cleanNonGenericLocationLabel(enriched?.city) ||
       '';
 
-    const isOnline = typeof row.is_online === 'boolean' ? row.is_online : undefined;
+    const districtLabel =
+      cleanNonGenericLocationLabel(row.district) ||
+      cleanNonGenericLocationLabel(row.location_name) ||
+      cleanNonGenericLocationLabel(enriched?.district) ||
+      cleanNonGenericLocationLabel(enriched?.location_name) ||
+      '';
 
-    const formattedDistanceLabel =
-      distanceMeters !== null || options.requestedScope || isOnline === false
+    const formattedDistanceLabel = options.requestedScope
+      ? formatRadarDistanceLabel({
+          distanceMeters,
+          city: cityLabel,
+          district: districtLabel,
+          scope,
+          fallbackBand: distanceBand,
+          isOnline,
+        })
+      : distanceMeters !== null || isOnline === false
         ? formatRadarDistanceLabel({
             distanceMeters,
+            city: cityLabel,
             district: districtLabel,
             scope,
             fallbackBand: distanceBand,
@@ -771,7 +821,9 @@ export function mapNearbyUsersRpcRows(
       serverDistanceMeters:
         distanceMeters !== null ? Math.round(distanceMeters) : distanceBandToLegacyMeters(distanceBand),
       fromNearbyRpc: true,
-      areaLabel: districtLabel || (scope === 'turkey' ? 'Türkiye' : 'Yakın Çevre'),
+      city: cityLabel || null,
+      district: districtLabel || null,
+      areaLabel: cityLabel || districtLabel || '',
       isOnline,
       lastSeenAt: recencyIso,
       hasChattedBefore,

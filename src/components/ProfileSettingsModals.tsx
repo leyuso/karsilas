@@ -42,6 +42,7 @@ import {
 } from '../services/complianceService';
 import { playNotificationChime } from '../services/notificationSoundService';
 import { translateAuthError } from '../utils/authErrors';
+import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 import { SafetyPillarsCard } from './TrustGuardModals';
 
 export type ProfileSettingsModalId =
@@ -119,6 +120,7 @@ interface ProfileSettingsModalsProps {
   onUnblockUser: (profileId: string) => void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
+  onUpdateCity?: (city: string | null) => Promise<void> | void;
   onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
   onNotify: (message: string) => void;
 }
@@ -134,6 +136,7 @@ export function ProfileSettingsModals({
   onUnblockUser,
   onUpdateNotificationPrefs,
   onOpenEditProfile,
+  onUpdateCity,
   onDeactivateAccount,
   onNotify,
 }: ProfileSettingsModalsProps) {
@@ -425,6 +428,41 @@ export function ProfileSettingsModals({
                   >
                     {user.occupation?.trim() || 'Belirtilmedi'}
                   </span>
+                </div>
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="account-modal-city-select"
+                    className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
+                    Şehir
+                  </label>
+                  {onUpdateCity ? (
+                    <select
+                      id="account-modal-city-select"
+                      data-testid="account-modal-city-select"
+                      value={normalizeTurkishCityName(user.city) ?? ''}
+                      onChange={(e) => {
+                        const nextCity = normalizeTurkishCityName(e.target.value) ?? null;
+                        void onUpdateCity(nextCity);
+                      }}
+                      className="max-w-[180px] min-h-[34px] rounded-lg bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 px-2.5 text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+                    >
+                      <option value="">Belirtilmedi</option>
+                      {TURKISH_CITIES.map((cityName) => (
+                        <option key={cityName} value={cityName}>
+                          {cityName}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span
+                      data-testid="account-modal-city"
+                      className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
+                    >
+                      {normalizeTurkishCityName(user.city) || 'Belirtilmedi'}
+                    </span>
+                  )}
                 </div>
               </div>
 

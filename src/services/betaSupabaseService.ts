@@ -523,6 +523,38 @@ export async function upsertRadarLocationRpc(params: {
 }
 
 /**
+ * Persists the signed-in user's own city (il) and district (ilçe/mahalle)
+ * via hardened `update_my_city_district(p_city, p_district)` RPC.
+ */
+export async function updateMyCityDistrictRpc(params: {
+  city?: string | null;
+  district?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const cleanCity = typeof params.city === 'string' && params.city.trim() ? params.city.trim() : null;
+  const cleanDistrict =
+    typeof params.district === 'string' && params.district.trim() ? params.district.trim() : null;
+
+  try {
+    const { error } = await supabase.rpc('update_my_city_district', {
+      p_city: cleanCity,
+      p_district: cleanDistrict,
+    });
+    if (error) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Şehir bilgisi kaydedilemedi.'),
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.'),
+    };
+  }
+}
+
+/**
  * Pure parser for `check_my_account_status` RPC payload.
  */
 export function parseAccountStatusRpcResult(raw: unknown): AccountStatusResult | null {

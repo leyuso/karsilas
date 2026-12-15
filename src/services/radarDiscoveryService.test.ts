@@ -33,6 +33,13 @@ import {
 import { SUPABASE_CLIENT_URL as SUPABASE_URL } from '../lib/supabase';
 import { getDiscoveryQueue } from './radarService';
 import { RADAR_SCOPE_OPTIONS, type CurrentUserProfile } from '../types/radar';
+import {
+  OSM_GEOCODE_MIN_DISTANCE_METERS,
+  OSM_GEOCODE_MIN_INTERVAL_MS,
+  parseCityAndDistrictFromNominatim,
+  shouldRefreshOsmGeocode,
+} from './locationService';
+import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 
 const dummyViewer: CurrentUserProfile = {
   id: 'user-a',
@@ -500,7 +507,16 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
 
     assert.equal(
       formatRadarDistanceLabel({ distanceMeters: 320, scope: 'near_500m', isOnline: true }),
-      '320 m'
+      '~320 m'
+    );
+    assert.equal(
+      formatRadarDistanceLabel({
+        distanceMeters: 150,
+        district: 'Moda',
+        scope: 'near_500m',
+        isOnline: true,
+      }),
+      '~150 m · Moda'
     );
     assert.equal(
       formatRadarDistanceLabel({ distanceMeters: 1840, scope: 'near_5km', isOnline: true }),
@@ -509,6 +525,17 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(
       formatRadarDistanceLabel({
         distanceMeters: null,
+        city: 'İstanbul',
+        district: 'Kadıköy',
+        scope: 'turkey',
+        isOnline: false,
+      }),
+      'İstanbul'
+    );
+    assert.equal(
+      formatRadarDistanceLabel({
+        distanceMeters: null,
+        city: null,
         district: 'Kadıköy',
         scope: 'turkey',
         isOnline: false,
@@ -518,20 +545,22 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(
       formatRadarDistanceLabel({
         distanceMeters: null,
+        city: null,
         district: null,
         scope: 'turkey',
         isOnline: false,
       }),
-      'Türkiye'
+      ''
     );
     assert.equal(
       formatRadarDistanceLabel({
         distanceMeters: 0,
+        city: '',
         district: '',
         scope: 'turkey',
         isOnline: false,
       }),
-      'Türkiye'
+      ''
     );
 
     assert.equal(isBlindZoneError('Kör bölge içindesin, konumun gizli'), true);
@@ -549,6 +578,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
           gender: 'female',
           category: 'coffee',
           status_note: 'Sahilde yürüyüşteyim',
+          city: 'İstanbul',
           district: 'Beşiktaş',
           cover_photo: 'https://cdn.example.com/ayse.jpg',
           is_online: true,
@@ -564,6 +594,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
           gender: 'male',
           category: 'cowork',
           status_note: 'Çankaya tarafındayım',
+          city: null,
           district: 'Çankaya',
           cover_photo: null,
           is_online: false,
@@ -579,6 +610,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
           gender: null,
           category: null,
           status_note: null,
+          city: null,
           district: null,
           cover_photo: null,
           is_online: false,
@@ -618,7 +650,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
 
     assert.equal(queue[0].displayName, 'Ayşe Yılmaz');
     assert.equal(queue[0].isOnline, true);
-    assert.equal(queue[0].formattedDistanceLabel, '3.2 km');
+    assert.equal(queue[0].city, 'İstanbul');
+    assert.equal(queue[0].formattedDistanceLabel, 'İstanbul');
     assert.equal(queue[0].hasChattedBefore, true);
     assert.equal(queue[0].previousChatNotice, 'Bu kişiyle daha önce eşleştin ve konuştun');
     assert.equal(queue[0].photos[0]?.src, 'https://cdn.example.com/ayse.jpg');
@@ -630,7 +663,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(queue[2].displayName, 'Kullanıcı');
     assert.equal(queue[2].isOnline, false);
     assert.equal(queue[2].age, undefined);
-    assert.equal(queue[2].formattedDistanceLabel, 'Türkiye');
+    // NEVER emit "Türkiye" when city and district are missing
+    assert.equal(queue[2].formattedDistanceLabel, '');
     assert.equal(queue[2].hasChattedBefore, false);
     assert.equal(queue[2].previousChatNotice, null);
   });
@@ -695,5 +729,164 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       ),
       'Günlük istek limitine ulaştın.'
     );
+  });
+
+  test('strictly filters nearby 500m and 5km scopes to active in-radius users and formats real distances', () => {
+    const rows: NearbyUserRpcRow[] = [
+      {
+        user_id: 'peer-within-500m',
+        display_name: 'Selin Kaya',
+        age: 26,
+        gender: 'female',
+        category: 'coffee',
+        status_note: 'Moda sahildeyim',
+        city: 'İstanbul',
+        district: 'Kadıköy',
+        is_online: true,
+        distance_meters: 150,
+      },
+      {
+        user_id: 'peer-within-5km',
+        display_name: 'Mert Can',
+        age: 29,
+        gender: 'male',
+        category: 'walk',
+        status_note: 'Fenerbahçe parkındayım',
+        city: 'İstanbul',
+        district: 'Fenerbahçe',
+        is_online: true,
+        distance_meters: 1840,
+      },
+      {
+        user_id: 'peer-too-far',
+        display_name: 'Deniz Ak',
+        age: 28,
+        gender: 'female',
+        category: 'coffee',
+        city: 'Ankara',
+        district: 'Çankaya',
+        is_online: true,
+        distance_meters: 8200,
+      },
+      {
+        user_id: 'peer-passive-near',
+        display_name: 'Burak Yılmaz',
+        age: 31,
+        gender: 'male',
+        category: 'cowork',
+        city: 'İstanbul',
+        district: 'Kadıköy',
+        is_online: false,
+        distance_meters: 120,
+      },
+    ];
+
+    const near500 = mapNearbyUsersRpcRows(rows, {
+      currentUserId: 'viewer-1',
+      requestedScope: 'near_500m',
+    });
+    assert.deepEqual(
+      near500.map((p) => p.id),
+      ['peer-within-500m']
+    );
+    assert.equal(near500[0].formattedDistanceLabel, '~150 m · Kadıköy');
+
+    const near5k = mapNearbyUsersRpcRows(rows, {
+      currentUserId: 'viewer-1',
+      requestedScope: 'near_5km',
+    });
+    assert.deepEqual(
+      near5k.map((p) => p.id),
+      ['peer-within-500m', 'peer-within-5km']
+    );
+    assert.equal(near5k[1].formattedDistanceLabel, '1.8 km · Fenerbahçe');
+
+    const queue5k = getDiscoveryQueue(near5k, {
+      user: dummyViewer,
+      isVisible: true,
+      blindZones: [],
+      radarScope: 'near_5km',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.deepEqual(
+      queue5k.map((c) => c.id),
+      ['peer-within-500m', 'peer-within-5km']
+    );
+  });
+
+  test('parses OSM Nominatim Turkish addresses and enforces 1 km / 30 min cache throttle', () => {
+    const parsedIstanbul = parseCityAndDistrictFromNominatim({
+      province: 'İstanbul İli',
+      suburb: 'Kadıköy',
+    });
+    assert.equal(parsedIstanbul.city, 'İstanbul');
+    assert.equal(parsedIstanbul.district, 'Kadıköy');
+
+    const parsedIzmir = parseCityAndDistrictFromNominatim({
+      state: 'Izmir Province',
+      town: 'Bornova',
+    });
+    assert.equal(parsedIzmir.city, 'İzmir');
+    assert.equal(parsedIzmir.district, 'Bornova');
+
+    const parsedAnkara = parseCityAndDistrictFromNominatim({
+      city: 'Ankara Büyükşehir Belediyesi',
+      city_district: 'Çankaya',
+    });
+    assert.equal(parsedAnkara.city, 'Ankara');
+    assert.equal(parsedAnkara.district, 'Çankaya');
+
+    const nowMs = 1_750_000_000_000;
+    const cached = {
+      lat: 40.9903,
+      lng: 29.0291,
+      city: 'İstanbul',
+      district: 'Kadıköy',
+      timestamp: nowMs - 5 * 60 * 1000,
+    };
+
+    // Moved ~165m and only 5 min elapsed -> do NOT call Nominatim again
+    assert.equal(
+      shouldRefreshOsmGeocode(cached, 40.9918, 29.0291, nowMs),
+      false
+    );
+
+    // Moved > 1 km -> refresh Nominatim
+    assert.equal(
+      shouldRefreshOsmGeocode(cached, 41.005, 29.0291, nowMs),
+      true
+    );
+
+    // Same location but > 30 minutes elapsed -> refresh Nominatim
+    assert.equal(
+      shouldRefreshOsmGeocode(
+        cached,
+        40.9903,
+        29.0291,
+        cached.timestamp + OSM_GEOCODE_MIN_INTERVAL_MS + 1000
+      ),
+      true
+    );
+    assert.equal(OSM_GEOCODE_MIN_DISTANCE_METERS, 1000);
+    assert.equal(OSM_GEOCODE_MIN_INTERVAL_MS, 30 * 60 * 1000);
+  });
+
+  test('includes all 81 official Turkish provinces and normalizes province variants', () => {
+    assert.equal(TURKISH_CITIES.length, 81);
+    assert.equal(new Set(TURKISH_CITIES).size, 81);
+    assert.equal(TURKISH_CITIES[0], 'Adana');
+    assert.equal(TURKISH_CITIES[TURKISH_CITIES.length - 1], 'Zonguldak');
+
+    assert.equal(normalizeTurkishCityName('İstanbul İli'), 'İstanbul');
+    assert.equal(normalizeTurkishCityName('Istanbul'), 'İstanbul');
+    assert.equal(normalizeTurkishCityName('İzmir Province'), 'İzmir');
+    assert.equal(normalizeTurkishCityName('Icel'), 'Mersin');
+    assert.equal(normalizeTurkishCityName('Afyon'), 'Afyonkarahisar');
+    assert.equal(normalizeTurkishCityName('Türkiye'), null);
+    assert.equal(normalizeTurkishCityName(''), null);
   });
 });

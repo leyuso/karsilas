@@ -29,6 +29,7 @@ import {
 } from '../utils/pushNotifications';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
+import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 
 interface OnboardingFlowProps {
   initialUser: CurrentUserProfile;
@@ -44,6 +45,7 @@ export function OnboardingFlow({
   const [step, setStep] = useState<1 | 2>(1);
   const [nickname, setNickname] = useState(initialUser.firstName);
   const [occupation, setOccupation] = useState(initialUser.occupation ?? '');
+  const [city, setCity] = useState<string>(() => normalizeTurkishCityName(initialUser.city) ?? '');
   const needsBirthDate = !initialUser.birthDate;
   const [birthDate, setBirthDate] = useState(initialUser.birthDate ?? '');
   const [avatarSrc, setAvatarSrc] = useState(
@@ -123,6 +125,7 @@ export function OnboardingFlow({
         birthDate: resolvedBirthDate,
         age: computedAge !== null && computedAge >= 18 ? computedAge : initialUser.age,
         occupation: occupation.trim() || undefined,
+        city: normalizeTurkishCityName(city) ?? null,
         selectedAvatarId: matchedPreset ? matchedPreset.id : null,
         photos: [
           {
@@ -300,6 +303,29 @@ export function OnboardingFlow({
                 maxLength={40}
                 className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="onboarding-city"
+                className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+              >
+                Şehir (İsteğe bağlı)
+              </label>
+              <select
+                id="onboarding-city"
+                data-testid="onboarding-city-select"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF] [color-scheme:dark]"
+              >
+                <option value="">Şehir seç (opsiyonel)</option>
+                {TURKISH_CITIES.map((cityName) => (
+                  <option key={cityName} value={cityName}>
+                    {cityName}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {needsBirthDate && (

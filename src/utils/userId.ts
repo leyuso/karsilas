@@ -71,6 +71,8 @@ export interface PersistedUserPrefs {
   nickname?: string;
   gender?: string;
   category?: string;
+  city?: string | null;
+  district?: string | null;
   selectedAvatarId?: string | null;
   distanceBand?: 'very_close' | 'nearby' | 'area';
   radiusMeters?: number;

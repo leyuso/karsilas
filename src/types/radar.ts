@@ -160,6 +160,8 @@ export interface CurrentUserProfile {
   birthDate?: string;
   gender?: Gender;
   occupation?: string;
+  city?: string | null;
+  district?: string | null;
   photos: ProfilePhoto[];
   selectedAvatarId?: string | null;
   intent: IntentId;
@@ -196,7 +198,11 @@ export interface NearbyProfileRecord {
   fromNearbyRpc?: boolean;
   /** False when the RPC row did not specify a category */
   hasExplicitCategory?: boolean;
-  /** Broad neighborhood/district label — never exact coordinates */
+  /** Broad city (il) label returned by backend */
+  city?: string | null;
+  /** Broad neighborhood/district (ilçe/mahalle) label — never exact coordinates */
+  district?: string | null;
+  /** Broad neighborhood/city label — never exact coordinates */
   areaLabel: string;
   isOnline?: boolean;
   lastSeenAt?: string | null;
@@ -223,6 +229,8 @@ export interface DiscoveryCardProfile {
   intent: IntentId;
   hasExplicitCategory?: boolean;
   liveNote: string;
+  city?: string | null;
+  district?: string | null;
   areaLabel: string;
   distanceBand?: DistanceBand;
   distanceMeters?: number | null;

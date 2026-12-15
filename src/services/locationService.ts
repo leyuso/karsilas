@@ -1,4 +1,5 @@
 import type { LiveGpsCoordinate } from '../types/radar';
+import { normalizeTurkishCityName } from '../constants/turkishCities';
 
 export const DEFAULT_DEMO_COORDINATE = {
   lat: 40.9869,
@@ -9,6 +10,10 @@ export const DEFAULT_DEMO_AREA = 'Moda';
 
 export const LOCATION_SYNC_MIN_DISTANCE_METERS = 25;
 export const LOCATION_SYNC_MIN_INTERVAL_MS = 20_000;
+
+export const OSM_GEOCODE_CACHE_STORAGE_KEY = 'karsilas_osm_geocode_cache_v1';
+export const OSM_GEOCODE_MIN_DISTANCE_METERS = 1_000;
+export const OSM_GEOCODE_MIN_INTERVAL_MS = 30 * 60 * 1000;
 
 export function calculateHaversineDistanceMeters(
   a: { lat: number; lng: number },
@@ -50,55 +55,203 @@ export interface NominatimAddressPayload {
   state?: string;
 }
 
-/**
- * Extracts a concise neighborhood/district name from OpenStreetMap Nominatim.
- * Exact priority: suburb || town || city_district || county || city || 'Konum Aktif'
- */
-export function parseDistrictFromNominatim(address?: NominatimAddressPayload): string {
-  if (!address) return 'Konum Aktif';
+export interface ReverseGeocodeResult {
+  city: string | null;
+  district: string | null;
+  label: string;
+}
 
-  const clean = (val?: string) =>
-    (val ?? '')
-      .replace(/\s+(Mahallesi|Mah\.|İlçesi|District|Province)$/i, '')
-      .trim();
+export interface CachedOsmGeocodeEntry {
+  lat: number;
+  lng: number;
+  city: string | null;
+  district: string | null;
+  timestamp: number;
+}
 
-  const candidate =
-    clean(address.suburb) ||
-    clean(address.town) ||
-    clean(address.city_district) ||
-    clean(address.county) ||
-    clean(address.city) ||
-    clean(address.neighbourhood) ||
-    clean(address.quarter) ||
-    clean(address.province);
-
-  return candidate || 'Konum Aktif';
+function cleanDistrictSegment(val?: string): string | null {
+  const cleaned = (val ?? '')
+    .replace(/\s+(Mahallesi|Mah\.|İlçesi|Ilcesi|District|Province)$/iu, '')
+    .trim();
+  if (!cleaned) return null;
+  const lower = cleaned.toLocaleLowerCase('tr-TR');
+  if (lower === 'türkiye' || lower === 'turkiye' || lower === 'turkey' || lower === 'null') {
+    return null;
+  }
+  return cleaned;
 }
 
 /**
- * Reverse geocodes coordinates using OpenStreetMap Nominatim (Turkish locale).
+ * Extracts clean Turkish city (il) and district/neighborhood (ilçe/mahalle)
+ * from an OpenStreetMap Nominatim `address` object.
+ * - City priority: province || state || city (strips trailing " İli")
+ * - District priority: suburb || neighbourhood || town || county || city_district
+ */
+export function parseCityAndDistrictFromNominatim(address?: NominatimAddressPayload): {
+  city: string | null;
+  district: string | null;
+} {
+  if (!address) {
+    return { city: null, district: null };
+  }
+
+  const city =
+    normalizeTurkishCityName(address.province) ||
+    normalizeTurkishCityName(address.state) ||
+    normalizeTurkishCityName(address.city) ||
+    null;
+
+  const district =
+    cleanDistrictSegment(address.suburb) ||
+    cleanDistrictSegment(address.neighbourhood) ||
+    cleanDistrictSegment(address.town) ||
+    cleanDistrictSegment(address.county) ||
+    cleanDistrictSegment(address.city_district) ||
+    cleanDistrictSegment(address.quarter) ||
+    cleanDistrictSegment(address.district) ||
+    null;
+
+  return { city, district };
+}
+
+/**
+ * Extracts a concise neighborhood/district name from OpenStreetMap Nominatim.
+ */
+export function parseDistrictFromNominatim(address?: NominatimAddressPayload): string {
+  const { city, district } = parseCityAndDistrictFromNominatim(address);
+  return district || city || 'Konum Aktif';
+}
+
+export function shouldRefreshOsmGeocode(
+  cached: CachedOsmGeocodeEntry | null,
+  lat: number,
+  lng: number,
+  nowMs: number = Date.now()
+): boolean {
+  if (!cached) return true;
+  if (!Number.isFinite(cached.lat) || !Number.isFinite(cached.lng)) return true;
+  if (nowMs - cached.timestamp >= OSM_GEOCODE_MIN_INTERVAL_MS) return true;
+  const movedMeters = calculateHaversineDistanceMeters(cached, { lat, lng });
+  return movedMeters > OSM_GEOCODE_MIN_DISTANCE_METERS;
+}
+
+export function loadCachedOsmGeocode(): CachedOsmGeocodeEntry | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(OSM_GEOCODE_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedOsmGeocodeEntry>;
+    if (
+      typeof parsed.lat === 'number' &&
+      Number.isFinite(parsed.lat) &&
+      typeof parsed.lng === 'number' &&
+      Number.isFinite(parsed.lng) &&
+      typeof parsed.timestamp === 'number' &&
+      Number.isFinite(parsed.timestamp)
+    ) {
+      return {
+        lat: parsed.lat,
+        lng: parsed.lng,
+        city: typeof parsed.city === 'string' && parsed.city.trim() ? parsed.city.trim() : null,
+        district:
+          typeof parsed.district === 'string' && parsed.district.trim()
+            ? parsed.district.trim()
+            : null,
+        timestamp: parsed.timestamp,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedOsmGeocode(entry: CachedOsmGeocodeEntry): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(OSM_GEOCODE_CACHE_STORAGE_KEY, JSON.stringify(entry));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Reverse geocodes the signed-in user's OWN GPS coordinates via OpenStreetMap Nominatim.
+ * Caches `(lat, lng, city, district, timestamp)` in localStorage and skips network calls
+ * unless the user moved > 1 km OR > 30 minutes elapsed.
+ */
+export async function reverseGeocodeCityAndDistrict(
+  lat: number,
+  lng: number,
+  options: {
+    force?: boolean;
+    fetchFn?: typeof fetch;
+    nowMs?: number;
+  } = {}
+): Promise<ReverseGeocodeResult> {
+  const nowMs = options.nowMs ?? Date.now();
+  const cached = loadCachedOsmGeocode();
+
+  if (!options.force && cached && !shouldRefreshOsmGeocode(cached, lat, lng, nowMs)) {
+    return {
+      city: cached.city,
+      district: cached.district,
+      label: cached.district || cached.city || 'Konum Aktif',
+    };
+  }
+
+  const fetchImpl = options.fetchFn ?? fetch;
+  try {
+    const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      lat
+    )}&lon=${encodeURIComponent(lng)}&accept-language=tr&addressdetails=1`;
+    const res = await fetchImpl(nominatimUrl, {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { address?: NominatimAddressPayload };
+      const { city, district } = parseCityAndDistrictFromNominatim(data.address);
+      if (city || district) {
+        saveCachedOsmGeocode({
+          lat,
+          lng,
+          city,
+          district,
+          timestamp: nowMs,
+        });
+      }
+      return {
+        city,
+        district,
+        label: district || city || 'Konum Aktif',
+      };
+    }
+  } catch {
+    // fall through to cached or safe fallback
+  }
+
+  if (cached) {
+    return {
+      city: cached.city,
+      district: cached.district,
+      label: cached.district || cached.city || 'Konum Aktif',
+    };
+  }
+
+  return { city: null, district: null, label: 'Konum Aktif' };
+}
+
+/**
+ * Reverse geocodes coordinates using OpenStreetMap Nominatim (Turkish locale), returning concise label.
  */
 export async function reverseGeocodeCoordinates(
   lat: number,
   lng: number,
   fetchFn: typeof fetch = fetch
 ): Promise<string> {
-  try {
-    const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(
-      lat
-    )}&lon=${encodeURIComponent(lng)}&accept-language=tr`;
-    const res = await fetchFn(nominatimUrl, {
-      headers: { Accept: 'application/json' },
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { address?: NominatimAddressPayload };
-      return parseDistrictFromNominatim(data.address);
-    }
-  } catch {
-    // fall through to safe fallback
-  }
-
-  return 'Konum Aktif';
+  const res = await reverseGeocodeCityAndDistrict(lat, lng, { fetchFn });
+  return res.label;
 }
 
 export function createFallbackCoordinate(now = Date.now()): LiveGpsCoordinate {

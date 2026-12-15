@@ -37,9 +37,10 @@ import {
   calculateHaversineDistanceMeters,
   createFallbackCoordinate,
   requestCurrentGpsPosition,
-  reverseGeocodeCoordinates,
+  reverseGeocodeCityAndDistrict,
   startHighAccuracyWatch,
 } from './services/locationService';
+import { normalizeTurkishCityName } from './constants/turkishCities';
 import {
   FEEDBACK_STORAGE_KEY,
   findPresetAvatar,
@@ -88,6 +89,7 @@ import {
   swipeUserRpc,
   unblockUserInSupabase,
   undoLastPassInSupabase,
+  updateMyCityDistrictRpc,
   updateRadarScopeInSupabase,
   updateUserLocationRpc,
   updateUserOnlinePresenceInSupabase,
@@ -376,7 +378,7 @@ export default function App() {
   const lastLocationUploadRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
-  const lastGeocodedCoordRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastSyncedCityDistrictRef = useRef<string>('');
   const liveLocationLabelRef = useRef<string>(DEFAULT_DEMO_AREA);
   liveLocationLabelRef.current = liveLocationLabel;
   const userRef = useRef<CurrentUserProfile>(user);
@@ -566,6 +568,8 @@ export default function App() {
         ...baseProfile,
         gender: localGender ?? baseProfile.gender,
         intent: localIntent ?? baseProfile.intent,
+        city: normalizeTurkishCityName(localPrefs.city) ?? baseProfile.city ?? null,
+        district: localPrefs.district ?? baseProfile.district ?? null,
         selectedAvatarId:
           localPrefs.selectedAvatarId !== undefined
             ? (localPreset?.id ?? null)
@@ -647,6 +651,14 @@ export default function App() {
           typeof profileRow.profession === 'string'
             ? profileRow.profession.trim() || undefined
             : initialProfile.occupation;
+        const dbCity =
+          profileRow.city !== undefined
+            ? (normalizeTurkishCityName(profileRow.city) ?? null)
+            : (initialProfile.city ?? null);
+        const dbDistrict =
+          typeof profileRow.district === 'string'
+            ? profileRow.district.trim() || null
+            : (initialProfile.district ?? null);
         const dbPhotos = sanitizeProfilePhotoUrls(profileRow.photos, profileRow.avatar_url, 3);
         const dbPreset =
           findPresetAvatar(profileRow.avatar_id) ?? findPresetAvatar(profileRow.avatar_url);
@@ -691,6 +703,8 @@ export default function App() {
           birthDate: profileRow.birth_date ?? initialProfile.birthDate,
           gender: dbGender,
           occupation: dbProfession,
+          city: dbCity,
+          district: dbDistrict,
           intent: dbIntent,
           liveNote: dbBio,
           selectedAvatarId: effectivePreset?.id ?? null,
@@ -699,6 +713,9 @@ export default function App() {
         };
         userRef.current = hydratedProfile;
         setUser(hydratedProfile);
+        if (dbCity || dbDistrict) {
+          lastSyncedCityDistrictRef.current = `${dbCity ?? ''}|${dbDistrict ?? ''}`;
+        }
 
         // Hydrate server visibility state cleanly (indefinite On/Off toggle)
         if (!isServerFrozen && typeof profileRow.is_visible === 'boolean') {
@@ -715,6 +732,8 @@ export default function App() {
           nickname: dbNickname,
           gender: dbGender,
           category: dbIntent,
+          city: dbCity,
+          district: dbDistrict,
           selectedAvatarId: effectivePreset?.id ?? null,
           ...(typeof profileRow.theme === 'string' && profileRow.theme.trim()
             ? { themePreference: parseThemePreference(profileRow.theme) }
@@ -1224,6 +1243,41 @@ export default function App() {
     [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer, showToast]
   );
 
+  // Reverse-geocode ONLY the signed-in user's own GPS (cached 1 km / 30 min) and persist city/district via RPC
+  const syncOwnOsmLocation = useCallback(
+    async (coord: { lat: number; lng: number }, options?: { force?: boolean }) => {
+      const geo = await reverseGeocodeCityAndDistrict(coord.lat, coord.lng, {
+        force: options?.force,
+      });
+      liveLocationLabelRef.current = geo.label;
+      setLiveLocationLabel(geo.label);
+
+      if (!isAuthenticated) return geo;
+      if (!geo.city && !geo.district) return geo;
+
+      const nextCity = geo.city ?? userRef.current.city ?? null;
+      const nextDistrict = geo.district ?? userRef.current.district ?? null;
+      const syncKey = `${nextCity ?? ''}|${nextDistrict ?? ''}`;
+
+      if (syncKey && syncKey !== lastSyncedCityDistrictRef.current) {
+        lastSyncedCityDistrictRef.current = syncKey;
+        const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+        if (uid) {
+          savePersistedUserPrefs(uid, { city: nextCity, district: nextDistrict });
+        }
+        setUser((prev) => {
+          if (prev.city === nextCity && prev.district === nextDistrict) return prev;
+          const updated = { ...prev, city: nextCity, district: nextDistrict };
+          userRef.current = updated;
+          return updated;
+        });
+        void updateMyCityDistrictRpc({ city: nextCity, district: nextDistrict });
+      }
+      return geo;
+    },
+    [authSession?.userId, isAuthenticated]
+  );
+
   const handleSelectRadarScope = useCallback(
     async (nextScope: RadarScope) => {
       const normalized = normalizeRadarScope(nextScope);
@@ -1272,10 +1326,7 @@ export default function App() {
         setLiveCoords(posRes.coord);
         setNearbyCountPermission('granted');
         setLocationPermissionDenied(false);
-        void reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng).then((district) => {
-          liveLocationLabelRef.current = district;
-          setLiveLocationLabel(district);
-        });
+        void syncOwnOsmLocation(posRes.coord);
 
         if (isVisibleRef.current) {
           await refreshNearbyProfiles({
@@ -1291,12 +1342,12 @@ export default function App() {
       if (isVisibleRef.current) {
         await refreshNearbyProfiles({
           force: true,
-          syncOwnFirst: false,
+          syncOwnFirst: true,
           scopeOverride: normalized,
         });
       }
     },
-    [authSession?.userId, isAuthenticated, refreshNearbyProfiles, showToast]
+    [authSession?.userId, isAuthenticated, refreshNearbyProfiles, showToast, syncOwnOsmLocation]
   );
 
   const syncGpsCoordinate = useCallback(
@@ -1313,16 +1364,8 @@ export default function App() {
       setIsLocating(false);
       setLocationPermissionDenied(false);
 
-      const prevGeocode = lastGeocodedCoordRef.current;
-      if (
-        options?.forceGeocode ||
-        !prevGeocode ||
-        calculateHaversineDistanceMeters(prevGeocode, coord) > 150
-      ) {
-        lastGeocodedCoordRef.current = { lat: coord.lat, lng: coord.lng };
-        const district = await reverseGeocodeCoordinates(coord.lat, coord.lng);
-        liveLocationLabelRef.current = district;
-        setLiveLocationLabel(district);
+      if (coord.source === 'gps') {
+        await syncOwnOsmLocation(coord, { force: options?.forceGeocode });
       }
 
       if (isAuthenticated && isVisibleRef.current) {
@@ -1336,7 +1379,7 @@ export default function App() {
         }
       }
     },
-    [isAuthenticated, pushUserLocationToServer, refreshNearbyProfiles]
+    [isAuthenticated, pushUserLocationToServer, refreshNearbyProfiles, syncOwnOsmLocation]
   );
 
   // Silent geolocation permission probe for district label (NEVER sends coordinates when radar is OFF)
@@ -1354,19 +1397,7 @@ export default function App() {
         setLiveCoords(posRes.coord);
         setNearbyCountPermission('granted');
         setLocationPermissionDenied(false);
-
-        const prevGeocode = lastGeocodedCoordRef.current;
-        if (
-          !prevGeocode ||
-          calculateHaversineDistanceMeters(prevGeocode, posRes.coord) > 150
-        ) {
-          lastGeocodedCoordRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
-          const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
-          if (!cancelled) {
-            liveLocationLabelRef.current = district;
-            setLiveLocationLabel(district);
-          }
-        }
+        await syncOwnOsmLocation(posRes.coord);
       } else if (posRes.errorReason === 'permission_denied') {
         countCoordsRef.current = null;
         setNearbyCountPermission('denied');
@@ -1427,7 +1458,7 @@ export default function App() {
         permStatusObj.onchange = null;
       }
     };
-  }, [isAuthenticated, authSession?.userId]);
+  }, [isAuthenticated, authSession?.userId, syncOwnOsmLocation]);
 
   // Foreground 5-minute location refresh while Radar is ON and app is visible
   useEffect(() => {
@@ -1448,19 +1479,7 @@ export default function App() {
           countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
           setLiveCoords(posRes.coord);
           setNearbyCountPermission('granted');
-
-          const prevGeocode = lastGeocodedCoordRef.current;
-          if (
-            !prevGeocode ||
-            calculateHaversineDistanceMeters(prevGeocode, posRes.coord) > 50
-          ) {
-            lastGeocodedCoordRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
-            const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
-            if (!cancelled) {
-              liveLocationLabelRef.current = district;
-              setLiveLocationLabel(district);
-            }
-          }
+          void syncOwnOsmLocation(posRes.coord);
         }
 
         const locRes = await pushUserLocationToServer(coord, { force: true, silent: true });
@@ -1479,13 +1498,13 @@ export default function App() {
     isVisible,
     pushUserLocationToServer,
     refreshNearbyProfiles,
+    syncOwnOsmLocation,
   ]);
 
   // Watch GPS live updates while visible (throttled via 20m / 2-min drift guard inside syncGpsCoordinate)
   useEffect(() => {
     if (!isVisible) {
       setIsLocating(false);
-      lastGeocodedCoordRef.current = null;
       return;
     }
 
@@ -2504,6 +2523,16 @@ export default function App() {
         radarScope: 'turkey',
         onboardingCompleted: true,
       });
+      if (completedUser.city || completedUser.district) {
+        const cleanCity = normalizeTurkishCityName(completedUser.city) ?? null;
+        const cleanDistrict = completedUser.district?.trim() || null;
+        lastSyncedCityDistrictRef.current = `${cleanCity ?? ''}|${cleanDistrict ?? ''}`;
+        savePersistedUserPrefs(completedUser.id, {
+          city: cleanCity,
+          district: cleanDistrict,
+        });
+        await updateMyCityDistrictRpc({ city: cleanCity, district: cleanDistrict });
+      }
       void refreshNearbyProfiles({
         force: true,
         syncOwnFirst: false,
@@ -2660,9 +2689,7 @@ export default function App() {
     setLiveCoords(posRes.coord);
     setNearbyCountPermission('granted');
     setLocationPermissionDenied(false);
-    const district = await reverseGeocodeCoordinates(posRes.coord.lat, posRes.coord.lng);
-    liveLocationLabelRef.current = district;
-    setLiveLocationLabel(district);
+    await syncOwnOsmLocation(posRes.coord);
   };
 
   const handlePass = (profileId: string) => {
@@ -3269,6 +3296,22 @@ export default function App() {
         showToast(`Değişiklikler kaydedilemedi: ${errMsg}`);
         return { ok: false, error: errMsg };
       }
+
+      if (updates.city !== undefined || updates.district !== undefined) {
+        const cleanCity = normalizeTurkishCityName(nextUser.city) ?? null;
+        const cleanDistrict = nextUser.district?.trim() || null;
+        nextUser.city = cleanCity;
+        nextUser.district = cleanDistrict;
+        lastSyncedCityDistrictRef.current = `${cleanCity ?? ''}|${cleanDistrict ?? ''}`;
+        const cityRes = await updateMyCityDistrictRpc({
+          city: cleanCity,
+          district: cleanDistrict,
+        });
+        if (!cityRes.ok && cityRes.error) {
+          showToast(cityRes.error);
+          return { ok: false, error: cityRes.error };
+        }
+      }
     }
 
     const uploadedPhotoUrls = nextUser.photos
@@ -3288,6 +3331,8 @@ export default function App() {
       nickname: nextUser.firstName,
       gender: nextUser.gender,
       category: nextUser.intent,
+      city: nextUser.city ?? null,
+      district: nextUser.district ?? null,
       selectedAvatarId: selectedPreset ? selectedPreset.id : null,
     });
 
@@ -3308,6 +3353,38 @@ export default function App() {
     showToast('Profilin güncellendi!');
     return { ok: true };
   };
+
+  const handleUpdateCity = useCallback(
+    async (nextCity: string | null) => {
+      const normalizedCity = normalizeTurkishCityName(nextCity) ?? null;
+      const currentDistrict = userRef.current.district ?? null;
+      const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+
+      const nextUser: CurrentUserProfile = {
+        ...userRef.current,
+        city: normalizedCity,
+      };
+      userRef.current = nextUser;
+      setUser(nextUser);
+      lastSyncedCityDistrictRef.current = `${normalizedCity ?? ''}|${currentDistrict ?? ''}`;
+      if (uid) {
+        savePersistedUserPrefs(uid, { city: normalizedCity, district: currentDistrict });
+      }
+
+      if (isAuthenticated) {
+        const res = await updateMyCityDistrictRpc({
+          city: normalizedCity,
+          district: currentDistrict,
+        });
+        if (!res.ok) {
+          showToast(res.error ?? 'Şehir bilgisi güncellenemedi.');
+          return;
+        }
+      }
+      showToast(normalizedCity ? `Şehir ${normalizedCity} olarak güncellendi.` : 'Şehir bilgisi kaldırıldı.');
+    },
+    [authSession?.userId, isAuthenticated, showToast]
+  );
 
   const handleHydrateProfile = useCallback((hydrated: Partial<CurrentUserProfile>) => {
     setUser((prev) => {
@@ -3367,6 +3444,7 @@ export default function App() {
     setNearbyActiveCount(null);
     setNearbyCountPermission('unknown');
     countCoordsRef.current = null;
+    lastSyncedCityDistrictRef.current = '';
     setTopBanner(null);
     savePersistedVisibility(false);
     setActiveMatchId(null);
@@ -3667,6 +3745,7 @@ export default function App() {
                   pushSyncVersion={pushSyncVersion}
                   onChangeTheme={handleChangeTheme}
                   onUpdateProfile={handleUpdateProfile}
+                  onUpdateCity={handleUpdateCity}
                   onHydrateProfile={handleHydrateProfile}
                   onEditDirtyChange={(dirty) => {
                     profileEditDirtyRef.current = dirty;

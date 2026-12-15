@@ -52,6 +52,7 @@ import {
   sanitizeProfilePhotoUrls,
 } from '../services/radarDiscoveryService';
 import { APP_VERSION } from '../constants/appVersion';
+import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import {
@@ -98,6 +99,7 @@ interface ProfileScreenProps {
   onUpdateProfile: (
     updates: Partial<CurrentUserProfile>
   ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string } | void;
+  onUpdateCity?: (city: string | null) => Promise<void> | void;
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
   onUnblockUser: (profileId: string) => void;
@@ -139,6 +141,7 @@ export function ProfileScreen({
   pushSyncVersion = 0,
   onChangeTheme,
   onUpdateProfile,
+  onUpdateCity,
   onHydrateProfile,
   onEditDirtyChange,
   onUnblockUser,
@@ -153,6 +156,7 @@ export function ProfileScreen({
   const [editAge, setEditAge] = useState<string>(typeof user.age === 'number' ? String(user.age) : '');
   const [editGender, setEditGender] = useState<Gender | ''>(user.gender ?? '');
   const [editOccupation, setEditOccupation] = useState(user.occupation ?? '');
+  const [editCity, setEditCity] = useState<string>(() => normalizeTurkishCityName(user.city) ?? '');
   const [editIntent, setEditIntent] = useState<IntentId>(user.intent);
   const [editLiveNote, setEditLiveNote] = useState(user.liveNote);
   const [editPhotos, setEditPhotos] = useState<ManagedPhotoItem[]>(() =>
@@ -262,6 +266,14 @@ export function ProfileScreen({
         typeof row.profession === 'string'
           ? row.profession.trim() || undefined
           : current.occupation;
+      const hydratedCity =
+        row.city !== undefined
+          ? (normalizeTurkishCityName(row.city) ?? null)
+          : (current.city ?? null);
+      const hydratedDistrict =
+        typeof row.district === 'string'
+          ? row.district.trim() || null
+          : (current.district ?? null);
       const hydratedIntent = normalizeProfileIntent(row.category) ?? current.intent;
       const hydratedBio =
         row.bio?.trim() || row.status_note?.trim() || current.liveNote;
@@ -300,6 +312,8 @@ export function ProfileScreen({
         birthDate: hydratedBirthDate,
         gender: hydratedGender,
         occupation: hydratedProfession,
+        city: hydratedCity,
+        district: hydratedDistrict,
         intent: hydratedIntent,
         liveNote: hydratedBio,
         selectedAvatarId: effectivePresetAvatar?.id ?? null,
@@ -311,6 +325,7 @@ export function ProfileScreen({
         setEditAge(typeof hydratedAge === 'number' ? String(hydratedAge) : '');
         setEditGender(hydratedGender ?? '');
         setEditOccupation(hydratedProfession ?? '');
+        setEditCity(hydratedCity ?? '');
         setEditIntent(hydratedIntent);
         setEditLiveNote(hydratedBio);
         setEditPhotos(
@@ -337,6 +352,7 @@ export function ProfileScreen({
     setEditAge(typeof user.age === 'number' ? String(user.age) : '');
     setEditGender(user.gender ?? '');
     setEditOccupation(user.occupation ?? '');
+    setEditCity(normalizeTurkishCityName(user.city) ?? '');
     setEditIntent(user.intent);
     setEditLiveNote(user.liveNote);
     setEditPhotos(extractValidEditablePhotos(user.photos, user.firstName));
@@ -493,6 +509,7 @@ export function ProfileScreen({
         age: parsedAge,
         gender: resolvedGender,
         occupation: editOccupation.trim() || undefined,
+        city: normalizeTurkishCityName(editCity) ?? null,
         intent: editIntent,
         liveNote: trimmedNote,
         selectedAvatarId: resolvedSelectedAvatarId,
@@ -749,6 +766,31 @@ export function ProfileScreen({
               placeholder="Mesleğiniz"
               className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
             />
+          </div>
+
+          {/* City (81 Turkish Provinces) */}
+          <div>
+            <label htmlFor="edit-city" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
+              Şehir
+            </label>
+            <select
+              id="edit-city"
+              data-testid="edit-city-select"
+              value={editCity}
+              onChange={(e) => {
+                markEditDirty(true);
+                setEditCity(e.target.value);
+                setEditError(null);
+              }}
+              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+            >
+              <option value="">Şehir seç (opsiyonel)</option>
+              {TURKISH_CITIES.map((cityName) => (
+                <option key={cityName} value={cityName}>
+                  {cityName}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Strictly 4 Neutral Categories */}
@@ -1409,6 +1451,7 @@ export function ProfileScreen({
         onUnblockUser={onUnblockUser}
         onUpdateNotificationPrefs={onUpdateNotificationPrefs}
         onOpenEditProfile={openEdit}
+        onUpdateCity={onUpdateCity}
         onDeactivateAccount={onDeactivateAccount}
         onNotify={onNotify}
       />

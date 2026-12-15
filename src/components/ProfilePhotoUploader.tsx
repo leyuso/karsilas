@@ -1,6 +1,9 @@
 import { type ChangeEvent, useState } from 'react';
 import { Camera, Loader2, Plus, Star, X } from 'lucide-react';
-import { compressImageFileToJpeg } from '../services/betaSupabaseService';
+import {
+  compressImageFileToJpeg,
+  validateProfilePhotoFile,
+} from '../services/betaSupabaseService';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 
 export interface ManagedPhotoItem {
@@ -41,8 +44,9 @@ export function ProfilePhotoUploader({
     e.target.value = '';
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setError('Lütfen yalnızca görsel dosyası seçin.');
+    const validation = validateProfilePhotoFile(file);
+    if (!validation.valid) {
+      setError(validation.error ?? 'Geçersiz fotoğraf dosyası.');
       return;
     }
 
@@ -201,7 +205,7 @@ export function ProfilePhotoUploader({
               )}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 disabled={busySlot !== null}
                 aria-label={`Profil fotoğrafı ${idx + 1} yükle`}
                 data-testid={`photo-input-${idx}`}

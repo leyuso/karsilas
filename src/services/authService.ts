@@ -445,7 +445,7 @@ export async function buildSessionFromSupabaseUser(
     (profileRow?.nickname ?? '').trim() ||
     (fallbackNickname ?? '').trim() ||
     metaNick.trim() ||
-    (user.email ? user.email.split('@')[0].slice(0, 20) : 'Misafir');
+    'Kullanıcı';
 
   const resolvedGender =
     overrides?.gender ?? normalizeGender(profileRow?.gender) ?? metaGender;
@@ -524,7 +524,7 @@ export async function buildSessionFromSupabaseUser(
       userId: user.id,
       displayName: resolvedNickname,
       nickname: resolvedNickname,
-      birthDate: rawBirthDate,
+      birthDate: !profileRow?.birth_date ? rawBirthDate : undefined,
       age: resolvedAge,
       gender: resolvedGender,
       profession: resolvedProfession,

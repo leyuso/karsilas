@@ -7,7 +7,9 @@ import {
 } from 'react';
 import {
   Briefcase,
+  Globe2,
   Hand,
+  History,
   Loader2,
   MapPin,
   MapPinOff,
@@ -20,9 +22,11 @@ import {
 } from 'lucide-react';
 import {
   INTENT_OPTIONS,
+  RADAR_SCOPE_OPTIONS,
   getIntentMeta,
   type DiscoveryCardProfile,
   type IntentFilter,
+  type RadarScope,
 } from '../types/radar';
 import {
   SWIPE_DRAG_START_SLOP_PX,
@@ -46,9 +50,11 @@ interface RadarScreenProps {
   isRefreshingLocation: boolean;
   isRefreshingRadar: boolean;
   activeBlindZoneLabel: string | null;
+  inBlindZone?: boolean;
   locationPermissionDenied: boolean;
   nearbyActiveCount: number | null;
   nearbyCountPermission: NearbyCountPermissionState;
+  radarScope: RadarScope;
   intentFilter: IntentFilter;
   queue: DiscoveryCardProfile[];
   canRewind: boolean;
@@ -58,6 +64,7 @@ interface RadarScreenProps {
   onRefreshLocation: () => void;
   onRetryLocationPermission: () => void;
   onRequestCountLocationPermission: () => void;
+  onSelectRadarScope: (scope: RadarScope) => void;
   onSelectIntentFilter: (filter: IntentFilter) => void;
   onPass: (profileId: string) => void;
   onWave: (profileId: string) => void;
@@ -77,9 +84,11 @@ export function RadarScreen({
   isRefreshingLocation,
   isRefreshingRadar,
   activeBlindZoneLabel,
+  inBlindZone = false,
   locationPermissionDenied,
   nearbyActiveCount,
   nearbyCountPermission,
+  radarScope,
   intentFilter,
   queue,
   canRewind,
@@ -89,6 +98,7 @@ export function RadarScreen({
   onRefreshLocation,
   onRetryLocationPermission,
   onRequestCountLocationPermission,
+  onSelectRadarScope,
   onSelectIntentFilter,
   onPass,
   onWave,
@@ -100,6 +110,11 @@ export function RadarScreen({
 }: RadarScreenProps) {
   const topCard = queue[0] ?? null;
   const secondCard = queue[1] ?? null;
+  const topPhotos = topCard && Array.isArray(topCard.photos) ? topCard.photos : [];
+  const secondPhotos = secondCard && Array.isArray(secondCard.photos) ? secondCard.photos : [];
+  const topDisplayName = topCard?.displayName?.trim() || 'Kullanıcı';
+  const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
+  const isInBlindZone = Boolean(inBlindZone || activeBlindZoneLabel);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
 
@@ -220,13 +235,13 @@ export function RadarScreen({
     if (!movedDuringPointerRef.current) {
       setIsDragging(false);
       setDragOffset({ x: 0, y: 0 });
-      if (topCard.photos.length > 1) {
+      if (topPhotos.length > 1) {
         const rect = e.currentTarget.getBoundingClientRect();
         const relativeX = e.clientX - rect.left;
         if (relativeX < rect.width * 0.35) {
           setActivePhotoIndex((prev) => Math.max(0, prev - 1));
         } else if (relativeX > rect.width * 0.65) {
-          setActivePhotoIndex((prev) => Math.min(topCard.photos.length - 1, prev + 1));
+          setActivePhotoIndex((prev) => Math.min(topPhotos.length - 1, prev + 1));
         }
       }
       return;
@@ -328,7 +343,7 @@ export function RadarScreen({
       {/* Top Bar: Crisp solid surface with 1px hairline border — zero shadows, glow, or backdrop-blur */}
       <header
         data-testid="radar-top-header"
-        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+14px)] pb-3 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
+        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
       >
         <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
           {/* Left: Manual GPS Refresh Pill */}
@@ -341,7 +356,7 @@ export function RadarScreen({
               disabled={isRefreshingLocation}
               onClick={onRefreshLocation}
               title={liveLocationLabel}
-              className={`inline-flex items-center gap-1 max-w-[118px] h-8 px-2.5 rounded-full bg-slate-100 hover:bg-slate-200/80 dark:bg-[#101426] dark:hover:bg-[#161C34] text-[11px] font-semibold text-slate-800 dark:text-[#F1F5F9] min-w-0 opacity-100 shadow-none transition-colors cursor-pointer disabled:cursor-wait border ${
+              className={`inline-flex items-center gap-1 max-w-[114px] h-8 px-2.5 rounded-full bg-slate-100 hover:bg-slate-200/80 dark:bg-[#101426] dark:hover:bg-[#161C34] text-[11px] font-semibold text-slate-800 dark:text-[#F1F5F9] min-w-0 opacity-100 shadow-none transition-colors cursor-pointer disabled:cursor-wait border ${
                 isRefreshingLocation
                   ? 'border-cyan-500 dark:border-[#00E5FF]/60'
                   : 'border-slate-200 dark:border-white/12'
@@ -363,19 +378,21 @@ export function RadarScreen({
             </button>
           </div>
 
-          {/* Center: Crisp Logo */}
+          {/* Center: Prominent Centered Brand Logo */}
           <div className="justify-self-center flex items-center justify-center">
-            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-[#0b0d17] border border-slate-300/80 dark:border-white/15 shadow-none flex items-center justify-center shrink-0">
-              <img
-                src="/logo.png"
-                alt="Karşılaş"
-                width={44}
-                height={44}
-                loading="eager"
-                decoding="sync"
-                data-testid="radar-center-logo"
-                className="w-full h-full object-cover shadow-none opacity-100 block"
-              />
+            <div className="w-[54px] h-[54px] rounded-[18px] p-[2px] bg-neon-gradient dark:shadow-[0_0_16px_rgba(0,229,255,0.22)] flex items-center justify-center shrink-0">
+              <div className="w-full h-full rounded-[16px] overflow-hidden bg-[#0b0d17] flex items-center justify-center">
+                <img
+                  src="/logo.png"
+                  alt="Karşılaş"
+                  width={54}
+                  height={54}
+                  loading="eager"
+                  decoding="sync"
+                  data-testid="radar-center-logo"
+                  className="w-full h-full object-cover shadow-none opacity-100 block"
+                />
+              </div>
             </div>
           </div>
 
@@ -436,13 +453,45 @@ export function RadarScreen({
           </div>
         )}
 
+        {/* Compact 3-Option Radar Scope Selector (500 m / 5 km / Türkiye Geneli) */}
+        {isVisible && !isInBlindZone && !locationPermissionDenied && (
+          <div
+            role="radiogroup"
+            aria-label="Radar kapsamı"
+            data-testid="radar-scope-selector"
+            className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 mb-1 shrink-0"
+          >
+            {RADAR_SCOPE_OPTIONS.map((opt) => {
+              const selected = radarScope === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={`radar-scope-${opt.id}`}
+                  onClick={() => onSelectRadarScope(opt.id)}
+                  className={`min-h-[30px] px-2 rounded-xl text-[11.5px] font-semibold whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1 cursor-pointer ${
+                    selected
+                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  {opt.id === 'turkey' && <Globe2 className="w-3 h-3 shrink-0" strokeWidth={2.2} />}
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Slim Horizontal 4-Category Filter Chips */}
-        {isVisible && !activeBlindZoneLabel && !locationPermissionDenied && (
+        {isVisible && !isInBlindZone && !locationPermissionDenied && (
           <div
             role="tablist"
             aria-label="Aktivite filtresi"
             data-testid="radar-category-bar"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-2 shrink-0"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 shrink-0"
           >
             <button
               type="button"
@@ -509,7 +558,7 @@ export function RadarScreen({
               <span>Konum İznini Tekrar Dene</span>
             </button>
           </div>
-        ) : activeBlindZoneLabel ? (
+        ) : isInBlindZone ? (
           /* State 2: Active Blind Zone Pause */
           <div
             data-testid="blind-zone-pause-state"
@@ -523,8 +572,13 @@ export function RadarScreen({
 
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">Kör Bölge Koruması Aktif</h2>
             <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
-              Şu an &apos;<strong className="text-slate-900 dark:text-[#F8FAFC]">{activeBlindZoneLabel}</strong>&apos;
-              kör bölgesi içindesin, konumun gizli tutuluyor.
+              Kör bölge içindesin, konumun şu an gizli.
+              {activeBlindZoneLabel && (
+                <>
+                  {' '}
+                  (<strong className="text-slate-900 dark:text-[#F8FAFC]">{activeBlindZoneLabel}</strong>)
+                </>
+              )}
             </p>
             <button
               type="button"
@@ -582,13 +636,42 @@ export function RadarScreen({
             {renderNearbyActiveCounterPill('mb-3.5', { hideWhenZero: true })}
 
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">
-              Yakında şu an görünür kimse yok
+              {radarScope === 'turkey'
+                ? 'Şu an yeni görünür profil yok'
+                : radarScope === 'near_5km'
+                  ? '5 km içinde şu an görünür kimse yok'
+                  : '500 m içinde şu an görünür kimse yok'}
             </h2>
             <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
-              Biraz sonra tekrar kontrol edebilir, kategoriyi genişletebilir veya Profil&apos;den
-              Mesafe Bandını genişletebilirsin.
+              {radarScope === 'near_500m'
+                ? 'Arama alanını tek dokunuşla 5 km yarıçapa genişletebilirsin.'
+                : radarScope === 'near_5km'
+                  ? 'Türkiye Geneli moduna geçerek diğer şehirlerdeki aktif profilleri keşfedebilirsin.'
+                  : 'Biraz sonra tekrar kontrol edebilir veya kategori filtresini değiştirebilirsin.'}
             </p>
-            <div className="mt-5 flex items-center justify-center gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              {radarScope === 'near_500m' && (
+                <button
+                  type="button"
+                  data-testid="radar-expand-5km-btn"
+                  onClick={() => onSelectRadarScope('near_5km')}
+                  className="min-h-[44px] px-4 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <MapPin className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <span>5 km&apos;ye Genişlet</span>
+                </button>
+              )}
+              {radarScope === 'near_5km' && (
+                <button
+                  type="button"
+                  data-testid="radar-expand-turkey-btn"
+                  onClick={() => onSelectRadarScope('turkey')}
+                  className="min-h-[44px] px-4 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Globe2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <span>Türkiye Geneli&apos;ne Geç</span>
+                </button>
+              )}
               {intentFilter !== 'all' && (
                 <button
                   type="button"
@@ -633,11 +716,11 @@ export function RadarScreen({
                   }}
                 >
                   <SafePortrait
-                    src={resolveAvatarUrl(secondCard.photos[0]?.src) ?? undefined}
+                    src={resolveAvatarUrl(secondPhotos[0]?.src) ?? undefined}
                     fallbackSrc={getDefaultAvatarForGender(secondCard.gender).src}
-                    alt={secondCard.displayName}
-                    initials={secondCard.displayName.slice(0, 1)}
-                    objectPosition={secondCard.photos[0]?.objectPosition}
+                    alt={secondDisplayName}
+                    initials={secondDisplayName.slice(0, 1)}
+                    objectPosition={secondPhotos[0]?.objectPosition}
                     loading="lazy"
                     decoding="async"
                     className="w-full h-full object-cover"
@@ -649,7 +732,7 @@ export function RadarScreen({
               <article
                 key={topCard.id}
                 tabIndex={0}
-                aria-label={`${topCard.displayName} profili. Sola kaydırarak geç, sağa kaydırarak tanışalım de.`}
+                aria-label={`${topDisplayName} profili. Sola kaydırarak geç, sağa kaydırarak tanışalım de.`}
                 data-testid="radar-profile-card"
                 onKeyDown={handleCardKeyDown}
                 onPointerDown={handleCardPointerDown}
@@ -668,23 +751,23 @@ export function RadarScreen({
                 <SafePortrait
                   src={
                     resolveAvatarUrl(
-                      topCard.photos[activePhotoIndex]?.src ?? topCard.photos[0]?.src
+                      topPhotos[activePhotoIndex]?.src ?? topPhotos[0]?.src
                     ) ?? undefined
                   }
                   fallbackSrc={getDefaultAvatarForGender(topCard.gender).src}
-                  alt={topCard.photos[activePhotoIndex]?.alt ?? topCard.displayName}
-                  initials={topCard.displayName.slice(0, 1)}
+                  alt={topPhotos[activePhotoIndex]?.alt ?? topDisplayName}
+                  initials={topDisplayName.slice(0, 1)}
                   objectPosition={
-                    topCard.photos[activePhotoIndex]?.objectPosition ?? 'center 20%'
+                    topPhotos[activePhotoIndex]?.objectPosition ?? 'center 20%'
                   }
                   decoding="async"
                   className="w-full h-full object-cover"
                 />
 
                 {/* Photo progress bars if multiple photos */}
-                {topCard.photos.length > 1 && (
+                {topPhotos.length > 1 && (
                   <div className="absolute top-2.5 inset-x-4 z-10 flex gap-1.5 pointer-events-none">
-                    {topCard.photos.map((photo, idx) => (
+                    {topPhotos.map((photo, idx) => (
                       <span
                         key={photo.id}
                         className={`h-1 flex-1 rounded-full transition-colors ${
@@ -707,7 +790,7 @@ export function RadarScreen({
                     }}
                     aria-label="Son geçilen kartı geri al"
                     className={`absolute ${
-                      topCard.photos.length > 1 ? 'top-5' : 'top-3.5'
+                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
                     } left-3.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 hover:bg-[#101426] active:scale-95 border border-white/15 shadow-none text-[11px] font-semibold text-[#F8FAFC] transition-colors cursor-pointer`}
                   >
                     <RotateCcw className="w-3 h-3 text-[#00E5FF] shrink-0" strokeWidth={2.3} />
@@ -715,12 +798,12 @@ export function RadarScreen({
                   </button>
                 )}
 
-                {/* Top-Right Coarse Distance Band Badge (NEVER exact meters) */}
-                {topCard.distanceBandLabel && (
+                {/* Top-Right Clean Distance / District Badge (NEVER raw coordinates) */}
+                {(topCard.formattedDistanceLabel || topCard.distanceBandLabel) && (
                   <div
                     data-testid="radar-card-distance"
                     className={`pointer-events-none absolute ${
-                      topCard.photos.length > 1 ? 'top-5' : 'top-3.5'
+                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
                     } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC]`}
                   >
                     <MapPin
@@ -728,7 +811,7 @@ export function RadarScreen({
                       className="w-3.5 h-3.5 text-emerald-400 shrink-0"
                       strokeWidth={2.4}
                     />
-                    <span>{topCard.distanceBandLabel}</span>
+                    <span>{topCard.formattedDistanceLabel || topCard.distanceBandLabel}</span>
                   </div>
                 )}
 
@@ -766,12 +849,24 @@ export function RadarScreen({
                 {/* Bottom Identity + Action Bar */}
                 <div className="absolute inset-x-0 bottom-0 z-20 px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
                   <div className="min-w-0 space-y-1.5">
+                    {topCard.hasChattedBefore && (
+                      <div
+                        data-testid="radar-past-chat-badge"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-300/45 text-[11px] font-semibold text-amber-100 max-w-full"
+                      >
+                        <History className="w-3.5 h-3.5 text-amber-300 shrink-0" strokeWidth={2.2} />
+                        <span className="truncate">
+                          {topCard.previousChatNotice || 'Bu kişiyle daha önce eşleştin ve konuştun'}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex items-baseline gap-1.5 min-w-0">
                       <h2
                         data-testid="radar-card-name"
                         className="text-[22px] leading-tight tracking-tight text-white font-bold truncate"
                       >
-                        {topCard.displayName}
+                        {topDisplayName}
                         {typeof topCard.age === 'number' && (
                           <span className="font-normal text-white/85">, {topCard.age}</span>
                         )}
@@ -825,7 +920,7 @@ export function RadarScreen({
                         e.stopPropagation();
                         triggerCardExit('right');
                       }}
-                      aria-label={`${topCard.displayName} ile tanışmak istiyorum`}
+                      aria-label={`${topDisplayName} ile tanışmak istiyorum`}
                       className="flex-[1.55] min-w-0 min-h-[46px] px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[13px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Hand className="w-4 h-4 shrink-0" strokeWidth={2.3} />
@@ -840,7 +935,7 @@ export function RadarScreen({
                         e.stopPropagation();
                         triggerCardExit('left');
                       }}
-                      aria-label={`${topCard.displayName} profilini geç`}
+                      aria-label={`${topDisplayName} profilini geç`}
                       className="flex-1 min-w-0 min-h-[46px] px-3 rounded-2xl bg-[#0b0d17]/90 hover:bg-[#161C34] active:scale-[0.98] border border-white/20 shadow-none text-[#F8FAFC] font-bold text-[13px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <X className="w-4 h-4 shrink-0" strokeWidth={2.4} />

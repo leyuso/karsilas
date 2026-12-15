@@ -6,22 +6,32 @@ import {
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
   formatNearbyActiveCountBadge,
+  formatRadarDistanceLabel,
   getDistanceBandLabel,
+  isBlindZoneError,
   isLocationRpcThrottled,
   isPresenceRecentlyActive,
   isRadarClosedError,
   isValidPersistablePhotoUrl,
   mapNearbyUsersRpcRows,
   normalizeDistanceBand,
+  normalizeRadarScope,
   normalizeRadiusMeters,
   parseMissingColumnFromPostgrestError,
   parseNearbyActiveCountRpcResult,
+  radarScopeToRadiusMeters,
   resolveAvatarUrl,
   sanitizeProfilePhotoUrls,
   type NearbyUserRpcRow,
 } from './radarDiscoveryService';
+import {
+  MAX_PROFILE_PHOTO_BYTES,
+  extractTurkishRpcError,
+  parseAccountStatusRpcResult,
+  validateProfilePhotoFile,
+} from './betaSupabaseService';
 import { SUPABASE_CLIENT_URL as SUPABASE_URL } from '../lib/supabase';
-import { getDiscoveryQueue } from './radarService';
+import { getDiscoveryQueue, toDiscoveryCard } from './radarService';
 import type { CurrentUserProfile } from '../types/radar';
 
 const dummyViewer: CurrentUserProfile = {
@@ -445,5 +455,152 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       blockedIds: [],
     });
     assert.equal(coffeeQueue.length, 0);
+  });
+
+  test('normalizes Radar scopes, formats clean distances (320 m / 1.8 km / district), and detects blind zones', () => {
+    assert.equal(normalizeRadarScope('near_500m'), 'near_500m');
+    assert.equal(normalizeRadarScope('near_5km'), 'near_5km');
+    assert.equal(normalizeRadarScope('turkey'), 'turkey');
+    assert.equal(normalizeRadarScope('invalid'), 'near_500m');
+    assert.equal(normalizeRadarScope(null), 'near_500m');
+
+    assert.equal(radarScopeToRadiusMeters('near_500m'), 500);
+    assert.equal(radarScopeToRadiusMeters('near_5km'), 5000);
+    assert.equal(radarScopeToRadiusMeters('turkey'), 2000000);
+
+    assert.equal(
+      formatRadarDistanceLabel({ distanceMeters: 320, scope: 'near_500m' }),
+      '320 m'
+    );
+    assert.equal(
+      formatRadarDistanceLabel({ distanceMeters: 1840, scope: 'near_5km' }),
+      '1.8 km'
+    );
+    assert.equal(
+      formatRadarDistanceLabel({ distanceMeters: null, district: 'Kadıköy', scope: 'turkey' }),
+      'Kadıköy'
+    );
+    assert.equal(
+      formatRadarDistanceLabel({ distanceMeters: null, district: null, scope: 'turkey' }),
+      'Türkiye Geneli'
+    );
+
+    assert.equal(isBlindZoneError('Kör bölge içindesin, konumun gizli'), true);
+    assert.equal(isBlindZoneError('in_blind_zone'), true);
+    assert.equal(isBlindZoneError('Network timeout'), false);
+  });
+
+  test('maps get_nearby_radar_profiles fields including cover_photo, distance_meters, and has_chatted_before notice', () => {
+    const mapped = mapNearbyUsersRpcRows(
+      [
+        {
+          user_id: 'peer-chatted',
+          display_name: 'Ayşe Yılmaz',
+          age: 27,
+          gender: 'female',
+          category: 'coffee',
+          status_note: 'Sahilde yürüyüşteyim',
+          district: 'Beşiktaş',
+          cover_photo: 'https://cdn.example.com/ayse.jpg',
+          is_online: true,
+          last_seen_at: '2026-12-15T10:00:00.000Z',
+          distance_meters: 320,
+          has_chatted_before: true,
+          previous_chat_notice: 'Bu kişiyle daha önce eşleştin ve konuştun',
+        },
+        {
+          user_id: 'peer-turkey-nulls',
+          display_name: null,
+          age: null,
+          gender: null,
+          category: null,
+          status_note: null,
+          district: 'Çankaya',
+          cover_photo: null,
+          is_online: false,
+          distance_meters: null,
+          has_chatted_before: false,
+          previous_chat_notice: null,
+        },
+      ],
+      { currentUserId: 'viewer-1', requestedScope: 'turkey' }
+    );
+
+    assert.equal(mapped.length, 2);
+    const card1 = toDiscoveryCard(mapped[0]);
+    assert.equal(card1.displayName, 'Ayşe Yılmaz');
+    assert.equal(card1.formattedDistanceLabel, '320 m');
+    assert.equal(card1.hasChattedBefore, true);
+    assert.equal(card1.previousChatNotice, 'Bu kişiyle daha önce eşleştin ve konuştun');
+    assert.equal(card1.photos[0]?.src, 'https://cdn.example.com/ayse.jpg');
+
+    const card2 = toDiscoveryCard(mapped[1]);
+    assert.equal(card2.displayName, 'Kullanıcı');
+    assert.equal(card2.age, undefined);
+    assert.equal(card2.formattedDistanceLabel, 'Çankaya');
+    assert.equal(card2.hasChattedBefore, false);
+    assert.equal(card2.previousChatNotice, null);
+  });
+
+  test('validates profile photo MIME type (JPEG/PNG/WebP only) and 5 MB limit', () => {
+    assert.equal(validateProfilePhotoFile({ type: 'image/jpeg', size: 1024 }).valid, true);
+    assert.equal(validateProfilePhotoFile({ type: 'image/png', size: 2_000_000 }).valid, true);
+    assert.equal(
+      validateProfilePhotoFile({ type: 'image/webp', size: MAX_PROFILE_PHOTO_BYTES }).valid,
+      true
+    );
+
+    const gifRes = validateProfilePhotoFile({ type: 'image/gif', size: 500 });
+    assert.equal(gifRes.valid, false);
+    assert.match(gifRes.error ?? '', /JPEG|PNG|WebP/i);
+
+    const largeRes = validateProfilePhotoFile({
+      type: 'image/jpeg',
+      size: MAX_PROFILE_PHOTO_BYTES + 1,
+    });
+    assert.equal(largeRes.valid, false);
+    assert.match(largeRes.error ?? '', /5 MB/i);
+  });
+
+  test('parses check_my_account_status RPC payloads and maps Turkish RPC rate-limit errors cleanly', () => {
+    const frozen = parseAccountStatusRpcResult({
+      authenticated: true,
+      account_state: 'FROZEN',
+      has_profile: true,
+      onboarding_completed: true,
+      is_frozen: true,
+      radar_scope: 'near_5km',
+    });
+    assert.equal(frozen?.account_state, 'FROZEN');
+    assert.equal(frozen?.is_frozen, true);
+    assert.equal(frozen?.radar_scope, 'near_5km');
+
+    const onboarding = parseAccountStatusRpcResult([
+      {
+        authenticated: true,
+        account_state: 'ONBOARDING_REQUIRED',
+        has_profile: false,
+        onboarding_completed: false,
+        is_frozen: false,
+        radar_scope: 'turkey',
+      },
+    ]);
+    assert.equal(onboarding?.account_state, 'ONBOARDING_REQUIRED');
+    assert.equal(onboarding?.radar_scope, 'turkey');
+
+    assert.equal(
+      extractTurkishRpcError(
+        { message: 'Too many requests: rate limit exceeded' },
+        'İşlem başarısız.'
+      ),
+      'Çok fazla deneme yaptın. Lütfen biraz bekleyip tekrar dene.'
+    );
+    assert.equal(
+      extractTurkishRpcError(
+        { message: 'Günlük istek limitine ulaştın.' },
+        'İşlem başarısız.'
+      ),
+      'Günlük istek limitine ulaştın.'
+    );
   });
 });

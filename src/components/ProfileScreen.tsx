@@ -83,7 +83,6 @@ import {
   unsubscribeFromPushNotifications,
   type PushSubscriptionStatus,
 } from '../utils/pushNotifications';
-import { PushDiagnosticTestButton } from './PushDiagnosticTestButton';
 import { toSupabaseUuid } from '../utils/userId';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
 
@@ -1403,17 +1402,6 @@ export function ProfileScreen({
                 </p>
               </div>
             )}
-
-            <div className="pt-1 border-t border-slate-100 dark:border-white/[0.06]">
-              <PushDiagnosticTestButton
-                userId={resolvedSupabaseUserId}
-                onNotify={onNotify}
-                onSubscriptionSynced={() => {
-                  void getCurrentPushState().then((next) => setPushStatus(next));
-                }}
-                testId="profile-push-test-btn"
-              />
-            </div>
           </div>
         </section>
 

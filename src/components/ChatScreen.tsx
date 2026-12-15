@@ -1,6 +1,5 @@
 import {
   memo,
-  type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
   useCallback,
@@ -12,12 +11,10 @@ import {
 import {
   AlertTriangle,
   Ban,
-  Camera,
   ChevronDown,
   ChevronLeft,
   Clock,
   Flag,
-  Image as ImageIcon,
   Loader2,
   Lock,
   LogOut,
@@ -41,13 +38,7 @@ import {
   type ChatReportReasonId,
   type SafetyReminderIconKey,
 } from '../services/chatSafetyService';
-import {
-  compressChatImageFile,
-  formatChatListLastMessagePreview,
-  uploadChatPhotoToSupabase,
-  validateChatImageFile,
-  type CompressedChatPhoto,
-} from '../services/chatPhotoService';
+import { formatChatListLastMessagePreview } from '../services/chatPhotoService';
 import {
   isPartnerOnline,
   resolveMessageReceiptStatus,
@@ -201,79 +192,16 @@ function ReminderIcon({ icon }: { icon: SafetyReminderIconKey }) {
   }
 }
 
-function ChatPhotoBubbleImage({
-  src,
-  alt,
-  isMine,
-  onOpen,
-}: {
-  src: string;
-  alt: string;
-  isMine: boolean;
-  onOpen: () => void;
-}) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  if (failed) {
-    return (
-      <div
-        className={`w-[220px] h-[140px] rounded-xl border flex flex-col items-center justify-center gap-1.5 text-xs ${
-          isMine
-            ? 'bg-black/20 border-white/20 text-white/85'
-            : 'bg-slate-100 dark:bg-white/[0.04] border-slate-200 dark:border-white/10 text-slate-500 dark:text-[#94A3B8]'
-        }`}
-      >
-        <ImageIcon className="w-5 h-5 opacity-75" strokeWidth={1.8} />
-        <span>Fotoğraf yüklenemedi</span>
-      </div>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      data-testid="chat-message-image-btn"
-      onClick={onOpen}
-      aria-label="Fotoğrafı tam ekran görüntüle"
-      className="relative block overflow-hidden rounded-xl border border-black/10 dark:border-white/10 bg-slate-200/70 dark:bg-white/[0.06] cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-500/70 shadow-none"
-    >
-      {!loaded && (
-        <div
-          aria-hidden="true"
-          className="w-[220px] h-[180px] animate-pulse bg-slate-200 dark:bg-white/[0.08] flex items-center justify-center"
-        >
-          <ImageIcon className="w-6 h-6 text-slate-400 dark:text-white/25" strokeWidth={1.7} />
-        </div>
-      )}
-      <img
-        src={src}
-        alt={alt}
-        loading="lazy"
-        decoding="async"
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
-        className={`max-w-[240px] max-h-[300px] w-full h-auto object-cover rounded-xl transition-opacity duration-200 ${
-          loaded ? 'opacity-100' : 'opacity-0 absolute inset-0'
-        }`}
-      />
-    </button>
-  );
-}
-
 const ChatMessageBubble = memo(function ChatMessageBubble({
   item,
   isMine,
-  onOpenImage,
   onOpenReport,
 }: {
   item: GroupedMessageMeta;
   isMine: boolean;
-  onOpenImage: (url: string) => void;
   onOpenReport: () => void;
 }) {
   const { message: msg, isFirstInGroup, isLastInGroup, isEmojiOnly } = item;
-  const hasImage = Boolean(msg.imageUrl);
   const hasText = Boolean(msg.text && msg.text.trim().length > 0);
 
   const spacingClass = isFirstInGroup ? 'mt-2' : 'mt-1';
@@ -292,7 +220,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
     minute: '2-digit',
   });
 
-  const isCompactTextBubble = !hasImage && hasText && !isEmojiOnly;
+  const isCompactTextBubble = hasText && !isEmojiOnly;
 
   return (
     <div className={spacingClass}>
@@ -302,18 +230,9 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
           data-group-first={isFirstInGroup ? 'true' : 'false'}
           data-group-last={isLastInGroup ? 'true' : 'false'}
           className={`relative w-fit max-w-[78%] break-words [overflow-wrap:anywhere] shadow-none ${tailClass} ${bubbleSurfaceClass} ${
-            hasImage ? 'p-1.5' : isEmojiOnly ? 'px-2.5 py-1' : 'px-2.5 py-1.5'
+            isEmojiOnly ? 'px-2.5 py-1' : 'px-2.5 py-1.5'
           }`}
         >
-          {hasImage && msg.imageUrl && (
-            <ChatPhotoBubbleImage
-              src={msg.imageUrl}
-              alt={hasText ? msg.text : 'Sohbet fotoğrafı'}
-              isMine={isMine}
-              onOpen={() => onOpenImage(msg.imageUrl!)}
-            />
-          )}
-
           {isCompactTextBubble ? (
             <>
               <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words">
@@ -347,9 +266,9 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
               )}
 
               <div
-                className={`flex items-center justify-end gap-0.5 text-[10px] leading-none opacity-75 tabular-nums select-none ${
-                  hasImage ? 'px-1.5 pt-1 pb-0.5' : 'mt-0.5'
-                } ${isMine ? 'text-white' : 'text-slate-500 dark:text-[#94A3B8]'}`}
+                className={`flex items-center justify-end gap-0.5 text-[10px] leading-none opacity-75 tabular-nums select-none mt-0.5 ${
+                  isMine ? 'text-white' : 'text-slate-500 dark:text-[#94A3B8]'
+                }`}
               >
                 <span>{timeString}</span>
                 {isMine && <MessageReceiptTicks status={resolveMessageReceiptStatus(msg)} />}
@@ -402,8 +321,7 @@ interface ChatScreenProps {
   onDismissExpiredNotice: () => void;
   onSendMessage: (
     matchId: string,
-    text: string,
-    imageUrl?: string | null
+    text: string
   ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
   onRequestExtension: (matchId: string) => Promise<void> | void;
   onEndChat: (match: MatchThread) => Promise<void> | void;
@@ -462,14 +380,7 @@ export function ChatScreen({
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [submittingBlock, setSubmittingBlock] = useState(false);
   const [requestingExtension, setRequestingExtension] = useState(false);
-
-  // Photo messaging state
-  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  const [pendingPhoto, setPendingPhoto] = useState<CompressedChatPhoto | null>(null);
-  const [compressingPhoto, setCompressingPhoto] = useState(false);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+  const [sendingMessage, setSendingMessage] = useState(false);
 
   // Smart scroll & iOS visualViewport keyboard geometry (height + offsetTop)
   const [isNearBottom, setIsNearBottom] = useState(true);
@@ -483,10 +394,6 @@ export function ChatScreen({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
-  const attachMenuContainerRef = useRef<HTMLDivElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const galleryInputRef = useRef<HTMLInputElement | null>(null);
-  const pendingPhotoUrlRef = useRef<string | null>(null);
   const viewportBaselineHeightRef = useRef<number>(0);
   const prevKeyboardOpenRef = useRef<boolean>(false);
 
@@ -604,23 +511,6 @@ export function ChatScreen({
     el.style.height = `${Math.min(104, Math.max(40, el.scrollHeight))}px`;
   }, [draft, activeMatchId]);
 
-  const clearPendingPhoto = useCallback(() => {
-    if (pendingPhotoUrlRef.current) {
-      URL.revokeObjectURL(pendingPhotoUrlRef.current);
-      pendingPhotoUrlRef.current = null;
-    }
-    setPendingPhoto(null);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (pendingPhotoUrlRef.current) {
-        URL.revokeObjectURL(pendingPhotoUrlRef.current);
-        pendingPhotoUrlRef.current = null;
-      }
-    };
-  }, []);
-
   const scrollToBottom = useCallback((smooth = true) => {
     const container = scrollRef.current;
     if (!container) return;
@@ -670,24 +560,13 @@ export function ChatScreen({
 
   useEffect(() => {
     setModerationError(null);
-    setPhotoError(null);
     setMenuOpen(false);
     setEndChatModalOpen(false);
-    setAttachMenuOpen(false);
     setReportModalOpen(false);
     setPostReportBlockPromptOpen(false);
     setBlockModalOpen(false);
-    setLightboxImageUrl(null);
     setIsNearBottom(true);
-    clearPendingPhoto();
-  }, [activeMatchId, clearPendingPhoto]);
-
-  useEffect(() => {
-    if (!isChatLocked) return;
-    setAttachMenuOpen(false);
-    setLightboxImageUrl(null);
-    clearPendingPhoto();
-  }, [isChatLocked, clearPendingPhoto]);
+  }, [activeMatchId]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -708,38 +587,6 @@ export function ChatScreen({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [menuOpen]);
-
-  useEffect(() => {
-    if (!attachMenuOpen) return;
-    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      if (
-        attachMenuContainerRef.current &&
-        !attachMenuContainerRef.current.contains(event.target as Node)
-      ) {
-        setAttachMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setAttachMenuOpen(false);
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('touchstart', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [attachMenuOpen]);
-
-  useEffect(() => {
-    if (!lightboxImageUrl) return;
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setLightboxImageUrl(null);
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [lightboxImageUrl]);
 
   const handleAcknowledgeSafety = () => {
     saveChatSafetyAcknowledged();
@@ -812,89 +659,32 @@ export function ChatScreen({
     }
   };
 
-  const handleSelectPhotoFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    setAttachMenuOpen(false);
-
-    if (!file || isChatLocked || uploadingPhoto) return;
-
-    const validation = validateChatImageFile(file);
-    if (!validation.valid) {
-      setPhotoError(validation.error ?? 'Geçersiz fotoğraf dosyası.');
-      return;
-    }
-
-    setPhotoError(null);
-    setModerationError(null);
-    setCompressingPhoto(true);
-    try {
-      const compressed = await compressChatImageFile(file);
-      if (pendingPhotoUrlRef.current) {
-        URL.revokeObjectURL(pendingPhotoUrlRef.current);
-      }
-      pendingPhotoUrlRef.current = compressed.previewUrl;
-      setPendingPhoto(compressed);
-    } catch (err) {
-      console.error('[Karşılaş Chat] image compression error:', err);
-      setPhotoError(
-        err instanceof Error ? err.message : 'Fotoğraf hazırlanamadı. Lütfen tekrar dene.'
-      );
-    } finally {
-      setCompressingPhoto(false);
-    }
-  };
-
   const submitCurrentMessage = async () => {
-    if (!activeMatch || isChatLocked || uploadingPhoto || compressingPhoto) return;
+    if (!activeMatch || isChatLocked || sendingMessage) return;
 
     const trimmed = draft.trim();
-    if (!trimmed && !pendingPhoto) return;
+    if (!trimmed) return;
 
-    if (trimmed) {
-      const modCheck = checkProfanityOrAbuse(trimmed);
-      if (modCheck.blocked) {
-        setModerationError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
-        return;
-      }
-    }
-
-    setModerationError(null);
-    setPhotoError(null);
-
-    if (pendingPhoto) {
-      setUploadingPhoto(true);
-      try {
-        const uploadRes = await uploadChatPhotoToSupabase({
-          chatId: activeMatch.id,
-          currentUserId,
-          blob: pendingPhoto.blob,
-        });
-
-        if (!uploadRes.ok || !uploadRes.publicUrl) {
-          setPhotoError(uploadRes.error ?? 'Fotoğraf yüklenemedi. Lütfen tekrar dene.');
-          return;
-        }
-
-        const sendRes = await onSendMessage(activeMatch.id, trimmed || '', uploadRes.publicUrl);
-        if (sendRes && sendRes.ok === false) {
-          setPhotoError(sendRes.error ?? 'Fotoğraf mesajı gönderilemedi. Lütfen tekrar dene.');
-          return;
-        }
-
-        clearPendingPhoto();
-        setDraft('');
-        scrollToBottom(true);
-      } finally {
-        setUploadingPhoto(false);
-      }
+    const modCheck = checkProfanityOrAbuse(trimmed);
+    if (modCheck.blocked) {
+      setModerationError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
       return;
     }
 
+    setModerationError(null);
     onStopTyping?.(activeMatch.id);
-    await onSendMessage(activeMatch.id, trimmed, null);
-    setDraft('');
-    scrollToBottom(true);
+    setSendingMessage(true);
+    try {
+      const sendRes = await onSendMessage(activeMatch.id, trimmed);
+      if (sendRes && sendRes.ok === false) {
+        setModerationError(sendRes.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.');
+        return;
+      }
+      setDraft('');
+      scrollToBottom(true);
+    } finally {
+      setSendingMessage(false);
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -908,10 +698,6 @@ export function ChatScreen({
       void submitCurrentMessage();
     }
   };
-
-  const handleOpenLightbox = useCallback((url: string) => {
-    setLightboxImageUrl(url);
-  }, []);
 
   // ============================================================================
   // ACTIVE CHAT CONVERSATION VIEW (V2 Redesign)
@@ -934,11 +720,7 @@ export function ChatScreen({
 
     const isDarkTheme =
       typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-    const canSend =
-      !isChatLocked &&
-      !uploadingPhoto &&
-      !compressingPhoto &&
-      (draft.trim().length > 0 || Boolean(pendingPhoto));
+    const canSend = !isChatLocked && !sendingMessage && draft.trim().length > 0;
 
     const activeDisplayName = resolveMatchPeerDisplayName(
       activeMatch.displayName,
@@ -1252,7 +1034,6 @@ export function ChatScreen({
                   key={item.message.id}
                   item={item}
                   isMine={item.message.senderId === currentUserId}
-                  onOpenImage={handleOpenLightbox}
                   onOpenReport={handleOpenReportModal}
                 />
               ))}
@@ -1312,24 +1093,6 @@ export function ChatScreen({
               : 'pb-[max(10px,env(safe-area-inset-bottom))]'
           }`}
         >
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            data-testid="chat-camera-input"
-            className="hidden"
-            onChange={(e) => void handleSelectPhotoFile(e)}
-          />
-          <input
-            ref={galleryInputRef}
-            type="file"
-            accept="image/*"
-            data-testid="chat-gallery-input"
-            className="hidden"
-            onChange={(e) => void handleSelectPhotoFile(e)}
-          />
-
           {isChatExpired ? (
             <div
               role="status"
@@ -1351,148 +1114,13 @@ export function ChatScreen({
                 </p>
               )}
 
-              {photoError && (
-                <div
-                  role="alert"
-                  data-testid="chat-photo-error"
-                  className="text-[11px] font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2"
-                >
-                  <span>{photoError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setPhotoError(null)}
-                    aria-label="Hata mesajını kapat"
-                    className="text-red-500 hover:text-red-700 dark:text-[#FCA5A5] dark:hover:text-white cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={2.2} />
-                  </button>
-                </div>
-              )}
-
-              {compressingPhoto && !pendingPhoto && (
-                <div
-                  data-testid="chat-photo-compressing"
-                  className="rounded-2xl bg-white dark:bg-[#121829] border border-slate-200 dark:border-white/10 px-3 py-2 flex items-center gap-2.5 text-xs text-slate-600 dark:text-[#CBD5E1]"
-                >
-                  <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF] shrink-0" />
-                  <span>Fotoğraf hazırlanıyor...</span>
-                </div>
-              )}
-
-              {pendingPhoto && (
-                <div
-                  data-testid="chat-photo-preview"
-                  className="rounded-2xl bg-white dark:bg-[#121829] border border-slate-200 dark:border-white/10 p-2 flex items-center gap-3 shadow-none animate-toast-enter"
-                >
-                  <div className="relative w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 bg-slate-200 dark:bg-[#070913] shrink-0">
-                    <img
-                      src={pendingPhoto.previewUrl}
-                      alt="Gönderilecek fotoğraf önizlemesi"
-                      className="w-full h-full object-cover"
-                    />
-                    {uploadingPhoto && (
-                      <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                      {uploadingPhoto ? 'Fotoğraf yükleniyor...' : 'Fotoğraf gönderilmeye hazır'}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate tabular-nums">
-                      {Math.max(1, Math.round(pendingPhoto.sizeBytes / 1024))} KB · İstersen açıklama
-                      yazabilirsin
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    data-testid="chat-photo-preview-cancel"
-                    disabled={uploadingPhoto}
-                    onClick={() => {
-                      clearPendingPhoto();
-                      setPhotoError(null);
-                    }}
-                    aria-label="Fotoğrafı iptal et"
-                    className="w-8 h-8 rounded-full bg-slate-200/80 hover:bg-slate-300/80 dark:bg-white/[0.08] dark:hover:bg-white/15 text-slate-600 dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 shrink-0"
-                  >
-                    <X className="w-4 h-4" strokeWidth={2.2} />
-                  </button>
-                </div>
-              )}
-
               {/* Floating Pill Composer */}
               <form
                 onSubmit={(e) => void handleSubmit(e)}
-                className={`flex items-end gap-1.5 rounded-[26px] bg-white dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 p-1.5 ${
+                className={`flex items-end gap-1.5 rounded-[26px] bg-white dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 p-1.5 pl-3.5 ${
                   chatViewport.isKeyboardOpen ? 'mb-1.5' : ''
                 }`}
               >
-                {/* Attachment Trigger + Camera / Gallery Popover */}
-                <div ref={attachMenuContainerRef} className="relative shrink-0">
-                  {attachMenuOpen && !isChatLocked && (
-                    <div
-                      role="menu"
-                      data-testid="chat-attach-menu"
-                      className="absolute left-0 bottom-[52px] w-48 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/12 p-1.5 z-50 shadow-none animate-toast-enter"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="chat-attach-camera-btn"
-                        onClick={() => {
-                          setAttachMenuOpen(false);
-                          cameraInputRef.current?.click();
-                        }}
-                        className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                      >
-                        <Camera
-                          className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0"
-                          strokeWidth={2.1}
-                        />
-                        <span>Fotoğraf Çek</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="chat-attach-gallery-btn"
-                        onClick={() => {
-                          setAttachMenuOpen(false);
-                          galleryInputRef.current?.click();
-                        }}
-                        className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                      >
-                        <ImageIcon
-                          className="w-4 h-4 text-violet-600 dark:text-[#A78BFA] shrink-0"
-                          strokeWidth={2.1}
-                        />
-                        <span>Galeriden Seç</span>
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    data-testid="chat-attach-btn"
-                    disabled={isChatLocked || uploadingPhoto || compressingPhoto}
-                    onClick={() => setAttachMenuOpen((prev) => !prev)}
-                    aria-label="Fotoğraf ekle"
-                    aria-haspopup="menu"
-                    aria-expanded={attachMenuOpen}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 ${
-                      isChatLocked || uploadingPhoto || compressingPhoto
-                        ? 'text-slate-400 dark:text-[#94A3B8]/40 cursor-not-allowed'
-                        : attachMenuOpen
-                          ? 'bg-cyan-50 dark:bg-[#00E5FF]/15 text-cyan-700 dark:text-[#00E5FF] cursor-pointer'
-                          : 'hover:bg-slate-100 dark:hover:bg-white/[0.08] text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white cursor-pointer'
-                    }`}
-                  >
-                    <Camera className="w-[19px] h-[19px]" strokeWidth={2.1} />
-                  </button>
-                </div>
-
                 {/* Auto-growing Textarea (1 to 4 lines, 16px prevents iOS Safari auto-zoom) */}
                 <textarea
                   ref={textareaRef}
@@ -1516,16 +1144,10 @@ export function ChatScreen({
                     }
                   }}
                   onBlur={() => onStopTyping?.(activeMatch.id)}
-                  disabled={isChatLocked || uploadingPhoto}
-                  placeholder={
-                    isPeerSuspended
-                      ? 'Sohbet kilitlendi'
-                      : pendingPhoto
-                        ? 'Açıklama ekle (isteğe bağlı)...'
-                        : 'Mesaj yaz...'
-                  }
-                  aria-label={pendingPhoto ? 'Fotoğraf açıklaması ekle' : 'Mesaj yaz'}
-                  className="flex-1 min-w-0 max-h-[104px] bg-transparent py-2 px-1.5 text-[16px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
+                  disabled={isChatLocked || sendingMessage}
+                  placeholder={isPeerSuspended ? 'Sohbet kilitlendi' : 'Mesaj yaz...'}
+                  aria-label="Mesaj yaz"
+                  className="flex-1 min-w-0 max-h-[104px] bg-transparent py-2 px-1 text-[16px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
                 />
 
                 {/* Glowing Neon Send Button */}
@@ -1533,14 +1155,14 @@ export function ChatScreen({
                   type="submit"
                   data-testid="chat-send-btn"
                   disabled={!canSend}
-                  aria-label={pendingPhoto ? 'Fotoğraf gönder' : 'Mesaj gönder'}
+                  aria-label="Mesaj gönder"
                   className={`w-10 h-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
                     canSend
                       ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white cursor-pointer'
                       : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-[#64748B] cursor-not-allowed'
                   }`}
                 >
-                  {uploadingPhoto ? (
+                  {sendingMessage ? (
                     <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} />
                   ) : (
                     <Send className="w-4 h-4 -ml-0.5" strokeWidth={2.3} />
@@ -1550,37 +1172,6 @@ export function ChatScreen({
             </>
           )}
         </footer>
-
-        {/* Full-Screen Photo Lightbox Modal */}
-        {lightboxImageUrl && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Tam ekran fotoğraf görünümü"
-            data-testid="chat-photo-lightbox"
-            onClick={() => setLightboxImageUrl(null)}
-            className="fixed inset-0 z-[120] bg-black/92 backdrop-blur-sm flex items-center justify-center p-4 animate-toast-enter"
-          >
-            <button
-              type="button"
-              data-testid="chat-lightbox-close"
-              onClick={(e) => {
-                e.stopPropagation();
-                setLightboxImageUrl(null);
-              }}
-              aria-label="Fotoğraf görünümünü kapat"
-              className="fixed top-[calc(env(safe-area-inset-top)+14px)] right-4 z-[125] w-10 h-10 rounded-full bg-white/14 hover:bg-white/24 border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer shadow-none"
-            >
-              <X className="w-5 h-5" strokeWidth={2.3} />
-            </button>
-            <img
-              src={lightboxImageUrl}
-              alt="Tam ekran sohbet fotoğrafı"
-              onClick={(e) => e.stopPropagation()}
-              className="max-w-full max-h-[86dvh] w-auto h-auto object-contain rounded-2xl border border-white/10 shadow-none"
-            />
-          </div>
-        )}
 
         {/* End Chat Confirmation Modal */}
         {endChatModalOpen && (

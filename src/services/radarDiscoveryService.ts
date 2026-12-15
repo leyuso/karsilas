@@ -4,6 +4,7 @@ import type {
   IntentFilter,
   IntentId,
   NearbyProfileRecord,
+  RadarScope,
   RadiusMeters,
 } from '../types/radar';
 import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService';
@@ -51,12 +52,15 @@ export interface RawSupabaseProfileRow {
   selective_visibility?: boolean | null;
   theme?: string | null;
   distance_band?: string | null;
+  radar_scope?: string | null;
   radar_radius?: number | string | null;
   radius_meters?: number | string | null;
   last_seen?: string | null;
   last_seen_at?: string | null;
   visible_until?: string | null;
   is_online?: boolean | null;
+  is_frozen?: boolean | null;
+  onboarding_completed?: boolean | null;
 }
 
 export const DISTANCE_BAND_RANK: Record<DistanceBand, number> = {
@@ -118,6 +122,68 @@ export function distanceBandToLegacyMeters(band: DistanceBand): RadiusMeters {
 
 export function getDistanceBandLabel(band?: unknown): string {
   return DISTANCE_BAND_LABELS[normalizeDistanceBand(band)];
+}
+
+export function normalizeRadarScope(raw?: unknown): RadarScope {
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    if (clean === 'near_500m' || clean === '500m' || clean === 'very_close' || clean === 'nearby') {
+      return 'near_500m';
+    }
+    if (clean === 'near_5km' || clean === '5km' || clean === 'area') {
+      return 'near_5km';
+    }
+    if (clean === 'turkey' || clean === 'tr' || clean === 'turkiye' || clean === 'türkiye') {
+      return 'turkey';
+    }
+  }
+  return 'near_500m';
+}
+
+export function radarScopeToRadiusMeters(scope: RadarScope): number {
+  switch (scope) {
+    case 'near_5km':
+      return 5000;
+    case 'turkey':
+      return 2000000;
+    case 'near_500m':
+    default:
+      return 500;
+  }
+}
+
+export function formatRadarDistanceLabel(params: {
+  distanceMeters?: number | null;
+  district?: string | null;
+  scope?: RadarScope;
+  fallbackBand?: DistanceBand;
+}): string {
+  const { distanceMeters, district, scope = 'near_500m', fallbackBand } = params;
+  if (typeof distanceMeters === 'number' && Number.isFinite(distanceMeters) && distanceMeters >= 0) {
+    if (distanceMeters < 1000) {
+      const rounded = Math.max(10, Math.round(distanceMeters / 10) * 10);
+      return `${rounded} m`;
+    }
+    const km = (distanceMeters / 1000).toFixed(1).replace(/\.0$/, '');
+    return `${km} km`;
+  }
+  const cleanDistrict = (district ?? '').trim();
+  if (scope === 'turkey') {
+    return cleanDistrict || 'Türkiye Geneli';
+  }
+  if (cleanDistrict) return cleanDistrict;
+  return getDistanceBandLabel(fallbackBand);
+}
+
+export function isBlindZoneError(message?: string | null): boolean {
+  if (!message) return false;
+  const lower = message.toLocaleLowerCase('tr-TR');
+  return (
+    lower.includes('in_blind_zone') ||
+    lower.includes('blind_zone') ||
+    lower.includes('kör bölge') ||
+    lower.includes('kor bolge')
+  );
 }
 
 export function isRadarClosedError(message?: string | null): boolean {
@@ -215,15 +281,23 @@ export interface NearbyUserRpcRow {
   category?: string | null;
   avatar_id?: string | null;
   avatar_url?: string | null;
+  cover_photo?: string | null;
   photos?: string[] | string | null;
   distance_band?: string | null;
+  distance_meters?: number | string | null;
+  is_online?: boolean | null;
   last_seen?: string | null;
+  last_seen_at?: string | null;
   updated_at?: string | null;
   visible_until?: string | null;
   location_name?: string | null;
   district?: string | null;
+  has_chatted_before?: boolean | null;
+  previous_chat_notice?: string | null;
+  in_blind_zone?: boolean | null;
   get_nearby_active_users?: NearbyUserRpcRow | null;
   get_nearby_profiles?: NearbyUserRpcRow | null;
+  get_nearby_radar_profiles?: NearbyUserRpcRow | null;
 }
 
 /**
@@ -480,11 +554,13 @@ export function mapNearbyUsersRpcRows(
   options: {
     currentUserId?: string;
     requestedBand?: DistanceBand;
+    requestedScope?: RadarScope;
     profileById?: Map<string, RawSupabaseProfileRow>;
     nowMs?: number;
   } = {}
 ): NearbyProfileRecord[] {
   const nowMs = options.nowMs ?? Date.now();
+  const scope: RadarScope = options.requestedScope ?? 'near_500m';
   const seenIds = new Set<string>();
   const mapped: NearbyProfileRecord[] = [];
 
@@ -492,15 +568,20 @@ export function mapNearbyUsersRpcRows(
     const row =
       rawEntry &&
       typeof rawEntry === 'object' &&
-      rawEntry.get_nearby_profiles &&
-      typeof rawEntry.get_nearby_profiles === 'object'
-        ? rawEntry.get_nearby_profiles
+      rawEntry.get_nearby_radar_profiles &&
+      typeof rawEntry.get_nearby_radar_profiles === 'object'
+        ? rawEntry.get_nearby_radar_profiles
         : rawEntry &&
             typeof rawEntry === 'object' &&
-            rawEntry.get_nearby_active_users &&
-            typeof rawEntry.get_nearby_active_users === 'object'
-          ? rawEntry.get_nearby_active_users
-          : rawEntry;
+            rawEntry.get_nearby_profiles &&
+            typeof rawEntry.get_nearby_profiles === 'object'
+          ? rawEntry.get_nearby_profiles
+          : rawEntry &&
+              typeof rawEntry === 'object' &&
+              rawEntry.get_nearby_active_users &&
+              typeof rawEntry.get_nearby_active_users === 'object'
+            ? rawEntry.get_nearby_active_users
+            : rawEntry;
     if (!row || typeof row !== 'object') continue;
 
     const uid = String(row.user_id ?? row.id ?? '').trim();
@@ -511,11 +592,12 @@ export function mapNearbyUsersRpcRows(
 
     const enriched = options.profileById?.get(uid);
     const displayName =
-      (row.nickname ?? '').trim() ||
-      (row.full_name ?? '').trim() ||
       (row.display_name ?? '').trim() ||
-      (enriched?.nickname ?? '').trim() ||
+      (row.full_name ?? '').trim() ||
+      (row.nickname ?? '').trim() ||
+      (enriched?.display_name ?? '').trim() ||
       (enriched?.full_name ?? '').trim() ||
+      (enriched?.nickname ?? '').trim() ||
       'Kullanıcı';
 
     const profession =
@@ -523,24 +605,50 @@ export function mapNearbyUsersRpcRows(
       (enriched?.profession ?? '').trim() ||
       undefined;
 
-    const distanceBand = normalizeDistanceBand(row.distance_band ?? options.requestedBand ?? 'nearby');
+    const rawDistanceMeters = parseNumericField(row.distance_meters);
+    const distanceMeters =
+      rawDistanceMeters !== null && rawDistanceMeters >= 0 ? rawDistanceMeters : null;
+
+    const distanceBand = row.distance_band
+      ? normalizeDistanceBand(row.distance_band)
+      : distanceMeters !== null
+        ? radiusToDistanceBand(distanceMeters)
+        : normalizeDistanceBand(options.requestedBand ?? 'nearby');
+
+    const districtLabel =
+      (row.district ?? '').trim() ||
+      (row.location_name ?? '').trim() ||
+      (enriched?.district ?? '').trim() ||
+      (enriched?.location_name ?? '').trim() ||
+      '';
+
+    const formattedDistanceLabel =
+      distanceMeters !== null || options.requestedScope
+        ? formatRadarDistanceLabel({
+            distanceMeters,
+            district: districtLabel,
+            scope,
+            fallbackBand: distanceBand,
+          })
+        : getDistanceBandLabel(distanceBand);
 
     const gender = normalizeProfileGender(row.gender ?? enriched?.gender);
     const defaultAvatarSrc = getDefaultAvatarForGender(gender).src;
 
     const activePreset =
+      findPresetAvatar(row.cover_photo) ??
       findPresetAvatar(row.avatar_url) ??
       findPresetAvatar(row.avatar_id) ??
       findPresetAvatar(enriched?.avatar_url) ??
       findPresetAvatar(enriched?.avatar_id);
 
-    const rpcUrls = sanitizeProfilePhotoUrls(row.photos, row.avatar_url);
+    const rpcUrls = sanitizeProfilePhotoUrls(row.photos, row.cover_photo ?? row.avatar_url);
     const enrichedUrls = sanitizeProfilePhotoUrls(enriched?.photos, enriched?.avatar_url);
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
     const visualCandidates = activePreset
       ? [activePreset.src]
-      : [row.avatar_url, ...rpcUrls, enriched?.avatar_url, ...enrichedUrls];
+      : [row.cover_photo, row.avatar_url, ...rpcUrls, enriched?.avatar_url, ...enrichedUrls];
 
     for (const candidate of visualCandidates) {
       const resolved = resolveAvatarUrl(candidate);
@@ -582,17 +690,23 @@ export function mapNearbyUsersRpcRows(
     const intent: IntentId = parsedCategory ?? 'coffee';
 
     const liveNote =
-      (row.bio ?? '').trim() ||
       (row.status_note ?? '').trim() ||
-      (enriched?.bio ?? '').trim() ||
+      (row.bio ?? '').trim() ||
       (enriched?.status_note ?? '').trim() ||
+      (enriched?.bio ?? '').trim() ||
       '';
 
-    const recencyIso = row.last_seen ?? row.updated_at;
+    const recencyIso = row.last_seen_at ?? row.last_seen ?? row.updated_at ?? null;
     const updatedMs = recencyIso ? Date.parse(recencyIso) : NaN;
     const sessionExpiresAt = Number.isFinite(updatedMs)
       ? updatedMs + PRESENCE_ACTIVE_WINDOW_MS
       : nowMs + PRESENCE_ACTIVE_WINDOW_MS;
+
+    const hasChattedBefore = Boolean(row.has_chatted_before);
+    const previousChatNotice =
+      typeof row.previous_chat_notice === 'string' && row.previous_chat_notice.trim().length > 0
+        ? row.previous_chat_notice.trim()
+        : null;
 
     mapped.push({
       id: uid,
@@ -608,14 +722,16 @@ export function mapNearbyUsersRpcRows(
       isVerified: true,
       status: 'active',
       distanceBand,
-      serverDistanceMeters: distanceBandToLegacyMeters(distanceBand),
+      distanceMeters,
+      formattedDistanceLabel,
+      serverDistanceMeters:
+        distanceMeters !== null ? Math.round(distanceMeters) : distanceBandToLegacyMeters(distanceBand),
       fromNearbyRpc: true,
-      areaLabel:
-        (row.location_name ?? '').trim() ||
-        (row.district ?? '').trim() ||
-        (enriched?.location_name ?? '').trim() ||
-        (enriched?.district ?? '').trim() ||
-        'Yakın Çevre',
+      areaLabel: districtLabel || (scope === 'turkey' ? 'Türkiye Geneli' : 'Yakın Çevre'),
+      isOnline: typeof row.is_online === 'boolean' ? row.is_online : undefined,
+      lastSeenAt: recencyIso,
+      hasChattedBefore,
+      previousChatNotice,
       sessionExpiresAt,
       willMutualMatch: false,
       icebreakers: [],
@@ -628,11 +744,15 @@ export function mapNearbyUsersRpcRows(
     });
   }
 
-  return mapped.sort(
-    (a, b) =>
+  return mapped.sort((a, b) => {
+    if (typeof a.distanceMeters === 'number' && typeof b.distanceMeters === 'number') {
+      return a.distanceMeters - b.distanceMeters;
+    }
+    return (
       DISTANCE_BAND_RANK[a.distanceBand ?? 'nearby'] -
       DISTANCE_BAND_RANK[b.distanceBand ?? 'nearby']
-  );
+    );
+  });
 }
 
 export type NearbyCountPermissionState = 'unknown' | 'granted' | 'prompt' | 'denied';

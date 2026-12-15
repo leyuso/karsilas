@@ -3,12 +3,17 @@ import { describe, it } from 'node:test';
 import {
   computeUnreadNotificationCount,
   dedupeAndPrependNotification,
+  filterNotificationsExcludingBlocked,
   formatRelativeTurkishTime,
   getCountdownWarningThreshold,
   isInAppNotificationVisible,
   mapNotificationRowWithProfile,
   truncateNotificationBody,
 } from './notificationService';
+import {
+  buildBlockedUsersSummary,
+  resolveBlockedUserDisplayName,
+} from './betaSupabaseService';
 import { mapSupabaseAuthError } from './authService';
 import type { AppNotification } from '../types/radar';
 
@@ -148,4 +153,100 @@ describe('notificationService — real-time notifications, Turkish timestamps & 
     );
     assert.ok(mapSupabaseAuthError(undefined).includes('tekrar dene'));
   });
+
+  it('immediately removes blocked user notifications and drops unread badge count to 0', () => {
+    const blockedActorId = 'user-asli-123';
+    const otherActorId = 'user-can-456';
+
+    const list: AppNotification[] = [
+      {
+        id: 'n-blocked-1',
+        userId: 'u-me',
+        actorId: blockedActorId,
+        type: 'meetup_request',
+        title: 'Yeni Tanışma İsteği',
+        body: 'Aslı seninle tanışmak istedi.',
+        status: 'pending',
+        isRead: false,
+        createdAt: '2026-06-01T12:00:00.000Z',
+      },
+      {
+        id: 'n-blocked-2',
+        userId: 'u-me',
+        actorId: blockedActorId,
+        type: 'match',
+        title: 'Yeni Eşleşme',
+        body: 'Aslı ile eşleştin!',
+        status: 'info',
+        isRead: false,
+        createdAt: '2026-06-01T11:55:00.000Z',
+      },
+      {
+        id: 'n-other-read',
+        userId: 'u-me',
+        actorId: otherActorId,
+        type: 'match',
+        title: 'Yeni Eşleşme',
+        body: 'Can ile eşleştin!',
+        status: 'info',
+        isRead: true,
+        createdAt: '2026-06-01T11:50:00.000Z',
+      },
+      {
+        id: 'n-system',
+        userId: 'u-me',
+        actorId: null,
+        type: 'countdown_warning',
+        title: 'Süre uyarısı',
+        body: 'Son 5 dakika',
+        status: 'info',
+        isRead: true,
+        createdAt: '2026-06-01T11:45:00.000Z',
+      },
+    ];
+
+    assert.equal(computeUnreadNotificationCount(list), 2);
+
+    const cleaned = filterNotificationsExcludingBlocked(list, [blockedActorId]);
+    assert.equal(cleaned.length, 2);
+    assert.deepEqual(
+      cleaned.map((n) => n.id),
+      ['n-other-read', 'n-system']
+    );
+    assert.equal(computeUnreadNotificationCount(cleaned), 0);
+  });
+
+  it('resolves actual blocked user display names and avatars even after removal from active radar/matches', () => {
+    assert.equal(
+      resolveBlockedUserDisplayName({ display_name: 'Aslı', nickname: null }),
+      'Aslı'
+    );
+    assert.equal(
+      resolveBlockedUserDisplayName({ nickname: 'Mert', display_name: 'Mert K.' }),
+      'Mert'
+    );
+    assert.equal(resolveBlockedUserDisplayName(null, 'Deniz'), 'Deniz');
+    assert.equal(resolveBlockedUserDisplayName(null, null), 'Engellenen Kullanıcı');
+
+    const summary = buildBlockedUsersSummary(
+      ['u-asli', 'u-unknown'],
+      {
+        'u-asli': {
+          id: 'u-asli',
+          displayName: 'Aslı',
+          avatarUrl: 'https://cdn.example.com/asli.jpg',
+          areaLabel: 'Kadıköy',
+        },
+      },
+      [],
+      []
+    );
+
+    assert.equal(summary.length, 2);
+    assert.equal(summary[0].displayName, 'Aslı');
+    assert.equal(summary[0].avatarUrl, 'https://cdn.example.com/asli.jpg');
+    assert.equal(summary[0].areaLabel, 'Kadıköy');
+    assert.equal(summary[1].displayName, 'Engellenen Kullanıcı');
+  });
 });
+

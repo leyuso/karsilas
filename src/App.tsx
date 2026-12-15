@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, MessageCircle, Radio, RotateCcw, User, X } from 'lucide-react';
 import type {
+  AccountGateState,
   AppNotification,
   AppTab,
   BlindZone,
@@ -11,6 +12,7 @@ import type {
   LiveGpsCoordinate,
   MatchThread,
   NearbyProfileRecord,
+  RadarScope,
   ReportCategoryId,
   TopBannerNotification,
 } from './types/radar';
@@ -67,29 +69,35 @@ import {
   addBlindZoneInSupabase,
   blockAndReportUserInSupabase,
   blockUserInSupabase,
+  buildBlockedUsersSummary,
+  checkMyAccountStatusRpc,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
   deleteBlindZoneInSupabase,
   endMatchChatInSupabase,
   ensureUserProfileUpsert,
   fetchActiveMatchesFromSupabase,
+  fetchAllBlockedPeerIdsFromSupabase,
   fetchBlindZonesFromSupabase,
-  fetchBlockedUserIdsFromSupabase,
+  fetchBlockedUsersFromSupabase,
   fetchMatchMessagesFromSupabase,
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
   fetchUserProfileFromSupabase,
+  type BlockedUserRecord,
   handleChatExtensionRpc,
   joinMatchChatRpc,
   markIncomingMessagesReadInSupabase,
   patchUserProfileFieldsInSupabase,
   reportUserInSupabase,
   sendMessageToSupabase,
+  setAccountFrozenRpc,
   setRadarVisibilityRpc,
   skipRadarProfileInSupabase,
   swipeUserRpc,
   unblockUserInSupabase,
   undoLastPassInSupabase,
+  updateRadarScopeInSupabase,
   updateUserLocationRpc,
   updateUserOnlinePresenceInSupabase,
   updateUserProfileInSupabase,
@@ -107,10 +115,7 @@ import {
   mergeRealtimeMessageRow,
   reconcileOptimisticMessage,
 } from './services/chatRealtimeService';
-import {
-  formatChatListLastMessagePreview,
-  sanitizeChatImageUrl,
-} from './services/chatPhotoService';
+import { formatChatListLastMessagePreview } from './services/chatPhotoService';
 import {
   CHAT_REPORT_REASONS,
   type ChatReportReasonId,
@@ -123,11 +128,13 @@ import {
   normalizeDistanceBand,
   normalizeProfileGender,
   normalizeProfileIntent,
+  normalizeRadarScope,
   resolveAvatarUrl,
   sanitizeProfilePhotoUrls,
   type NearbyCountPermissionState,
 } from './services/radarDiscoveryService';
 import { AuthScreen } from './components/AuthScreen';
+import { FrozenAccountScreen } from './components/FrozenAccountScreen';
 import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
 import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
 import { ProfilePhotoSetupScreen } from './components/ProfilePhotoSetupScreen';
@@ -172,6 +179,7 @@ import {
   enrichSingleNotificationRow,
   ensureMatchOnAcceptRequest,
   fetchNotificationsFromSupabase,
+  filterNotificationsExcludingBlocked,
   getCountdownWarningThreshold,
   isInAppNotificationVisible,
   markAllNotificationsReadInSupabase,
@@ -298,6 +306,7 @@ export default function App() {
   );
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [accountGateState, setAccountGateState] = useState<AccountGateState>('ACTIVE');
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
   const isSigningUpRef = useRef<boolean>(false);
   const [user, setUser] = useState<CurrentUserProfile>(() => createEmptyUserProfile());
@@ -311,11 +320,13 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
   const [distanceBand, setDistanceBand] = useState<DistanceBand>('nearby');
+  const [radarScope, setRadarScope] = useState<RadarScope>('near_500m');
   const [selectiveVisibilityEnabled, setSelectiveVisibilityEnabled] = useState<boolean>(() =>
     loadSelectiveVisibilityPref()
   );
   const [blindZones, setBlindZones] = useState<BlindZone[]>([]);
   const [serverBlindZoneLabel, setServerBlindZoneLabel] = useState<string | null>(null);
+  const [serverInBlindZone, setServerInBlindZone] = useState<boolean>(false);
 
   const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
@@ -332,6 +343,8 @@ export default function App() {
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const blockedIdsRef = useRef<string[]>(blockedIds);
   blockedIdsRef.current = blockedIds;
+  const [blockedUserRecords, setBlockedUserRecords] = useState<Record<string, BlockedUserRecord>>({});
+  const blockedPeerIdsRef = useRef<string[]>([]);
   const [showPushOptInModal, setShowPushOptInModal] = useState<boolean>(false);
   const [pushSyncVersion, setPushSyncVersion] = useState<number>(0);
 
@@ -391,6 +404,8 @@ export default function App() {
   liveCoordsRef.current = liveCoords;
   const distanceBandRef = useRef<DistanceBand>(distanceBand);
   distanceBandRef.current = distanceBand;
+  const radarScopeRef = useRef<RadarScope>(radarScope);
+  radarScopeRef.current = radarScope;
   const intentFilterRef = useRef<IntentFilter>(intentFilter);
   intentFilterRef.current = intentFilter;
   const isVisibleRef = useRef<boolean>(isVisible);
@@ -399,6 +414,7 @@ export default function App() {
     ok: boolean;
     throttled?: boolean;
     radarClosed?: boolean;
+    inBlindZone?: boolean;
     error?: string;
   }> | null>(null);
   const nearbyRefreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -428,6 +444,7 @@ export default function App() {
       authLoading ||
       passwordRecoveryMode ||
       pendingPhotoSetup ||
+      accountGateState !== 'ACTIVE' ||
       !user.onboardingCompleted
     ) {
       setShowPushOptInModal(false);
@@ -461,6 +478,7 @@ export default function App() {
     authLoading,
     passwordRecoveryMode,
     pendingPhotoSetup,
+    accountGateState,
     user.onboardingCompleted,
   ]);
 
@@ -602,22 +620,62 @@ export default function App() {
       }
 
       setNotificationsLoading(true);
-      const [profileRow, zones, activeMatches, loadedNotifications, loadedBlockedIds] =
-        await Promise.all([
-          fetchUserProfileFromSupabase(supabaseUid),
-          fetchBlindZonesFromSupabase(supabaseUid),
-          fetchActiveMatchesFromSupabase(supabaseUid),
-          fetchNotificationsFromSupabase(supabaseUid),
-          fetchBlockedUserIdsFromSupabase(supabaseUid),
-        ]);
+      const [
+        accountStatus,
+        profileRow,
+        zones,
+        activeMatches,
+        loadedNotifications,
+        loadedBlockedUsers,
+        loadedAllBlockedPeers,
+      ] = await Promise.all([
+        checkMyAccountStatusRpc(),
+        fetchUserProfileFromSupabase(supabaseUid),
+        fetchBlindZonesFromSupabase(supabaseUid),
+        fetchActiveMatchesFromSupabase(supabaseUid),
+        fetchNotificationsFromSupabase(supabaseUid),
+        fetchBlockedUsersFromSupabase(supabaseUid),
+        fetchAllBlockedPeerIdsFromSupabase(supabaseUid),
+      ]);
       setNotificationsLoading(false);
+
+      const resolvedRadarScope = normalizeRadarScope(
+        accountStatus?.radar_scope ?? profileRow?.radar_scope
+      );
+      radarScopeRef.current = resolvedRadarScope;
+      setRadarScope(resolvedRadarScope);
+
+      const isServerFrozen =
+        accountStatus?.account_state === 'FROZEN' ||
+        accountStatus?.is_frozen === true ||
+        profileRow?.is_frozen === true;
+      const needsOnboardingFromServer =
+        accountStatus?.account_state === 'NOT_REGISTERED' ||
+        accountStatus?.account_state === 'ONBOARDING_REQUIRED' ||
+        accountStatus?.onboarding_completed === false;
+
+      if (isServerFrozen) {
+        setAccountGateState('FROZEN');
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        savePersistedVisibility(false);
+      } else if (needsOnboardingFromServer) {
+        setAccountGateState(
+          accountStatus?.account_state === 'NOT_REGISTERED'
+            ? 'NOT_REGISTERED'
+            : 'ONBOARDING_REQUIRED'
+        );
+      } else {
+        setAccountGateState('ACTIVE');
+      }
 
       if (profileRow) {
         const dbNickname =
-          (profileRow.nickname ?? '').trim() ||
-          (profileRow.full_name ?? '').trim() ||
           (profileRow.display_name ?? '').trim() ||
-          initialProfile.firstName;
+          (profileRow.full_name ?? '').trim() ||
+          (profileRow.nickname ?? '').trim() ||
+          initialProfile.firstName ||
+          'Kullanıcı';
         cacheUserNickname(supabaseUid, dbNickname);
 
         const dbGender = normalizeProfileGender(profileRow.gender) ?? initialProfile.gender;
@@ -659,6 +717,13 @@ export default function App() {
                 },
               ];
 
+        const resolvedOnboardingCompleted = needsOnboardingFromServer
+          ? false
+          : accountStatus?.onboarding_completed === true ||
+              profileRow.onboarding_completed === true
+            ? true
+            : initialProfile.onboardingCompleted;
+
         const hydratedProfile: CurrentUserProfile = {
           ...initialProfile,
           firstName: dbNickname,
@@ -673,12 +738,13 @@ export default function App() {
           liveNote: dbBio,
           selectedAvatarId: effectivePreset?.id ?? null,
           photos: nextPhotos,
+          onboardingCompleted: resolvedOnboardingCompleted,
         };
         userRef.current = hydratedProfile;
         setUser(hydratedProfile);
 
         // Hydrate server visibility state cleanly (indefinite On/Off toggle)
-        if (typeof profileRow.is_visible === 'boolean') {
+        if (!isServerFrozen && typeof profileRow.is_visible === 'boolean') {
           isVisibleRef.current = profileRow.is_visible;
           setIsVisible(profileRow.is_visible);
           savePersistedVisibility(profileRow.is_visible);
@@ -715,16 +781,51 @@ export default function App() {
             ? { themePreference: parseThemePreference(profileRow.theme) }
             : {}),
         });
+      } else if (needsOnboardingFromServer) {
+        const fallbackOnboardingProfile: CurrentUserProfile = {
+          ...initialProfile,
+          firstName: initialProfile.firstName || 'Kullanıcı',
+          onboardingCompleted: false,
+        };
+        userRef.current = fallbackOnboardingProfile;
+        setUser(fallbackOnboardingProfile);
       }
 
       if (zones) setBlindZones(zones);
       if (activeMatches) {
         setMatches((prev) => mergeMatchesPreservingMessages(prev, activeMatches));
       }
-      if (loadedNotifications) setNotifications(loadedNotifications);
-      if (loadedBlockedIds) {
-        blockedIdsRef.current = loadedBlockedIds;
-        setBlockedIds(loadedBlockedIds);
+      const loadedBlockedIds = loadedBlockedUsers ? loadedBlockedUsers.map((u) => u.id) : null;
+      const mergedBlockedPeers = Array.from(
+        new Set([...(loadedBlockedIds ?? []), ...loadedAllBlockedPeers])
+      );
+      blockedPeerIdsRef.current = mergedBlockedPeers;
+
+      if (loadedNotifications) {
+        setNotifications(
+          filterNotificationsExcludingBlocked(loadedNotifications, mergedBlockedPeers)
+        );
+      }
+      if (loadedBlockedUsers) {
+        const ids = loadedBlockedUsers.map((u) => u.id);
+        blockedIdsRef.current = ids;
+        setBlockedIds(ids);
+        setBlockedUserRecords((prev) => {
+          const next = { ...prev };
+          for (const rec of loadedBlockedUsers) {
+            const existing = prev[rec.id];
+            next[rec.id] = {
+              ...rec,
+              displayName:
+                rec.displayName !== 'Engellenen Kullanıcı'
+                  ? rec.displayName
+                  : (existing?.displayName ?? rec.displayName),
+              avatarUrl: rec.avatarUrl ?? existing?.avatarUrl ?? null,
+              areaLabel: rec.areaLabel || existing?.areaLabel || '',
+            };
+          }
+          return next;
+        });
       }
     },
     [setThemePreference]
@@ -800,6 +901,8 @@ export default function App() {
         lastAuthHydratedRef.current = null;
         setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
+        setAccountGateState('ACTIVE');
+        setServerInBlindZone(false);
         setAuthSession(null);
         setIsVisible(false);
         savePersistedVisibility(false);
@@ -1003,14 +1106,20 @@ export default function App() {
     [showToast]
   );
 
-  // 2. Hardened V2 Location Upload via `update_user_location({ p_lat, p_lng })`
+  // 2. Hardened Location Upload via `update_user_location({ p_lat, p_lng })`
   // Strictly gated on isVisibleRef.current (NEVER writes when radar is OFF), deduped with in-flight lock,
   // and silently accepts `{ ok: true, throttled: true }` as success.
   const pushUserLocationToServer = useCallback(
     async (
       coordOverride?: LiveGpsCoordinate,
       options?: { force?: boolean; silent?: boolean }
-    ): Promise<{ ok: boolean; throttled?: boolean; radarClosed?: boolean; error?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      throttled?: boolean;
+      radarClosed?: boolean;
+      inBlindZone?: boolean;
+      error?: string;
+    }> => {
       if (!isVisibleRef.current) {
         return { ok: false, radarClosed: true };
       }
@@ -1036,6 +1145,11 @@ export default function App() {
 
       const task = (async () => {
         const res = await updateUserLocationRpc({ lat: target.lat, lng: target.lng });
+        if (res.inBlindZone) {
+          setServerInBlindZone(true);
+          setProfiles([]);
+          return res;
+        }
         if (res.radarClosed) {
           forceRadarOffFromServer(
             options?.silent ? undefined : 'Radar kapalı · Konumun gizli tutuluyor.'
@@ -1043,9 +1157,10 @@ export default function App() {
           return res;
         }
         if (res.ok) {
+          setServerInBlindZone(false);
           lastLocationUploadRef.current = { lat: target.lat, lng: target.lng, at: Date.now() };
         } else if (!options?.silent && res.error) {
-          showToast(`Konum güncellenemedi: ${res.error}`);
+          showToast(res.error);
         }
         return res;
       })().finally(() => {
@@ -1058,19 +1173,30 @@ export default function App() {
     [forceRadarOffFromServer, showToast]
   );
 
-  // 3b. Nearby Active Users Count via hardened `get_nearby_profiles({ p_band })` (only when visible)
+  // 3b. Nearby Active Users Count via hardened `get_nearby_radar_profiles` (only when visible)
   const refreshNearbyActiveCount = useCallback(
-    async (options?: { bandOverride?: DistanceBand }) => {
+    async (options?: { bandOverride?: DistanceBand; scopeOverride?: RadarScope }) => {
       const uid = userRef.current.id || authSession?.userId;
       if (!uid || !isVisibleRef.current) return;
 
       const activeBand = options?.bandOverride ?? distanceBandRef.current;
+      const activeScope = options?.scopeOverride ?? radarScopeRef.current;
+      const currentCoords = liveCoordsRef.current;
       const res = await fetchNearbyActiveUsersCountRpc({
         currentUserId: uid,
+        lat: currentCoords?.lat,
+        lng: currentCoords?.lng,
         band: activeBand,
+        scope: activeScope,
+        category: intentFilterRef.current,
         blockedIds: blockedIdsRef.current,
       });
 
+      if (res.inBlindZone) {
+        setServerInBlindZone(true);
+        setNearbyActiveCount(0);
+        return;
+      }
       if (res.radarClosed) {
         forceRadarOffFromServer();
         return;
@@ -1082,7 +1208,7 @@ export default function App() {
     [authSession?.userId, forceRadarOffFromServer]
   );
 
-  // 3. Live Nearby User Discovery via hardened `get_nearby_profiles({ p_band })` (deduped + debounced)
+  // 3. Live Nearby User Discovery via hardened `get_nearby_radar_profiles` (deduped + debounced)
   const refreshNearbyProfiles = useCallback(
     async (options?: {
       coords?: LiveGpsCoordinate;
@@ -1090,6 +1216,8 @@ export default function App() {
       forceLocationUpload?: boolean;
       force?: boolean;
       bandOverride?: DistanceBand;
+      scopeOverride?: RadarScope;
+      categoryOverride?: IntentFilter;
     }) => {
       const uid = userRef.current.id || authSession?.userId;
       if (!isVisibleRef.current || !uid) return;
@@ -1104,6 +1232,9 @@ export default function App() {
       }
 
       const activeBand = options?.bandOverride ?? distanceBandRef.current;
+      const activeScope = options?.scopeOverride ?? radarScopeRef.current;
+      const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
+      const activeCoords = options?.coords ?? liveCoordsRef.current;
 
       const task = (async () => {
         if (options?.syncOwnFirst) {
@@ -1111,21 +1242,36 @@ export default function App() {
             force: options?.forceLocationUpload,
             silent: true,
           });
-          if (locRes.radarClosed) return;
+          if (locRes.radarClosed || locRes.inBlindZone) return;
         }
 
         const res = await fetchNearbyUsersViaRpc({
           currentUserId: uid,
+          lat: activeCoords?.lat,
+          lng: activeCoords?.lng,
           band: activeBand,
+          scope: activeScope,
+          category: activeCategory,
         });
 
         lastNearbyRefreshAtRef.current = Date.now();
+
+        if (res.inBlindZone) {
+          setServerInBlindZone(true);
+          setProfiles([]);
+          setNearbyActiveCount(0);
+          return;
+        }
+        setServerInBlindZone(false);
 
         if (res.radarClosed) {
           forceRadarOffFromServer();
           return;
         }
         if (res.error) {
+          if (options?.force) {
+            showToast(res.error);
+          }
           return;
         }
 
@@ -1141,7 +1287,32 @@ export default function App() {
       nearbyRefreshInFlightRef.current = task;
       return task;
     },
-    [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer]
+    [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer, showToast]
+  );
+
+  const handleSelectRadarScope = useCallback(
+    async (nextScope: RadarScope) => {
+      const normalized = normalizeRadarScope(nextScope);
+      radarScopeRef.current = normalized;
+      setRadarScope(normalized);
+
+      const uid = userRef.current.id || authSession?.userId;
+      if (isAuthenticated && uid) {
+        const saveRes = await updateRadarScopeInSupabase(uid, normalized);
+        if (!saveRes.ok && saveRes.error) {
+          showToast(saveRes.error);
+        }
+      }
+
+      if (isVisibleRef.current) {
+        await refreshNearbyProfiles({
+          force: true,
+          syncOwnFirst: false,
+          scopeOverride: normalized,
+        });
+      }
+    },
+    [authSession?.userId, isAuthenticated, refreshNearbyProfiles, showToast]
   );
 
   const syncGpsCoordinate = useCallback(
@@ -1444,9 +1615,15 @@ export default function App() {
         });
       }
 
-      void fetchNotificationsFromSupabase(currentUid).then((freshNotifs) => {
-        if (freshNotifs) setNotifications(freshNotifs);
-      });
+      void fetchNotificationsFromSupabase(currentUid, blockedPeerIdsRef.current).then(
+        (freshNotifs) => {
+          if (freshNotifs) {
+            setNotifications(
+              filterNotificationsExcludingBlocked(freshNotifs, blockedPeerIdsRef.current)
+            );
+          }
+        }
+      );
 
       if (isVisibleRef.current && activeTabRef.current === 'radar') {
         void refreshNearbyProfiles({ syncOwnFirst: true, forceLocationUpload: false });
@@ -1571,7 +1748,6 @@ export default function App() {
       if (!row?.id || !row.match_id) return;
 
       const body = String(row.body ?? '');
-      const imageUrl = sanitizeChatImageUrl(row.image_url);
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
       const scamScan = body ? detectScamOrOffPlatformContent(body) : { detected: false };
@@ -1586,7 +1762,7 @@ export default function App() {
             id: String(row.id),
             senderId: String(row.sender_id ?? ''),
             text: body,
-            imageUrl,
+            imageUrl: null,
             createdAt: safeCreatedAt,
             deliveredAt:
               row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
@@ -1624,9 +1800,7 @@ export default function App() {
         if (notifPrefsRef.current.messages) {
           triggerBrowserNotification(
             'Yeni Mesaj',
-            imageUrl
-              ? '30 dakikalık sohbetinden yeni bir fotoğraf geldi.'
-              : '30 dakikalık sohbetinden yeni bir mesaj var.',
+            '30 dakikalık sohbetinden yeni bir mesaj var.',
             `msg-${row.id || Date.now()}`
           );
         }
@@ -2071,8 +2245,22 @@ export default function App() {
         const raw = payload.new as RawNotificationRow | undefined;
         if (!raw?.id || raw.user_id !== currentUid) return;
         if (!isInAppNotificationVisible(raw)) return;
+        const actorId = raw.actor_id ? String(raw.actor_id).trim() : '';
+        if (
+          actorId &&
+          (blockedIdsRef.current.includes(actorId) || blockedPeerIdsRef.current.includes(actorId))
+        ) {
+          return;
+        }
 
         void enrichSingleNotificationRow(raw).then((enriched) => {
+          if (
+            enriched.actorId &&
+            (blockedIdsRef.current.includes(enriched.actorId) ||
+              blockedPeerIdsRef.current.includes(enriched.actorId))
+          ) {
+            return;
+          }
           setNotifications((prev) => dedupeAndPrependNotification(prev, enriched));
 
           const category =
@@ -2273,6 +2461,7 @@ export default function App() {
   const handleCompleteOnboarding = async (completedUser: CurrentUserProfile) => {
     userRef.current = completedUser;
     setUser(completedUser);
+    setAccountGateState('ACTIVE');
     cacheUserNickname(completedUser.id, completedUser.firstName);
     if (isAuthenticated) {
       const chosenPreset = findPresetAvatar(completedUser.selectedAvatarId);
@@ -2288,7 +2477,7 @@ export default function App() {
         avatarId: chosenPreset ? chosenPreset.id : null,
         avatarUrl: chosenPreset
           ? formatPresetAvatarValue(chosenPreset.id)
-          : completedUser.photos[0]?.src,
+          : completedUser.photos?.[0]?.src,
         radiusMeters: distanceBandToLegacyMeters(distanceBandRef.current),
       });
       void triggerPostSignupLocationSync();
@@ -2492,7 +2681,17 @@ export default function App() {
       targetId: profileId,
       action: 'like',
     });
-    if (res.ok && res.matched) {
+    if (!res.ok || res.limitReached) {
+      setWavedIds((prev) => prev.filter((id) => id !== profileId));
+      showToast(
+        res.error ||
+          (res.limitReached
+            ? 'Günlük tanışma isteği limitine ulaştın. Yarın tekrar deneyebilirsin.'
+            : 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.')
+      );
+      return;
+    }
+    if (res.matched) {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([40, 30, 60]);
       }
@@ -2722,8 +2921,7 @@ export default function App() {
 
   const handleSendMessage = async (
     matchId: string,
-    text: string,
-    imageUrl?: string | null
+    text: string
   ): Promise<{ ok: boolean; error?: string }> => {
     const ts = Date.now();
     const targetMatch = matchesRef.current.find((m) => m.id === matchId);
@@ -2731,9 +2929,11 @@ export default function App() {
       return { ok: false, error: 'Aktif sohbet bulunamadı.' };
     }
 
-    const safeText = typeof text === 'string' ? text : '';
-    const safeImageUrl = sanitizeChatImageUrl(imageUrl);
-    const scamScan = safeText ? detectScamOrOffPlatformContent(safeText) : { detected: false };
+    const safeText = typeof text === 'string' ? text.trim() : '';
+    if (!safeText) {
+      return { ok: false, error: 'Boş mesaj gönderilemez.' };
+    }
+    const scamScan = detectScamOrOffPlatformContent(safeText);
 
     handleStopTyping(matchId);
 
@@ -2743,7 +2943,7 @@ export default function App() {
       id: tempId,
       senderId: senderUid,
       text: safeText,
-      imageUrl: safeImageUrl,
+      imageUrl: null,
       createdAt: ts,
       deliveredAt: null,
       isRead: false,
@@ -2767,7 +2967,6 @@ export default function App() {
       matchId,
       senderId: senderUid,
       body: safeText,
-      imageUrl: safeImageUrl,
     });
 
     if (!sent.ok) {
@@ -2778,12 +2977,9 @@ export default function App() {
             : match
         )
       );
-      showToast(
-        safeImageUrl
-          ? 'Fotoğraf gönderilemedi. Bağlantını kontrol et.'
-          : 'Mesaj gönderilemedi. Bağlantını kontrol et.'
-      );
-      return { ok: false, error: sent.error };
+      const errText = sent.error || 'Mesaj gönderilemedi. Bağlantını kontrol et.';
+      showToast(errText);
+      return { ok: false, error: errText };
     }
 
     const finalId = sent.id ?? `msg_out_${ts}`;
@@ -2811,7 +3007,7 @@ export default function App() {
     const myName = userRef.current.firstName.trim() || 'Yeni Mesaj';
     const messagePreview = formatChatListLastMessagePreview({
       text: safeText,
-      imageUrl: safeImageUrl,
+      imageUrl: null,
     });
     const cleanBody = messagePreview
       ? messagePreview.length > 120
@@ -2896,11 +3092,57 @@ export default function App() {
     return true;
   };
 
+  const clearLocalNotificationsForBlockedUser = useCallback(
+    (targetId: string, matchId?: string) => {
+      const removedNotifIds = new Set<string>();
+      setNotifications((prev) => {
+        for (const item of prev) {
+          if (item.actorId?.trim() === targetId) {
+            removedNotifIds.add(item.id);
+          }
+        }
+        return filterNotificationsExcludingBlocked(prev, [targetId]);
+      });
+      setTopBanner((prev) => {
+        if (!prev) return null;
+        if (matchId && prev.referenceId === matchId) return null;
+        if (prev.notificationId && removedNotifIds.has(prev.notificationId)) return null;
+        return prev;
+      });
+    },
+    []
+  );
+
   const handleBlockChatUser = async (match: MatchThread) => {
     const targetId = match.profileId;
+    const matchedProfile = profiles.find((p) => p.id === targetId);
+    const resolvedName =
+      match.displayName?.trim() || matchedProfile?.firstName?.trim() || 'Engellenen Kullanıcı';
+    const resolvedAvatar = match.avatarSrc ?? matchedProfile?.photos?.[0]?.src ?? null;
+    const resolvedArea = matchedProfile?.areaLabel ?? '';
+
+    setBlockedUserRecords((prev) => ({
+      ...prev,
+      [targetId]: {
+        id: targetId,
+        displayName:
+          resolvedName !== 'Engellenen Kullanıcı'
+            ? resolvedName
+            : (prev[targetId]?.displayName ?? resolvedName),
+        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
+        areaLabel: resolvedArea || prev[targetId]?.areaLabel || '',
+      },
+    }));
+    if (!blockedIdsRef.current.includes(targetId)) {
+      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
+    }
+    if (!blockedPeerIdsRef.current.includes(targetId)) {
+      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
+    }
     setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
     setProfiles((prev) => prev.filter((p) => p.id !== targetId));
     setMatches((prev) => prev.filter((m) => m.profileId !== targetId && m.id !== match.id));
+    clearLocalNotificationsForBlockedUser(targetId, match.id);
     setActiveMatchId(null);
 
     if (isAuthenticated && user.id) {
@@ -2919,12 +3161,42 @@ export default function App() {
 
   const handleSubmitReport = async (category: ReportCategoryId) => {
     if (!reportTarget) return;
-    const { id: targetId, matchId } = reportTarget;
+    const { id: targetId, name: targetName, matchId } = reportTarget;
+    const matchedProfile = profiles.find((p) => p.id === targetId);
+    const matchedThread = matches.find((m) => m.profileId === targetId);
+    const resolvedName =
+      targetName?.trim() ||
+      matchedProfile?.firstName?.trim() ||
+      matchedThread?.displayName?.trim() ||
+      'Engellenen Kullanıcı';
+    const resolvedAvatar =
+      matchedProfile?.photos?.[0]?.src ?? matchedThread?.avatarSrc ?? null;
+    const resolvedArea = matchedProfile?.areaLabel ?? '';
+
+    setBlockedUserRecords((prev) => ({
+      ...prev,
+      [targetId]: {
+        id: targetId,
+        displayName:
+          resolvedName !== 'Engellenen Kullanıcı'
+            ? resolvedName
+            : (prev[targetId]?.displayName ?? resolvedName),
+        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
+        areaLabel: resolvedArea || prev[targetId]?.areaLabel || '',
+      },
+    }));
 
     const result = submitProfileReport(profiles, targetId, user.id, category);
     setProfiles(result.profiles);
+    if (!blockedIdsRef.current.includes(targetId)) {
+      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
+    }
+    if (!blockedPeerIdsRef.current.includes(targetId)) {
+      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
+    }
     setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
     setMatches((prev) => prev.filter((m) => m.profileId !== targetId));
+    clearLocalNotificationsForBlockedUser(targetId, matchId);
     if (activeMatchId && matches.some((m) => m.id === activeMatchId && m.profileId === targetId)) {
       setActiveMatchId(null);
     }
@@ -3113,11 +3385,17 @@ export default function App() {
       await signOutAccount();
     }
     setAuthSession(null);
+    setAccountGateState('ACTIVE');
+    setServerInBlindZone(false);
     isVisibleRef.current = false;
     setIsVisible(false);
     setProfiles([]);
     setMatches([]);
     setNotifications([]);
+    setBlockedIds([]);
+    setBlockedUserRecords({});
+    blockedIdsRef.current = [];
+    blockedPeerIdsRef.current = [];
     setNearbyActiveCount(null);
     setNearbyCountPermission('unknown');
     countCoordsRef.current = null;
@@ -3130,20 +3408,49 @@ export default function App() {
     showToast('Oturum kapatıldı.');
   };
 
+  const handleUnfreezeAccount = async (): Promise<{ ok: boolean; error?: string }> => {
+    const res = await setAccountFrozenRpc(false);
+    if (!res.ok) {
+      const errMsg = res.error ?? 'Hesabın şu an aktifleştirilemedi. Lütfen tekrar dene.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+
+    if (authSession) {
+      await hydrateLiveUserData(authSession);
+    } else {
+      setAccountGateState('ACTIVE');
+    }
+    showToast('Hesabın yeniden aktifleştirildi. Tekrar hoş geldin!');
+    return { ok: true };
+  };
+
   const handleDeactivateAccount = async (mode: 'freeze' | 'delete') => {
     if (mode === 'freeze') {
       if (isAuthenticated && user.id) {
+        const freezeRes = await setAccountFrozenRpc(true);
+        if (!freezeRes.ok) {
+          showToast(freezeRes.error ?? 'Hesabın şu an dondurulamadı. Lütfen tekrar dene.');
+          return;
+        }
         await clearMyLocationInSupabase(user.id);
       }
+      isVisibleRef.current = false;
       setIsVisible(false);
       savePersistedVisibility(false);
+      setProfiles([]);
+      setAccountGateState('FROZEN');
       showToast('Hesabın geçici olarak donduruldu. Görünürlüğün ve konumun kapatıldı.');
       return;
     }
 
-    // Hard Delete: delete public.profiles row & sign out + clear local keys
+    // Hard Delete: call hardened `delete_my_account` RPC & sign out + clear local keys
     if (isAuthenticated && user.id) {
-      await deleteAccountProfileAndSignOut(user.id);
+      const delRes = await deleteAccountProfileAndSignOut(user.id);
+      if (!delRes.ok) {
+        showToast(delRes.error ?? 'Hesabın şu an silinemedi. Lütfen tekrar dene.');
+        return;
+      }
     }
     try {
       window.localStorage.removeItem(NOTIF_STORAGE_KEY);
@@ -3153,11 +3460,18 @@ export default function App() {
       // ignore
     }
     setAuthSession(null);
+    setAccountGateState('ACTIVE');
+    setServerInBlindZone(false);
     setUser(createEmptyUserProfile());
+    isVisibleRef.current = false;
     setIsVisible(false);
     savePersistedVisibility(false);
     setMatches([]);
     setNotifications([]);
+    setBlockedIds([]);
+    setBlockedUserRecords({});
+    blockedIdsRef.current = [];
+    blockedPeerIdsRef.current = [];
     setTopBanner(null);
     setBlindZones([]);
     setActiveMatchId(null);
@@ -3166,16 +3480,8 @@ export default function App() {
   };
 
   const blockedUsersSummary = useMemo(
-    () =>
-      blockedIds.map((id) => {
-        const found = profiles.find((p) => p.id === id);
-        return {
-          id,
-          displayName: found?.firstName ?? 'Engellenen Kullanıcı',
-          areaLabel: found?.areaLabel ?? '',
-        };
-      }),
-    [blockedIds, profiles]
+    () => buildBlockedUsersSummary(blockedIds, blockedUserRecords, profiles, matches),
+    [blockedIds, blockedUserRecords, profiles, matches]
   );
 
   const isChatRoomOpen =
@@ -3264,6 +3570,12 @@ export default function App() {
               isSigningUpRef.current = false;
             }}
           />
+        ) : accountGateState === 'FROZEN' ? (
+          <FrozenAccountScreen
+            displayName={user.firstName}
+            onUnfreeze={handleUnfreezeAccount}
+            onSignOut={() => void handleLogout()}
+          />
         ) : pendingPhotoSetup ? (
           <ProfilePhotoSetupScreen
             session={authSession}
@@ -3271,7 +3583,9 @@ export default function App() {
               void handleCompletePhotoSetup(updatedSession, count)
             }
           />
-        ) : !user.onboardingCompleted ? (
+        ) : accountGateState === 'NOT_REGISTERED' ||
+          accountGateState === 'ONBOARDING_REQUIRED' ||
+          !user.onboardingCompleted ? (
           <OnboardingFlow
             initialUser={user}
             useSupabaseStorage={true}
@@ -3294,9 +3608,11 @@ export default function App() {
                   isRefreshingLocation={isRefreshingLocation}
                   isRefreshingRadar={isRefreshingRadar}
                   activeBlindZoneLabel={activeBlindZoneLabel}
+                  inBlindZone={serverInBlindZone}
                   locationPermissionDenied={locationPermissionDenied}
                   nearbyActiveCount={nearbyActiveCount}
                   nearbyCountPermission={nearbyCountPermission}
+                  radarScope={radarScope}
                   intentFilter={intentFilter}
                   queue={discoveryQueue}
                   canRewind={passedIds.length > 0}
@@ -3306,9 +3622,17 @@ export default function App() {
                   onRefreshLocation={() => void handleRefreshLocation()}
                   onRetryLocationPermission={handleRetryLocationPermission}
                   onRequestCountLocationPermission={() => void handleRequestCountLocationPermission()}
+                  onSelectRadarScope={(nextScope) => void handleSelectRadarScope(nextScope)}
                   onSelectIntentFilter={(nextCategory) => {
                     intentFilterRef.current = nextCategory;
                     setIntentFilter(nextCategory);
+                    if (isVisibleRef.current) {
+                      void refreshNearbyProfiles({
+                        force: true,
+                        syncOwnFirst: false,
+                        categoryOverride: nextCategory,
+                      });
+                    }
                   }}
                   onPass={handlePass}
                   onWave={(id) => void handleWave(id)}
@@ -3347,9 +3671,7 @@ export default function App() {
                     }
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
-                  onSendMessage={(matchId, text, imageUrl) =>
-                    handleSendMessage(matchId, text, imageUrl)
-                  }
+                  onSendMessage={(matchId, text) => handleSendMessage(matchId, text)}
                   onRequestExtension={(matchId) => handleRequestChatExtension(matchId)}
                   onEndChat={(match) => handleEndChat(match)}
                   onReportUser={handleReportChatUser}
@@ -3394,7 +3716,17 @@ export default function App() {
                   onAddCurrentLocationBlindZone={handleAddCurrentLocationBlindZone}
                   onDeleteBlindZone={handleDeleteBlindZone}
                   onUnblockUser={(id) => {
+                    blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== id);
+                    blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter(
+                      (item) => item !== id
+                    );
                     setBlockedIds((prev) => prev.filter((item) => item !== id));
+                    setBlockedUserRecords((prev) => {
+                      if (!(id in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[id];
+                      return next;
+                    });
                     if (isAuthenticated && user.id) {
                       void unblockUserInSupabase(user.id, id);
                     }

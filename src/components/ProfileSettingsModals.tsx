@@ -41,9 +41,7 @@ import {
   type FeedbackTopicId,
 } from '../services/complianceService';
 import { playNotificationChime } from '../services/notificationSoundService';
-import { toSupabaseUuid } from '../utils/userId';
 import { translateAuthError } from '../utils/authErrors';
-import { PushDiagnosticTestButton } from './PushDiagnosticTestButton';
 import { SafetyPillarsCard } from './TrustGuardModals';
 
 export type ProfileSettingsModalId =
@@ -60,6 +58,7 @@ export interface BlockedUserSummary {
   id: string;
   displayName: string;
   areaLabel: string;
+  avatarUrl?: string | null;
 }
 
 export interface NotificationPrefs {
@@ -315,28 +314,53 @@ export function ProfileSettingsModals({
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
-                  {blockedUsers.map((person) => (
-                    <div
-                      key={person.id}
-                      className="px-3.5 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                          {person.displayName}
-                        </p>
-                        {person.areaLabel && (
-                          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">{person.areaLabel}</p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onUnblockUser(person.id)}
-                        className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                  {blockedUsers.map((person) => {
+                    const initial = (person.displayName.trim().charAt(0) || '?').toLocaleUpperCase('tr-TR');
+                    return (
+                      <div
+                        key={person.id}
+                        data-testid={`blocked-user-row-${person.id}`}
+                        className="px-3.5 py-3 flex items-center justify-between gap-3"
                       >
-                        Engeli Kaldır
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {person.avatarUrl ? (
+                            <img
+                              src={person.avatarUrl}
+                              alt={person.displayName}
+                              className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]"
+                            />
+                          ) : (
+                            <div
+                              aria-hidden="true"
+                              className="w-9 h-9 rounded-full bg-slate-200/90 dark:bg-white/[0.08] border border-slate-300/70 dark:border-white/12 flex items-center justify-center text-xs font-bold text-slate-700 dark:text-[#E2E8F0] shrink-0"
+                            >
+                              {initial}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p
+                              data-testid="blocked-user-display-name"
+                              className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
+                            >
+                              {person.displayName}
+                            </p>
+                            {person.areaLabel && (
+                              <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                                {person.areaLabel}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onUnblockUser(person.id)}
+                          className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                        >
+                          Engeli Kaldır
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </>
@@ -498,10 +522,11 @@ export function ProfileSettingsModals({
                   <input
                     id="modal-confirm-password"
                     type={showConfirmPw ? 'text' : 'password'}
+                    placeholder="Güçlü bir şifre oluşturun"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     autoComplete="new-password"
-                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   />
                   <button
                     type="button"
@@ -636,19 +661,6 @@ export function ProfileSettingsModals({
                   <span>Tarayıcı Bildirimlerine İzin Ver</span>
                 </button>
               )}
-
-              <PushDiagnosticTestButton
-                userId={toSupabaseUuid(user.id || '')}
-                onNotify={onNotify}
-                onSubscriptionSynced={() =>
-                  setNotifPermission(
-                    typeof window !== 'undefined' && 'Notification' in window
-                      ? Notification.permission
-                      : 'unsupported'
-                  )
-                }
-                testId="modal-push-test-btn"
-              />
 
               <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-relaxed px-1">
                 {notifPermission === 'granted'

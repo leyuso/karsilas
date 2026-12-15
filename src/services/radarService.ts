@@ -93,20 +93,27 @@ export interface DiscoveryQueueInput {
 export function toDiscoveryCard(profile: NearbyProfileRecord): DiscoveryCardProfile {
   const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
   const bandLabel = getDistanceBandLabel(band);
+  const resolvedDistanceLabel = profile.formattedDistanceLabel ?? bandLabel;
   return {
     id: profile.id,
-    displayName: profile.firstName.trim() || 'Kullanıcı',
+    displayName: (profile.firstName ?? '').trim() || 'Kullanıcı',
     age: profile.age,
     gender: profile.gender,
     occupation: profile.occupation,
-    photos: profile.photos,
+    photos: Array.isArray(profile.photos) ? profile.photos : [],
     intent: profile.intent,
     hasExplicitCategory: profile.hasExplicitCategory,
-    liveNote: profile.liveNote,
-    areaLabel: profile.areaLabel,
+    liveNote: profile.liveNote ?? '',
+    areaLabel: profile.areaLabel ?? '',
     distanceBand: band,
-    distanceBandLabel: bandLabel,
-    distanceLabel: bandLabel,
+    distanceMeters: profile.distanceMeters ?? null,
+    formattedDistanceLabel: resolvedDistanceLabel,
+    distanceBandLabel: resolvedDistanceLabel,
+    distanceLabel: resolvedDistanceLabel,
+    isOnline: profile.isOnline,
+    lastSeenAt: profile.lastSeenAt ?? null,
+    hasChattedBefore: Boolean(profile.hasChattedBefore),
+    previousChatNotice: profile.previousChatNotice ?? null,
     sessionExpiresAt: profile.sessionExpiresAt,
     status: profile.status,
   };

@@ -20,7 +20,11 @@ import {
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
 import { MATCH_TTL_MS } from './radarService';
-import { fetchPublicProfilesRpc, swipeUserRpc } from './betaSupabaseService';
+import {
+  fetchAllBlockedPeerIdsFromSupabase,
+  fetchPublicProfilesRpc,
+  swipeUserRpc,
+} from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
 
 export interface RawNotificationRow {
@@ -109,6 +113,26 @@ export function computeUnreadNotificationCount(list: readonly AppNotification[])
 }
 
 /**
+ * Pure helper that removes any notifications whose `actorId` belongs to a blocked
+ * user (either blocked by current user or who blocked current user).
+ */
+export function filterNotificationsExcludingBlocked(
+  list: readonly AppNotification[],
+  blockedPeerIds: Iterable<string>
+): AppNotification[] {
+  const blockedSet = new Set<string>();
+  for (const id of blockedPeerIds) {
+    const clean = typeof id === 'string' ? id.trim() : '';
+    if (clean) blockedSet.add(clean);
+  }
+  if (blockedSet.size === 0) return [...list];
+  return list.filter((item) => {
+    const actorId = item.actorId?.trim() ?? '';
+    return !actorId || !blockedSet.has(actorId);
+  });
+}
+
+/**
  * Returns critical countdown warning threshold for 30-minute ephemeral chats:
  * - `1` when <= 1 minute remaining (> 0)
  * - `5` when <= 5 minutes remaining (> 1 min)
@@ -161,25 +185,39 @@ export function mapNotificationRowWithProfile(
 }
 
 export async function fetchNotificationsFromSupabase(
-  userId: string
+  userId: string,
+  extraBlockedIds: readonly string[] = []
 ): Promise<AppNotification[] | null> {
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) return null;
   try {
-    const { data, error } = await supabase
-      .from('notifications')
-      .select('id, user_id, actor_id, type, title, body, status, reference_id, is_read, created_at')
-      .eq('user_id', supabaseUserId)
-      .order('created_at', { ascending: false })
-      .limit(60);
+    const [notifRes, dbBlockedPeers] = await Promise.all([
+      supabase
+        .from('notifications')
+        .select('id, user_id, actor_id, type, title, body, status, reference_id, is_read, created_at')
+        .eq('user_id', supabaseUserId)
+        .order('created_at', { ascending: false })
+        .limit(60),
+      fetchAllBlockedPeerIdsFromSupabase(supabaseUserId),
+    ]);
 
-    if (error) {
-      console.error('[Karşılaş Supabase] fetchNotificationsFromSupabase error:', error);
+    if (notifRes.error) {
+      console.error('[Karşılaş Supabase] fetchNotificationsFromSupabase error:', notifRes.error);
       return null;
     }
 
-    const rawRows = Array.isArray(data) ? (data as RawNotificationRow[]) : [];
-    const rows = rawRows.filter((row) => isInAppNotificationVisible(row));
+    const blockedPeerSet = new Set<string>([
+      ...dbBlockedPeers,
+      ...extraBlockedIds.map((id) => id.trim()).filter((id) => id.length > 0),
+    ]);
+
+    const rawRows = Array.isArray(notifRes.data) ? (notifRes.data as RawNotificationRow[]) : [];
+    const rows = rawRows.filter((row) => {
+      if (!isInAppNotificationVisible(row)) return false;
+      const actorId = row.actor_id ? String(row.actor_id).trim() : '';
+      if (actorId && blockedPeerSet.has(actorId)) return false;
+      return true;
+    });
     if (rows.length === 0) return [];
 
     const actorIds = Array.from(
@@ -361,12 +399,12 @@ export async function respondToMeetupRequestInSupabase(
 export async function ensureMatchOnAcceptRequest(
   currentUserId: string,
   requesterUserId: string
-): Promise<{ ok: boolean; matchId?: string }> {
+): Promise<{ ok: boolean; matchId?: string; error?: string }> {
   const currentUuid = toSupabaseUuid(currentUserId);
   const requesterUuid = toSupabaseUuid(requesterUserId);
-  if (!currentUuid || !requesterUuid) return { ok: false };
+  if (!currentUuid || !requesterUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
 
-  // 1. Try existing swipe_user RPC (or direct swipes/matches fallback)
+  // 1. Use hardened swipe_user RPC (server controls match creation & timers)
   const swipeRes = await swipeUserRpc({
     currentUserId: currentUuid,
     targetId: requesterUuid,
@@ -394,25 +432,10 @@ export async function ensureMatchOnAcceptRequest(
         return { ok: true, matchId: String(existing.id) };
       }
     }
-
-    // 3. Insert a fresh 30-minute match row
-    const expiresAtIso = new Date(Date.now() + MATCH_TTL_MS).toISOString();
-    const { data: inserted, error } = await supabase
-      .from('matches')
-      .insert({
-        user_a: requesterUuid,
-        user_b: currentUuid,
-        expires_at: expiresAtIso,
-      })
-      .select('id')
-      .maybeSingle();
-
-    if (!error && inserted?.id) {
-      return { ok: true, matchId: String(inserted.id) };
-    }
   } catch (err) {
     console.error('[Karşılaş Supabase] ensureMatchOnAcceptRequest error:', err);
   }
 
-  return { ok: false };
+  return { ok: false, error: swipeRes.error };
 }
+

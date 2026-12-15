@@ -4,6 +4,37 @@ export type IntentFilter = 'all' | IntentId;
 
 export type DistanceBand = 'very_close' | 'nearby' | 'area';
 
+export type RadarScope = 'near_500m' | 'near_5km' | 'turkey';
+
+export const RADAR_SCOPE_OPTIONS: readonly {
+  id: RadarScope;
+  label: string;
+  radiusMeters: number;
+}[] = [
+  { id: 'near_500m', label: '500 m', radiusMeters: 500 },
+  { id: 'near_5km', label: '5 km', radiusMeters: 5000 },
+  { id: 'turkey', label: 'Türkiye Geneli', radiusMeters: 2000000 },
+];
+
+export type AccountGateState =
+  | 'UNAUTHENTICATED'
+  | 'NOT_REGISTERED'
+  | 'FROZEN'
+  | 'ONBOARDING_REQUIRED'
+  | 'ACTIVE';
+
+export interface AccountStatusResult {
+  authenticated: boolean;
+  account_state: AccountGateState;
+  has_profile: boolean;
+  onboarding_completed: boolean;
+  is_frozen: boolean;
+  radar_scope: RadarScope;
+  has_kvkk: boolean;
+  has_password: boolean;
+  providers: string[];
+}
+
 export type VisibilityDurationHours = 1 | 2 | 4;
 
 /** Legacy meter union kept only for auth/session backward compatibility */
@@ -153,16 +184,26 @@ export interface NearbyProfileRecord {
   isVerified: boolean;
   verifiedAt?: number;
   status: AccountStatus;
-  /** Coarse server-assigned distance band — never exact coordinates or meters */
+  /** Coarse server-assigned distance band — never exact coordinates */
   distanceBand?: DistanceBand;
-  /** Approximate sort order bucket derived from distanceBand (never shown as meters) */
+  /** Numeric distance in meters returned by get_nearby_radar_profiles (null in Türkiye Geneli mode) */
+  distanceMeters?: number | null;
+  /** Cleanly formatted distance or district label (e.g., "320 m", "1.8 km", "Kadıköy") */
+  formattedDistanceLabel?: string;
+  /** Approximate sort order bucket derived from distanceBand or distanceMeters */
   serverDistanceMeters: number;
-  /** True when the row came directly from get_nearby_profiles V2 RPC */
+  /** True when the row came directly from get_nearby_radar_profiles / get_nearby_profiles RPC */
   fromNearbyRpc?: boolean;
   /** False when the RPC row did not specify a category */
   hasExplicitCategory?: boolean;
   /** Broad neighborhood/district label — never exact coordinates */
   areaLabel: string;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+  /** True when current user has previously matched & chatted with this profile */
+  hasChattedBefore?: boolean;
+  /** Optional server-provided Turkish notice for prior chat */
+  previousChatNotice?: string | null;
   sessionExpiresAt: number;
   willMutualMatch: boolean;
   icebreakers: string[];
@@ -184,9 +225,15 @@ export interface DiscoveryCardProfile {
   liveNote: string;
   areaLabel: string;
   distanceBand?: DistanceBand;
+  distanceMeters?: number | null;
+  formattedDistanceLabel?: string;
   distanceBandLabel?: string;
-  /** Always coarse band label ("Çok yakında" | "Yakın çevrede" | "Aynı semtte") — never exact meters */
+  /** Formatted distance ("320 m", "1.8 km") or district name — never raw coordinates */
   distanceLabel?: string;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+  hasChattedBefore?: boolean;
+  previousChatNotice?: string | null;
   sessionExpiresAt: number;
   status: AccountStatus;
   priorityBadgeText?: string;

@@ -396,12 +396,12 @@ export function AuthScreen({
         <div className="my-auto w-full min-w-0 flex flex-col">
         {/* Centered Enlarged Logo & Clean Title */}
         <div className="flex flex-col items-center text-center">
-          <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient dark:shadow-neon-dual overflow-hidden">
+          <div className="w-[92px] h-[92px] rounded-[28px] p-[2.5px] bg-neon-gradient dark:shadow-neon-dual overflow-hidden">
             <img
               src="/logo.png"
               alt="Karşılaş"
               data-testid="auth-brand-logo"
-              className="w-full h-full object-cover rounded-[21px] bg-[#070913]"
+              className="w-full h-full object-cover rounded-[25px] bg-[#070913]"
             />
           </div>
 
@@ -961,6 +961,7 @@ export function AuthScreen({
                       setLoginPassword(e.target.value);
                       setError(null);
                     }}
+                    aria-describedby="login-password-helper"
                     autoComplete="current-password"
                     className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                   />
@@ -973,20 +974,29 @@ export function AuthScreen({
                     {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                <div className="flex justify-end pt-0.5">
-                  <button
-                    type="button"
-                    data-testid="forgot-password-btn"
-                    onClick={() => {
-                      setResetEmail(loginEmail);
-                      setError(null);
-                      setResetSuccess(null);
-                      setForgotMode(true);
-                    }}
-                    className="text-[11.5px] font-semibold text-cyan-700 hover:text-cyan-800 dark:text-[#00E5FF] dark:hover:text-[#7CF0FF] transition-colors cursor-pointer"
+                <div className="space-y-1 pt-0.5 px-0.5">
+                  <p
+                    id="login-password-helper"
+                    data-testid="login-password-helper"
+                    className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug"
                   >
-                    Şifremi Unuttum?
-                  </button>
+                    Hesabına giriş yapmak için kayıtlı şifreni gir.
+                  </p>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      data-testid="forgot-password-btn"
+                      onClick={() => {
+                        setResetEmail(loginEmail);
+                        setError(null);
+                        setResetSuccess(null);
+                        setForgotMode(true);
+                      }}
+                      className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold text-cyan-700 hover:text-cyan-800 dark:text-[#00E5FF] dark:hover:text-[#7CF0FF] transition-colors cursor-pointer"
+                    >
+                      Şifremi Unuttum?
+                    </button>
+                  </div>
                 </div>
               </div>
 

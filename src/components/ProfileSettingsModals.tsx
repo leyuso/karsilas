@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CurrentUserProfile } from '../types/radar';
+import { UserAvatar } from './UserAvatar';
 import {
   checkPasswordStrength,
   createAccountPassword,
@@ -333,7 +334,6 @@ export function ProfileSettingsModals({
               ) : (
                 <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
                   {blockedUsers.map((person) => {
-                    const initial = (person.displayName.trim().charAt(0) || '?').toLocaleUpperCase('tr-TR');
                     return (
                       <div
                         key={person.id}
@@ -341,20 +341,13 @@ export function ProfileSettingsModals({
                         className="px-3.5 py-3 flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          {person.avatarUrl ? (
-                            <img
+                          <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]">
+                            <UserAvatar
                               src={person.avatarUrl}
                               alt={person.displayName}
-                              className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]"
+                              className="w-full h-full object-cover"
                             />
-                          ) : (
-                            <div
-                              aria-hidden="true"
-                              className="w-9 h-9 rounded-full bg-slate-200/90 dark:bg-white/[0.08] border border-slate-300/70 dark:border-white/12 flex items-center justify-center text-xs font-bold text-slate-700 dark:text-[#E2E8F0] shrink-0"
-                            >
-                              {initial}
-                            </div>
-                          )}
+                          </div>
                           <div className="min-w-0">
                             <p
                               data-testid="blocked-user-display-name"

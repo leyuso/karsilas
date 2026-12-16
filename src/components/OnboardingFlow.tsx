@@ -28,7 +28,7 @@ import {
   subscribeToPushNotifications,
 } from '../utils/pushNotifications';
 import { IntentIcon } from './IntentIcon';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 
 interface OnboardingFlowProps {
@@ -205,10 +205,11 @@ export function OnboardingFlow({
               <div className="flex items-center gap-3.5">
                 <div className="w-16 h-16 rounded-full p-[1.5px] bg-neon-gradient shrink-0">
                   <div className="w-full h-full rounded-full overflow-hidden bg-[#070913]">
-                    <SafePortrait
+                    <UserAvatar
                       src={avatarSrc}
+                      avatarId={initialUser.selectedAvatarId}
+                      gender={initialUser.gender}
                       alt={nickname || 'Profil'}
-                      initials={(nickname || 'K').slice(0, 1)}
                     />
                   </div>
                 </div>

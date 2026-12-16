@@ -37,7 +37,6 @@ import {
   computeSwipeCardTransform,
   shouldDismissOnSwipeRelease,
 } from '../services/cardSwipePhysics';
-import { getDefaultAvatarForGender } from '../services/complianceService';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
 import {
@@ -46,7 +45,7 @@ import {
   type RadarGenderBadgeMeta,
 } from '../utils/radarCardHelpers';
 import { IntentIcon } from './IntentIcon';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 
 const RadarGenderBadge = memo(function RadarGenderBadge({
   meta,
@@ -892,11 +891,11 @@ export function RadarScreen({
                     opacity: 0.72 + dragProgress * 0.28,
                   }}
                 >
-                  <SafePortrait
-                    src={resolveAvatarUrl(secondPhotos[0]?.src) ?? undefined}
-                    fallbackSrc={getDefaultAvatarForGender(secondCard.gender).src}
+                  <UserAvatar
+                    src={secondPhotos[0]?.src}
+                    photos={secondPhotos}
+                    gender={secondCard.gender}
                     alt={secondDisplayName}
-                    initials={secondDisplayName.slice(0, 1)}
                     objectPosition={secondPhotos[0]?.objectPosition}
                     loading="lazy"
                     decoding="async"
@@ -925,15 +924,11 @@ export function RadarScreen({
                     : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease',
                 }}
               >
-                <SafePortrait
-                  src={
-                    resolveAvatarUrl(
-                      topPhotos[activePhotoIndex]?.src ?? topPhotos[0]?.src
-                    ) ?? undefined
-                  }
-                  fallbackSrc={getDefaultAvatarForGender(topCard.gender).src}
+                <UserAvatar
+                  src={topPhotos[activePhotoIndex]?.src ?? topPhotos[0]?.src}
+                  photos={topPhotos}
+                  gender={topCard.gender}
                   alt={topPhotos[activePhotoIndex]?.alt ?? topDisplayName}
-                  initials={topDisplayName.slice(0, 1)}
                   objectPosition={
                     topPhotos[activePhotoIndex]?.objectPosition ?? 'center 20%'
                   }

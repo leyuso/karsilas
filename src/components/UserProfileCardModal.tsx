@@ -26,7 +26,7 @@ import {
 } from '../utils/radarCardHelpers';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 import { IntentIcon } from './IntentIcon';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 
 export interface UserProfileCardModalProps {
   userId: string | null;
@@ -380,11 +380,12 @@ export function UserProfileCardModal({
               }}
               className="relative w-full aspect-[4/4.5] max-h-[420px] min-h-[300px] bg-slate-900 dark:bg-[#101426] overflow-hidden select-none"
             >
-              <SafePortrait
+              <UserAvatar
                 src={photos[safePhotoIndex] ?? undefined}
+                photos={photos}
+                gender={profile.gender}
                 fallbackSrc={profile.fallbackAvatarSrc}
                 alt={`${profile.displayName} profil fotoğrafı`}
-                initials={profile.displayName.slice(0, 1)}
                 objectPosition="center 20%"
                 decoding="async"
                 className="w-full h-full object-cover"

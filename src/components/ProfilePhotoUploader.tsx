@@ -5,10 +5,14 @@ import {
   validateProfilePhotoFile,
 } from '../services/betaSupabaseService';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
+import type { AbstractAvatarOption } from '../services/complianceService';
+import type { Gender } from '../types/radar';
 import {
   INVALID_PHOTO_ERROR,
   validatePhotoMagicBytesAndSafety,
 } from '../utils/contentSafety';
+import { buildPhotoUploaderSlots } from '../utils/userAvatarLogic';
+import { UserAvatar } from './UserAvatar';
 
 export interface ManagedPhotoItem {
   id: string;
@@ -17,15 +21,24 @@ export interface ManagedPhotoItem {
   alt?: string;
 }
 
+export interface PhotoChangeOptions {
+  /** True when the user uploads into Slot 1 or taps "Ana yap" to make a real photo primary. */
+  activatePrimaryPhoto?: boolean;
+}
+
 export const MAX_PROFILE_PHOTOS = 3;
 
 interface ProfilePhotoUploaderProps {
   photos: ManagedPhotoItem[];
-  onChange: (nextPhotos: ManagedPhotoItem[]) => void;
+  onChange: (nextPhotos: ManagedPhotoItem[], options?: PhotoChangeOptions) => void;
   /** Optional async uploader (e.g. Supabase Storage in Edit Profile). If omitted, keeps compressed dataUrl + blob locally until form submit. */
   onUploadFile?: (file: File) => Promise<{ ok: boolean; publicUrl?: string; error?: string }>;
-  /** When true, user currently uses a preset avatar; slot 0 shows "Ana yap" so tapping switches back to the photo. */
+  /** When true and `selectedAvatar` is provided, Slot 1 renders the active SVG avatar with an "Ana Görsel" badge. */
   presetAvatarActive?: boolean;
+  /** Built-in SVG avatar currently active in Slot 1 when `presetAvatarActive` is true. */
+  selectedAvatar?: AbstractAvatarOption | null;
+  /** Fallback gender used if an uploaded photo fails to load (`onError`). */
+  fallbackGender?: Gender | null;
   compact?: boolean;
   label?: string;
   helperText?: string;
@@ -36,14 +49,24 @@ export function ProfilePhotoUploader({
   onChange,
   onUploadFile,
   presetAvatarActive = false,
+  selectedAvatar = null,
+  fallbackGender = null,
   compact = false,
   label = 'Profil Fotoğrafları',
   helperText = 'En fazla 3 fotoğraf ekleyebilirsin. İlk fotoğraf profil kapağın olur.',
 }: ProfilePhotoUploaderProps) {
   const [busySlot, setBusySlot] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [brokenPhotoKeys, setBrokenPhotoKeys] = useState<Record<string, boolean>>({});
 
-  const handleFileSelected = async (slotIndex: number, e: ChangeEvent<HTMLInputElement>) => {
+  const showAvatarInSlot1 = Boolean(presetAvatarActive && selectedAvatar);
+
+  const handleFileSelected = async (
+    slotIndex: number,
+    e: ChangeEvent<HTMLInputElement>,
+    mode: 'replace-avatar-slot1' | 'replace-photo' | 'empty-slot',
+    targetPhotoIndex?: number
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -65,39 +88,62 @@ export function ProfilePhotoUploader({
       }
 
       const safeFile = safety.sanitizedFile;
+      let newItem: ManagedPhotoItem;
+
       if (onUploadFile) {
         const res = await onUploadFile(safeFile);
         if (!res.ok || !res.publicUrl) {
           setError(res.error ?? 'Fotoğraf yüklenemedi.');
           return;
         }
-        const newItem: ManagedPhotoItem = {
+        newItem = {
           id: `photo_${Date.now()}_${slotIndex}`,
           src: res.publicUrl,
           alt: `Profil fotoğrafı ${slotIndex + 1}`,
         };
-        const next = [...photos];
-        if (slotIndex < next.length) {
-          next[slotIndex] = newItem;
-        } else if (next.length < MAX_PROFILE_PHOTOS) {
-          next.push(newItem);
-        }
-        onChange(next.slice(0, MAX_PROFILE_PHOTOS));
       } else {
         const { blob, dataUrl } = await compressImageFileToJpeg(safeFile);
-        const newItem: ManagedPhotoItem = {
+        newItem = {
           id: `photo_${Date.now()}_${slotIndex}`,
           src: dataUrl,
           blob,
           alt: `Profil fotoğrafı ${slotIndex + 1}`,
         };
+      }
+
+      if (mode === 'replace-avatar-slot1') {
+        const next = [newItem, ...photos].slice(0, MAX_PROFILE_PHOTOS);
+        onChange(next, { activatePrimaryPhoto: true });
+        return;
+      }
+
+      if (mode === 'replace-photo' && typeof targetPhotoIndex === 'number') {
         const next = [...photos];
+        if (targetPhotoIndex >= 0 && targetPhotoIndex < next.length) {
+          next[targetPhotoIndex] = newItem;
+        } else if (next.length < MAX_PROFILE_PHOTOS) {
+          next.push(newItem);
+        }
+        onChange(next.slice(0, MAX_PROFILE_PHOTOS), {
+          activatePrimaryPhoto: targetPhotoIndex === 0 && !showAvatarInSlot1,
+        });
+        return;
+      }
+
+      // mode === 'empty-slot'
+      const next = [...photos];
+      if (showAvatarInSlot1) {
+        if (next.length < MAX_PROFILE_PHOTOS) {
+          next.push(newItem);
+        }
+        onChange(next.slice(0, MAX_PROFILE_PHOTOS), { activatePrimaryPhoto: false });
+      } else {
         if (slotIndex < next.length) {
           next[slotIndex] = newItem;
         } else if (next.length < MAX_PROFILE_PHOTOS) {
           next.push(newItem);
         }
-        onChange(next.slice(0, MAX_PROFILE_PHOTOS));
+        onChange(next.slice(0, MAX_PROFILE_PHOTOS), { activatePrimaryPhoto: true });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : INVALID_PHOTO_ERROR);
@@ -106,20 +152,28 @@ export function ProfilePhotoUploader({
     }
   };
 
-  const handleRemove = (index: number) => {
+  const handleRemove = (photoIndex: number) => {
     setError(null);
-    onChange(photos.filter((_, i) => i !== index));
+    onChange(
+      photos.filter((_, i) => i !== photoIndex),
+      { activatePrimaryPhoto: false }
+    );
   };
 
-  const handleMakePrimary = (index: number) => {
-    if (index < 0 || index >= photos.length) return;
-    if (index === 0 && !presetAvatarActive) return;
-    const picked = photos[index];
-    const rest = photos.filter((_, i) => i !== index);
-    onChange([picked, ...rest]);
+  const handleMakePrimary = (photoIndex: number) => {
+    if (photoIndex < 0 || photoIndex >= photos.length) return;
+    if (photoIndex === 0 && !presetAvatarActive) return;
+    const picked = photos[photoIndex];
+    const rest = photos.filter((_, i) => i !== photoIndex);
+    onChange([picked, ...rest], { activatePrimaryPhoto: true });
   };
 
-  const slots = Array.from({ length: MAX_PROFILE_PHOTOS }, (_, idx) => photos[idx] ?? null);
+  const slots = buildPhotoUploaderSlots({
+    photos,
+    presetAvatarActive,
+    selectedAvatar,
+    maxPhotos: MAX_PROFILE_PHOTOS,
+  });
 
   return (
     <div data-testid="profile-photo-uploader" className="space-y-2">
@@ -137,46 +191,146 @@ export function ProfilePhotoUploader({
       </div>
 
       <div className="grid grid-cols-3 gap-2.5">
-        {slots.map((photo, idx) => {
+        {slots.map((slot) => {
+          const idx = slot.slotIndex;
           const isBusy = busySlot === idx;
-          const isPrimary = idx === 0 && !presetAvatarActive;
+          const aspectClass = compact ? 'aspect-square' : 'aspect-[4/5]';
 
-          if (photo) {
+          if (slot.kind === 'avatar') {
+            return (
+              <div
+                key={`avatar_slot_${slot.avatar.id}`}
+                data-testid={`photo-slot-${idx}`}
+                data-slot-kind="avatar"
+                className={`relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#0B1020] border border-cyan-500 dark:border-[#00E5FF]/60 shadow-none ${aspectClass}`}
+              >
+                <UserAvatar
+                  avatarId={slot.avatar.id}
+                  gender={fallbackGender}
+                  alt={slot.avatar.label}
+                  data-testid={`photo-slot-avatar-img-${idx}`}
+                  className="w-full h-full object-cover"
+                />
+
+                {isBusy && (
+                  <div className="absolute inset-0 bg-[#070913]/65 flex items-center justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#00E5FF]" />
+                  </div>
+                )}
+
+                <span
+                  data-testid={`photo-primary-badge-${idx}`}
+                  className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/85 border border-[#00E5FF]/45 text-[9.5px] font-bold text-[#00E5FF] inline-flex items-center gap-0.5"
+                >
+                  <Star className="w-2.5 h-2.5 fill-[#00E5FF]" />
+                  <span>{slot.badgeLabel}</span>
+                </span>
+
+                <label
+                  data-testid={`photo-slot-avatar-upload-${idx}`}
+                  aria-label="Ana fotoğraf yükle"
+                  title="Fotoğraf yükle"
+                  className="absolute right-1.5 top-1.5 w-7 h-7 rounded-full bg-[#070913]/85 hover:bg-[#101426] border border-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} />
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={busySlot !== null}
+                    aria-label="Ana fotoğraf yükle"
+                    data-testid={`photo-input-${idx}`}
+                    onChange={(e) => void handleFileSelected(idx, e, 'replace-avatar-slot1')}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            );
+          }
+
+          if (slot.kind === 'photo') {
+            const { photo, photoIndex, isPrimary, badgeLabel } = slot;
+            const resolvedSrc = photo.blob
+              ? photo.src
+              : (resolveAvatarUrl(photo.src) ?? photo.src);
+            const photoKey = `${photo.id}:${resolvedSrc}`;
+            const isBroken = !resolvedSrc || Boolean(brokenPhotoKeys[photoKey]);
+
             return (
               <div
                 key={photo.id}
                 data-testid={`photo-slot-${idx}`}
-                className={`relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#070913] border shadow-none ${
+                data-slot-kind="photo"
+                className={`relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-[#0B1020] border shadow-none ${
                   isPrimary
                     ? 'border-cyan-500 dark:border-[#00E5FF]/60'
                     : 'border-slate-200 dark:border-white/12'
-                } ${compact ? 'aspect-square' : 'aspect-[4/5]'}`}
+                } ${aspectClass}`}
               >
-                <img
-                  src={photo.blob ? photo.src : (resolveAvatarUrl(photo.src) ?? photo.src)}
-                  alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
-                  decoding="async"
-                  onError={(e) => {
-                    e.currentTarget.style.opacity = '0';
-                  }}
-                  className="w-full h-full object-cover"
-                />
+                {isBroken ? (
+                  <label
+                    data-testid={`photo-slot-broken-${idx}`}
+                    className="relative w-full h-full flex flex-col items-center justify-center cursor-pointer"
+                  >
+                    <UserAvatar
+                      gender={fallbackGender}
+                      alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                      className="absolute inset-0 w-full h-full object-cover opacity-30"
+                    />
+                    <div className="relative z-10 flex flex-col items-center justify-center gap-1 px-2 text-center">
+                      <div className="w-7 h-7 rounded-full bg-[#070913]/80 border border-white/20 flex items-center justify-center">
+                        <Camera className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} />
+                      </div>
+                      <span className="text-[9.5px] font-semibold text-white bg-[#070913]/75 px-1.5 py-0.5 rounded-md leading-tight">
+                        Görsel yüklenemedi
+                      </span>
+                    </div>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={busySlot !== null}
+                      aria-label={`Profil fotoğrafı ${idx + 1} değiştir`}
+                      data-testid={`photo-replace-input-${idx}`}
+                      onChange={(e) =>
+                        void handleFileSelected(idx, e, 'replace-photo', photoIndex)
+                      }
+                      className="sr-only"
+                    />
+                  </label>
+                ) : (
+                  <img
+                    src={resolvedSrc}
+                    alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                    decoding="async"
+                    onError={() => {
+                      setBrokenPhotoKeys((prev) =>
+                        prev[photoKey] ? prev : { ...prev, [photoKey]: true }
+                      );
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                )}
 
-                {isPrimary ? (
+                {isBusy && (
+                  <div className="absolute inset-0 z-20 bg-[#070913]/65 flex items-center justify-center">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#00E5FF]" />
+                  </div>
+                )}
+
+                {isPrimary && badgeLabel ? (
                   <span
                     data-testid={`photo-primary-badge-${idx}`}
-                    className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/85 border border-[#00E5FF]/45 text-[9.5px] font-bold text-[#00E5FF] inline-flex items-center gap-0.5"
+                    className="absolute left-1.5 bottom-1.5 z-10 px-1.5 py-0.5 rounded-md bg-[#070913]/85 border border-[#00E5FF]/45 text-[9.5px] font-bold text-[#00E5FF] inline-flex items-center gap-0.5"
                   >
                     <Star className="w-2.5 h-2.5 fill-[#00E5FF]" />
-                    <span>Ana</span>
+                    <span>{badgeLabel}</span>
                   </span>
                 ) : (
                   <button
                     type="button"
                     data-testid={`photo-make-primary-${idx}`}
-                    onClick={() => handleMakePrimary(idx)}
+                    onClick={() => handleMakePrimary(photoIndex)}
                     aria-label={`Fotoğraf ${idx + 1} ana fotoğraf yap`}
-                    className="absolute left-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-[#070913]/80 hover:bg-[#101426] border border-white/15 text-[9.5px] font-semibold text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
+                    className="absolute left-1.5 bottom-1.5 z-10 px-1.5 py-0.5 rounded-md bg-[#070913]/80 hover:bg-[#101426] border border-white/15 text-[9.5px] font-semibold text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
                   >
                     Ana yap
                   </button>
@@ -185,9 +339,9 @@ export function ProfilePhotoUploader({
                 <button
                   type="button"
                   data-testid={`photo-remove-${idx}`}
-                  onClick={() => handleRemove(idx)}
+                  onClick={() => handleRemove(photoIndex)}
                   aria-label={`Fotoğraf ${idx + 1} kaldır`}
-                  className="absolute right-1.5 top-1.5 w-6 h-6 rounded-full bg-[#070913]/85 hover:bg-[#EF4444] border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="absolute right-1.5 top-1.5 z-10 w-6 h-6 rounded-full bg-[#070913]/85 hover:bg-[#EF4444] border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={2.4} />
                 </button>
@@ -199,9 +353,7 @@ export function ProfilePhotoUploader({
             <label
               key={`empty_${idx}`}
               data-testid={`photo-slot-empty-${idx}`}
-              className={`relative rounded-2xl border border-dashed border-slate-300 hover:border-cyan-500 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-900 dark:border-white/18 dark:hover:border-[#00E5FF]/60 dark:bg-[#070913]/70 dark:hover:bg-[#0D1326] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
-                compact ? 'aspect-square' : 'aspect-[4/5]'
-              }`}
+              className={`relative rounded-2xl border border-dashed border-slate-300 hover:border-cyan-500 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-900 dark:border-white/18 dark:hover:border-[#00E5FF]/60 dark:bg-[#070913]/70 dark:hover:bg-[#0D1326] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${aspectClass}`}
             >
               {isBusy ? (
                 <Loader2 className="w-5 h-5 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
@@ -210,9 +362,7 @@ export function ProfilePhotoUploader({
                   <div className="w-7 h-7 rounded-full bg-white dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 flex items-center justify-center">
                     <Plus className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.3} />
                   </div>
-                  <span className="text-[10.5px] font-medium">
-                    {isPrimary ? 'Ana Foto' : `Foto ${idx + 1}`}
-                  </span>
+                  <span className="text-[10.5px] font-medium">{slot.emptyLabel}</span>
                 </>
               )}
               <input
@@ -221,7 +371,7 @@ export function ProfilePhotoUploader({
                 disabled={busySlot !== null}
                 aria-label={`Profil fotoğrafı ${idx + 1} yükle`}
                 data-testid={`photo-input-${idx}`}
-                onChange={(e) => void handleFileSelected(idx, e)}
+                onChange={(e) => void handleFileSelected(idx, e, 'empty-slot')}
                 className="sr-only"
               />
             </label>

@@ -114,9 +114,21 @@ export const NEUTRAL_SILHOUETTE_AVATAR: AbstractAvatarOption = {
   ),
 };
 
-export function getDefaultAvatarForGender(gender?: Gender | null): AbstractAvatarOption {
-  if (gender === 'male') return MALE_SILHOUETTE_AVATAR;
-  if (gender === 'female') return FEMALE_SILHOUETTE_AVATAR;
+export function getDefaultAvatarForGender(gender?: Gender | string | null): AbstractAvatarOption {
+  if (typeof gender === 'string') {
+    const normalized = gender.trim().toLocaleLowerCase('tr-TR');
+    if (normalized === 'male' || normalized === 'erkek' || normalized === 'm') {
+      return MALE_SILHOUETTE_AVATAR;
+    }
+    if (
+      normalized === 'female' ||
+      normalized === 'kadın' ||
+      normalized === 'kadin' ||
+      normalized === 'f'
+    ) {
+      return FEMALE_SILHOUETTE_AVATAR;
+    }
+  }
   return NEUTRAL_SILHOUETTE_AVATAR;
 }
 

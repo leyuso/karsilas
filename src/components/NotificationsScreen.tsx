@@ -14,8 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import type { AppNotification } from '../types/radar';
-import { resolveAvatarUrl } from '../services/avatarUrlService';
-import { getDefaultAvatarForGender } from '../services/complianceService';
 import {
   formatRelativeTurkishTime,
   isInAppNotificationVisible,
@@ -23,7 +21,7 @@ import {
 import { useSwipeBack } from '../hooks/useSwipeBack';
 import { toSupabaseUuid } from '../utils/userId';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 import { UserProfileCardModal } from './UserProfileCardModal';
 import { PullToRefresh } from './PullToRefresh';
 
@@ -76,8 +74,6 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
   const draggedHorizontallyRef = useRef(false);
 
   const isPendingRequest = item.type === 'meetup_request' && item.status === 'pending';
-  const resolvedAvatar = resolveAvatarUrl(item.actorAvatarUrl);
-  const fallbackAvatar = getDefaultAvatarForGender(item.actorGender).src;
   const relativeTime = formatRelativeTurkishTime(item.createdAt, now);
   const actorTitle = item.actorName
     ? typeof item.actorAge === 'number'
@@ -232,11 +228,11 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
             >
               <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
                 <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
-                  <SafePortrait
-                    src={resolvedAvatar ?? undefined}
-                    fallbackSrc={fallbackAvatar}
+                  <UserAvatar
+                    src={item.actorAvatarUrl}
+                    avatarId={item.actorAvatarId}
+                    gender={item.actorGender}
                     alt={actorTitle}
-                    initials={actorTitle.slice(0, 1)}
                     loading="lazy"
                     decoding="async"
                     className="w-full h-full object-cover"
@@ -251,11 +247,11 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
             <div className="relative shrink-0">
               <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
                 <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
-                  <SafePortrait
-                    src={resolvedAvatar ?? undefined}
-                    fallbackSrc={fallbackAvatar}
+                  <UserAvatar
+                    src={item.actorAvatarUrl}
+                    avatarId={item.actorAvatarId}
+                    gender={item.actorGender}
                     alt={actorTitle}
-                    initials={actorTitle.slice(0, 1)}
                     loading="lazy"
                     decoding="async"
                     className="w-full h-full object-cover"

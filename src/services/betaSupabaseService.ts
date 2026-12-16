@@ -282,7 +282,13 @@ export async function ensureUserProfileUpsert(params: {
     const cleanPhotos = hasPhotoArgs
       ? sanitizeProfilePhotoUrls(params.photos ?? [], params.avatarUrl ?? null)
       : undefined;
-    const presetAvatar = findPresetAvatar(params.avatarId) ?? findPresetAvatar(params.avatarUrl);
+    const explicitPresetAvatar =
+      findPresetAvatar(params.avatarId) ?? findPresetAvatar(params.avatarUrl);
+    const presetAvatar =
+      explicitPresetAvatar ??
+      (hasPhotoArgs && (!cleanPhotos || cleanPhotos.length === 0)
+        ? getDefaultAvatarForGender(params.gender)
+        : null);
     const persistedAvatarUrl = hasPhotoArgs
       ? presetAvatar
         ? formatPresetAvatarValue(presetAvatar.id)
@@ -835,7 +841,9 @@ export async function updateUserProfileInSupabase(
   const resolvedPhotosArray = sanitizeProfilePhotoUrls(user.photos.map((p) => p.src));
   const selectedPreset =
     findPresetAvatar(user.selectedAvatarId) ??
-    (resolvedPhotosArray.length === 0 ? findPresetAvatar(user.photos[0]?.src) : null);
+    (resolvedPhotosArray.length === 0
+      ? (findPresetAvatar(user.photos[0]?.src) ?? getDefaultAvatarForGender(user.gender))
+      : null);
   const resolvedPrimaryPhoto = selectedPreset
     ? formatPresetAvatarValue(selectedPreset.id)
     : resolvedPhotosArray[0] ?? null;
@@ -1880,12 +1888,22 @@ export async function fetchActiveMatchesFromSupabase(
       const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
       const resolvedTheme = normalizeChatThemeKey(myThemeRaw ?? 'default');
 
+      const peerPresetAvatar =
+        findPresetAvatar(peer?.avatar_id) ?? findPresetAvatar(peer?.avatar_url);
+      const peerFirstPhoto = Array.isArray(peer?.photos) ? peer.photos[0] : null;
+      const resolvedPeerAvatarSrc =
+        peerPresetAvatar?.src ??
+        resolveAvatarUrl(peer?.avatar_url) ??
+        resolveAvatarUrl(peerFirstPhoto) ??
+        getDefaultAvatarForGender(peerGender).src;
+
       return {
         id: matchId,
         profileId: peerId,
         displayName: resolveProfileDisplayName(peer),
-        avatarSrc:
-          resolveAvatarUrl(peer?.avatar_url) || getDefaultAvatarForGender(peerGender).src,
+        avatarSrc: resolvedPeerAvatarSrc,
+        peerGender,
+        peerAvatarId: peerPresetAvatar?.id ?? null,
         intent: normalizeIntent(peer?.category),
         quotedLiveNote: peer?.status_note || peer?.bio || '',
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),

@@ -66,7 +66,7 @@ import {
   resolveMatchPeerDisplayName,
   type ChatViewportLayoutState,
 } from '../utils/chatViewport';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { supabase } from '../lib/supabase';
 import {
@@ -741,10 +741,11 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
         >
           <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
-            <SafePortrait
+            <UserAvatar
               src={match.avatarSrc}
+              avatarId={match.peerAvatarId}
+              gender={match.peerGender}
               alt={peerDisplayName}
-              initials={peerDisplayName.slice(0, 1)}
               loading="lazy"
               decoding="async"
             />
@@ -1702,10 +1703,11 @@ export function ChatScreen({
             >
               <div className="relative shrink-0">
                 <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/15">
-                  <SafePortrait
+                  <UserAvatar
                     src={activeMatch.avatarSrc}
+                    avatarId={activeMatch.peerAvatarId}
+                    gender={activeMatch.peerGender}
                     alt={activeDisplayName}
-                    initials={activeDisplayName.slice(0, 1)}
                   />
                 </div>
                 {activePartnerOnline && (

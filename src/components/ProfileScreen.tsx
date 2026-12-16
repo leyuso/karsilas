@@ -61,8 +61,9 @@ import {
   MAX_PROFILE_PHOTOS,
   ProfilePhotoUploader,
   type ManagedPhotoItem,
+  type PhotoChangeOptions,
 } from './ProfilePhotoUploader';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 import {
   ProfileSettingsModals,
   type BlockedUserSummary,
@@ -515,17 +516,23 @@ export function ProfileScreen({
   };
 
   // Draft-only handlers — zero network calls until "Değişiklikleri Kaydet"
-  const handleEditPhotosChange = (nextPhotos: ManagedPhotoItem[]) => {
+  const handleEditPhotosChange = (
+    nextPhotos: ManagedPhotoItem[],
+    options?: PhotoChangeOptions
+  ) => {
     markEditDirty(true);
     const trimmedPhotos = nextPhotos.slice(0, MAX_PROFILE_PHOTOS);
-    const fallbackPresetId =
-      trimmedPhotos.length === 0
-        ? (findPresetAvatar(editSelectedAvatarId)?.id ??
-          getDefaultAvatarForGender(editGender || user.gender).id)
-        : null;
-
     setEditPhotos(trimmedPhotos);
-    setEditSelectedAvatarId(fallbackPresetId);
+
+    if (trimmedPhotos.length === 0) {
+      const fallbackPresetId =
+        findPresetAvatar(editSelectedAvatarId)?.id ??
+        getDefaultAvatarForGender(editGender || user.gender).id;
+      setEditSelectedAvatarId(fallbackPresetId);
+    } else if (options?.activatePrimaryPhoto === true) {
+      setEditSelectedAvatarId(null);
+    }
+
     setEditError(null);
   };
 
@@ -738,29 +745,35 @@ export function ProfileScreen({
           className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-8 space-y-4"
         >
           {/* Active Profile Visual Preview + Up to 3 Profile Photos + Preset Avatar Picker */}
-          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3.5 shadow-none">
-            {(() => {
-              const activePreset = findPresetAvatar(editSelectedAvatarId);
-              const primaryUploadedSrc = editPhotos[0]
-                ? (resolveAvatarUrl(editPhotos[0].src) ?? editPhotos[0].src)
-                : null;
-              const activePreviewSrc =
-                activePreset?.src ??
-                primaryUploadedSrc ??
-                getDefaultAvatarForGender(editGender || user.gender).src;
-              const isPresetActive = Boolean(activePreset) || !primaryUploadedSrc;
+          {(() => {
+            const effectiveGender = editGender || user.gender;
+            const explicitPreset = findPresetAvatar(editSelectedAvatarId);
+            const primaryUploadedSrc = editPhotos[0]
+              ? (editPhotos[0].blob
+                  ? editPhotos[0].src
+                  : (resolveAvatarUrl(editPhotos[0].src) ?? editPhotos[0].src))
+              : null;
+            const effectiveSelectedAvatar =
+              explicitPreset ??
+              (!primaryUploadedSrc ? getDefaultAvatarForGender(effectiveGender) : null);
+            const isPresetActive = Boolean(effectiveSelectedAvatar);
 
-              return (
+            return (
+              <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3.5 shadow-none">
                 <div
                   data-testid="edit-active-avatar-preview"
                   className="flex items-center gap-3 pb-3 border-b border-slate-200/70 dark:border-white/[0.06]"
                 >
                   <div className="w-14 h-14 rounded-full p-[2px] border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070913] shrink-0 overflow-hidden shadow-none">
-                    <SafePortrait
-                      src={activePreviewSrc}
-                      fallbackSrc={getDefaultAvatarForGender(editGender || user.gender).src}
+                    <UserAvatar
+                      src={
+                        isPresetActive
+                          ? effectiveSelectedAvatar?.src
+                          : (primaryUploadedSrc ?? undefined)
+                      }
+                      avatarId={effectiveSelectedAvatar?.id ?? null}
+                      gender={effectiveGender}
                       alt={editNickname || 'Aktif profil görseli'}
-                      initials={(editNickname || 'K').slice(0, 1)}
                       className="w-full h-full rounded-full object-cover"
                     />
                   </div>
@@ -781,60 +794,60 @@ export function ProfileScreen({
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug">
-                      {activePreset
-                        ? `${activePreset.label} avatarı Radar ve Profil kartında gösteriliyor.`
-                        : primaryUploadedSrc
-                          ? 'İlk yüklediğin fotoğraf profil kapağın olarak kullanılıyor.'
-                          : 'Aşağıdan fotoğraf yükleyebilir veya bir avatar seçebilirsin.'}
+                      {effectiveSelectedAvatar
+                        ? `${effectiveSelectedAvatar.label} avatarı Radar ve Profil kartında gösteriliyor.`
+                        : 'İlk yüklediğin fotoğraf profil kapağın olarak kullanılıyor.'}
                     </p>
                   </div>
                 </div>
-              );
-            })()}
 
-            <ProfilePhotoUploader
-              photos={editPhotos}
-              onChange={handleEditPhotosChange}
-              presetAvatarActive={Boolean(findPresetAvatar(editSelectedAvatarId))}
-              label="Profil Fotoğrafları (En fazla 3)"
-              helperText="Fotoğraflar cihazında sıkıştırılır ve 'Değişiklikleri Kaydet' dediğinde hesabına yüklenir."
-            />
+                <ProfilePhotoUploader
+                  photos={editPhotos}
+                  onChange={handleEditPhotosChange}
+                  presetAvatarActive={isPresetActive}
+                  selectedAvatar={effectiveSelectedAvatar}
+                  fallbackGender={effectiveGender}
+                  label="Profil Fotoğrafları (En fazla 3)"
+                  helperText="Fotoğraflar cihazında sıkıştırılır ve 'Değişiklikleri Kaydet' dediğinde hesabına yüklenir."
+                />
 
-            <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
-              <span className="block text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] mb-2">
-                Veya Avatar Kullan
-              </span>
-              <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
-                {ABSTRACT_AVATARS.map((avatar) => {
-                  const selected = editSelectedAvatarId === avatar.id;
-                  return (
-                    <button
-                      key={avatar.id}
-                      type="button"
-                      data-testid={`avatar-option-${avatar.id}`}
-                      data-selected={selected ? 'true' : 'false'}
-                      aria-pressed={selected}
-                      onClick={() => handleSelectAbstractAvatar(avatar)}
-                      aria-label={`${avatar.label} avatarını seç`}
-                      className={`aspect-square rounded-xl overflow-hidden transition-colors cursor-pointer shadow-none ${
-                        selected
-                          ? 'border-2 border-[#8B5CF6] dark:border-[#A78BFA] p-[1.5px] bg-[#8B5CF6]/15'
-                          : 'border border-slate-200 dark:border-white/15 hover:border-slate-400 dark:hover:border-white/35'
-                      }`}
-                    >
-                      <img
-                        src={avatar.src}
-                        alt={avatar.label}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover rounded-[9px]"
-                      />
-                    </button>
-                  );
-                })}
+                <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] mb-2">
+                    Veya Avatar Kullan
+                  </span>
+                  <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
+                    {ABSTRACT_AVATARS.map((avatar) => {
+                      const selected = effectiveSelectedAvatar?.id === avatar.id;
+                      return (
+                        <button
+                          key={avatar.id}
+                          type="button"
+                          data-testid={`avatar-option-${avatar.id}`}
+                          data-selected={selected ? 'true' : 'false'}
+                          aria-pressed={selected}
+                          onClick={() => handleSelectAbstractAvatar(avatar)}
+                          aria-label={`${avatar.label} avatarını seç`}
+                          className={`aspect-square rounded-xl overflow-hidden transition-colors cursor-pointer shadow-none ${
+                            selected
+                              ? 'border-2 border-[#8B5CF6] dark:border-[#A78BFA] p-[1.5px] bg-[#8B5CF6]/15'
+                              : 'border border-slate-200 dark:border-white/15 hover:border-slate-400 dark:hover:border-white/35'
+                          }`}
+                        >
+                          <img
+                            src={avatar.src}
+                            alt={avatar.label}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover rounded-[9px]"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Ad Soyad — Full Clean Row Width */}
           <div>
@@ -1605,15 +1618,15 @@ export function ProfileScreen({
           <div className="flex items-center gap-3.5">
             <div className="w-16 h-16 rounded-full border border-slate-200 dark:border-white/15 p-[2px] bg-white dark:bg-[#070913] shadow-none shrink-0">
               <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
-                <SafePortrait
+                <UserAvatar
                   src={
                     findPresetAvatar(user.selectedAvatarId)?.src ??
-                    resolveAvatarUrl(user.photos[0]?.src) ??
-                    undefined
+                    user.photos[0]?.src
                   }
-                  fallbackSrc={getDefaultAvatarForGender(user.gender).src}
+                  photos={user.photos}
+                  avatarId={user.selectedAvatarId}
+                  gender={user.gender}
                   alt={displayName}
-                  initials={displayName.slice(0, 1)}
                   decoding="async"
                   className="w-full h-full object-cover"
                 />

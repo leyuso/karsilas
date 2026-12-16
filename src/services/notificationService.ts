@@ -12,7 +12,7 @@ import type {
   NotificationType,
 } from '../types/radar';
 import { resolveAvatarUrl } from './avatarUrlService';
-import { getDefaultAvatarForGender } from './complianceService';
+import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService';
 import {
   computeAdultAgeFromBirthDate,
   normalizeProfileGender,
@@ -160,8 +160,11 @@ export function mapNotificationRowWithProfile(
       ? Math.round(actorProfile.age)
       : (computeAdultAgeFromBirthDate(actorProfile?.birth_date) ?? undefined);
   const actorProfession = actorProfile?.profession?.trim() || undefined;
+  const actorPreset =
+    findPresetAvatar(actorProfile?.avatar_id) ?? findPresetAvatar(actorProfile?.avatar_url);
   const cleanPhotos = sanitizeProfilePhotoUrls(actorProfile?.photos, actorProfile?.avatar_url, 1);
   const resolvedAvatar =
+    actorPreset?.src ??
     resolveAvatarUrl(cleanPhotos[0] ?? actorProfile?.avatar_url) ??
     (actorProfile ? getDefaultAvatarForGender(actorGender).src : null);
 
@@ -180,6 +183,7 @@ export function mapNotificationRowWithProfile(
     actorAge,
     actorProfession,
     actorGender,
+    actorAvatarId: actorPreset?.id ?? null,
     actorAvatarUrl: resolvedAvatar,
   };
 }

@@ -1,6 +1,6 @@
 import { MessageCircle, Sparkles, X } from 'lucide-react';
 import type { MatchThread } from '../types/radar';
-import { SafePortrait } from './SafePortrait';
+import { UserAvatar } from './UserAvatar';
 
 interface MatchCelebrationModalProps {
   match: MatchThread;
@@ -38,10 +38,11 @@ export function MatchCelebrationModal({
 
         <div className="mx-auto w-24 h-24 rounded-full p-[2px] bg-neon-gradient shadow-none dark:shadow-neon-dual">
           <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
-            <SafePortrait
+            <UserAvatar
               src={match.avatarSrc}
+              avatarId={match.peerAvatarId}
+              gender={match.peerGender}
               alt={match.displayName}
-              initials={match.displayName.slice(0, 1)}
             />
           </div>
         </div>

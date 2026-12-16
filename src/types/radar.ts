@@ -81,6 +81,7 @@ export interface AppNotification {
   actorAge?: number;
   actorProfession?: string;
   actorGender?: Gender;
+  actorAvatarId?: string | null;
   actorAvatarUrl?: string | null;
 }
 
@@ -279,6 +280,8 @@ export interface MatchThread {
   profileId: string;
   displayName: string;
   avatarSrc: string;
+  peerGender?: Gender;
+  peerAvatarId?: string | null;
   intent: IntentId;
   quotedLiveNote: string;
   createdAt: number;

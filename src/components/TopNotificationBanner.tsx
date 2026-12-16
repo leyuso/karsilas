@@ -1,6 +1,7 @@
 import { Bell, Clock, HeartHandshake, MessageCircle, Sparkles, X } from 'lucide-react';
 import type { TopBannerNotification } from '../types/radar';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
+import { UserAvatar } from './UserAvatar';
 
 interface TopNotificationBannerProps {
   banner: TopBannerNotification | null;
@@ -27,11 +28,13 @@ export function TopNotificationBanner({
   const renderIcon = () => {
     if (resolvedAvatar) {
       return (
-        <img
-          src={resolvedAvatar}
-          alt=""
-          className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-white/20 shrink-0"
-        />
+        <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/20 shrink-0 bg-slate-100 dark:bg-[#070913]">
+          <UserAvatar
+            src={resolvedAvatar}
+            alt={banner.title}
+            className="w-full h-full object-cover"
+          />
+        </div>
       );
     }
 

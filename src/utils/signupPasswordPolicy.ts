@@ -27,27 +27,27 @@ export function evaluateStrongSignupPassword(password: string): SignupPasswordEv
   const rules: SignupPasswordRuleCheck[] = [
     {
       id: 'minLength',
-      label: 'En az 8 karakter',
+      label: '8+ karakter',
       met: password.length >= STRONG_SIGNUP_PASSWORD_MIN_LENGTH,
     },
     {
       id: 'hasUppercase',
-      label: 'Büyük harf (A-Z)',
+      label: 'Büyük harf',
       met: UPPERCASE_REGEX.test(password),
     },
     {
       id: 'hasLowercase',
-      label: 'Küçük harf (a-z)',
+      label: 'Küçük harf',
       met: LOWERCASE_REGEX.test(password),
     },
     {
       id: 'hasNumber',
-      label: 'Rakam (0-9)',
+      label: 'Rakam',
       met: NUMBER_REGEX.test(password),
     },
     {
       id: 'hasSymbol',
-      label: 'Sembol (!@#...)',
+      label: 'Sembol',
       met: SYMBOL_REGEX.test(password),
     },
   ];

@@ -38,10 +38,15 @@ describe('signupPasswordPolicy', () => {
     assert.equal(noSymbol.rules.find((r) => r.id === 'hasSymbol')?.met, false);
   });
 
-  it('exposes the exact Turkish validation error message', () => {
+  it('exposes the exact Turkish validation error message and concise inline labels', () => {
     assert.equal(
       STRONG_SIGNUP_PASSWORD_ERROR,
       'Şifren en az 8 karakter olmalı; büyük harf, küçük harf, rakam ve sembol içermelidir.'
+    );
+    const evaluated = evaluateStrongSignupPassword('a');
+    assert.deepEqual(
+      evaluated.rules.map((r) => r.label),
+      ['8+ karakter', 'Büyük harf', 'Küçük harf', 'Rakam', 'Sembol']
     );
   });
 });

@@ -2,7 +2,6 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
-  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -20,7 +19,6 @@ import type { Gender } from '../types/radar';
 import {
   EMAIL_CONFIRMATION_NOTICE,
   UNDERAGE_WARNING_MESSAGE,
-  calculateAgeFromBirthDate,
   requestPasswordReset,
   signInWithSupabase,
   signInWithSupabaseGoogle,
@@ -33,11 +31,18 @@ import { LEGAL_HUB_URLS } from '../services/complianceService';
 import { copyTextToClipboard, isInAppBrowserUserAgent } from '../utils/inAppBrowser';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
-  formatBirthDateDDMMYYYY,
   hasTurkishEmailCharacters,
   translateAuthError,
 } from '../utils/authErrors';
 import { validateUserTextSafety } from '../utils/contentSafety';
+import {
+  TURKISH_MONTHS,
+  clampDayForMonthYear,
+  evaluateBirthDateSelection,
+  formatBirthDateIso,
+  getDaysInMonth,
+  getEligibleBirthYears,
+} from '../utils/birthDatePicker';
 import {
   STRONG_SIGNUP_PASSWORD_ERROR,
   STRONG_SIGNUP_PASSWORD_MIN_LENGTH,
@@ -102,7 +107,9 @@ export function AuthScreen({
   const [signupEmail, setSignupEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState<Gender | ''>('');
-  const [birthDate, setBirthDate] = useState('');
+  const [birthDay, setBirthDay] = useState('');
+  const [birthMonth, setBirthMonth] = useState('');
+  const [birthYear, setBirthYear] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPw, setShowSignupPw] = useState(false);
   const [kvkkAccepted, setKvkkAccepted] = useState(false);
@@ -117,6 +124,15 @@ export function AuthScreen({
   const copyResetTimerRef = useRef<number | null>(null);
 
   const isInAppBrowser = useMemo(() => isInAppBrowserUserAgent(), []);
+  const eligibleBirthYears = useMemo(() => getEligibleBirthYears(), []);
+  const maxDaysInSelectedMonth = useMemo(
+    () => getDaysInMonth(birthYear || null, birthMonth || null),
+    [birthYear, birthMonth]
+  );
+  const dayOptions = useMemo(
+    () => Array.from({ length: maxDaysInSelectedMonth }, (_, i) => String(i + 1).padStart(2, '0')),
+    [maxDaysInSelectedMonth]
+  );
 
   useEffect(() => {
     return () => {
@@ -137,18 +153,26 @@ export function AuthScreen({
     }
   }, [initialError]);
 
-  const todayIso = new Date().toISOString().split('T')[0];
+  const birthDate = useMemo(
+    () => formatBirthDateIso({ year: birthYear, month: birthMonth, day: birthDay }) ?? '',
+    [birthYear, birthMonth, birthDay]
+  );
 
-  // Real-time 18+ age verification on Doğum Tarihi
-  const birthDateStatus = useMemo(() => {
-    if (!birthDate.trim()) {
-      return { isUnderage: false, isFuture: false, isAdult: false };
-    }
-    const age = calculateAgeFromBirthDate(birthDate);
-    if (age === null) return { isUnderage: false, isFuture: false, isAdult: false };
-    if (age < 0) return { isUnderage: false, isFuture: true, isAdult: false };
-    return { isUnderage: age < 18, isFuture: false, isAdult: age >= 18 };
-  }, [birthDate]);
+  // Real-time 18+ age verification on Doğum Tarihi (Gün / Ay / Yıl)
+  const birthDateEvaluation = useMemo(
+    () => evaluateBirthDateSelection({ year: birthYear, month: birthMonth, day: birthDay }),
+    [birthYear, birthMonth, birthDay]
+  );
+
+  const birthDateStatus = useMemo(
+    () => ({
+      isUnderage: birthDateEvaluation.status === 'underage',
+      isFuture: false,
+      isIncomplete: birthDateEvaluation.status === 'incomplete',
+      isAdult: birthDateEvaluation.status === 'valid',
+    }),
+    [birthDateEvaluation]
+  );
 
   const signupPasswordEvaluation = useMemo(
     () => evaluateStrongSignupPassword(signupPassword),
@@ -270,11 +294,11 @@ export function AuthScreen({
       setError(UNDERAGE_WARNING_MESSAGE);
       return;
     }
-    if (birthDateStatus.isFuture) {
-      setError('Doğum tarihi ileri bir tarih olamaz.');
+    if (birthDateStatus.isIncomplete) {
+      setError('Lütfen gün, ay ve yıl alanlarının tamamını seç.');
       return;
     }
-    if (!birthDateStatus.isAdult) {
+    if (!birthDateStatus.isAdult || !birthDate) {
       setError('Lütfen doğum tarihini seç.');
       return;
     }
@@ -570,10 +594,9 @@ export function AuthScreen({
                   </div>
                   <p
                     data-testid="signup-email-helper"
-                    className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-snug"
+                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
                   >
-                    E-posta adresin yalnızca hesabına güvenli giriş yapmak ve şifre sıfırlamak için
-                    istenir; profilinde gösterilmez.
+                    Yalnızca giriş ve şifre sıfırlama için; profilinde görünmez.
                   </p>
                 </div>
 
@@ -611,9 +634,9 @@ export function AuthScreen({
                   </div>
                   <p
                     data-testid="signup-fullname-helper"
-                    className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-snug"
+                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
                   >
-                    Profil kartında diğer kullanıcılara bu isimle görünürsün.
+                    Profil kartında bu isimle görünürsün.
                   </p>
                 </div>
 
@@ -655,72 +678,163 @@ export function AuthScreen({
                       aria-hidden="true"
                     />
                   </div>
+                  <p
+                    data-testid="signup-gender-helper"
+                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                  >
+                    Profil kartında cinsiyet ikonu olarak görünür.
+                  </p>
                 </div>
 
-                {/* 4. Doğum Tarihi (18+ kontrolü) */}
+                {/* 4. Doğum Tarihi (Gün / Ay / Yıl — 18+ kontrolü) */}
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="signup-birth-date"
+                  <span
+                    id="signup-birthdate-label"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
                   >
                     Doğum Tarihi
-                  </label>
+                  </span>
                   <div
+                    role="group"
+                    aria-labelledby="signup-birthdate-label"
                     data-testid="signup-birthdate-container"
-                    className={`relative w-full min-w-0 h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border px-3.5 flex items-center transition-colors overflow-hidden ${
-                      birthDateStatus.isUnderage || birthDateStatus.isFuture
-                        ? 'border-red-500/75 focus-within:border-red-500'
-                        : 'border-slate-200 dark:border-white/12 focus-within:border-cyan-500 dark:focus-within:border-[#00E5FF]'
-                    }`}
+                    className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,1fr)] gap-2 w-full min-w-0"
                   >
-                    <div className="flex items-center gap-2.5 w-full min-w-0 pointer-events-none select-none">
-                      <Calendar
-                        className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0"
+                    {/* Gün */}
+                    <div className="relative min-w-0">
+                      <select
+                        id="signup-birth-day"
+                        data-testid="signup-birth-day-select"
+                        aria-label="Doğum günü"
+                        aria-invalid={birthDateStatus.isUnderage}
+                        value={birthDay}
+                        onChange={(e) => {
+                          setBirthDay(e.target.value);
+                          setError(null);
+                          setSignupInfo(null);
+                        }}
+                        required
+                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                          birthDateStatus.isUnderage
+                            ? 'border-red-500/75 focus:border-red-500'
+                            : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
+                        } ${
+                          birthDay
+                            ? 'text-slate-900 dark:text-[#F8FAFC]'
+                            : 'text-slate-400 dark:text-[#94A3B8]/60'
+                        }`}
+                      >
+                        <option value="" disabled>
+                          Gün
+                        </option>
+                        {dayOptions.map((d) => (
+                          <option key={d} value={d}>
+                            {Number(d)}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                         strokeWidth={2}
                         aria-hidden="true"
                       />
-                      {birthDate ? (
-                        <span
-                          data-testid="signup-birthdate-display"
-                          className="text-base leading-none text-slate-900 dark:text-[#F8FAFC] truncate"
-                        >
-                          {formatBirthDateDDMMYYYY(birthDate)}
-                        </span>
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          data-testid="signup-birthdate-placeholder"
-                          className="text-base leading-none text-slate-400 dark:text-[#94A3B8]/55 truncate"
-                        >
-                          GG.AA.YYYY
-                        </span>
-                      )}
                     </div>
-                    <input
-                      id="signup-birth-date"
-                      data-testid="signup-birthdate-input"
-                      type="date"
-                      max={todayIso}
-                      min="1900-01-01"
-                      value={birthDate}
-                      onChange={(e) => {
-                        setBirthDate(e.target.value);
-                        setError(null);
-                        setSignupInfo(null);
-                      }}
-                      aria-invalid={birthDateStatus.isUnderage || birthDateStatus.isFuture}
-                      autoComplete="bday"
-                      required
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 dark:[color-scheme:dark]"
-                    />
+
+                    {/* Ay */}
+                    <div className="relative min-w-0">
+                      <select
+                        id="signup-birth-month"
+                        data-testid="signup-birth-month-select"
+                        aria-label="Doğum ayı"
+                        aria-invalid={birthDateStatus.isUnderage}
+                        value={birthMonth}
+                        onChange={(e) => {
+                          const nextMonth = e.target.value;
+                          setBirthMonth(nextMonth);
+                          setBirthDay((prevDay) =>
+                            clampDayForMonthYear(prevDay, nextMonth, birthYear)
+                          );
+                          setError(null);
+                          setSignupInfo(null);
+                        }}
+                        required
+                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                          birthDateStatus.isUnderage
+                            ? 'border-red-500/75 focus:border-red-500'
+                            : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
+                        } ${
+                          birthMonth
+                            ? 'text-slate-900 dark:text-[#F8FAFC]'
+                            : 'text-slate-400 dark:text-[#94A3B8]/60'
+                        }`}
+                      >
+                        <option value="" disabled>
+                          Ay
+                        </option>
+                        {TURKISH_MONTHS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    {/* Yıl */}
+                    <div className="relative min-w-0">
+                      <select
+                        id="signup-birth-year"
+                        data-testid="signup-birth-year-select"
+                        aria-label="Doğum yılı"
+                        aria-invalid={birthDateStatus.isUnderage}
+                        value={birthYear}
+                        onChange={(e) => {
+                          const nextYear = e.target.value;
+                          setBirthYear(nextYear);
+                          setBirthDay((prevDay) =>
+                            clampDayForMonthYear(prevDay, birthMonth, nextYear)
+                          );
+                          setError(null);
+                          setSignupInfo(null);
+                        }}
+                        required
+                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                          birthDateStatus.isUnderage
+                            ? 'border-red-500/75 focus:border-red-500'
+                            : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
+                        } ${
+                          birthYear
+                            ? 'text-slate-900 dark:text-[#F8FAFC]'
+                            : 'text-slate-400 dark:text-[#94A3B8]/60'
+                        }`}
+                      >
+                        <option value="" disabled>
+                          Yıl
+                        </option>
+                        {eligibleBirthYears.map((y) => (
+                          <option key={y} value={String(y)}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    </div>
                   </div>
                   <p
                     data-testid="signup-birthdate-helper"
-                    className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-snug"
+                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
                   >
-                    Yaş doğrulaması ve profil kartında yalnızca yaşının görünmesi için gereklidir.
+                    Profil kartında yalnızca yaşın görünür.
                   </p>
-                  {birthDateStatus.isUnderage ? (
+                  {birthDateStatus.isUnderage && (
                     <p
                       role="alert"
                       data-testid="signup-age-warning"
@@ -729,16 +843,7 @@ export function AuthScreen({
                       <AlertCircle className="w-3.5 h-3.5 text-red-600 dark:text-[#EF4444] shrink-0 mt-0.5" />
                       <span>{UNDERAGE_WARNING_MESSAGE}</span>
                     </p>
-                  ) : birthDateStatus.isFuture ? (
-                    <p
-                      role="alert"
-                      data-testid="signup-age-warning"
-                      className="flex items-start gap-1.5 text-[11.5px] font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-xl px-2.5 py-2 leading-snug"
-                    >
-                      <AlertCircle className="w-3.5 h-3.5 text-red-600 dark:text-[#EF4444] shrink-0 mt-0.5" />
-                      <span>Doğum tarihi ileri bir tarih olamaz.</span>
-                    </p>
-                  ) : null}
+                  )}
                 </div>
 
                 {/* 5. Şifre (Güçlü şifre politikası — yalnızca Katıl ekranında) */}
@@ -781,35 +886,47 @@ export function AuthScreen({
                     </button>
                   </div>
 
-                  <div
-                    data-testid="signup-password-checklist"
-                    aria-label="Şifre gereksinimleri"
-                    className="flex flex-wrap gap-1.5 pt-1"
+                  <p
+                    data-testid="signup-password-helper"
+                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
                   >
-                    {signupPasswordEvaluation.rules.map((rule) => (
-                      <span
-                        key={rule.id}
-                        data-testid={`signup-pw-rule-${rule.id}`}
-                        data-met={rule.met ? 'true' : 'false'}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
-                          rule.met
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-400/40 dark:text-emerald-300'
-                            : 'bg-slate-100/90 border-slate-200 text-slate-500 dark:bg-white/[0.04] dark:border-white/10 dark:text-slate-400'
-                        }`}
-                      >
-                        <Check
-                          className={`w-3 h-3 shrink-0 ${
+                    Hesabını korumak için güçlü bir şifre belirle.
+                  </p>
+
+                  {signupPassword.length > 0 && (
+                    <div
+                      data-testid="signup-password-checklist"
+                      aria-label="Şifre gereksinimleri"
+                      className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5"
+                    >
+                      {signupPasswordEvaluation.rules.map((rule) => (
+                        <span
+                          key={rule.id}
+                          data-testid={`signup-pw-rule-${rule.id}`}
+                          data-met={rule.met ? 'true' : 'false'}
+                          className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
                             rule.met
-                              ? 'text-emerald-600 dark:text-emerald-400 opacity-100'
-                              : 'opacity-40'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400'
                           }`}
-                          strokeWidth={2.5}
-                          aria-hidden="true"
-                        />
-                        <span>{rule.label}</span>
-                      </span>
-                    ))}
-                  </div>
+                        >
+                          {rule.met ? (
+                            <Check
+                              className="w-3 h-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              strokeWidth={2.6}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className="w-1.5 h-1.5 rounded-full bg-slate-400/70 shrink-0 mx-0.5"
+                            />
+                          )}
+                          <span>{rule.label}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* 6. KVKK ve 18+ Onayı */}
@@ -1013,6 +1130,12 @@ export function AuthScreen({
                       className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                   </div>
+                  <p
+                    data-testid="login-email-helper"
+                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                  >
+                    Kayıtlı e-posta adresini gir.
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1051,7 +1174,13 @@ export function AuthScreen({
                       {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
-                  <div className="flex justify-end pt-0.5">
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <p
+                      data-testid="login-password-helper"
+                      className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-snug min-w-0"
+                    >
+                      Hesabına ait şifreni gir.
+                    </p>
                     <button
                       type="button"
                       data-testid="forgot-password-btn"

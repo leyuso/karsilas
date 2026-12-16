@@ -74,11 +74,13 @@ export interface BetaSignUpPayload {
   email: string;
   password: string;
   photos?: SignUpPhotoInput[];
+  captchaToken?: string;
 }
 
 export interface BetaSignInPayload {
   email: string;
   password: string;
+  captchaToken?: string;
 }
 
 export interface ValidationResult {
@@ -132,7 +134,10 @@ export function validateEmail(raw: string): ValidationResult {
     return { valid: false, error: TURKISH_EMAIL_CHAR_ERROR };
   }
   if (!EMAIL_REGEX.test(trimmed)) {
-    return { valid: false, error: 'Geçersiz e-posta adresi. Türkçe karakter kullanmadan geçerli bir e-posta girin.' };
+    return {
+      valid: false,
+      error: 'Geçersiz e-posta adresi. Türkçe karakter kullanmadan geçerli bir e-posta girin.',
+    };
   }
   return { valid: true };
 }
@@ -930,6 +935,9 @@ export async function signInWithSupabase(
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password: payload.password,
+      ...(payload.captchaToken
+        ? { options: { captchaToken: payload.captchaToken } }
+        : {}),
     });
 
     if (error) {
@@ -978,6 +986,7 @@ export async function signUpWithSupabase(
       email,
       password: payload.password,
       options: {
+        ...(payload.captchaToken ? { captchaToken: payload.captchaToken } : {}),
         data: {
           full_name: fullName,
           display_name: fullName,
@@ -1159,14 +1168,15 @@ export async function saveOnboardingPhotosForSession(
   } catch {
     return {
       ok: false,
-      photoUrls: [defaultGenderAvatar],
       error: 'Fotoğraflar kaydedilirken bir sorun oluştu. Lütfen tekrar dene.',
+      photoUrls: [defaultGenderAvatar],
     };
   }
 }
 
 export async function requestPasswordReset(
-  emailRaw: string
+  emailRaw: string,
+  captchaToken?: string
 ): Promise<{ ok: boolean; error?: string; message?: string }> {
   const check = validateEmail(emailRaw);
   if (!check.valid) {
@@ -1182,6 +1192,7 @@ export async function requestPasswordReset(
       typeof window !== 'undefined' ? window.location.origin : undefined;
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo,
+      ...(captchaToken ? { captchaToken } : {}),
     });
     if (error) {
       return {

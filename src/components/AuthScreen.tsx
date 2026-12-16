@@ -49,6 +49,146 @@ import {
   evaluateStrongSignupPassword,
 } from '../utils/signupPasswordPolicy';
 
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: {
+          sitekey: string;
+          theme?: 'light' | 'dark' | 'auto';
+          size?: 'normal' | 'compact' | 'flexible';
+          language?: string;
+          callback?: (token: string) => void;
+          'expired-callback'?: () => void;
+          'error-callback'?: () => void;
+        }
+      ) => string;
+      reset: (widgetId?: string) => void;
+      remove: (widgetId: string) => void;
+    };
+  }
+}
+
+const TURNSTILE_SITE_KEY = String(import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '').trim();
+const TURNSTILE_SCRIPT_ID = 'cf-turnstile-script';
+const TURNSTILE_SCRIPT_SRC =
+  'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+
+let turnstileScriptPromise: Promise<void> | null = null;
+
+function loadTurnstileScript(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (window.turnstile) return Promise.resolve();
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+
+  turnstileScriptPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.getElementById(TURNSTILE_SCRIPT_ID) as HTMLScriptElement | null;
+    if (existing) {
+      if (window.turnstile) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Turnstile yüklenemedi')), {
+        once: true,
+      });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = TURNSTILE_SCRIPT_ID;
+    script.src = TURNSTILE_SCRIPT_SRC;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      turnstileScriptPromise = null;
+      reject(new Error('Turnstile yüklenemedi'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return turnstileScriptPromise;
+}
+
+interface TurnstileBoxProps {
+  siteKey: string;
+  resetKey: number;
+  onToken: (token: string | null) => void;
+  onError?: () => void;
+}
+
+function TurnstileBox({ siteKey, resetKey, onToken, onError }: TurnstileBoxProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const widgetIdRef = useRef<string | null>(null);
+  const onTokenRef = useRef(onToken);
+  const onErrorRef = useRef(onError);
+  const prevResetKeyRef = useRef(resetKey);
+
+  useEffect(() => {
+    onTokenRef.current = onToken;
+    onErrorRef.current = onError;
+  }, [onToken, onError]);
+
+  useEffect(() => {
+    if (!siteKey) return;
+    let cancelled = false;
+
+    void loadTurnstileScript()
+      .then(() => {
+        if (cancelled || !containerRef.current || !window.turnstile) return;
+        const isDark = document.documentElement.classList.contains('dark');
+        widgetIdRef.current = window.turnstile.render(containerRef.current, {
+          sitekey: siteKey,
+          theme: isDark ? 'dark' : 'light',
+          size: 'flexible',
+          language: 'tr',
+          callback: (token: string) => onTokenRef.current(token),
+          'expired-callback': () => onTokenRef.current(null),
+          'error-callback': () => {
+            onTokenRef.current(null);
+            onErrorRef.current?.();
+          },
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          onTokenRef.current(null);
+          onErrorRef.current?.();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (widgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.remove(widgetIdRef.current);
+        } catch {
+          // Widget zaten DOM'dan kaldırılmış olabilir
+        }
+        widgetIdRef.current = null;
+      }
+    };
+  }, [siteKey]);
+
+  useEffect(() => {
+    if (prevResetKeyRef.current !== resetKey) {
+      prevResetKeyRef.current = resetKey;
+      if (widgetIdRef.current && window.turnstile) {
+        window.turnstile.reset(widgetIdRef.current);
+      }
+      onTokenRef.current(null);
+    }
+  }, [resetKey]);
+
+  return (
+    <div className="w-full min-h-[65px] pt-0.5 flex items-center justify-center overflow-hidden">
+      <div ref={containerRef} className="w-full" />
+    </div>
+  );
+}
+
 function GoogleBrandIcon() {
   return (
     <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -115,6 +255,10 @@ export function AuthScreen({
   const [kvkkAccepted, setKvkkAccepted] = useState(false);
   const [signupInfo, setSignupInfo] = useState<string | null>(null);
 
+  // Cloudflare Turnstile state
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
+
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
@@ -122,6 +266,11 @@ export function AuthScreen({
 
   const submitLockRef = useRef(false);
   const copyResetTimerRef = useRef<number | null>(null);
+
+  const resetCaptcha = () => {
+    setCaptchaToken(null);
+    setCaptchaResetKey((k) => k + 1);
+  };
 
   const isInAppBrowser = useMemo(() => isInAppBrowserUserAgent(), []);
   const eligibleBirthYears = useMemo(() => getEligibleBirthYears(), []);
@@ -186,6 +335,7 @@ export function AuthScreen({
     setResetSuccess(null);
     setSignupInfo(null);
     setError(null);
+    setCaptchaToken(null);
     onClearInitialError?.();
   };
 
@@ -204,6 +354,10 @@ export function AuthScreen({
       setError('Lütfen şifreni gir.');
       return;
     }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError('Lütfen güvenlik doğrulamasını tamamla.');
+      return;
+    }
 
     submitLockRef.current = true;
     setSubmitting(true);
@@ -212,9 +366,11 @@ export function AuthScreen({
       const res = await signInWithSupabase({
         email: trimmedEmail,
         password: loginPassword,
+        captchaToken: captchaToken ?? undefined,
       });
 
       if (!res.ok || !res.session) {
+        resetCaptcha();
         setError(res.error || 'E-posta adresi veya şifre hatalı.');
         return;
       }
@@ -242,12 +398,18 @@ export function AuthScreen({
       setError(emailCheck.error ?? 'Lütfen geçerli bir e-posta adresi gir.');
       return;
     }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError('Lütfen güvenlik doğrulamasını tamamla.');
+      return;
+    }
 
     submitLockRef.current = true;
     setSubmitting(true);
 
     try {
-      const res = await requestPasswordReset(trimmedEmail);
+      const res = await requestPasswordReset(trimmedEmail, captchaToken ?? undefined);
+      resetCaptcha();
+
       if (!res.ok) {
         setError(translateAuthError(res.error, trimmedEmail));
         return;
@@ -313,6 +475,11 @@ export function AuthScreen({
       return;
     }
 
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError('Lütfen güvenlik doğrulamasını tamamla.');
+      return;
+    }
+
     submitLockRef.current = true;
     setSubmitting(true);
     onBeginSignUp?.();
@@ -324,15 +491,18 @@ export function AuthScreen({
         gender,
         birthDate,
         password: signupPassword,
+        captchaToken: captchaToken ?? undefined,
       });
 
       if (!res.ok) {
+        resetCaptcha();
         onSignUpFailed?.();
         setError(res.error || 'Hesap oluşturulamadı. Lütfen tekrar dene.');
         return;
       }
 
       if (!res.session) {
+        resetCaptcha();
         onSignUpFailed?.();
         setSignupInfo(res.info || EMAIL_CONFIRMATION_NOTICE);
         return;
@@ -381,6 +551,22 @@ export function AuthScreen({
       copyResetTimerRef.current = null;
     }, 2000);
   };
+
+  const renderTurnstileSection = (widgetKey: string) =>
+    TURNSTILE_SITE_KEY ? (
+      <TurnstileBox
+        key={widgetKey}
+        siteKey={TURNSTILE_SITE_KEY}
+        resetKey={captchaResetKey}
+        onToken={(token) => {
+          setCaptchaToken(token);
+          if (token) setError(null);
+        }}
+        onError={() =>
+          setError('Güvenlik doğrulaması yüklenemedi. Sayfayı yenileyip tekrar dene.')
+        }
+      />
+    ) : null;
 
   const renderGoogleSignInSection = (mode: 'signup' | 'login') => (
     <div className="pt-1 space-y-3" data-testid={`google-auth-section-${mode}`}>
@@ -959,6 +1145,8 @@ export function AuthScreen({
                   </span>
                 </label>
 
+                {renderTurnstileSection('turnstile-signup')}
+
                 {error && !birthDateStatus.isUnderage && !birthDateStatus.isFuture && (
                   <p
                     role="alert"
@@ -1012,6 +1200,7 @@ export function AuthScreen({
                     setForgotMode(false);
                     setError(null);
                     setResetSuccess(null);
+                    setCaptchaToken(null);
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer transition-colors"
                 >
@@ -1060,6 +1249,8 @@ export function AuthScreen({
                     />
                   </div>
                 </div>
+
+                {renderTurnstileSection('turnstile-forgot')}
 
                 {error && (
                   <p
@@ -1188,6 +1379,7 @@ export function AuthScreen({
                         setResetEmail(loginEmail.trim());
                         setError(null);
                         setResetSuccess(null);
+                        setCaptchaToken(null);
                         setForgotMode(true);
                       }}
                       className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold text-cyan-700 hover:text-cyan-800 dark:text-[#00E5FF] dark:hover:text-[#7CF0FF] transition-colors cursor-pointer"
@@ -1196,6 +1388,8 @@ export function AuthScreen({
                     </button>
                   </div>
                 </div>
+
+                {renderTurnstileSection('turnstile-login')}
 
                 {error && (
                   <p

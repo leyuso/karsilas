@@ -881,16 +881,6 @@ export function RadarScreen({
         ) : (
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
           <div className="relative flex-1 min-h-0 flex flex-col">
-            {showMixedGenderFallbackHint && (
-              <div
-                data-testid="radar-mixed-gender-hint"
-                className="flex justify-center pb-1.5 shrink-0"
-              >
-                <span className="inline-flex items-center px-3 py-1 rounded-full bg-violet-50/90 dark:bg-violet-500/12 border border-violet-200/80 dark:border-violet-400/25 text-[10.5px] font-medium text-violet-700 dark:text-violet-200 text-center leading-tight">
-                  Bölgede karşı cinsten profil az olduğu için diğer profiller de gösteriliyor
-                </span>
-              </div>
-            )}
             <div className="relative flex-1 min-h-0 flex flex-col">
               {secondCard && (
                 <div

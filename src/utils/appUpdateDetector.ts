@@ -1,71 +1,100 @@
-export const UPDATE_INITIAL_DELAY_MS = 5_000;
-export const UPDATE_FOREGROUND_THROTTLE_MS = 30_000;
-export const UPDATE_POLL_INTERVAL_MS = 180_000;
-export const UPDATE_DISMISS_DURATION_MS = 10 * 60 * 1_000;
+export const UPDATE_INITIAL_DELAY_MS = 2_000;
+export const UPDATE_EVENT_THROTTLE_MS = 10_000;
+export const UPDATE_POLL_INTERVAL_MS = 30_000;
+export const UPDATE_DISMISS_DURATION_MS = 5 * 60 * 1_000;
 
-const MODULE_SCRIPT_TYPE_FIRST_REGEX =
-  /<script[^>]+type=["']module["'][^>]+src=["']([^"']+)["']/i;
-const MODULE_SCRIPT_SRC_FIRST_REGEX =
-  /<script[^>]+src=["']([^"']+)["'][^>]+type=["']module["']/i;
+export interface AssetDocumentLike {
+  querySelectorAll(selector: string): Iterable<{ getAttribute(name: string): string | null }>;
+}
 
 /**
- * Returns true only when the running script src points to a production hashed
- * bundle asset (e.g. `/assets/index-abc123.js`), preventing false update prompts
- * in local Vite dev mode (`/src/main.tsx`).
+ * Returns true when an asset URL points to a production hashed bundle asset
+ * (e.g. `/assets/index-abc123.js` or `/assets/index-abc123.css`).
  */
-export function isProductionHashedModuleScript(src: string | null | undefined): boolean {
-  if (typeof src !== 'string') return false;
-  const trimmed = src.trim();
+export function isProductionHashedAssetUrl(url: string | null | undefined): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
   if (!trimmed) return false;
-  return /(?:^|\/)assets\/[^"'?\s]+\.js(?:$|\?)/i.test(trimmed);
+  return /(?:^|\/)assets\/[^"'?\s]+\.(?:js|mjs|css)(?:$|\?)/i.test(trimmed);
 }
 
 /**
- * Extracts the main `<script type="module" src="...">` URL from fetched HTML text.
+ * Normalizes an asset URL (stripping origin when same-origin style relative/absolute URLs
+ * are compared, preserving pathname + search) and returns sorted unique production URLs.
  */
-export function extractModuleScriptSrc(html: string): string | null {
-  if (typeof html !== 'string' || !html) return null;
-  const primaryMatch = html.match(MODULE_SCRIPT_TYPE_FIRST_REGEX);
-  if (primaryMatch?.[1]) {
-    const src = primaryMatch[1].trim();
-    return src || null;
+export function normalizeAssetUrls(urls: readonly (string | null | undefined)[]): string[] {
+  const unique = new Set<string>();
+  for (const raw of urls) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (!isProductionHashedAssetUrl(trimmed)) continue;
+    try {
+      const parsed = new URL(trimmed, 'https://karsilas.local');
+      unique.add(`${parsed.pathname}${parsed.search}`);
+    } catch {
+      unique.add(trimmed);
+    }
   }
-  const fallbackMatch = html.match(MODULE_SCRIPT_SRC_FIRST_REGEX);
-  if (fallbackMatch?.[1]) {
-    const src = fallbackMatch[1].trim();
-    return src || null;
-  }
-  return null;
+  return Array.from(unique).sort();
 }
 
 /**
- * Returns true when a non-empty deployed script URL differs from the currently
- * loaded production module script URL.
+ * Extracts all production `<script type="module" src="...">` and
+ * `<link rel="stylesheet" href="...">` URLs from a DOM Document (live `document`
+ * or `DOMParser().parseFromString(html, 'text/html')`).
  */
-export function hasBuildScriptChanged(
-  currentScriptSrc: string | null | undefined,
-  fetchedScriptSrc: string | null | undefined
+export function extractProductionAssetUrlsFromDocument(doc: AssetDocumentLike): string[] {
+  const collected: string[] = [];
+
+  for (const el of doc.querySelectorAll('script[type="module"][src]')) {
+    const src = el.getAttribute('src');
+    if (src) collected.push(src);
+  }
+
+  for (const el of doc.querySelectorAll('link[rel="stylesheet"][href]')) {
+    const href = el.getAttribute('href');
+    if (href) collected.push(href);
+  }
+
+  return normalizeAssetUrls(collected);
+}
+
+/**
+ * Builds a stable string fingerprint from normalized asset URLs.
+ */
+export function buildAssetFingerprint(assetUrls: readonly string[]): string {
+  return normalizeAssetUrls(assetUrls).join('|');
+}
+
+/**
+ * Returns true when both running and fetched production asset lists are non-empty
+ * and their fingerprints differ (indicating a newly deployed Vercel build).
+ */
+export function hasAssetFingerprintChanged(
+  runningAssetUrls: readonly string[],
+  fetchedAssetUrls: readonly string[]
 ): boolean {
-  const current = typeof currentScriptSrc === 'string' ? currentScriptSrc.trim() : '';
-  const fetched = typeof fetchedScriptSrc === 'string' ? fetchedScriptSrc.trim() : '';
-  if (!current || !fetched) return false;
-  return current !== fetched;
+  const runningFingerprint = buildAssetFingerprint(runningAssetUrls);
+  const fetchedFingerprint = buildAssetFingerprint(fetchedAssetUrls);
+  if (!runningFingerprint || !fetchedFingerprint) return false;
+  return runningFingerprint !== fetchedFingerprint;
 }
 
 /**
- * Enforces a minimum cooldown window between foreground/focus update checks.
+ * Enforces a minimum cooldown window between event-driven update checks.
  */
 export function shouldThrottleCheck(
   lastCheckedAtMs: number,
   nowMs: number,
-  minIntervalMs = UPDATE_FOREGROUND_THROTTLE_MS
+  minIntervalMs = UPDATE_EVENT_THROTTLE_MS
 ): boolean {
   if (lastCheckedAtMs <= 0) return false;
   return nowMs - lastCheckedAtMs < minIntervalMs;
 }
 
 /**
- * Returns true if the banner is currently within its temporary dismiss window.
+ * Returns true if the banner is currently within its temporary 5-minute dismiss window.
  */
 export function isBannerDismissed(dismissedUntilMs: number | null, nowMs: number): boolean {
   if (dismissedUntilMs === null) return false;

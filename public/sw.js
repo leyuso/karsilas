@@ -248,6 +248,16 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
+  // Always bypass cache for explicit update-check requests (`?_upd=...`)
+  if (url.searchParams.has('_upd')) {
+    event.respondWith(
+      fetch(request, { cache: 'no-store' }).catch(() =>
+        caches.match('/').then((cached) => cached || Response.error())
+      )
+    );
+    return;
+  }
+
   // NEVER serve /version.json, /sw.js, or manifest files from cache
   if (NETWORK_ONLY_PATHS.has(url.pathname)) {
     event.respondWith(fetch(request, { cache: 'no-store' }));

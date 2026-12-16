@@ -1,22 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { RefreshCw, X } from 'lucide-react';
 import {
   UPDATE_DISMISS_DURATION_MS,
-  UPDATE_FOREGROUND_THROTTLE_MS,
+  UPDATE_EVENT_THROTTLE_MS,
   UPDATE_INITIAL_DELAY_MS,
   UPDATE_POLL_INTERVAL_MS,
-  extractModuleScriptSrc,
-  hasBuildScriptChanged,
+  extractProductionAssetUrlsFromDocument,
+  hasAssetFingerprintChanged,
   isBannerDismissed,
-  isProductionHashedModuleScript,
   shouldThrottleCheck,
 } from '../utils/appUpdateDetector';
-
-function getCurrentModuleScriptSrc(): string | null {
-  if (typeof document === 'undefined') return null;
-  const scriptEl = document.querySelector('script[type="module"][src]');
-  return scriptEl?.getAttribute('src')?.trim() || null;
-}
 
 export function AppUpdateBanner() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -33,8 +27,9 @@ export function AppUpdateBanner() {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-    const currentScriptSrc = getCurrentModuleScriptSrc();
-    if (!isProductionHashedModuleScript(currentScriptSrc)) {
+    const runningAssetUrls = extractProductionAssetUrlsFromDocument(document);
+    // Activate only in production when hashed `/assets/` URLs exist in the running document
+    if (runningAssetUrls.length === 0) {
       return;
     }
 
@@ -76,7 +71,7 @@ export function AppUpdateBanner() {
       const now = Date.now();
       if (
         !bypassThrottle &&
-        shouldThrottleCheck(lastCheckedAtRef.current, now, UPDATE_FOREGROUND_THROTTLE_MS)
+        shouldThrottleCheck(lastCheckedAtRef.current, now, UPDATE_EVENT_THROTTLE_MS)
       ) {
         return;
       }
@@ -85,27 +80,32 @@ export function AppUpdateBanner() {
       inFlightRef.current = true;
 
       try {
-        // Layer 1: Fresh build hash detection via cache-busted /index.html
+        // Primary layer: Fetch fresh /index.html?_upd=... and parse with DOMParser
         const htmlCheckPromise = (async () => {
           try {
-            const response = await fetch(`${window.location.origin}/index.html?v=${Date.now()}`, {
+            const response = await fetch(`${window.location.origin}/index.html?_upd=${Date.now()}`, {
               cache: 'no-store',
               headers: {
-                'Cache-Control': 'no-cache',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                Pragma: 'no-cache',
               },
             });
             if (!response.ok || cancelled) return;
             const html = await response.text();
-            const fetchedScriptSrc = extractModuleScriptSrc(html);
-            if (hasBuildScriptChanged(currentScriptSrc, fetchedScriptSrc)) {
+            if (!html || cancelled) return;
+
+            const parsedDoc = new DOMParser().parseFromString(html, 'text/html');
+            const liveAssetUrls = extractProductionAssetUrlsFromDocument(parsedDoc);
+
+            if (hasAssetFingerprintChanged(runningAssetUrls, liveAssetUrls)) {
               flagUpdateAvailable(null);
             }
           } catch {
-            // Offline or transient network error — fail silently
+            // Offline or transient network hiccup — fail silently
           }
         })();
 
-        // Layer 2: Service Worker update check (if registered)
+        // Secondary layer: Service Worker registration update check
         const swCheckPromise = (async () => {
           if (!('serviceWorker' in navigator)) return;
           try {
@@ -127,18 +127,19 @@ export function AppUpdateBanner() {
       }
     };
 
-    // Initial check 5 seconds after mount
+    // 1. Check 2 seconds after mount
     const initialTimer = window.setTimeout(() => {
       void checkForUpdate(true);
     }, UPDATE_INITIAL_DELAY_MS);
 
-    // Background interval every 3 minutes
+    // 2. Check every 30 seconds while visible (pauses automatically when backgrounded)
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void checkForUpdate(false);
       }
     }, UPDATE_POLL_INTERVAL_MS);
 
+    // 3. Check on resume / visibility / focus / bfcache pageshow / online (10s throttle)
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         void checkForUpdate(false);
@@ -149,8 +150,18 @@ export function AppUpdateBanner() {
       void checkForUpdate(false);
     };
 
+    const handlePageShow = () => {
+      void checkForUpdate(false);
+    };
+
+    const handleOnline = () => {
+      void checkForUpdate(false);
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       cancelled = true;
@@ -158,6 +169,8 @@ export function AppUpdateBanner() {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -177,7 +190,7 @@ export function AppUpdateBanner() {
     setIsUpdating(true);
 
     try {
-      // 1. Activate any waiting Service Worker without unregistering it
+      // 1. Ask waiting Service Worker to activate immediately
       let waitingWorker = waitingWorkerRef.current;
       if (!waitingWorker && 'serviceWorker' in navigator) {
         try {
@@ -192,17 +205,17 @@ export function AppUpdateBanner() {
         await new Promise((resolve) => window.setTimeout(resolve, 150));
       }
 
-      // 2. Clear static Cache Storage ONLY (never touch localStorage, sessionStorage, or cookies)
+      // 2. Clear Cache Storage ONLY — NEVER touch localStorage, sessionStorage, or cookies
       if ('caches' in window) {
         try {
           const keys = await caches.keys();
           await Promise.all(keys.map((key) => caches.delete(key)));
         } catch {
-          // proceed cleanly even if Cache Storage is unavailable
+          // proceed cleanly even if Cache Storage fails
         }
       }
     } catch {
-      // always fall through to reload
+      // fall through to reload
     }
 
     window.location.reload();
@@ -222,18 +235,23 @@ export function AppUpdateBanner() {
     }, UPDATE_DISMISS_DURATION_MS);
   }, []);
 
-  if (!updateAvailable || isBannerDismissed(dismissedUntil, Date.now())) {
+  if (
+    typeof document === 'undefined' ||
+    !document.body ||
+    !updateAvailable ||
+    isBannerDismissed(dismissedUntil, Date.now())
+  ) {
     return null;
   }
 
-  return (
+  return createPortal(
     <div
       role="status"
       aria-live="polite"
       data-testid="app-update-banner"
-      className="fixed top-0 inset-x-0 z-50 pt-[env(safe-area-inset-top)] px-3 pointer-events-none flex justify-center animate-toast-enter"
+      className="fixed top-0 left-0 right-0 z-[99999] pt-[max(env(safe-area-inset-top),0.5rem)] px-3 pointer-events-none flex justify-center animate-toast-enter"
     >
-      <div className="pointer-events-auto mt-2.5 w-full max-w-[410px] rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/35 px-3 py-2.5 flex items-center justify-between gap-2 shadow-xl shadow-slate-900/15 dark:shadow-black/75">
+      <div className="pointer-events-auto w-full max-w-[410px] rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/40 px-3 py-2.5 flex items-center justify-between gap-2 shadow-xl shadow-slate-900/15 dark:shadow-black/80">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/80 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
             <RefreshCw
@@ -249,7 +267,7 @@ export function AppUpdateBanner() {
               Yeni sürüm hazır
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-300 leading-tight mt-0.5">
-              Yenilikler için tek dokunuşla güncelle.
+              Güncel sürüm için tek dokunuşla yenile.
             </p>
           </div>
         </div>
@@ -277,6 +295,7 @@ export function AppUpdateBanner() {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -167,7 +167,6 @@ import {
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
-import { AppUpdateBanner } from './components/AppUpdateBanner';
 import {
   PUSH_OPT_IN_DISMISSED_SESSION_KEY,
   PushOptInModal,
@@ -4433,8 +4432,6 @@ export default function App() {
             )}
           />
         )}
-
-        <AppUpdateBanner />
       </div>
     </div>
   );

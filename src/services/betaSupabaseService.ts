@@ -1608,8 +1608,7 @@ export async function undoLastPassInSupabase(
     await supabase
       .from('radar_skips')
       .delete()
-      .eq('user_id', fromUuid)
-      .eq('skipped_user_id', toUuid);
+      .match({ user_id: fromUuid, skipped_user_id: toUuid });
   } catch {
     // ignore
   }

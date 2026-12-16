@@ -1,4 +1,4 @@
-import { type PointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { memo, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Briefcase,
@@ -34,7 +34,11 @@ export interface UserProfileCardModalProps {
   onClose: () => void;
 }
 
-function ModalGenderBadge({ meta }: { meta: RadarGenderBadgeMeta }) {
+const ModalGenderBadge = memo(function ModalGenderBadge({
+  meta,
+}: {
+  meta: RadarGenderBadgeMeta;
+}) {
   const gradientId = useId();
 
   if (meta.variant === 'male') {
@@ -121,7 +125,7 @@ function ModalGenderBadge({ meta }: { meta: RadarGenderBadgeMeta }) {
       </svg>
     </span>
   );
-}
+});
 
 export function UserProfileCardModal({
   userId,
@@ -531,7 +535,7 @@ export function UserProfileCardModal({
                               : 'bg-rose-400/85'
                           }`}
                         />
-                        <span>{profile.isOnline ? 'Çevrimiçi' : 'Çevrimdışı'}</span>
+                        <span>{profile.isOnline ? 'Şu an çevrimiçi' : 'Şu an çevrimdışı'}</span>
                       </span>
                     )}
                   </div>

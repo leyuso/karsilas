@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type FormEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -94,7 +94,11 @@ import {
   type RadarGenderBadgeMeta,
 } from '../utils/radarCardHelpers';
 
-function ProfileGenderBadge({ meta }: { meta: RadarGenderBadgeMeta }) {
+const ProfileGenderBadge = memo(function ProfileGenderBadge({
+  meta,
+}: {
+  meta: RadarGenderBadgeMeta;
+}) {
   const gradientId = useId();
 
   if (meta.variant === 'male') {
@@ -181,7 +185,7 @@ function ProfileGenderBadge({ meta }: { meta: RadarGenderBadgeMeta }) {
       </svg>
     </span>
   );
-}
+});
 
 const THEME_OPTIONS: ReadonlyArray<{
   id: ThemePreference;
@@ -821,6 +825,8 @@ export function ProfileScreen({
                       <img
                         src={avatar.src}
                         alt={avatar.label}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover rounded-[9px]"
                       />
                     </button>
@@ -1533,37 +1539,6 @@ export function ProfileScreen({
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
               </button>
-
-              <div
-                data-testid="profile-section-contact"
-                className="px-4 py-3.5 flex items-center justify-between gap-2"
-              >
-                <a
-                  href={`mailto:${SUPPORT_EMAIL}`}
-                  data-testid="contact-email-link"
-                  className="flex items-center gap-3 min-w-0 flex-1 hover:opacity-90 transition-opacity"
-                >
-                  <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                    <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">İletişim &amp; Destek</p>
-                    <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                      {SUPPORT_EMAIL}
-                    </p>
-                  </div>
-                </a>
-
-                <a
-                  href={`mailto:${SUPPORT_EMAIL}`}
-                  data-testid="send-support-email-btn"
-                  aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
-                  className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  <Send className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
-                  <span>Mail Gönder</span>
-                </a>
-              </div>
             </div>
           </section>
 
@@ -1654,6 +1629,7 @@ export function ProfileScreen({
                   fallbackSrc={getDefaultAvatarForGender(user.gender).src}
                   alt={displayName}
                   initials={displayName.slice(0, 1)}
+                  decoding="async"
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -1721,7 +1697,91 @@ export function ProfileScreen({
           </button>
         </section>
 
-        {/* Lightweight Community Card 1: Uygulamayı Tavsiye Et */}
+        {/* 1. Bizi Takip Et (Top) */}
+        <section aria-label="Bizi Takip Et" data-testid="profile-section-social">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
+            Bizi Takip Et
+          </h2>
+
+          <div className="grid grid-cols-2 gap-2">
+            {OFFICIAL_SOCIAL_LINKS.map((social) => (
+              <a
+                key={social.id}
+                href={social.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={`social-link-${social.id}`}
+                className="min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/80 dark:border-white/[0.08] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center gap-2.5 transition-all"
+              >
+                <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 text-slate-900 dark:text-[#F8FAFC]">
+                  {social.id === 'x' && (
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                    </svg>
+                  )}
+                  {social.id === 'instagram' && (
+                    <svg className="w-4 h-4 text-[#EC4899]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                    </svg>
+                  )}
+                  {social.id === 'youtube' && (
+                    <svg className="w-4 h-4 text-[#EF4444]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.5 3.56 12 3.56 12 3.56s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.6V8.4l6.27 3.6-6.27 3.6Z" />
+                    </svg>
+                  )}
+                  {social.id === 'tiktok' && (
+                    <svg className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+                    </svg>
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] truncate">{social.label}</p>
+                  <p className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] truncate">{social.handle}</p>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+
+        {/* 2. İletişim & Destek (Middle) */}
+        <section aria-label="İletişim ve Destek" data-testid="profile-section-contact">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
+            İletişim &amp; Destek
+          </h2>
+
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2">
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              data-testid="contact-email-link"
+              className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity"
+            >
+              <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Destek E-postası</p>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                  {SUPPORT_EMAIL}
+                </p>
+              </div>
+            </a>
+
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              data-testid="send-support-email-btn"
+              aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
+              className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} aria-hidden="true" />
+              <span>Mail Gönder</span>
+            </a>
+          </div>
+        </section>
+
+        {/* 3. Uygulamayı Tavsiye Et (Bottom) */}
         <section aria-label="Uygulamayı Tavsiye Et" data-testid="profile-section-recommend">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
             Uygulamayı Tavsiye Et
@@ -1775,55 +1835,6 @@ export function ProfileScreen({
               />
               <span>Paylaş</span>
             </button>
-          </div>
-        </section>
-
-        {/* Lightweight Community Card 2: Bizi Takip Et */}
-        <section aria-label="Bizi Takip Et" data-testid="profile-section-social">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
-            Bizi Takip Et
-          </h2>
-
-          <div className="grid grid-cols-2 gap-2">
-            {OFFICIAL_SOCIAL_LINKS.map((social) => (
-              <a
-                key={social.id}
-                href={social.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid={`social-link-${social.id}`}
-                className="min-h-[50px] px-3.5 py-2.5 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/80 dark:border-white/[0.08] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center gap-2.5 transition-all"
-              >
-                <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 text-slate-900 dark:text-[#F8FAFC]">
-                  {social.id === 'x' && (
-                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                    </svg>
-                  )}
-                  {social.id === 'instagram' && (
-                    <svg className="w-4 h-4 text-[#EC4899]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-                      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-                    </svg>
-                  )}
-                  {social.id === 'youtube' && (
-                    <svg className="w-4 h-4 text-[#EF4444]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.5 3.56 12 3.56 12 3.56s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.6V8.4l6.27 3.6-6.27 3.6Z" />
-                    </svg>
-                  )}
-                  {social.id === 'tiktok' && (
-                    <svg className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
-                    </svg>
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] truncate">{social.label}</p>
-                  <p className="text-[10.5px] text-slate-500 dark:text-[#94A3B8] truncate">{social.handle}</p>
-                </div>
-              </a>
-            ))}
           </div>
         </section>
       </main>

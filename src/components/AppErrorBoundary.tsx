@@ -48,10 +48,9 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           </div>
 
           <div className="space-y-1.5">
-            <h1 className="text-lg font-bold tracking-tight">Beklenmedik bir hata oluştu</h1>
+            <h1 className="text-lg font-bold tracking-tight">Bir şeyler ters gitti</h1>
             <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
-              Merak etme, hata ekibimize otomatik bildirildi. Uygulamayı yenileyerek kaldığın
-              yerden devam edebilirsin.
+              Beklenmedik bir hata oluştu. Uygulamayı yenileyerek devam edebilirsin.
             </p>
           </div>
 

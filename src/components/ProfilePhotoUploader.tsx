@@ -155,6 +155,7 @@ export function ProfilePhotoUploader({
                 <img
                   src={photo.blob ? photo.src : (resolveAvatarUrl(photo.src) ?? photo.src)}
                   alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                  decoding="async"
                   onError={(e) => {
                     e.currentTarget.style.opacity = '0';
                   }}

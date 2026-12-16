@@ -1,4 +1,4 @@
-import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { memo, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -43,10 +43,11 @@ interface NotificationsScreenProps {
 const SWIPE_REVEAL_PX = -78;
 const SWIPE_COMMIT_DELETE_PX = -132;
 
-function SwipeableNotificationRow({
+const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
   item,
   now,
   isBusy,
+  canInspectProfile,
   onAccept,
   onReject,
   onMuteRequester,
@@ -57,12 +58,13 @@ function SwipeableNotificationRow({
   item: AppNotification;
   now: number;
   isBusy: boolean;
-  onAccept: () => void;
-  onReject: () => void;
-  onMuteRequester?: () => void;
-  onOpen: () => void;
-  onInspectProfile?: () => void;
-  onDelete: () => void;
+  canInspectProfile: boolean;
+  onAccept: (notification: AppNotification) => void;
+  onReject: (notification: AppNotification) => void;
+  onMuteRequester?: (notification: AppNotification) => void;
+  onOpen: (notification: AppNotification) => void;
+  onInspectProfile?: (notification: AppNotification) => void;
+  onDelete: (notificationId: string) => void;
 }) {
   const [offsetX, setOffsetX] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -134,7 +136,7 @@ function SwipeableNotificationRow({
     setDragging(false);
 
     if (offsetX <= SWIPE_COMMIT_DELETE_PX) {
-      onDelete();
+      onDelete(item.id);
       return;
     }
     if (offsetX <= SWIPE_REVEAL_PX / 2) {
@@ -154,7 +156,7 @@ function SwipeableNotificationRow({
         <button
           type="button"
           data-testid={`notif-delete-btn-${item.id}`}
-          onClick={onDelete}
+          onClick={() => onDelete(item.id)}
           aria-label="Bildirimi sil"
           className="flex flex-col items-center justify-center gap-0.5 text-white text-[11px] font-bold px-2 py-2 cursor-pointer"
         >
@@ -190,7 +192,7 @@ function SwipeableNotificationRow({
               setOffsetX(0);
               return;
             }
-            if (!isPendingRequest) onOpen();
+            if (!isPendingRequest) onOpen(item);
           }}
           onKeyDown={
             isPendingRequest
@@ -198,14 +200,14 @@ function SwipeableNotificationRow({
               : (e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    onOpen();
+                    onOpen(item);
                   }
                 }
           }
           className={`flex items-start gap-3 ${isPendingRequest ? '' : 'cursor-pointer'}`}
         >
           {/* Sender Avatar + Type Indicator */}
-          {onInspectProfile ? (
+          {canInspectProfile && onInspectProfile ? (
             <button
               type="button"
               data-testid={`notif-actor-avatar-btn-${item.id}`}
@@ -217,7 +219,7 @@ function SwipeableNotificationRow({
                   setOffsetX(0);
                   return;
                 }
-                onInspectProfile();
+                onInspectProfile(item);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -234,6 +236,7 @@ function SwipeableNotificationRow({
                     alt={actorTitle}
                     initials={actorTitle.slice(0, 1)}
                     loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -252,6 +255,7 @@ function SwipeableNotificationRow({
                     alt={actorTitle}
                     initials={actorTitle.slice(0, 1)}
                     loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -266,7 +270,7 @@ function SwipeableNotificationRow({
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                {onInspectProfile ? (
+                {canInspectProfile && onInspectProfile ? (
                   <button
                     type="button"
                     data-testid={`notif-actor-name-btn-${item.id}`}
@@ -278,7 +282,7 @@ function SwipeableNotificationRow({
                         setOffsetX(0);
                         return;
                       }
-                      onInspectProfile();
+                      onInspectProfile(item);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -344,7 +348,7 @@ function SwipeableNotificationRow({
                 type="button"
                 disabled={isBusy}
                 data-testid={`notif-reject-${item.id}`}
-                onClick={onReject}
+                onClick={() => onReject(item)}
                 className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:border-white/12 text-xs font-semibold dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <X className="w-3.5 h-3.5" strokeWidth={2.3} />
@@ -355,7 +359,7 @@ function SwipeableNotificationRow({
                 type="button"
                 disabled={isBusy}
                 data-testid={`notif-accept-${item.id}`}
-                onClick={onAccept}
+                onClick={() => onAccept(item)}
                 className="min-h-[40px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
               >
                 {isBusy ? (
@@ -372,7 +376,7 @@ function SwipeableNotificationRow({
                 type="button"
                 disabled={isBusy}
                 data-testid={`notif-mute-requester-${item.id}`}
-                onClick={onMuteRequester}
+                onClick={() => onMuteRequester(item)}
                 className="w-full min-h-[34px] px-3 rounded-xl bg-rose-50/70 hover:bg-rose-100/80 border border-rose-200/80 text-rose-700 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 dark:border-rose-400/25 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <BellOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
@@ -384,7 +388,7 @@ function SwipeableNotificationRow({
       </article>
     </div>
   );
-}
+});
 
 export function NotificationsScreen({
   notifications,
@@ -413,8 +417,17 @@ export function NotificationsScreen({
     onSwipeBack: () => onSwipeBack?.(),
   });
 
-  const visibleNotifications = notifications.filter((item) => isInAppNotificationVisible(item));
-  const unreadCount = visibleNotifications.reduce((acc, item) => (item.isRead ? acc : acc + 1), 0);
+  const processingIdRef = useRef<string | null>(null);
+  processingIdRef.current = processingId;
+
+  const visibleNotifications = useMemo(
+    () => notifications.filter((item) => isInAppNotificationVisible(item)),
+    [notifications]
+  );
+  const unreadCount = useMemo(
+    () => visibleNotifications.reduce((acc, item) => (item.isRead ? acc : acc + 1), 0),
+    [visibleNotifications]
+  );
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -441,24 +454,66 @@ export function NotificationsScreen({
     };
   }, [menuOpen]);
 
-  const handleAction = async (
-    notification: AppNotification,
-    action: 'accept' | 'reject' | 'mute'
-  ) => {
-    if (processingId) return;
-    setProcessingId(notification.id);
-    try {
-      if (action === 'accept') {
-        await onAcceptRequest(notification);
-      } else if (action === 'reject') {
-        await onRejectRequest(notification);
-      } else if (action === 'mute' && onMuteRequester) {
-        await onMuteRequester(notification);
+  const handleAction = useCallback(
+    async (notification: AppNotification, action: 'accept' | 'reject' | 'mute') => {
+      if (processingIdRef.current) return;
+      processingIdRef.current = notification.id;
+      setProcessingId(notification.id);
+      try {
+        if (action === 'accept') {
+          await onAcceptRequest(notification);
+        } else if (action === 'reject') {
+          await onRejectRequest(notification);
+        } else if (action === 'mute' && onMuteRequester) {
+          await onMuteRequester(notification);
+        }
+      } finally {
+        processingIdRef.current = null;
+        setProcessingId(null);
       }
-    } finally {
-      setProcessingId(null);
-    }
-  };
+    },
+    [onAcceptRequest, onRejectRequest, onMuteRequester]
+  );
+
+  const handleAcceptRow = useCallback(
+    (notification: AppNotification) => {
+      void handleAction(notification, 'accept');
+    },
+    [handleAction]
+  );
+
+  const handleRejectRow = useCallback(
+    (notification: AppNotification) => {
+      void handleAction(notification, 'reject');
+    },
+    [handleAction]
+  );
+
+  const handleMuteRow = useCallback(
+    (notification: AppNotification) => {
+      void handleAction(notification, 'mute');
+    },
+    [handleAction]
+  );
+
+  const handleInspectRow = useCallback((notification: AppNotification) => {
+    const validActorUuid = toSupabaseUuid(notification.actorId ?? '');
+    if (!validActorUuid) return;
+    setProfileModalTarget({
+      userId: validActorUuid,
+      preview: {
+        displayName: notification.actorName ?? notification.title,
+        avatarUrl: notification.actorAvatarUrl ?? null,
+        age: notification.actorAge ?? null,
+        gender: notification.actorGender ?? null,
+        profession: notification.actorProfession ?? null,
+      },
+    });
+  }, []);
+
+  const handleCloseProfileModal = useCallback(() => {
+    setProfileModalTarget(null);
+  }, []);
 
   return (
     <div
@@ -570,28 +625,13 @@ export function NotificationsScreen({
                 item={item}
                 now={now}
                 isBusy={processingId === item.id}
-                onAccept={() => void handleAction(item, 'accept')}
-                onReject={() => void handleAction(item, 'reject')}
-                onMuteRequester={
-                  onMuteRequester ? () => void handleAction(item, 'mute') : undefined
-                }
-                onOpen={() => onOpenNotification(item)}
-                onInspectProfile={
-                  validActorUuid
-                    ? () =>
-                        setProfileModalTarget({
-                          userId: validActorUuid,
-                          preview: {
-                            displayName: item.actorName ?? item.title,
-                            avatarUrl: item.actorAvatarUrl ?? null,
-                            age: item.actorAge ?? null,
-                            gender: item.actorGender ?? null,
-                            profession: item.actorProfession ?? null,
-                          },
-                        })
-                    : undefined
-                }
-                onDelete={() => onDeleteNotification(item.id)}
+                canInspectProfile={Boolean(validActorUuid)}
+                onAccept={handleAcceptRow}
+                onReject={handleRejectRow}
+                onMuteRequester={onMuteRequester ? handleMuteRow : undefined}
+                onOpen={onOpenNotification}
+                onInspectProfile={handleInspectRow}
+                onDelete={onDeleteNotification}
               />
             );
           })
@@ -601,7 +641,7 @@ export function NotificationsScreen({
       <UserProfileCardModal
         userId={profileModalTarget?.userId ?? null}
         initialProfile={profileModalTarget?.preview}
-        onClose={() => setProfileModalTarget(null)}
+        onClose={handleCloseProfileModal}
       />
     </div>
   );

@@ -66,6 +66,16 @@ import {
   triggerServerPushNotification,
 } from './utils/pushNotifications';
 import {
+  buildRadarRequestKey,
+  createRadarRequestTracker,
+  type RadarRequestTracker,
+} from './utils/radarRequestGuard';
+import {
+  popSkippedProfile,
+  promoteRestoredProfileToTop,
+  pushSkippedProfile,
+} from './utils/radarUndoStack';
+import {
   blockAndReportUserInSupabase,
   blockUserInSupabase,
   buildBlockedUsersSummary,
@@ -336,6 +346,7 @@ export default function App() {
 
   const [profiles, setProfiles] = useState<NearbyProfileRecord[]>([]);
   const [passedIds, setPassedIds] = useState<string[]>([]);
+  const [skippedHistory, setSkippedHistory] = useState<NearbyProfileRecord[]>([]);
   const [wavedIds, setWavedIds] = useState<string[]>([]);
   const [blockedIds, setBlockedIds] = useState<string[]>([]);
   const blockedIdsRef = useRef<string[]>(blockedIds);
@@ -416,6 +427,10 @@ export default function App() {
     error?: string;
   }> | null>(null);
   const nearbyRefreshInFlightRef = useRef<Promise<void> | null>(null);
+  const radarRequestTrackerRef = useRef<RadarRequestTracker | null>(null);
+  if (!radarRequestTrackerRef.current) {
+    radarRequestTrackerRef.current = createRadarRequestTracker();
+  }
   const lastNearbyRefreshAtRef = useRef<number>(0);
   const lastAuthHydratedRef = useRef<{ uid: string; at: number } | null>(null);
   const lastActivatedAtRef = useRef<number>(0);
@@ -1271,15 +1286,6 @@ export default function App() {
       const activeScope = options?.scopeOverride ?? radarScopeRef.current;
       if (activeScope !== 'turkey' && !isVisibleRef.current) return;
 
-      if (nearbyRefreshInFlightRef.current && !options?.force) {
-        return nearbyRefreshInFlightRef.current;
-      }
-
-      const nowMs = Date.now();
-      if (!options?.force && nowMs - lastNearbyRefreshAtRef.current < NEARBY_REFRESH_DEBOUNCE_MS) {
-        return;
-      }
-
       const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
 
       const explicitGps = options?.coords?.source === 'gps' ? options.coords : null;
@@ -1298,12 +1304,41 @@ export default function App() {
         realGpsCoord?.lng ??
         (activeScope !== 'turkey' && options?.coords ? options.coords.lng : null);
 
+      const tracker = radarRequestTrackerRef.current!;
+      const requestKey = buildRadarRequestKey({
+        userId: uid,
+        scope: activeScope,
+        category: activeCategory,
+        lat: pLat,
+        lng: pLng,
+        syncOwnFirst: Boolean(options?.syncOwnFirst && isVisibleRef.current && realGpsCoord),
+      });
+
+      // Deduplicate identical concurrent requests even when force=true (e.g. rapid double-taps)
+      const existingIdentical = tracker.getInFlight(requestKey);
+      if (existingIdentical) {
+        return existingIdentical;
+      }
+
+      if (nearbyRefreshInFlightRef.current && !options?.force) {
+        return nearbyRefreshInFlightRef.current;
+      }
+
+      const nowMs = Date.now();
+      if (!options?.force && nowMs - lastNearbyRefreshAtRef.current < NEARBY_REFRESH_DEBOUNCE_MS) {
+        return;
+      }
+
+      const requestHandle = tracker.begin(requestKey);
+      const { requestId } = requestHandle;
+
       const task = (async () => {
         if (options?.syncOwnFirst && isVisibleRef.current && realGpsCoord) {
           const locRes = await pushUserLocationToServer(options?.coords, {
             force: options?.forceLocationUpload,
             silent: true,
           });
+          if (!tracker.isLatest(requestId)) return;
           if (activeScope !== 'turkey' && locRes.radarClosed) return;
         }
 
@@ -1314,6 +1349,9 @@ export default function App() {
           scope: activeScope,
           category: activeCategory,
         });
+
+        // Stale response guard: ignore older/out-of-order responses after rapid scope/category switches
+        if (!tracker.isLatest(requestId)) return;
 
         lastNearbyRefreshAtRef.current = Date.now();
 
@@ -1332,11 +1370,13 @@ export default function App() {
         const visibleCount = res.profiles.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
         setNearbyActiveCount(visibleCount);
       })().finally(() => {
+        requestHandle.finish();
         if (nearbyRefreshInFlightRef.current === task) {
           nearbyRefreshInFlightRef.current = null;
         }
       });
 
+      requestHandle.attachPromise(task);
       nearbyRefreshInFlightRef.current = task;
       return task;
     },
@@ -2850,6 +2890,7 @@ export default function App() {
   const handleDeactivateVisibility = async () => {
     forceRadarOffFromServer('Konumun kapatıldı · Artık görünmezsin.');
     setPassedIds([]);
+    setSkippedHistory([]);
     setWavedIds([]);
     if (isAuthenticated) {
       await setRadarVisibilityRpc({ visible: false });
@@ -2993,6 +3034,9 @@ export default function App() {
     const target = profiles.find((p) => p.id === profileId);
     const targetName = target?.firstName?.trim() || 'Profil';
 
+    if (target) {
+      setSkippedHistory((prev) => pushSkippedProfile(prev, target));
+    }
     setPassedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
     if (isAuthenticated) {
       void skipRadarProfileInSupabase({
@@ -3012,20 +3056,29 @@ export default function App() {
   };
 
   const handleRewindLastPass = (specificProfileId?: string) => {
+    const { restored, nextStack } = popSkippedProfile(skippedHistory, specificProfileId);
     const targetId =
-      specificProfileId ?? (passedIds.length > 0 ? passedIds[passedIds.length - 1] : null);
+      restored?.id ??
+      specificProfileId ??
+      (passedIds.length > 0 ? passedIds[passedIds.length - 1] : null);
     if (!targetId) {
       showToast('Geri alınacak geçilmiş bir kart yok.');
       return;
     }
+
+    setSkippedHistory(nextStack);
     setPassedIds((prev) => prev.filter((id) => id !== targetId));
+    if (restored) {
+      setProfiles((prev) => promoteRestoredProfileToTop(prev, restored));
+    }
     setUndoSkipToast(null);
     if (undoSkipTimerRef.current) {
       window.clearTimeout(undoSkipTimerRef.current);
       undoSkipTimerRef.current = null;
     }
-    if (isAuthenticated && user.id) {
-      void undoLastPassInSupabase(user.id, targetId);
+    const uid = userRef.current.id || authSession?.userId;
+    if (isAuthenticated && uid) {
+      void undoLastPassInSupabase(uid, targetId);
     }
     showToast('Geçtiğin profil kartı geri getirildi.');
   };
@@ -4115,7 +4168,7 @@ export default function App() {
                   intentFilter={intentFilter}
                   queue={discoveryQueue}
                   showMixedGenderFallbackHint={showMixedGenderFallbackHint}
-                  canRewind={passedIds.length > 0}
+                  canRewind={skippedHistory.length > 0 || passedIds.length > 0}
                   proximityToast={proximityToast}
                   onActivateVisibility={() => handleActivateVisibility()}
                   onDeactivateVisibility={() => handleDeactivateVisibility()}
@@ -4234,6 +4287,7 @@ export default function App() {
                     );
                     setBlockedIds((prev) => prev.filter((item) => item !== id));
                     setPassedIds((prev) => prev.filter((item) => item !== id));
+                    setSkippedHistory((prev) => prev.filter((item) => item.id !== id));
                     setWavedIds((prev) => prev.filter((item) => item !== id));
                     setBlockedUserRecords((prev) => {
                       if (!(id in prev)) return prev;

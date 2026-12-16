@@ -417,12 +417,13 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   const isCompactTextBubble = hasText && !isEmojiOnly && !isEdited && !isPinned && !hasReplyQuote;
 
   const longPressTimerRef = useRef<number | null>(null);
-  const cancelLongPress = () => {
+  const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
-  };
+  }, []);
+  useEffect(() => cancelLongPress, [cancelLongPress]);
   const startLongPress = () => {
     if (!canOpenActions || isDeleted) return;
     cancelLongPress();
@@ -632,9 +633,9 @@ interface SwipeableChatListItemProps {
   suspended: boolean;
   partnerOnline: boolean;
   lastMsg?: ChatMessage;
-  onSelect: () => void;
-  onInspectProfile?: () => void;
-  onRequestDelete: () => void;
+  onSelectMatch: (matchId: string) => void;
+  onInspectProfile?: (match: MatchThread, peerDisplayName: string, partnerOnline: boolean) => void;
+  onRequestDelete: (match: MatchThread) => void;
 }
 
 const SWIPE_DELETE_REVEAL_PX = 88;
@@ -648,7 +649,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
   suspended,
   partnerOnline,
   lastMsg,
-  onSelect,
+  onSelectMatch,
   onInspectProfile,
   onRequestDelete,
 }: SwipeableChatListItemProps) {
@@ -700,7 +701,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
         data-testid={`chat-list-swipe-delete-${match.id}`}
         onClick={() => {
           setOffsetX(0);
-          onRequestDelete();
+          onRequestDelete(match);
         }}
         className="absolute inset-y-0 right-0 w-[88px] bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer"
       >
@@ -734,7 +735,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               setOffsetX(0);
               return;
             }
-            onInspectProfile?.();
+            onInspectProfile?.(match, peerDisplayName, partnerOnline);
           }}
           className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
         >
@@ -744,6 +745,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               alt={peerDisplayName}
               initials={peerDisplayName.slice(0, 1)}
               loading="lazy"
+              decoding="async"
             />
           </div>
           {partnerOnline && (
@@ -767,7 +769,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               setOffsetX(0);
               return;
             }
-            onSelect();
+            onSelectMatch(match.id);
           }}
           className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
         >
@@ -817,7 +819,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           data-testid={`chat-list-delete-btn-${match.id}`}
           onClick={(e) => {
             e.stopPropagation();
-            onRequestDelete();
+            onRequestDelete(match);
           }}
           aria-label="Sohbeti sil"
           title="Sohbeti sil"
@@ -921,9 +923,14 @@ export function ChatScreen({
     preview: InitialUserProfilePreview;
   } | null>(null);
 
+  const profileById = useMemo(
+    () => new Map(profiles.map((profile) => [profile.id, profile])),
+    [profiles]
+  );
+
   const openPeerProfileModal = useCallback(
     (match: MatchThread, displayName: string, online: boolean) => {
-      const peer = profiles.find((p) => p.id === match.profileId);
+      const peer = profileById.get(match.profileId);
       setProfileModalTarget({
         userId: match.profileId,
         preview: {
@@ -941,8 +948,12 @@ export function ChatScreen({
         },
       });
     },
-    [profiles]
+    [profileById]
   );
+
+  const handleRequestListDelete = useCallback((match: MatchThread) => {
+    setListDeleteTarget(match);
+  }, []);
 
   // Active Chat Three-Dot Menu + End Chat / Report / Follow-Up Block / Block Modals
   const [menuOpen, setMenuOpen] = useState(false);
@@ -994,7 +1005,7 @@ export function ChatScreen({
 
   const activeMatch = matches.find((m) => m.id === activeMatchId) ?? null;
   const activePeerProfile = activeMatch
-    ? profiles.find((p) => p.id === activeMatch.profileId) ?? null
+    ? (profileById.get(activeMatch.profileId) ?? null)
     : null;
   const isPeerSuspended = activePeerProfile?.status === 'suspended';
 
@@ -3023,7 +3034,7 @@ export function ChatScreen({
                 : Math.max(0, match.expiresAt - now);
               const urgentListTimer = !isWaitingStart && isWithinLastFiveMinutes(remainingMs);
               const lastMsg = match.messages[match.messages.length - 1];
-              const peer = profiles.find((p) => p.id === match.profileId);
+              const peer = profileById.get(match.profileId);
               const peerDisplayName = resolveMatchPeerDisplayName(match.displayName, peer);
               const suspended = peer?.status === 'suspended';
               const partnerOnline = isPartnerOnline({
@@ -3045,11 +3056,9 @@ export function ChatScreen({
                   suspended={suspended}
                   partnerOnline={partnerOnline}
                   lastMsg={lastMsg}
-                  onSelect={() => onSelectMatch(match.id)}
-                  onInspectProfile={() =>
-                    openPeerProfileModal(match, peerDisplayName, partnerOnline)
-                  }
-                  onRequestDelete={() => setListDeleteTarget(match)}
+                  onSelectMatch={onSelectMatch}
+                  onInspectProfile={openPeerProfileModal}
+                  onRequestDelete={handleRequestListDelete}
                 />
               );
             })}

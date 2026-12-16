@@ -25,6 +25,7 @@ import { toSupabaseUuid } from '../utils/userId';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { SafePortrait } from './SafePortrait';
 import { UserProfileCardModal } from './UserProfileCardModal';
+import { PullToRefresh } from './PullToRefresh';
 
 interface NotificationsScreenProps {
   notifications: AppNotification[];
@@ -38,6 +39,7 @@ interface NotificationsScreenProps {
   onMarkAllRead: () => void;
   onClearAllNotifications: () => void;
   onSwipeBack?: () => void;
+  onRefreshNotifications?: () => Promise<void> | void;
 }
 
 const SWIPE_REVEAL_PX = -78;
@@ -402,6 +404,7 @@ export function NotificationsScreen({
   onMarkAllRead,
   onClearAllNotifications,
   onSwipeBack,
+  onRefreshNotifications,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -597,7 +600,13 @@ export function NotificationsScreen({
       </header>
 
       {/* Content */}
-      <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3.5 pb-6 space-y-2.5">
+      <PullToRefresh
+        testId="notifications-pull-to-refresh"
+        onRefresh={() => onRefreshNotifications?.()}
+        disabled={!onRefreshNotifications}
+        className="flex-1 min-h-0 overflow-y-auto"
+        contentClassName="px-3.5 py-3.5 pb-6 space-y-2.5"
+      >
         {loading && visibleNotifications.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center gap-2.5 py-16">
             <Loader2 className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF] animate-spin" />
@@ -636,7 +645,7 @@ export function NotificationsScreen({
             );
           })
         )}
-      </main>
+      </PullToRefresh>
 
       <UserProfileCardModal
         userId={profileModalTarget?.userId ?? null}

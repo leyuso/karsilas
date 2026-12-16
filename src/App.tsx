@@ -1276,7 +1276,7 @@ export default function App() {
       if (!uid) return;
 
       const activeScope = options?.scopeOverride ?? radarScopeRef.current;
-      if (activeScope !== 'turkey' && !isVisibleRef.current) return;
+      if (!isVisibleRef.current) return;
 
       const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
 
@@ -1342,8 +1342,8 @@ export default function App() {
           category: activeCategory,
         });
 
-        // Stale response guard: ignore older/out-of-order responses after rapid scope/category switches
-        if (!tracker.isLatest(requestId)) return;
+        // Stale response guard & location-off guard: ignore responses if superseded or user toggled location OFF
+        if (!tracker.isLatest(requestId) || !isVisibleRef.current) return;
 
         lastNearbyRefreshAtRef.current = Date.now();
 
@@ -1446,6 +1446,13 @@ export default function App() {
         });
       }
 
+      if (!isVisibleRef.current) {
+        if (normalized === 'turkey') {
+          setLocationPermissionDenied(false);
+        }
+        return;
+      }
+
       if (normalized === 'turkey') {
         setLocationPermissionDenied(false);
         await refreshNearbyProfiles({
@@ -1528,7 +1535,11 @@ export default function App() {
         });
         if (locRes.radarClosed) return;
         if (options?.fetchAfter !== false) {
-          await refreshNearbyProfiles({ coords: coord, syncOwnFirst: false });
+          await refreshNearbyProfiles({
+            coords: coord,
+            syncOwnFirst: false,
+            force: Boolean(options?.forceUpload),
+          });
         }
       }
     },
@@ -1693,9 +1704,10 @@ export default function App() {
     };
   }, [isVisible, isAuthenticated, syncGpsCoordinate, refreshNearbyProfiles, forceRadarOffFromServer]);
 
-  // Instant Türkiye Geneli discovery fetch on boot/login/onboarding completion — zero GPS blocking
+  // Türkiye Geneli discovery fetch & polling — strictly gated on isVisible === true
   useEffect(() => {
     if (
+      !isVisible ||
       !isAuthenticated ||
       !authSession?.userId ||
       accountGateState !== 'ACTIVE' ||
@@ -1706,15 +1718,19 @@ export default function App() {
     }
     if (radarScope !== 'turkey') return;
 
-    void refreshNearbyProfiles({
-      force: true,
-      syncOwnFirst: false,
-      scopeOverride: 'turkey',
-      categoryOverride: intentFilterRef.current,
-    });
+    // Skip duplicate RPC burst when handleActivateVisibility just synced location & radar
+    if (Date.now() - lastActivatedAtRef.current >= 4000) {
+      void refreshNearbyProfiles({
+        force: true,
+        syncOwnFirst: false,
+        scopeOverride: 'turkey',
+        categoryOverride: intentFilterRef.current,
+      });
+    }
 
     const turkeyPollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!isVisibleRef.current) return;
       if (activeTabRef.current !== 'radar') return;
       if (radarScopeRef.current !== 'turkey') return;
       void refreshNearbyProfiles({ syncOwnFirst: false, scopeOverride: 'turkey' });
@@ -1724,6 +1740,7 @@ export default function App() {
       window.clearInterval(turkeyPollTimer);
     };
   }, [
+    isVisible,
     isAuthenticated,
     authSession?.userId,
     accountGateState,
@@ -1822,12 +1839,9 @@ export default function App() {
         }
       );
 
-      if (
-        activeTabRef.current === 'radar' &&
-        (isVisibleRef.current || radarScopeRef.current === 'turkey')
-      ) {
+      if (activeTabRef.current === 'radar' && isVisibleRef.current) {
         void refreshNearbyProfiles({
-          syncOwnFirst: isVisibleRef.current && radarScopeRef.current !== 'turkey',
+          syncOwnFirst: radarScopeRef.current !== 'turkey',
           forceLocationUpload: false,
         });
       }
@@ -2886,13 +2900,6 @@ export default function App() {
     setWavedIds([]);
     if (isAuthenticated) {
       await setRadarVisibilityRpc({ visible: false });
-      if (radarScopeRef.current === 'turkey') {
-        void refreshNearbyProfiles({
-          force: true,
-          syncOwnFirst: false,
-          scopeOverride: 'turkey',
-        });
-      }
     }
   };
 
@@ -2940,9 +2947,30 @@ export default function App() {
     }
   };
 
+  const handleRefreshMatchesList = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+    if (!uid) return;
+    const freshMatches = await fetchActiveMatchesFromSupabase(uid);
+    if (freshMatches) {
+      setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
+    }
+  }, [authSession?.userId, isAuthenticated]);
+
+  const handleRefreshNotificationsList = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+    if (!uid) return;
+    const freshNotifs = await fetchNotificationsFromSupabase(uid, blockedPeerIdsRef.current);
+    if (freshNotifs) {
+      const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
+      setNotifications(filterNotificationsExcludingBlocked(freshNotifs, excluded));
+    }
+  }, [authSession?.userId, isAuthenticated]);
+
   const handleRefreshRadar = async () => {
     if (!isAuthenticated || isRefreshingRadar) return;
-    if (radarScopeRef.current !== 'turkey' && !isVisibleRef.current) return;
+    if (!isVisibleRef.current) return;
     setIsRefreshingRadar(true);
     const startMs = Date.now();
 
@@ -4124,7 +4152,7 @@ export default function App() {
                   onSelectIntentFilter={(nextCategory) => {
                     intentFilterRef.current = nextCategory;
                     setIntentFilter(nextCategory);
-                    if (isVisibleRef.current || radarScopeRef.current === 'turkey') {
+                    if (isVisibleRef.current) {
                       void refreshNearbyProfiles({
                         force: true,
                         syncOwnFirst: false,
@@ -4190,6 +4218,7 @@ export default function App() {
                   onBlockUser={handleBlockChatUser}
                   onNotify={showToast}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
+                  onRefreshMatches={handleRefreshMatchesList}
                 />
               )}
 
@@ -4206,6 +4235,7 @@ export default function App() {
                   onMarkAllRead={handleMarkAllNotificationsRead}
                   onClearAllNotifications={handleClearAllNotifications}
                   onSwipeBack={() => handleRequestTabSwitch('radar')}
+                  onRefreshNotifications={handleRefreshNotificationsList}
                 />
               )}
 

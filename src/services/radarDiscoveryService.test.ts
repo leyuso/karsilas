@@ -631,10 +631,24 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
     );
 
-    // Even when viewer is invisible (isVisible: false), turkey scope queue returns all active + passive cards in exact backend order
-    const queue = getDiscoveryQueue(mapped, {
+    // When location toggle is OFF (isVisible: false), NO Radar cards are rendered even in turkey scope
+    const hiddenQueue = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: false,
+      blindZones: [],
+      radarScope: 'turkey',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.equal(hiddenQueue.length, 0);
+
+    // When location toggle is ON (isVisible: true), turkey scope returns all active + passive cards in exact backend order
+    const queue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: true,
       blindZones: [],
       radarScope: 'turkey',
       intentFilter: 'all',

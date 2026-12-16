@@ -169,7 +169,7 @@ export function getDiscoveryQueue(
   input: DiscoveryQueueInput
 ): DiscoveryCardProfile[] {
   const isTurkeyScope = input.radarScope === 'turkey';
-  if (!isTurkeyScope && !input.isVisible) {
+  if (!input.isVisible) {
     return [];
   }
   if (input.mockGpsDetected) {

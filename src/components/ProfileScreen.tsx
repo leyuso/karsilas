@@ -1320,21 +1320,6 @@ export function ProfileScreen({
                 </div>
                 <ChevronRight className="w-4 h-4 text-red-400 dark:text-[#FCA5A5]/70 shrink-0" strokeWidth={2} />
               </button>
-
-              <button
-                type="button"
-                data-testid="profile-logout-btn"
-                onClick={onLogout}
-                className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
-                    <LogOut className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={2} />
-                  </div>
-                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">Çıkış Yap</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
-              </button>
             </div>
           </section>
 

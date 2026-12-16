@@ -406,7 +406,7 @@ export function RadarScreen({
   };
 
   const handlePullTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (isPullRefreshing || isRefreshingRadar || e.touches.length !== 1) return;
+    if (!isVisible || isPullRefreshing || isRefreshingRadar || e.touches.length !== 1) return;
     const scrollTop = mainContainerRef.current?.scrollTop ?? 0;
     if (scrollTop > 0) return;
     const touch = e.touches[0];
@@ -672,8 +672,8 @@ export function RadarScreen({
           })}
         </div>
 
-        {/* Slim Horizontal 4-Category Filter Chips */}
-        {(isTurkeyScope || (isVisible && !locationPermissionDenied)) && (
+        {/* Slim Horizontal 4-Category Filter Chips (visible only when location is ON) */}
+        {isVisible && !locationPermissionDenied && (
           <div
             role="tablist"
             aria-label="Aktivite filtresi"
@@ -718,8 +718,59 @@ export function RadarScreen({
           </div>
         )}
 
-        {/* State 1: Location Permission Fallback (only for nearby scopes) */}
-        {!isTurkeyScope && locationPermissionDenied ? (
+        {/* State 1: Location Toggle OFF ("Konum Kapalı") — hides cards across ALL scopes */}
+        {!isVisible ? (
+          <div
+            data-testid="radar-location-off-state"
+            className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
+          >
+            <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/12 flex items-center justify-center mb-4">
+              <MapPinOff
+                className="w-7 h-7 text-slate-400 dark:text-[#94A3B8]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            </div>
+
+            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
+              Konumun şu an kapalı
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
+              Etrafındaki ve Türkiye genelindeki kişileri görebilmek için konumunu açmalısın.
+            </p>
+
+            <button
+              type="button"
+              disabled={visibilityBusy}
+              data-testid="radar-go-visible-btn"
+              onClick={() => void handleToggleVisibility()}
+              className="mt-5 min-h-[48px] px-6 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] shadow-none text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+            >
+              {visibilityBusy ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.3} />
+                  <span>Konum Açılıyor...</span>
+                </>
+              ) : (
+                <>
+                  <MapPin className="w-4 h-4" strokeWidth={2.2} />
+                  <span>Konumu Aç</span>
+                </>
+              )}
+            </button>
+
+            {locationPermissionDenied && (
+              <p
+                role="alert"
+                data-testid="location-permission-fallback"
+                className="mt-3 text-xs text-rose-600 dark:text-rose-300 max-w-[290px] leading-relaxed"
+              >
+                Tarayıcı konum izni kapalı görünüyor. İzin verdikten sonra tekrar dokunabilirsin.
+              </p>
+            )}
+          </div>
+        ) : !isTurkeyScope && locationPermissionDenied ? (
+          /* State 2: Location Permission Fallback (nearby scopes) */
           <div
             data-testid="location-permission-fallback"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
@@ -730,9 +781,7 @@ export function RadarScreen({
 
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">Konum İzni Gerekli</h2>
             <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
-              Yakındaki kişileri görmek için konum iznine ihtiyacımız var. İstersen üstten{' '}
-              <strong className="text-slate-900 dark:text-[#F8FAFC]">Türkiye Geneli</strong> ile
-              konum izni olmadan keşfetmeye devam edebilirsin.
+              Yakındaki kişileri görmek için konum iznine ihtiyacımız var.
             </p>
             <button
               type="button"
@@ -743,39 +792,6 @@ export function RadarScreen({
               <MapPin className="w-4 h-4" />
               <span>Konum İznini Tekrar Dene</span>
             </button>
-          </div>
-        ) : !isTurkeyScope && !isVisible ? (
-          /* State 2: Invisible Mode (only for nearby scopes) */
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-4">
-            <div className="relative w-24 h-24 flex items-center justify-center mb-4">
-              <span className="absolute inset-0 rounded-full border border-cyan-500/30 dark:border-[#00E5FF]/25" />
-              <span className="absolute inset-3 rounded-full border border-pink-500/30 dark:border-[#EC4899]/25" />
-              <div className="w-12 h-12 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center">
-                <Radio className="w-6 h-6 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
-              </div>
-            </div>
-
-            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
-              Şu an görünmezsin
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
-              Görünürüm modunu açtığında yalnızca şu an aynı çevrede görünür olan kişileri
-              görebilirsin.
-            </p>
-
-            <button
-              type="button"
-              disabled={visibilityBusy}
-              data-testid="radar-go-visible-btn"
-              onClick={() => void handleToggleVisibility()}
-              className="mt-5 min-h-[50px] px-6 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-bold text-sm inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <Sparkles className="w-4 h-4" strokeWidth={2.2} />
-              <span>{visibilityBusy ? 'Radar Açılıyor...' : 'Görünürüm Modunu Aç'}</span>
-            </button>
-            <p className="mt-3 text-xs text-slate-500 dark:text-[#94A3B8] max-w-[280px] leading-relaxed">
-              İstediğin zaman sağ üstten tek dokunuşla kapatabilirsin.
-            </p>
           </div>
         ) : !topCard ? (
           /* State 4: Empty Discovery Queue */

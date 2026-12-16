@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, MessageCircle, Radio, RotateCcw, User, X } from 'lucide-react';
+import { Bell, MessageCircle, Radio, User, X } from 'lucide-react';
 import type {
   AccountGateState,
   AppNotification,
@@ -167,7 +167,7 @@ import {
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
-import { PwaUpdateBanner } from './components/PwaUpdateBanner';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import {
   PUSH_OPT_IN_DISMISSED_SESSION_KEY,
   PushOptInModal,
@@ -201,7 +201,6 @@ import {
   type RawNotificationRow,
 } from './services/notificationService';
 import { useTheme } from './hooks/useTheme';
-import { usePwaUpdate } from './hooks/usePwaUpdate';
 import {
   parseThemePreference,
   type ThemePreference,
@@ -288,7 +287,6 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
 
 export default function App() {
   const { themePreference, setThemePreference } = useTheme();
-  const { hasUpdate, isUpdating, applyUpdate, dismissUpdate } = usePwaUpdate();
   const initialRecoveryUrlRef = useRef(
     typeof window !== 'undefined'
       ? parseRecoveryUrlState(window.location.search, window.location.hash)
@@ -388,12 +386,6 @@ export default function App() {
     createFallbackCoordinate()
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [undoSkipToast, setUndoSkipToast] = useState<{
-    profileId: string;
-    displayName: string;
-    token: number;
-  } | null>(null);
-  const undoSkipTimerRef = useRef<number | null>(null);
   const [proximityToast, setProximityToast] = useState<{
     id: string;
     profileName: string;
@@ -3032,7 +3024,6 @@ export default function App() {
 
   const handlePass = (profileId: string) => {
     const target = profiles.find((p) => p.id === profileId);
-    const targetName = target?.firstName?.trim() || 'Profil';
 
     if (target) {
       setSkippedHistory((prev) => pushSkippedProfile(prev, target));
@@ -3044,15 +3035,6 @@ export default function App() {
         targetId: profileId,
       });
     }
-
-    setUndoSkipToast({ profileId, displayName: targetName, token: Date.now() });
-    if (undoSkipTimerRef.current) {
-      window.clearTimeout(undoSkipTimerRef.current);
-    }
-    undoSkipTimerRef.current = window.setTimeout(() => {
-      setUndoSkipToast(null);
-      undoSkipTimerRef.current = null;
-    }, 3000);
   };
 
   const handleRewindLastPass = (specificProfileId?: string) => {
@@ -3062,7 +3044,6 @@ export default function App() {
       specificProfileId ??
       (passedIds.length > 0 ? passedIds[passedIds.length - 1] : null);
     if (!targetId) {
-      showToast('Geri alınacak geçilmiş bir kart yok.');
       return;
     }
 
@@ -3071,16 +3052,10 @@ export default function App() {
     if (restored) {
       setProfiles((prev) => promoteRestoredProfileToTop(prev, restored));
     }
-    setUndoSkipToast(null);
-    if (undoSkipTimerRef.current) {
-      window.clearTimeout(undoSkipTimerRef.current);
-      undoSkipTimerRef.current = null;
-    }
     const uid = userRef.current.id || authSession?.userId;
     if (isAuthenticated && uid) {
       void undoLastPassInSupabase(uid, targetId);
     }
-    showToast('Geçtiğin profil kartı geri getirildi.');
   };
 
   const handleWave = async (profileId: string) => {
@@ -4049,37 +4024,7 @@ export default function App() {
           onDismiss={() => setTopBanner(null)}
         />
 
-        {/* Interactive 3-Second Permanent-Skip Undo Toast with Countdown Bar */}
-        {undoSkipToast && activeTab === 'radar' && (
-          <div
-            key={undoSkipToast.token}
-            role="status"
-            aria-live="polite"
-            data-testid="undo-skip-toast"
-            className="absolute bottom-20 inset-x-4 z-[91] flex justify-center animate-toast-enter"
-          >
-            <div className="relative overflow-hidden rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/40 pl-4 pr-2.5 py-2 flex items-center gap-3 shadow-none">
-              <span className="text-xs font-medium text-slate-800 dark:text-[#F8FAFC]">
-                {undoSkipToast.displayName} geçildi
-              </span>
-              <button
-                type="button"
-                data-testid="undo-skip-toast-btn"
-                onClick={() => handleRewindLastPass(undoSkipToast.profileId)}
-                className="min-h-[30px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 dark:bg-[#00E5FF]/15 dark:hover:bg-[#00E5FF]/25 text-cyan-700 dark:text-[#00E5FF] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" strokeWidth={2.4} />
-                <span>Geri Al</span>
-              </button>
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-neon-gradient animate-undo-shrink"
-              />
-            </div>
-          </div>
-        )}
-
-        {toastMessage && !undoSkipToast && (
+        {toastMessage && (
           <div
             role="status"
             aria-live="polite"
@@ -4459,20 +4404,7 @@ export default function App() {
           />
         )}
 
-        <PwaUpdateBanner
-          visible={hasUpdate && !isChatRoomOpen}
-          isUpdating={isUpdating}
-          hasBottomNav={Boolean(
-            !authLoading &&
-              authSession &&
-              !passwordRecoveryMode &&
-              !pendingPhotoSetup &&
-              user.onboardingCompleted &&
-              !isChatRoomOpen
-          )}
-          onUpdate={() => void applyUpdate()}
-          onDismiss={dismissUpdate}
-        />
+        <AppUpdateBanner />
       </div>
     </div>
   );

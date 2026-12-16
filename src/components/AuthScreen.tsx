@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -18,7 +19,6 @@ import {
 import type { Gender } from '../types/radar';
 import {
   EMAIL_CONFIRMATION_NOTICE,
-  MIN_SIGNUP_PASSWORD_LENGTH,
   UNDERAGE_WARNING_MESSAGE,
   calculateAgeFromBirthDate,
   requestPasswordReset,
@@ -38,6 +38,11 @@ import {
   translateAuthError,
 } from '../utils/authErrors';
 import { validateUserTextSafety } from '../utils/contentSafety';
+import {
+  STRONG_SIGNUP_PASSWORD_ERROR,
+  STRONG_SIGNUP_PASSWORD_MIN_LENGTH,
+  evaluateStrongSignupPassword,
+} from '../utils/signupPasswordPolicy';
 
 function GoogleBrandIcon() {
   return (
@@ -145,7 +150,11 @@ export function AuthScreen({
     return { isUnderage: age < 18, isFuture: false, isAdult: age >= 18 };
   }, [birthDate]);
 
-  const isSignupPasswordValid = signupPassword.length >= MIN_SIGNUP_PASSWORD_LENGTH;
+  const signupPasswordEvaluation = useMemo(
+    () => evaluateStrongSignupPassword(signupPassword),
+    [signupPassword]
+  );
+  const isSignupPasswordValid = signupPasswordEvaluation.valid;
 
   const switchTab = (next: AuthTab) => {
     setTab(next);
@@ -271,7 +280,7 @@ export function AuthScreen({
     }
 
     if (!isSignupPasswordValid) {
-      setError(`Şifre en az ${MIN_SIGNUP_PASSWORD_LENGTH} karakter olmalıdır.`);
+      setError(STRONG_SIGNUP_PASSWORD_ERROR);
       return;
     }
 
@@ -559,6 +568,13 @@ export function AuthScreen({
                       className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                   </div>
+                  <p
+                    data-testid="signup-email-helper"
+                    className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-snug"
+                  >
+                    E-posta adresin yalnızca hesabına güvenli giriş yapmak ve şifre sıfırlamak için
+                    istenir; profilinde gösterilmez.
+                  </p>
                 </div>
 
                 {/* 2. Ad Soyad (Zorunlu) */}
@@ -593,6 +609,12 @@ export function AuthScreen({
                       className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                   </div>
+                  <p
+                    data-testid="signup-fullname-helper"
+                    className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-snug"
+                  >
+                    Profil kartında diğer kullanıcılara bu isimle görünürsün.
+                  </p>
                 </div>
 
                 {/* 3. Cinsiyet (Kompakt Select) */}
@@ -692,6 +714,12 @@ export function AuthScreen({
                       className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 dark:[color-scheme:dark]"
                     />
                   </div>
+                  <p
+                    data-testid="signup-birthdate-helper"
+                    className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-snug"
+                  >
+                    Yaş doğrulaması ve profil kartında yalnızca yaşının görünmesi için gereklidir.
+                  </p>
                   {birthDateStatus.isUnderage ? (
                     <p
                       role="alert"
@@ -713,7 +741,7 @@ export function AuthScreen({
                   ) : null}
                 </div>
 
-                {/* 5. Şifre (En az 6 karakter) */}
+                {/* 5. Şifre (Güçlü şifre politikası — yalnızca Katıl ekranında) */}
                 <div className="space-y-1.5">
                   <label
                     htmlFor="signup-password"
@@ -731,8 +759,8 @@ export function AuthScreen({
                       id="signup-password"
                       data-testid="signup-password-input"
                       type={showSignupPw ? 'text' : 'password'}
-                      minLength={MIN_SIGNUP_PASSWORD_LENGTH}
-                      placeholder="En az 6 karakterlik şifre oluştur"
+                      minLength={STRONG_SIGNUP_PASSWORD_MIN_LENGTH}
+                      placeholder="Güçlü bir şifre oluştur"
                       value={signupPassword}
                       onChange={(e) => {
                         setSignupPassword(e.target.value);
@@ -751,6 +779,36 @@ export function AuthScreen({
                     >
                       {showSignupPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
+                  </div>
+
+                  <div
+                    data-testid="signup-password-checklist"
+                    aria-label="Şifre gereksinimleri"
+                    className="flex flex-wrap gap-1.5 pt-1"
+                  >
+                    {signupPasswordEvaluation.rules.map((rule) => (
+                      <span
+                        key={rule.id}
+                        data-testid={`signup-pw-rule-${rule.id}`}
+                        data-met={rule.met ? 'true' : 'false'}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
+                          rule.met
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-400/40 dark:text-emerald-300'
+                            : 'bg-slate-100/90 border-slate-200 text-slate-500 dark:bg-white/[0.04] dark:border-white/10 dark:text-slate-400'
+                        }`}
+                      >
+                        <Check
+                          className={`w-3 h-3 shrink-0 ${
+                            rule.met
+                              ? 'text-emerald-600 dark:text-emerald-400 opacity-100'
+                              : 'opacity-40'
+                          }`}
+                          strokeWidth={2.5}
+                          aria-hidden="true"
+                        />
+                        <span>{rule.label}</span>
+                      </span>
+                    ))}
                   </div>
                 </div>
 

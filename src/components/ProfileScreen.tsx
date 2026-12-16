@@ -1837,6 +1837,19 @@ export function ProfileScreen({
             </button>
           </div>
         </section>
+
+        {/* Bottom Sign-Out Button */}
+        <div className="pt-1 pb-2">
+          <button
+            type="button"
+            data-testid="profile-main-logout-btn"
+            onClick={onLogout}
+            className="w-full min-h-[48px] px-4 rounded-2xl bg-rose-50/75 hover:bg-rose-100/85 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 border border-rose-200/90 dark:border-rose-500/35 text-rose-600 dark:text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.99]"
+          >
+            <LogOut className="w-4 h-4 shrink-0" strokeWidth={2.1} aria-hidden="true" />
+            <span>Çıkış Yap</span>
+          </button>
+        </div>
       </main>
 
       <ProfileSettingsModals

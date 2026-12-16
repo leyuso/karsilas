@@ -658,7 +658,9 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
 
     assert.equal(queue[1].displayName, 'Kerem Demir');
     assert.equal(queue[1].isOnline, false);
-    assert.equal(queue[1].formattedDistanceLabel, 'Çankaya');
+    assert.equal(queue[1].district, 'Çankaya');
+    // In turkey scope, show city ONLY — never fall back to district when city is empty
+    assert.equal(queue[1].formattedDistanceLabel, '');
 
     assert.equal(queue[2].displayName, 'Kullanıcı');
     assert.equal(queue[2].isOnline, false);
@@ -776,6 +778,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
         category: 'cowork',
         city: 'İstanbul',
         district: 'Kadıköy',
+        neighborhood: 'Moda Mahallesi',
         is_online: false,
         distance_meters: 120,
       },
@@ -787,9 +790,11 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     });
     assert.deepEqual(
       near500.map((p) => p.id),
-      ['peer-within-500m']
+      ['peer-within-500m', 'peer-passive-near']
     );
     assert.equal(near500[0].formattedDistanceLabel, '~150 m · Kadıköy');
+    assert.equal(near500[1].isOnline, false);
+    assert.equal(near500[1].neighborhood, 'Moda');
 
     const near5k = mapNearbyUsersRpcRows(rows, {
       currentUserId: 'viewer-1',
@@ -797,7 +802,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     });
     assert.deepEqual(
       near5k.map((p) => p.id),
-      ['peer-within-500m', 'peer-within-5km']
+      ['peer-within-500m', 'peer-within-5km', 'peer-passive-near']
     );
     assert.equal(near5k[1].formattedDistanceLabel, '1.8 km · Fenerbahçe');
 
@@ -814,31 +819,42 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     });
     assert.deepEqual(
       queue5k.map((c) => c.id),
-      ['peer-within-500m', 'peer-within-5km']
+      ['peer-within-500m', 'peer-within-5km', 'peer-passive-near']
     );
+    assert.equal(queue5k[2].isOnline, false);
+    assert.equal(queue5k[2].neighborhood, 'Moda');
   });
 
   test('parses OSM Nominatim Turkish addresses and enforces 1 km / 30 min cache throttle', () => {
     const parsedIstanbul = parseCityAndDistrictFromNominatim({
       province: 'İstanbul İli',
-      suburb: 'Kadıköy',
+      town: 'Kadıköy',
+      suburb: 'Moda Mahallesi',
+      country_code: 'tr',
     });
     assert.equal(parsedIstanbul.city, 'İstanbul');
     assert.equal(parsedIstanbul.district, 'Kadıköy');
+    assert.equal(parsedIstanbul.neighborhood, 'Moda');
+    assert.equal(parsedIstanbul.country_code, 'TR');
 
     const parsedIzmir = parseCityAndDistrictFromNominatim({
       state: 'Izmir Province',
       town: 'Bornova',
+      country_code: 'tr',
     });
     assert.equal(parsedIzmir.city, 'İzmir');
     assert.equal(parsedIzmir.district, 'Bornova');
+    assert.equal(parsedIzmir.country_code, 'TR');
 
     const parsedAnkara = parseCityAndDistrictFromNominatim({
       city: 'Ankara Büyükşehir Belediyesi',
       city_district: 'Çankaya',
+      quarter: 'Kızılay',
+      country_code: 'tr',
     });
     assert.equal(parsedAnkara.city, 'Ankara');
     assert.equal(parsedAnkara.district, 'Çankaya');
+    assert.equal(parsedAnkara.neighborhood, 'Kızılay');
 
     const nowMs = 1_750_000_000_000;
     const cached = {
@@ -846,6 +862,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       lng: 29.0291,
       city: 'İstanbul',
       district: 'Kadıköy',
+      neighborhood: 'Moda',
+      country_code: 'TR',
       timestamp: nowMs - 5 * 60 * 1000,
     };
 

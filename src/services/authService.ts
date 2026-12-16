@@ -111,6 +111,10 @@ const NUMBER_REGEX = /[0-9]/;
 const SPECIAL_CHAR_REGEX = /[^A-Za-zÇĞİÖŞÜçğıöşü0-9\s]/;
 
 export const MIN_PASSWORD_LENGTH = 8;
+export const MIN_SIGNUP_PASSWORD_LENGTH = 6;
+
+export const EMAIL_CONFIRMATION_NOTICE =
+  'Kayıt başarılı! Giriş yapmak için e-posta adresine gelen onay bağlantısına tıkla.';
 
 export const UNDERAGE_WARNING_MESSAGE =
   "Karşılaş'a katılabilmek için en az 18 yaşında olmalısın.";
@@ -170,6 +174,16 @@ export function validatePassword(password: string): ValidationResult {
     return {
       valid: false,
       error: 'Şifre en az 1 özel karakter (ör. !@#$%^&*._-) içermelidir.',
+    };
+  }
+  return { valid: true };
+}
+
+export function validateSignUpPassword(password: string): ValidationResult {
+  if (password.length < MIN_SIGNUP_PASSWORD_LENGTH) {
+    return {
+      valid: false,
+      error: `Şifre en az ${MIN_SIGNUP_PASSWORD_LENGTH} karakter olmalıdır.`,
     };
   }
   return { valid: true };
@@ -282,6 +296,28 @@ export function validateBetaSignIn(payload: BetaSignInPayload): ValidationResult
   const emailCheck = validateEmail(payload.email);
   if (!emailCheck.valid) return emailCheck;
   return validateLoginPassword(payload.password);
+}
+
+export function validateEmailSignUp(
+  payload: BetaSignUpPayload,
+  nowDate: Date = new Date()
+): ValidationResult {
+  const emailCheck = validateEmail(payload.email);
+  if (!emailCheck.valid) return emailCheck;
+
+  const nameCheck = validateFullName(payload.fullName);
+  if (!nameCheck.valid) return nameCheck;
+
+  const genderCheck = validateGender(payload.gender);
+  if (!genderCheck.valid) return genderCheck;
+
+  const professionCheck = validateProfession(payload.profession);
+  if (!professionCheck.valid) return professionCheck;
+
+  const birthDateCheck = validateBirthDate(payload.birthDate, nowDate);
+  if (!birthDateCheck.valid) return birthDateCheck;
+
+  return validateSignUpPassword(payload.password);
 }
 
 export function validateBetaSignUp(
@@ -920,7 +956,7 @@ export async function signInWithSupabase(
 export async function signUpWithSupabase(
   payload: BetaSignUpPayload
 ): Promise<AuthActionResult> {
-  const check = validateBetaSignUp(payload);
+  const check = validateEmailSignUp(payload);
   if (!check.valid) {
     return { ok: false, error: check.error };
   }
@@ -943,11 +979,11 @@ export async function signUpWithSupabase(
       password: payload.password,
       options: {
         data: {
-          display_name: fullName,
           full_name: fullName,
+          display_name: fullName,
           gender,
-          profession: profession ?? null,
           birth_date: birthDate,
+          profession: profession ?? null,
           radar_scope: 'turkey',
           kvkk_accepted_at: kvkkAcceptedAt,
         },
@@ -961,28 +997,26 @@ export async function signUpWithSupabase(
       };
     }
 
-    let activeUser = data.user;
-    let activeSession = data.session;
-
-    if (activeUser && !activeSession) {
-      const signInRes = await supabase.auth.signInWithPassword({
-        email,
-        password: payload.password,
-      });
-      if (!signInRes.error && signInRes.data.user) {
-        activeUser = signInRes.data.user;
-        activeSession = signInRes.data.session;
-      }
-    }
+    const activeUser = data.user;
+    const activeSession = data.session;
 
     if (!activeUser) {
       return { ok: false, error: 'Hesap oluşturulamadı. Lütfen tekrar dene.' };
     }
 
+    // When email confirmation is enabled (or duplicate signup is suppressed by Supabase),
+    // Supabase returns no active session yet: show the confirmation notice cleanly.
+    if (!activeSession) {
+      return {
+        ok: true,
+        info: EMAIL_CONFIRMATION_NOTICE,
+      };
+    }
+
     const uploadedPhotoUrls: string[] = [];
     for (let idx = 0; idx < selectedPhotos.length; idx++) {
       const item = selectedPhotos[idx];
-      if (item.blob && activeSession) {
+      if (item.blob) {
         const uploadedUrl = await uploadCompressedPhotoBlobToSupabase(
           activeUser.id,
           item.blob,
@@ -1004,36 +1038,34 @@ export async function signUpWithSupabase(
 
     saveLocalUserPhotoUrls(activeUser.id, cleanUploadedUrls);
 
-    if (activeSession) {
-      if (cleanUploadedUrls.length > 0) {
-        try {
-          await supabase.auth.updateUser({
-            data: {
-              display_name: fullName,
-              full_name: fullName,
-              gender,
-              profession: profession ?? null,
-              birth_date: birthDate,
-              photo_urls: cleanUploadedUrls,
-            },
-          });
-        } catch {
-          // ignore metadata update failure; primary avatar remains intact
-        }
+    if (cleanUploadedUrls.length > 0) {
+      try {
+        await supabase.auth.updateUser({
+          data: {
+            full_name: fullName,
+            display_name: fullName,
+            gender,
+            birth_date: birthDate,
+            profession: profession ?? null,
+            photo_urls: cleanUploadedUrls,
+          },
+        });
+      } catch {
+        // ignore metadata update failure; primary avatar remains intact
       }
-
-      const registrationProfile = buildRegistrationProfilePayload({
-        userId: activeSession.user.id,
-        fullName,
-        gender,
-        birthDate,
-        profession,
-        photos: cleanUploadedUrls,
-        kvkkAcceptedAt,
-      });
-
-      await ensureUserProfileUpsert(registrationProfile);
     }
+
+    const registrationProfile = buildRegistrationProfilePayload({
+      userId: activeSession.user.id,
+      fullName,
+      gender,
+      birthDate,
+      profession,
+      photos: cleanUploadedUrls,
+      kvkkAcceptedAt,
+    });
+
+    await ensureUserProfileUpsert(registrationProfile);
 
     const session = await buildSessionFromSupabaseUser(
       activeUser,

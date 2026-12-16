@@ -3,6 +3,7 @@ import {
   type PointerEvent,
   type TouchEvent,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react';
@@ -37,12 +38,120 @@ import {
 } from '../services/cardSwipePhysics';
 import { getDefaultAvatarForGender } from '../services/complianceService';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
+import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
 import {
-  formatNearbyActiveCountBadge,
-  type NearbyCountPermissionState,
-} from '../services/radarDiscoveryService';
+  resolveRadarCardScopeLocationLabel,
+  resolveRadarGenderBadgeMeta,
+  type RadarGenderBadgeMeta,
+} from '../utils/radarCardHelpers';
 import { IntentIcon } from './IntentIcon';
 import { SafePortrait } from './SafePortrait';
+
+function RadarGenderBadge({ meta }: { meta: RadarGenderBadgeMeta }) {
+  const gradientId = useId();
+
+  if (meta.variant === 'male') {
+    return (
+      <span
+        role="img"
+        aria-label={meta.ariaLabel}
+        title={meta.ariaLabel}
+        data-testid="radar-card-gender-badge"
+        data-gender="male"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-sky-500/20 border border-sky-400/45 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.28)]"
+      >
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="14" r="5" />
+          <path d="M13.8 10.2L19 5" />
+          <path d="M14.5 5H19v4.5" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (meta.variant === 'female') {
+    return (
+      <span
+        role="img"
+        aria-label={meta.ariaLabel}
+        title={meta.ariaLabel}
+        data-testid="radar-card-gender-badge"
+        data-gender="female"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-pink-500/20 border border-pink-400/45 text-[#EC4899] dark:text-pink-400 shadow-[0_0_10px_rgba(236,72,153,0.3)]"
+      >
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="9" r="5" />
+          <path d="M12 14v7" />
+          <path d="M9 18h6" />
+        </svg>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      role="img"
+      aria-label={meta.ariaLabel}
+      title={meta.ariaLabel}
+      data-testid="radar-card-gender-badge"
+      data-gender="pride"
+      className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#0b0d17]/75 border border-white/25 shadow-[0_0_10px_rgba(168,85,247,0.3)]"
+    >
+      <svg
+        className="w-4 h-4"
+        viewBox="0 0 24 24"
+        fill="none"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0%" y1="50%" x2="100%" y2="50%">
+            <stop offset="0%" stopColor="#EF4444" />
+            <stop offset="25%" stopColor="#F59E0B" />
+            <stop offset="50%" stopColor="#10B981" />
+            <stop offset="75%" stopColor="#3B82F6" />
+            <stop offset="100%" stopColor="#A855F7" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M3.5 16.5a8.5 8.5 0 0 1 17 0"
+          stroke={`url(#${gradientId})`}
+          strokeWidth={2.4}
+        />
+        <path
+          d="M6.8 16.5a5.2 5.2 0 0 1 10.4 0"
+          stroke={`url(#${gradientId})`}
+          strokeWidth={2.2}
+          strokeOpacity={0.9}
+        />
+        <path
+          d="M10 16.5a2 2 0 0 1 4 0"
+          stroke={`url(#${gradientId})`}
+          strokeWidth={2}
+          strokeOpacity={0.85}
+        />
+      </svg>
+    </span>
+  );
+}
 
 interface RadarScreenProps {
   isVisible: boolean;
@@ -85,8 +194,6 @@ export function RadarScreen({
   isRefreshingLocation,
   isRefreshingRadar,
   locationPermissionDenied,
-  nearbyActiveCount,
-  nearbyCountPermission,
   radarScope,
   intentFilter,
   queue,
@@ -97,7 +204,6 @@ export function RadarScreen({
   onDeactivateVisibility,
   onRefreshLocation,
   onRetryLocationPermission,
-  onRequestCountLocationPermission,
   onSelectRadarScope,
   onSelectIntentFilter,
   onPass,
@@ -340,66 +446,17 @@ export function RadarScreen({
   const secondCardTranslateY = 8 - dragProgress * 8;
 
   const isTurkeyScope = radarScope === 'turkey';
-  const nearbyCountBadge = formatNearbyActiveCountBadge({
-    count: nearbyActiveCount,
-    permissionState: locationPermissionDenied ? 'denied' : nearbyCountPermission,
-    scope: radarScope,
-  });
-
-  const renderNearbyActiveCounterPill = (
-    extraClassName = '',
-    options?: { hideWhenZero?: boolean }
-  ) => {
-    if (!nearbyCountBadge.visible) return null;
-    if (
-      options?.hideWhenZero &&
-      (nearbyCountBadge.tone === 'empty' ||
-        (typeof nearbyActiveCount === 'number' && nearbyActiveCount <= 0))
-    ) {
-      return null;
-    }
-
-    if (nearbyCountBadge.tone === 'prompt') {
-      return (
-        <button
-          type="button"
-          data-testid="radar-nearby-count-pill"
-          data-count-state="prompt"
-          onClick={onRequestCountLocationPermission}
-          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 dark:bg-[#101426] dark:hover:bg-[#161C34] dark:border-white/12 text-[11.5px] font-medium dark:text-[#CBD5E1] transition-colors cursor-pointer max-w-full shadow-none ${extraClassName}`}
-        >
-          <MapPin className="w-3.5 h-3.5 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2.1} />
-          <span className="truncate">{nearbyCountBadge.label}</span>
-        </button>
-      );
-    }
-
-    const isActive = nearbyCountBadge.tone === 'active';
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        data-testid="radar-nearby-count-pill"
-        data-count-state={nearbyCountBadge.tone}
-        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#101426] border text-[11.5px] font-semibold max-w-full opacity-100 shadow-none ${
-          isActive
-            ? 'border-emerald-200 text-slate-900 dark:border-emerald-500/35 dark:text-[#F1F5F9]'
-            : 'border-slate-200 text-slate-600 dark:border-white/12 dark:text-[#CBD5E1]'
-        } ${extraClassName}`}
-      >
-        <span
-          aria-hidden="true"
-          data-testid="radar-nearby-count-dot"
-          className={`w-2 h-2 rounded-full shrink-0 shadow-none ${
-            isActive
-              ? 'bg-emerald-500 dark:bg-emerald-400'
-              : 'bg-slate-400 dark:bg-[#64748B]'
-          }`}
-        />
-        <span className="truncate">{nearbyCountBadge.label}</span>
-      </div>
-    );
-  };
+  const topLocationLabel = topCard
+    ? resolveRadarCardScopeLocationLabel(
+        {
+          city: topCard.city,
+          district: topCard.district,
+          neighborhood: topCard.neighborhood,
+        },
+        radarScope
+      )
+    : null;
+  const topGenderBadge = topCard ? resolveRadarGenderBadgeMeta(topCard.gender) : null;
 
   return (
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
@@ -588,7 +645,7 @@ export function RadarScreen({
             role="tablist"
             aria-label="Aktivite filtresi"
             data-testid="radar-category-bar"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1.5 shrink-0"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 pb-2 shrink-0"
           >
             <button
               type="button"
@@ -638,8 +695,6 @@ export function RadarScreen({
               <MapPin className="w-7 h-7 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
 
-            {renderNearbyActiveCounterPill('mb-3.5')}
-
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">Konum İzni Gerekli</h2>
             <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
               Yakındaki kişileri görmek için konum iznine ihtiyacımız var. İstersen üstten{' '}
@@ -666,8 +721,6 @@ export function RadarScreen({
                 <Radio className="w-6 h-6 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
               </div>
             </div>
-
-            {renderNearbyActiveCounterPill('mb-4')}
 
             <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
               Şu an görünmezsin
@@ -700,8 +753,6 @@ export function RadarScreen({
             <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-3.5">
               <Radio className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
-
-            {renderNearbyActiveCounterPill('mb-3.5', { hideWhenZero: true })}
 
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">
               {radarScope === 'turkey'
@@ -769,11 +820,6 @@ export function RadarScreen({
         ) : (
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
           <div className="relative flex-1 min-h-0 flex flex-col">
-            {nearbyCountBadge.visible && (
-              <div className="flex justify-center pb-1.5 shrink-0">
-                {renderNearbyActiveCounterPill()}
-              </div>
-            )}
             {showMixedGenderFallbackHint && (
               <div
                 data-testid="radar-mixed-gender-hint"
@@ -925,66 +971,29 @@ export function RadarScreen({
                   )}
                 </div>
 
-                {/* Top-Right Clean Location / Distance & Presence Badge — NEVER "Türkiye", null, NaN, or 0 m */}
-                {(() => {
-                  const isOnline = topCard.isOnline === true;
-                  const sanitizeBadge = (val?: string | null): string => {
-                    const trimmed = (val ?? '').trim();
-                    if (!trimmed) return '';
-                    const lower = trimmed.toLocaleLowerCase('tr-TR');
-                    if (
-                      lower === 'türkiye' ||
-                      lower === 'turkiye' ||
-                      lower === 'turkey' ||
-                      lower === 'null' ||
-                      lower === 'undefined' ||
-                      lower.includes('nan') ||
-                      lower === '0 m'
-                    ) {
-                      return '';
+                {/* Top-Right Scope-Aware Location Badge (turkey -> city; near_5km -> district/city; near_500m -> neighborhood/district/city) */}
+                {topLocationLabel && (
+                  <div
+                    data-testid="radar-card-city"
+                    aria-label={
+                      radarScope === 'turkey'
+                        ? `Şehir: ${topLocationLabel}`
+                        : radarScope === 'near_5km'
+                          ? `İlçe: ${topLocationLabel}`
+                          : `Mahalle: ${topLocationLabel}`
                     }
-                    return trimmed;
-                  };
-
-                  const badgeText = isTurkeyScope
-                    ? sanitizeBadge(topCard.city) ||
-                      sanitizeBadge(topCard.district) ||
-                      sanitizeBadge(topCard.formattedDistanceLabel)
-                    : sanitizeBadge(topCard.formattedDistanceLabel) ||
-                      sanitizeBadge(topCard.district) ||
-                      sanitizeBadge(topCard.city);
-
-                  const dotClassName = isOnline
-                    ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] shrink-0'
-                    : 'w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)] shrink-0';
-
-                  return (
-                    <div
-                      data-testid="radar-card-distance"
-                      data-online-state={isOnline ? 'active' : 'offline'}
-                      aria-label={
-                        badgeText
-                          ? `${badgeText} · ${isOnline ? 'Aktif' : 'Çevrimdışı'}`
-                          : isOnline
-                            ? 'Aktif'
-                            : 'Çevrimdışı'
-                      }
-                      className={`pointer-events-none absolute ${
-                        topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                      } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-[65%]`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        data-testid="radar-card-online-dot"
-                        data-online-state={isOnline ? 'active' : 'offline'}
-                        className={dotClassName}
-                      />
-                      <span className="truncate">
-                        {badgeText || (isOnline ? 'Aktif' : 'Çevrimdışı')}
-                      </span>
-                    </div>
-                  );
-                })()}
+                    className={`pointer-events-none absolute ${
+                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
+                    } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-[65%]`}
+                  >
+                    <MapPin
+                      className="w-3.5 h-3.5 text-[#00E5FF] shrink-0"
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{topLocationLabel}</span>
+                  </div>
+                )}
 
                 {/* Swipe Feedback Stamps */}
                 {waveStampOpacity > 0.04 && (
@@ -1032,7 +1041,7 @@ export function RadarScreen({
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       <h2
                         data-testid="radar-card-name"
                         className="text-[22px] leading-tight tracking-tight text-white font-bold truncate"
@@ -1042,25 +1051,7 @@ export function RadarScreen({
                           <span className="font-normal text-white/85">, {topCard.age}</span>
                         )}
                       </h2>
-                      <span
-                        data-testid="radar-card-online-status"
-                        data-online-state={topCard.isOnline === true ? 'active' : 'offline'}
-                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold whitespace-nowrap shrink-0 ${
-                          topCard.isOnline === true
-                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
-                            : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            topCard.isOnline === true
-                              ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
-                              : 'bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.85)]'
-                          }`}
-                        />
-                        <span>{topCard.isOnline === true ? 'Aktif' : 'Çevrimdışı'}</span>
-                      </span>
+                      {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
                     </div>
 
                     {topCard.occupation && (
@@ -1076,8 +1067,11 @@ export function RadarScreen({
                       </div>
                     )}
 
-                    {topCard.hasExplicitCategory !== false && (
-                      <div data-testid="radar-card-meta" className="flex items-center flex-wrap gap-2">
+                    <div
+                      data-testid="radar-card-meta"
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      {topCard.hasExplicitCategory !== false && (
                         <span
                           data-testid="radar-card-category"
                           className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0D1326]/90 border border-[#00E5FF]/35 shadow-none text-[11px] font-semibold text-[#F8FAFC] shrink-0"
@@ -1088,8 +1082,28 @@ export function RadarScreen({
                           />
                           <span>{getIntentMeta(topCard.intent).label}</span>
                         </span>
-                      </div>
-                    )}
+                      )}
+
+                      <span
+                        data-testid="radar-card-online-status"
+                        data-online-state={topCard.isOnline === true ? 'active' : 'offline'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                          topCard.isOnline === true
+                            ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+                            : 'bg-[#0D1326]/85 border-rose-400/25 text-slate-300'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            topCard.isOnline === true
+                              ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+                              : 'bg-rose-400/85'
+                          }`}
+                        />
+                        <span>{topCard.isOnline === true ? 'Çevrimiçi' : 'Çevrimdışı'}</span>
+                      </span>
+                    </div>
 
                     {topCard.liveNote && (
                       <p

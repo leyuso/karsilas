@@ -51,6 +51,8 @@ export interface RawSupabaseProfileRow {
   location_name?: string | null;
   city?: string | null;
   district?: string | null;
+  neighborhood?: string | null;
+  country_code?: string | null;
   is_visible?: boolean | null;
   selective_visibility?: boolean | null;
   theme?: string | null;
@@ -361,6 +363,8 @@ export interface NearbyUserRpcRow {
   location_name?: string | null;
   city?: string | null;
   district?: string | null;
+  neighborhood?: string | null;
+  neighbourhood?: string | null;
   has_chatted_before?: boolean | null;
   previous_chat_notice?: string | null;
   in_blind_zone?: boolean | null;
@@ -424,18 +428,10 @@ export function normalizeProfileIntent(raw?: string | null): IntentId {
 export function normalizeProfileGender(raw?: unknown): Gender | undefined {
   if (typeof raw !== 'string') return undefined;
   const val = raw.trim().toLocaleLowerCase('tr-TR');
-  if (val === 'male' || val === 'erkek') return 'male';
-  if (val === 'female' || val === 'kadın' || val === 'kadin') return 'female';
-  if (
-    val === 'prefer_not_to_say' ||
-    val === 'belirtmek istemiyorum' ||
-    val === 'belirtmek_istemiyorum' ||
-    val === 'unspecified' ||
-    val === 'neutral'
-  ) {
-    return 'prefer_not_to_say';
-  }
-  return undefined;
+  if (!val || val === 'null' || val === 'undefined') return undefined;
+  if (val === 'male' || val === 'erkek' || val === 'm') return 'male';
+  if (val === 'female' || val === 'kadın' || val === 'kadin' || val === 'f') return 'female';
+  return 'prefer_not_to_say';
 }
 
 export function computeAdultAgeFromBirthDate(
@@ -680,9 +676,8 @@ export function mapNearbyUsersRpcRows(
 
     const isOnline = typeof row.is_online === 'boolean' ? row.is_online : undefined;
 
-    // In nearby scopes ('near_500m' / 'near_5km'), strictly honor 500 m / 5 km active results (no passive/distant leaks)
+    // In nearby scopes ('near_500m' / 'near_5km'), honor 500 m / 5 km radius while including BOTH online & offline users returned by backend
     if (options.requestedScope === 'near_500m' || options.requestedScope === 'near_5km') {
-      if (isOnline === false) continue;
       const maxRadiusMeters = radarScopeToRadiusMeters(options.requestedScope);
       if (distanceMeters !== null && distanceMeters > maxRadiusMeters) continue;
     }
@@ -706,6 +701,15 @@ export function mapNearbyUsersRpcRows(
       cleanNonGenericLocationLabel(enriched?.district) ||
       cleanNonGenericLocationLabel(enriched?.location_name) ||
       '';
+
+    const rawNeighborhoodLabel =
+      cleanNonGenericLocationLabel(row.neighborhood) ||
+      cleanNonGenericLocationLabel(row.neighbourhood) ||
+      cleanNonGenericLocationLabel(enriched?.neighborhood) ||
+      '';
+    const neighborhoodLabel = rawNeighborhoodLabel
+      .replace(/\s+(Mahallesi|Mah\.|Mah)$/iu, '')
+      .trim();
 
     const formattedDistanceLabel = options.requestedScope
       ? formatRadarDistanceLabel({
@@ -824,7 +828,8 @@ export function mapNearbyUsersRpcRows(
       fromNearbyRpc: true,
       city: cityLabel || null,
       district: districtLabel || null,
-      areaLabel: cityLabel || districtLabel || '',
+      neighborhood: neighborhoodLabel || null,
+      areaLabel: neighborhoodLabel || districtLabel || cityLabel || '',
       isOnline,
       lastSeenAt: recencyIso,
       hasChattedBefore,
@@ -841,8 +846,12 @@ export function mapNearbyUsersRpcRows(
     });
   }
 
-  // In Türkiye Geneli scope, preserve backend active-first ordering strictly without client re-sorting
-  if (options.requestedScope === 'turkey') {
+  // Preserve exact backend ordering from get_nearby_radar_profiles across all 3 scopes
+  if (
+    options.requestedScope === 'turkey' ||
+    options.requestedScope === 'near_5km' ||
+    options.requestedScope === 'near_500m'
+  ) {
     return mapped;
   }
 

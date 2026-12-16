@@ -39,6 +39,8 @@ import {
   DEFAULT_DEMO_AREA,
   calculateHaversineDistanceMeters,
   createFallbackCoordinate,
+  formatCurrentUserLocationLabel,
+  loadCachedOsmGeocode,
   requestCurrentGpsPosition,
   reverseGeocodeCityAndDistrict,
   startHighAccuracyWatch,
@@ -366,7 +368,10 @@ export default function App() {
   notifPrefsRef.current = notificationPrefs;
 
   const [now, setNow] = useState<number>(() => Date.now());
-  const [liveLocationLabel, setLiveLocationLabel] = useState<string>(DEFAULT_DEMO_AREA);
+  const [liveLocationLabel, setLiveLocationLabel] = useState<string>(() => {
+    const cached = loadCachedOsmGeocode();
+    return cached ? formatCurrentUserLocationLabel(cached) : DEFAULT_DEMO_AREA;
+  });
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [liveCoords, setLiveCoords] = useState<LiveGpsCoordinate>(() =>
     createFallbackCoordinate()
@@ -734,6 +739,14 @@ export default function App() {
           typeof profileRow.district === 'string'
             ? profileRow.district.trim() || null
             : (initialProfile.district ?? null);
+        const dbNeighborhood =
+          typeof profileRow.neighborhood === 'string'
+            ? profileRow.neighborhood.trim() || null
+            : (initialProfile.neighborhood ?? null);
+        const dbCountryCode =
+          typeof profileRow.country_code === 'string' && profileRow.country_code.trim()
+            ? profileRow.country_code.trim().toUpperCase().slice(0, 2)
+            : (initialProfile.countryCode ?? null);
         const dbPhotos = sanitizeProfilePhotoUrls(profileRow.photos, profileRow.avatar_url, 3);
         const dbPreset =
           findPresetAvatar(profileRow.avatar_id) ?? findPresetAvatar(profileRow.avatar_url);
@@ -781,6 +794,8 @@ export default function App() {
           occupation: dbProfession,
           city: dbCity,
           district: dbDistrict,
+          neighborhood: dbNeighborhood,
+          countryCode: dbCountryCode,
           intent: dbIntent,
           liveNote: dbBio,
           selectedAvatarId: effectivePreset?.id ?? null,
@@ -789,8 +804,17 @@ export default function App() {
         };
         userRef.current = hydratedProfile;
         setUser(hydratedProfile);
-        if (dbCity || dbDistrict) {
-          lastSyncedCityDistrictRef.current = `${dbCity ?? ''}|${dbDistrict ?? ''}`;
+        if (dbCity || dbDistrict || dbNeighborhood || dbCountryCode) {
+          lastSyncedCityDistrictRef.current = `${dbCity ?? ''}|${dbDistrict ?? ''}|${dbNeighborhood ?? ''}|${dbCountryCode ?? ''}`;
+        }
+        if (dbNeighborhood || dbDistrict || dbCity) {
+          const hydratedLocLabel = formatCurrentUserLocationLabel({
+            neighborhood: dbNeighborhood,
+            district: dbDistrict,
+            city: dbCity,
+          });
+          liveLocationLabelRef.current = hydratedLocLabel;
+          setLiveLocationLabel(hydratedLocLabel);
         }
 
         // Hydrate server visibility state cleanly (indefinite On/Off toggle)
@@ -1319,7 +1343,7 @@ export default function App() {
     [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer, showToast]
   );
 
-  // Reverse-geocode ONLY the signed-in user's own GPS (cached 1 km / 30 min) and persist city/district via RPC
+  // Reverse-geocode ONLY the signed-in user's own GPS (cached 1 km / 30 min) and persist city/district/neighborhood/country_code
   const syncOwnOsmLocation = useCallback(
     async (coord: { lat: number; lng: number }, options?: { force?: boolean }) => {
       const geo = await reverseGeocodeCityAndDistrict(coord.lat, coord.lng, {
@@ -1329,11 +1353,13 @@ export default function App() {
       setLiveLocationLabel(geo.label);
 
       if (!isAuthenticated) return geo;
-      if (!geo.city && !geo.district) return geo;
+      if (!geo.city && !geo.district && !geo.neighborhood && !geo.country_code) return geo;
 
       const nextCity = geo.city ?? userRef.current.city ?? null;
       const nextDistrict = geo.district ?? userRef.current.district ?? null;
-      const syncKey = `${nextCity ?? ''}|${nextDistrict ?? ''}`;
+      const nextNeighborhood = geo.neighborhood ?? userRef.current.neighborhood ?? null;
+      const nextCountryCode = geo.country_code ?? userRef.current.countryCode ?? null;
+      const syncKey = `${nextCity ?? ''}|${nextDistrict ?? ''}|${nextNeighborhood ?? ''}|${nextCountryCode ?? ''}`;
 
       if (syncKey && syncKey !== lastSyncedCityDistrictRef.current) {
         lastSyncedCityDistrictRef.current = syncKey;
@@ -1342,12 +1368,31 @@ export default function App() {
           savePersistedUserPrefs(uid, { city: nextCity, district: nextDistrict });
         }
         setUser((prev) => {
-          if (prev.city === nextCity && prev.district === nextDistrict) return prev;
-          const updated = { ...prev, city: nextCity, district: nextDistrict };
+          if (
+            prev.city === nextCity &&
+            prev.district === nextDistrict &&
+            prev.neighborhood === nextNeighborhood &&
+            prev.countryCode === nextCountryCode
+          ) {
+            return prev;
+          }
+          const updated = {
+            ...prev,
+            city: nextCity,
+            district: nextDistrict,
+            neighborhood: nextNeighborhood,
+            countryCode: nextCountryCode,
+          };
           userRef.current = updated;
           return updated;
         });
-        void updateMyCityDistrictRpc({ city: nextCity, district: nextDistrict });
+        void updateMyCityDistrictRpc({
+          userId: uid,
+          city: nextCity,
+          district: nextDistrict,
+          neighborhood: nextNeighborhood,
+          countryCode: nextCountryCode,
+        });
       }
       return geo;
     },
@@ -3714,14 +3759,23 @@ export default function App() {
     const { city: _ignoredCity, district: _ignoredDistrict, ...safeUpdates } = updates;
     void _ignoredCity;
     void _ignoredDistrict;
+    const previousBirthDate = userRef.current.birthDate?.trim() || '';
+    const candidateNextBirthDate =
+      typeof safeUpdates.birthDate === 'string' ? safeUpdates.birthDate.trim() : '';
+    const isSettingInitialBirthDate =
+      !previousBirthDate && /^\d{4}-\d{2}-\d{2}$/.test(candidateNextBirthDate);
+
     const nextUser: CurrentUserProfile = {
       ...userRef.current,
       ...safeUpdates,
+      birthDate: previousBirthDate || (isSettingInitialBirthDate ? candidateNextBirthDate : undefined),
       id: resolvedSupabaseUserId || userRef.current.id,
     };
 
     if (isAuthenticated) {
-      const res = await updateUserProfileInSupabase(nextUser, 'area');
+      const res = await updateUserProfileInSupabase(nextUser, 'area', {
+        allowInitialBirthDate: isSettingInitialBirthDate,
+      });
       if (!res.ok) {
         const errMsg = res.error ?? 'Bilinmeyen veritabanı hatası.';
         console.error('[Karşılaş] Profil Supabase kaydı başarısız:', errMsg);

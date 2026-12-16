@@ -11,7 +11,7 @@ export const DEFAULT_DEMO_AREA = 'Moda';
 export const LOCATION_SYNC_MIN_DISTANCE_METERS = 25;
 export const LOCATION_SYNC_MIN_INTERVAL_MS = 20_000;
 
-export const OSM_GEOCODE_CACHE_STORAGE_KEY = 'karsilas_osm_geocode_cache_v1';
+export const OSM_GEOCODE_CACHE_STORAGE_KEY = 'karsilas_osm_geocode_cache_v2';
 export const OSM_GEOCODE_MIN_DISTANCE_METERS = 1_000;
 export const OSM_GEOCODE_MIN_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -43,56 +43,117 @@ export function shouldSyncRadarLocation(
 }
 
 export interface NominatimAddressPayload {
-  suburb?: string;
-  town?: string;
-  city_district?: string;
-  county?: string;
-  city?: string;
-  neighbourhood?: string;
-  quarter?: string;
-  district?: string;
   province?: string;
   state?: string;
+  city?: string;
+  town?: string;
+  county?: string;
+  city_district?: string;
+  municipality?: string;
+  neighbourhood?: string;
+  suburb?: string;
+  quarter?: string;
+  village?: string;
+  hamlet?: string;
+  district?: string;
+  country_code?: string;
 }
 
-export interface ReverseGeocodeResult {
+export interface ParsedTurkishOsmAddress {
   city: string | null;
   district: string | null;
+  neighborhood: string | null;
+  country_code: string | null;
+}
+
+export interface ReverseGeocodeResult extends ParsedTurkishOsmAddress {
   label: string;
 }
 
-export interface CachedOsmGeocodeEntry {
+export interface CachedOsmGeocodeEntry extends ParsedTurkishOsmAddress {
   lat: number;
   lng: number;
-  city: string | null;
-  district: string | null;
   timestamp: number;
 }
 
-function cleanDistrictSegment(val?: string): string | null {
-  const cleaned = (val ?? '')
-    .replace(/\s+(Mahallesi|Mah\.|İlçesi|Ilcesi|District|Province)$/iu, '')
+function foldTurkishComparable(val: string): string {
+  return val
+    .replace(/İ/g, 'I')
+    .replace(/ı/g, 'i')
+    .replace(/Ğ/g, 'G')
+    .replace(/ğ/g, 'g')
+    .replace(/Ü/g, 'U')
+    .replace(/ü/g, 'u')
+    .replace(/Ş/g, 'S')
+    .replace(/ş/g, 's')
+    .replace(/Ö/g, 'O')
+    .replace(/ö/g, 'o')
+    .replace(/Ç/g, 'C')
+    .replace(/ç/g, 'c')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
     .trim();
-  if (!cleaned) return null;
-  const lower = cleaned.toLocaleLowerCase('tr-TR');
-  if (lower === 'türkiye' || lower === 'turkiye' || lower === 'turkey' || lower === 'null') {
-    return null;
-  }
+}
+
+function isSameTurkishSegment(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  return foldTurkishComparable(a) === foldTurkishComparable(b);
+}
+
+function isGenericOrInvalidSegment(cleaned: string): boolean {
+  const folded = foldTurkishComparable(cleaned);
+  return (
+    !folded ||
+    folded === 'turkiye' ||
+    folded === 'turkey' ||
+    folded === 'null' ||
+    folded === 'undefined' ||
+    folded === 'nan' ||
+    folded === 'yakin cevre' ||
+    folded === 'konum aktif'
+  );
+}
+
+function cleanDistrictSegment(val?: string | null): string | null {
+  if (typeof val !== 'string') return null;
+  const cleaned = val
+    .trim()
+    .replace(/\s+(İlçesi|Ilcesi|District|Belediyesi|Municipality)$/iu, '')
+    .trim();
+  if (!cleaned || isGenericOrInvalidSegment(cleaned)) return null;
   return cleaned;
 }
 
+function cleanNeighborhoodSegment(val?: string | null): string | null {
+  if (typeof val !== 'string') return null;
+  const cleaned = val
+    .trim()
+    .replace(/\s+(Mahallesi|Mah\.|Mah)$/iu, '')
+    .trim();
+  if (!cleaned || isGenericOrInvalidSegment(cleaned)) return null;
+  return cleaned;
+}
+
+function extractCountryCode(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toUpperCase().slice(0, 2);
+  return /^[A-Z]{2}$/.test(cleaned) ? cleaned : null;
+}
+
 /**
- * Extracts clean Turkish city (il) and district/neighborhood (ilçe/mahalle)
- * from an OpenStreetMap Nominatim `address` object.
- * - City priority: province || state || city (strips trailing " İli")
- * - District priority: suburb || neighbourhood || town || county || city_district
+ * Extracts Turkey's 3-level address hierarchy from OpenStreetMap Nominatim `address`:
+ * - `city` (İl): province || state || city (strips trailing " İli" / " Province")
+ * - `district` (İlçe): town || county || city_district || municipality || (city !== city ? city : '')
+ *   (strips trailing " İlçesi" and never duplicates `city`)
+ * - `neighborhood` (Mahalle): neighbourhood || suburb || quarter || village || hamlet
+ *   (strips optional trailing " Mahallesi" and never duplicates `district` or `city`)
+ * - `country_code`: 2-letter uppercase ISO code (e.g., "TR")
  */
-export function parseCityAndDistrictFromNominatim(address?: NominatimAddressPayload): {
-  city: string | null;
-  district: string | null;
-} {
+export function parseCityAndDistrictFromNominatim(
+  address?: NominatimAddressPayload
+): ParsedTurkishOsmAddress {
   if (!address) {
-    return { city: null, district: null };
+    return { city: null, district: null, neighborhood: null, country_code: null };
   }
 
   const city =
@@ -101,25 +162,69 @@ export function parseCityAndDistrictFromNominatim(address?: NominatimAddressPayl
     normalizeTurkishCityName(address.city) ||
     null;
 
-  const district =
-    cleanDistrictSegment(address.suburb) ||
-    cleanDistrictSegment(address.neighbourhood) ||
-    cleanDistrictSegment(address.town) ||
-    cleanDistrictSegment(address.county) ||
-    cleanDistrictSegment(address.city_district) ||
-    cleanDistrictSegment(address.quarter) ||
-    cleanDistrictSegment(address.district) ||
-    null;
+  const districtCandidates: Array<string | undefined> = [
+    address.town,
+    address.county,
+    address.city_district,
+    address.municipality,
+    address.city,
+    address.district,
+  ];
 
-  return { city, district };
+  let district: string | null = null;
+  for (const rawCandidate of districtCandidates) {
+    const cleaned = cleanDistrictSegment(rawCandidate);
+    if (!cleaned) continue;
+    if (isSameTurkishSegment(cleaned, city)) continue;
+    district = cleaned;
+    break;
+  }
+
+  const neighborhoodCandidates: Array<string | undefined> = [
+    address.neighbourhood,
+    address.suburb,
+    address.quarter,
+    address.village,
+    address.hamlet,
+  ];
+
+  let neighborhood: string | null = null;
+  for (const rawCandidate of neighborhoodCandidates) {
+    const cleaned = cleanNeighborhoodSegment(rawCandidate);
+    if (!cleaned) continue;
+    if (isSameTurkishSegment(cleaned, district) || isSameTurkishSegment(cleaned, city)) continue;
+    neighborhood = cleaned;
+    break;
+  }
+
+  const country_code = extractCountryCode(address.country_code);
+
+  return { city, district, neighborhood, country_code };
 }
 
 /**
- * Extracts a concise neighborhood/district name from OpenStreetMap Nominatim.
+ * Formats the concise current-user header location chip label:
+ * `neighborhood || district || city || 'Konum Aktif'`.
+ */
+export function formatCurrentUserLocationLabel(loc: {
+  neighborhood?: string | null;
+  district?: string | null;
+  city?: string | null;
+}): string {
+  const n = cleanNeighborhoodSegment(loc.neighborhood);
+  if (n) return n;
+  const d = cleanDistrictSegment(loc.district);
+  if (d) return d;
+  const c = normalizeTurkishCityName(loc.city);
+  if (c) return c;
+  return 'Konum Aktif';
+}
+
+/**
+ * Extracts a concise neighborhood/district/city name from OpenStreetMap Nominatim.
  */
 export function parseDistrictFromNominatim(address?: NominatimAddressPayload): string {
-  const { city, district } = parseCityAndDistrictFromNominatim(address);
-  return district || city || 'Konum Aktif';
+  return formatCurrentUserLocationLabel(parseCityAndDistrictFromNominatim(address));
 }
 
 export function shouldRefreshOsmGeocode(
@@ -157,6 +262,11 @@ export function loadCachedOsmGeocode(): CachedOsmGeocodeEntry | null {
           typeof parsed.district === 'string' && parsed.district.trim()
             ? parsed.district.trim()
             : null,
+        neighborhood:
+          typeof parsed.neighborhood === 'string' && parsed.neighborhood.trim()
+            ? parsed.neighborhood.trim()
+            : null,
+        country_code: extractCountryCode(parsed.country_code),
         timestamp: parsed.timestamp,
       };
     }
@@ -178,8 +288,8 @@ export function saveCachedOsmGeocode(entry: CachedOsmGeocodeEntry): void {
 
 /**
  * Reverse geocodes the signed-in user's OWN GPS coordinates via OpenStreetMap Nominatim.
- * Caches `(lat, lng, city, district, timestamp)` in localStorage and skips network calls
- * unless the user moved > 1 km OR > 30 minutes elapsed.
+ * Caches `(lat, lng, city, district, neighborhood, country_code, timestamp)` in localStorage
+ * and skips network calls unless the user moved > 1 km OR > 30 minutes elapsed.
  */
 export async function reverseGeocodeCityAndDistrict(
   lat: number,
@@ -197,7 +307,9 @@ export async function reverseGeocodeCityAndDistrict(
     return {
       city: cached.city,
       district: cached.district,
-      label: cached.district || cached.city || 'Konum Aktif',
+      neighborhood: cached.neighborhood,
+      country_code: cached.country_code,
+      label: formatCurrentUserLocationLabel(cached),
     };
   }
 
@@ -211,20 +323,21 @@ export async function reverseGeocodeCityAndDistrict(
     });
     if (res.ok) {
       const data = (await res.json()) as { address?: NominatimAddressPayload };
-      const { city, district } = parseCityAndDistrictFromNominatim(data.address);
-      if (city || district) {
+      const parsed = parseCityAndDistrictFromNominatim(data.address);
+      if (parsed.city || parsed.district || parsed.neighborhood) {
         saveCachedOsmGeocode({
           lat,
           lng,
-          city,
-          district,
+          city: parsed.city,
+          district: parsed.district,
+          neighborhood: parsed.neighborhood,
+          country_code: parsed.country_code,
           timestamp: nowMs,
         });
       }
       return {
-        city,
-        district,
-        label: district || city || 'Konum Aktif',
+        ...parsed,
+        label: formatCurrentUserLocationLabel(parsed),
       };
     }
   } catch {
@@ -235,11 +348,19 @@ export async function reverseGeocodeCityAndDistrict(
     return {
       city: cached.city,
       district: cached.district,
-      label: cached.district || cached.city || 'Konum Aktif',
+      neighborhood: cached.neighborhood,
+      country_code: cached.country_code,
+      label: formatCurrentUserLocationLabel(cached),
     };
   }
 
-  return { city: null, district: null, label: 'Konum Aktif' };
+  return {
+    city: null,
+    district: null,
+    neighborhood: null,
+    country_code: null,
+    label: 'Konum Aktif',
+  };
 }
 
 /**

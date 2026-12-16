@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  EMAIL_CONFIRMATION_NOTICE,
   buildRegistrationProfilePayload,
   calculateAgeFromBirthDate,
   checkPasswordStrength,
@@ -10,11 +11,13 @@ import {
   validateBetaSignIn,
   validateBetaSignUp,
   validateBirthDate,
+  validateEmailSignUp,
   validateFullName,
   validateGender,
   validatePassword,
   validatePasswordChange,
   validateProfession,
+  validateSignUpPassword,
 } from './authService';
 
 describe('authService — Katıl / Giriş Yap validation', () => {
@@ -187,5 +190,72 @@ describe('authService — Katıl / Giriş Yap validation', () => {
     );
     assert.equal(parseStoredOAuthIntent('not-json', now), null);
     assert.equal(parseStoredOAuthIntent(null, now), null);
+  });
+
+  it('validates native email sign-up (6+ char password, required Ad Soyad, gender, 18+ birthDate, ASCII email)', () => {
+    const refDate = new Date('2026-06-15T12:00:00Z');
+    assert.equal(validateSignUpPassword('12345').valid, false);
+    assert.equal(validateSignUpPassword('123456').valid, true);
+
+    assert.equal(
+      validateEmailSignUp(
+        {
+          email: 'deniz@karsilas.com',
+          fullName: 'Deniz Yılmaz',
+          gender: 'male',
+          birthDate: '1998-05-14',
+          password: 'secret',
+        },
+        refDate
+      ).valid,
+      true
+    );
+
+    assert.equal(
+      validateEmailSignUp(
+        {
+          email: 'denız@karsilas.com',
+          fullName: 'Deniz Yılmaz',
+          gender: 'male',
+          birthDate: '1998-05-14',
+          password: 'secret',
+        },
+        refDate
+      ).valid,
+      false
+    );
+
+    assert.equal(
+      validateEmailSignUp(
+        {
+          email: 'deniz@karsilas.com',
+          fullName: 'D',
+          gender: 'female',
+          birthDate: '1998-05-14',
+          password: 'secret',
+        },
+        refDate
+      ).valid,
+      false
+    );
+
+    assert.equal(
+      validateEmailSignUp(
+        {
+          email: 'deniz@karsilas.com',
+          fullName: 'Deniz Yılmaz',
+          gender: 'prefer_not_to_say',
+          birthDate: '2010-05-14',
+          password: 'secret',
+        },
+        refDate
+      ).valid,
+      false
+    );
+
+    assert.equal(
+      EMAIL_CONFIRMATION_NOTICE,
+      'Kayıt başarılı! Giriş yapmak için e-posta adresine gelen onay bağlantısına tıkla.'
+    );
   });
 });

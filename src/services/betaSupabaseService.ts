@@ -176,12 +176,14 @@ const PROTECTED_PROFILE_COLUMNS = new Set([
 /**
  * Executes an upsert/update against the signed-in user's own `public.profiles` row.
  * Never writes coordinates (`latitude`/`longitude`/`location`), `city`, `district`,
- * `is_premium`, `premium_expires_at`, or post-onboarding `birth_date` on `update` mode.
+ * `is_premium`, `premium_expires_at`, or post-onboarding `birth_date` on `update` mode
+ * unless `allowInitialBirthDate` is explicitly opted in for a profile whose `birth_date` was empty.
  */
 async function executeProfileWrite(
   mode: 'upsert' | 'update',
   userId: string,
-  initialPayload: Record<string, unknown>
+  initialPayload: Record<string, unknown>,
+  options?: { allowInitialBirthDate?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) {
@@ -192,7 +194,7 @@ async function executeProfileWrite(
   for (const [key, value] of Object.entries(initialPayload)) {
     if (value === undefined) continue;
     if (PROTECTED_PROFILE_COLUMNS.has(key)) continue;
-    if (mode === 'update' && key === 'birth_date') continue;
+    if (mode === 'update' && key === 'birth_date' && !options?.allowInitialBirthDate) continue;
     payload[key] = key === 'id' ? supabaseUserId : value;
   }
   if (mode === 'upsert') {
@@ -533,35 +535,108 @@ export async function upsertRadarLocationRpc(params: {
 }
 
 /**
- * Persists the signed-in user's own city (il) and district (ilçe/mahalle)
- * via hardened `update_my_city_district(p_city, p_district)` RPC.
+ * Persists the signed-in user's own `{ city, district, neighborhood, country_code }`
+ * to `public.profiles` (own row only) and invokes `update_my_city_district(p_city, p_district)`
+ * so both RPC-protected columns and 3-level geographic fields stay in sync without blocking.
  */
 export async function updateMyCityDistrictRpc(params: {
+  userId?: string | null;
   city?: string | null;
   district?: string | null;
+  neighborhood?: string | null;
+  countryCode?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const cleanCity = typeof params.city === 'string' && params.city.trim() ? params.city.trim() : null;
   const cleanDistrict =
     typeof params.district === 'string' && params.district.trim() ? params.district.trim() : null;
+  const cleanNeighborhood =
+    typeof params.neighborhood === 'string' && params.neighborhood.trim()
+      ? params.neighborhood.trim()
+      : null;
+  const cleanCountryCode =
+    typeof params.countryCode === 'string' && /^[A-Za-z]{2}$/.test(params.countryCode.trim())
+      ? params.countryCode.trim().toUpperCase()
+      : null;
 
+  let anySucceeded = false;
+  let lastError: string | undefined;
+
+  // 1. Persist { city, district, neighborhood, country_code } on the current user's own public.profiles row
   try {
-    const { error } = await supabase.rpc('update_my_city_district', {
-      p_city: cleanCity,
-      p_district: cleanDistrict,
-    });
-    if (error) {
-      return {
-        ok: false,
-        error: extractTurkishRpcError(error, 'Şehir bilgisi kaydedilemedi.'),
-      };
+    let uid = toSupabaseUuid(params.userId ?? '');
+    if (!uid) {
+      const { data: userData } = await supabase.auth.getUser();
+      uid = toSupabaseUuid(userData?.user?.id ?? '');
     }
-    return { ok: true };
+
+    if (uid) {
+      const tryOwnProfileUpdate = async (initialFields: Record<string, string | null>) => {
+        const payload: Record<string, string | null> = { ...initialFields };
+        for (let attempt = 0; attempt < 5; attempt++) {
+          if (Object.keys(payload).length === 0) return { ok: false, error: undefined };
+          const { error } = await supabase.from('profiles').update(payload).eq('id', uid);
+          if (!error) return { ok: true, error: undefined };
+          const missingCol = parseMissingColumnFromPostgrestError(error.message);
+          if (missingCol && missingCol in payload) {
+            delete payload[missingCol];
+            continue;
+          }
+          return { ok: false, error: error.message };
+        }
+        return { ok: false, error: undefined };
+      };
+
+      const fullFields: Record<string, string | null> = {
+        city: cleanCity,
+        district: cleanDistrict,
+        neighborhood: cleanNeighborhood,
+        country_code: cleanCountryCode,
+      };
+      const fullRes = await tryOwnProfileUpdate(fullFields);
+      if (fullRes.ok) {
+        anySucceeded = true;
+      } else {
+        // Fallback if a DB trigger restricts direct writes to city/district: still save neighborhood & country_code
+        const extraFields: Record<string, string | null> = {
+          neighborhood: cleanNeighborhood,
+          country_code: cleanCountryCode,
+        };
+        const extraRes = await tryOwnProfileUpdate(extraFields);
+        if (extraRes.ok) {
+          anySucceeded = true;
+        } else if (fullRes.error) {
+          lastError = fullRes.error;
+        }
+      }
+    }
   } catch (err) {
-    return {
-      ok: false,
-      error: extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.'),
-    };
+    lastError = extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.');
   }
+
+  // 2. Also invoke hardened `update_my_city_district` RPC for city/district so trigger-protected columns always sync
+  if (cleanCity !== null || cleanDistrict !== null) {
+    try {
+      const { error } = await supabase.rpc('update_my_city_district', {
+        p_city: cleanCity,
+        p_district: cleanDistrict,
+      });
+      if (!error) {
+        anySucceeded = true;
+      } else {
+        lastError = extractTurkishRpcError(error, 'Şehir bilgisi kaydedilemedi.');
+      }
+    } catch (err) {
+      lastError = extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.');
+    }
+  }
+
+  if (anySucceeded) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    error: lastError ?? 'Şehir bilgisi kaydedilemedi.',
+  };
 }
 
 /**
@@ -749,7 +824,8 @@ export function saveLocalUserPhotoUrls(userId: string, photoUrls: string[]): voi
 
 export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
-  _distanceBand: DistanceBand
+  _distanceBand: DistanceBand,
+  options?: { allowInitialBirthDate?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(user.id || '');
   if (!supabaseUserId) {
@@ -764,31 +840,52 @@ export async function updateUserProfileInSupabase(
     ? formatPresetAvatarValue(selectedPreset.id)
     : resolvedPhotosArray[0] ?? null;
   const resolvedAvatarId = selectedPreset ? selectedPreset.id : null;
+  const allowInitialBirthDate = options?.allowInitialBirthDate === true;
+  const candidateBirthDate =
+    allowInitialBirthDate &&
+    typeof user.birthDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(user.birthDate.trim())
+      ? user.birthDate.trim()
+      : undefined;
+  const birthDateAdultAge = candidateBirthDate
+    ? computeAdultAgeFromBirthDate(candidateBirthDate)
+    : null;
+  const safeInitialBirthDate = birthDateAdultAge !== null ? candidateBirthDate : undefined;
+
   const parsedAge =
-    typeof user.age === 'number' && user.age >= 18 && user.age < 120
-      ? Math.round(user.age)
-      : (computeAdultAgeFromBirthDate(user.birthDate) ?? null);
+    birthDateAdultAge !== null
+      ? birthDateAdultAge
+      : typeof user.age === 'number' && user.age >= 18 && user.age < 120
+        ? Math.round(user.age)
+        : (computeAdultAgeFromBirthDate(user.birthDate) ?? null);
   const cleanBio = user.liveNote.trim() || null;
   const safeNickname = resolveProfileNickname(supabaseUserId, {
     formNickname: user.firstName,
   });
 
-  // Post-onboarding edits MUST NOT send protected columns (birth_date, is_premium, premium_expires_at)
-  const dbRes = await executeProfileWrite('update', supabaseUserId, {
-    display_name: safeNickname,
-    nickname: safeNickname,
-    full_name: safeNickname,
-    age: parsedAge,
-    profession: user.occupation?.trim() || null,
-    category: user.intent,
-    bio: cleanBio,
-    status_note: cleanBio,
-    avatar_id: resolvedAvatarId,
-    avatar_url: resolvedPrimaryPhoto,
-    photos: resolvedPhotosArray,
-    gender: user.gender ?? null,
-    updated_at: new Date().toISOString(),
-  });
+  // Never send protected columns (is_premium, premium_expires_at, city, district);
+  // only send `birth_date` on first-time fill (NULL -> valid 18+ YYYY-MM-DD) for guard_profile_integrity compatibility.
+  const dbRes = await executeProfileWrite(
+    'update',
+    supabaseUserId,
+    {
+      display_name: safeNickname,
+      nickname: safeNickname,
+      full_name: safeNickname,
+      age: parsedAge,
+      ...(safeInitialBirthDate ? { birth_date: safeInitialBirthDate } : {}),
+      profession: user.occupation?.trim() || null,
+      category: user.intent,
+      bio: cleanBio,
+      status_note: cleanBio,
+      avatar_id: resolvedAvatarId,
+      avatar_url: resolvedPrimaryPhoto,
+      photos: resolvedPhotosArray,
+      gender: user.gender ?? null,
+      updated_at: new Date().toISOString(),
+    },
+    { allowInitialBirthDate: Boolean(safeInitialBirthDate) }
+  );
 
   if (!dbRes.ok) {
     console.error('[Karşılaş Supabase] updateUserProfileInSupabase failed:', dbRes.error);
@@ -807,6 +904,7 @@ export async function updateUserProfileInSupabase(
         data: {
           full_name: safeNickname,
           gender: user.gender ?? null,
+          ...(safeInitialBirthDate ? { birth_date: safeInitialBirthDate } : {}),
           profession: user.occupation?.trim() || null,
           avatar_url: resolvedPrimaryPhoto,
           photo_urls: resolvedPhotosArray,

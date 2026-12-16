@@ -1,0 +1,628 @@
+import { type PointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Briefcase,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  MapPin,
+  Quote,
+  UserX,
+  X,
+} from 'lucide-react';
+import { getIntentMeta } from '../types/radar';
+import {
+  PROFILE_UNAVAILABLE_MESSAGE,
+  buildOptimisticProfileCard,
+  fetchPublicProfileCardById,
+  getCachedPublicProfile,
+  type InitialUserProfilePreview,
+  type NormalizedPublicProfileCard,
+} from '../services/publicProfileCardService';
+import {
+  resolveRadarCardCityLabel,
+  resolveRadarGenderBadgeMeta,
+  type RadarGenderBadgeMeta,
+} from '../utils/radarCardHelpers';
+import { useSwipeBack } from '../hooks/useSwipeBack';
+import { IntentIcon } from './IntentIcon';
+import { SafePortrait } from './SafePortrait';
+
+export interface UserProfileCardModalProps {
+  userId: string | null;
+  initialProfile?: InitialUserProfilePreview;
+  onClose: () => void;
+}
+
+function ModalGenderBadge({ meta }: { meta: RadarGenderBadgeMeta }) {
+  const gradientId = useId();
+
+  if (meta.variant === 'male') {
+    return (
+      <span
+        role="img"
+        aria-label={meta.ariaLabel}
+        title={meta.ariaLabel}
+        data-testid="user-profile-modal-gender-badge"
+        data-gender="male"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-sky-500/20 border border-sky-400/45 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.28)]"
+      >
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="14" r="5" />
+          <path d="M13.8 10.2L19 5" />
+          <path d="M14.5 5H19v4.5" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (meta.variant === 'female') {
+    return (
+      <span
+        role="img"
+        aria-label={meta.ariaLabel}
+        title={meta.ariaLabel}
+        data-testid="user-profile-modal-gender-badge"
+        data-gender="female"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-pink-500/20 border border-pink-400/45 text-[#EC4899] dark:text-pink-400 shadow-[0_0_10px_rgba(236,72,153,0.3)]"
+      >
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="9" r="5" />
+          <path d="M12 14v7" />
+          <path d="M9 18h6" />
+        </svg>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      role="img"
+      aria-label={meta.ariaLabel}
+      title={meta.ariaLabel}
+      data-testid="user-profile-modal-gender-badge"
+      data-gender="pride"
+      className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#0b0d17]/75 border border-white/25 shadow-[0_0_10px_rgba(168,85,247,0.3)]"
+    >
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FF3B30" />
+            <stop offset="20%" stopColor="#FF9500" />
+            <stop offset="40%" stopColor="#FFCC00" />
+            <stop offset="60%" stopColor="#34C759" />
+            <stop offset="80%" stopColor="#0A84FF" />
+            <stop offset="100%" stopColor="#AF52DE" />
+          </linearGradient>
+        </defs>
+        <circle cx="12" cy="12" r="8" stroke={`url(#${gradientId})`} strokeWidth="2.6" />
+        <path
+          d="M12 7.4L13.35 10.65L16.6 12L13.35 13.35L12 16.6L10.65 13.35L7.4 12L10.65 10.65L12 7.4Z"
+          fill={`url(#${gradientId})`}
+        />
+      </svg>
+    </span>
+  );
+}
+
+export function UserProfileCardModal({
+  userId,
+  initialProfile,
+  onClose,
+}: UserProfileCardModalProps) {
+  const isOpen = Boolean(userId);
+  const [profile, setProfile] = useState<NormalizedPublicProfileCard | null>(null);
+  const [hydrating, setHydrating] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+
+  const requestSeqRef = useRef(0);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const initialPreviewRef = useRef<InitialUserProfilePreview | undefined>(initialProfile);
+  initialPreviewRef.current = initialProfile;
+
+  useSwipeBack({
+    enabled: isOpen,
+    historyKey: userId ? `user-profile-modal-${userId}` : undefined,
+    onSwipeBack: onClose,
+  });
+
+  // Lock body scroll & listen for Escape while modal is open
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  // Hydrate profile strictly via RLS-safe `get_public_profiles` RPC with 60s TTL cache
+  useEffect(() => {
+    if (!userId) {
+      requestSeqRef.current += 1;
+      setProfile(null);
+      setHydrating(false);
+      setErrorMessage(null);
+      setActivePhotoIndex(0);
+      return;
+    }
+
+    const requestSeq = ++requestSeqRef.current;
+    let cancelled = false;
+    const preview = initialPreviewRef.current;
+
+    setActivePhotoIndex(0);
+    setErrorMessage(null);
+
+    const cached = getCachedPublicProfile(userId);
+    if (cached) {
+      const mergedCached =
+        typeof preview?.isOnline === 'boolean' && cached.isOnline === null
+          ? { ...cached, isOnline: preview.isOnline }
+          : cached;
+      setProfile(mergedCached);
+      setHydrating(false);
+      return;
+    }
+
+    // Open instantaneously with optimistic preview while RPC resolves
+    setProfile(preview ? buildOptimisticProfileCard(userId, preview) : null);
+    setHydrating(true);
+
+    void fetchPublicProfileCardById(userId, { preview }).then((res) => {
+      if (cancelled || requestSeqRef.current !== requestSeq) return;
+      setHydrating(false);
+
+      if (res.ok) {
+        setProfile(res.profile);
+        setErrorMessage(null);
+      } else {
+        setProfile(null);
+        setErrorMessage(res.message || PROFILE_UNAVAILABLE_MESSAGE);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const photos = profile?.photos ?? [];
+  const photoCount = photos.length;
+  const safePhotoIndex = photoCount > 0 ? Math.min(activePhotoIndex, photoCount - 1) : 0;
+
+  const handlePrevPhoto = useCallback(() => {
+    if (photoCount <= 1) return;
+    setActivePhotoIndex((prev) => (prev <= 0 ? photoCount - 1 : prev - 1));
+  }, [photoCount]);
+
+  const handleNextPhoto = useCallback(() => {
+    if (photoCount <= 1) return;
+    setActivePhotoIndex((prev) => (prev >= photoCount - 1 ? 0 : prev + 1));
+  }, [photoCount]);
+
+  const handlePhotoPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (photoCount <= 1) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    swipeStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handlePhotoPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || photoCount <= 1) return;
+
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+
+    // Horizontal swipe gesture
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) {
+        handleNextPhoto();
+      } else {
+        handlePrevPhoto();
+      }
+      return;
+    }
+
+    // Tap left/right half of photo to cycle gallery
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const relX = e.clientX - rect.left;
+      if (relX < rect.width * 0.42) {
+        handlePrevPhoto();
+      } else if (relX > rect.width * 0.58) {
+        handleNextPhoto();
+      }
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const cityLabel = profile
+    ? resolveRadarCardCityLabel({ city: profile.city, district: profile.district })
+    : null;
+  const genderBadge = profile ? resolveRadarGenderBadgeMeta(profile.gender) : null;
+  const subtitleLocation =
+    profile && profile.city && profile.district && profile.city.toLocaleLowerCase('tr-TR') !== profile.district.toLocaleLowerCase('tr-TR')
+      ? `${profile.district}, ${profile.city}`
+      : null;
+
+  const hasDetailContent = Boolean(
+    profile &&
+      (profile.profession || subtitleLocation || profile.statusNote || profile.bio)
+  );
+
+  const modalContent = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="user-profile-modal-title"
+      data-testid="user-profile-card-modal"
+      data-swipe-ignore="true"
+      onClick={onClose}
+      className="fixed inset-0 z-[120] bg-slate-950/65 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] overflow-y-auto"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[392px] max-h-[88dvh] rounded-[28px] bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 shadow-[0_24px_64px_rgba(15,23,42,0.32)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden animate-toast-enter"
+      >
+        {errorMessage ? (
+          /* Graceful Unavailable / Blocked / Rate-Limit Fallback */
+          <div
+            data-testid="user-profile-modal-error"
+            className="p-6 flex flex-col items-center text-center space-y-4"
+          >
+            <div className="w-full flex justify-end -mb-2">
+              <button
+                type="button"
+                data-testid="user-profile-modal-close-btn"
+                onClick={onClose}
+                aria-label="Kapat"
+                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.07] dark:hover:bg-white/15 text-slate-600 dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={2.3} />
+              </button>
+            </div>
+
+            <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/10 flex items-center justify-center">
+              <UserX className="w-6 h-6 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h2
+                id="user-profile-modal-title"
+                className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]"
+              >
+                Profil Görüntülenemiyor
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed max-w-[270px]">
+                {errorMessage}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              data-testid="user-profile-modal-error-close-btn"
+              onClick={onClose}
+              className="w-full min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.08] dark:hover:bg-white/14 border border-slate-200 dark:border-white/12 text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] transition-colors cursor-pointer"
+            >
+              Kapat
+            </button>
+          </div>
+        ) : !profile ? (
+          /* Initial Loading Skeleton (when no optimistic preview was supplied) */
+          <div
+            data-testid="user-profile-modal-loading"
+            className="p-6 flex flex-col items-center justify-center text-center min-h-[280px] space-y-3 relative"
+          >
+            <button
+              type="button"
+              data-testid="user-profile-modal-close-btn"
+              onClick={onClose}
+              aria-label="Kapat"
+              className="absolute top-3.5 left-3.5 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.08] dark:hover:bg-white/15 text-slate-600 dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" strokeWidth={2.3} />
+            </button>
+            <Loader2 className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF] animate-spin" />
+            <h2
+              id="user-profile-modal-title"
+              className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]"
+            >
+              Profil yükleniyor...
+            </h2>
+          </div>
+        ) : (
+          /* Full Read-Only Profile Card (Radar Card Visual Parity) */
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+            {/* Photo Gallery / Carousel Hero */}
+            <div
+              data-testid="user-profile-modal-photo-stage"
+              onPointerDown={handlePhotoPointerDown}
+              onPointerUp={handlePhotoPointerUp}
+              onPointerCancel={() => {
+                swipeStartRef.current = null;
+              }}
+              className="relative w-full aspect-[4/4.5] max-h-[420px] min-h-[300px] bg-slate-900 dark:bg-[#101426] overflow-hidden select-none"
+            >
+              <SafePortrait
+                src={photos[safePhotoIndex] ?? undefined}
+                fallbackSrc={profile.fallbackAvatarSrc}
+                alt={`${profile.displayName} profil fotoğrafı`}
+                initials={profile.displayName.slice(0, 1)}
+                objectPosition="center 20%"
+                decoding="async"
+                className="w-full h-full object-cover"
+              />
+
+              {/* Subtle top progress bars when multiple photos exist */}
+              {photoCount > 1 && (
+                <div
+                  data-testid="user-profile-modal-photo-bars"
+                  className="absolute top-2.5 inset-x-4 z-20 flex gap-1.5 pointer-events-none"
+                >
+                  {photos.map((photoUrl, idx) => (
+                    <span
+                      key={`${photoUrl}-${idx}`}
+                      className={`h-1 flex-1 rounded-full transition-colors ${
+                        idx === safePhotoIndex ? 'bg-white' : 'bg-white/30'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {/* Top-Left Close Button (cleanly separated from top-right City pill) */}
+              <button
+                type="button"
+                data-testid="user-profile-modal-close-btn"
+                onClick={onClose}
+                aria-label="Kapat"
+                className={`absolute ${
+                  photoCount > 1 ? 'top-5' : 'top-3.5'
+                } left-3.5 z-30 w-9 h-9 rounded-full bg-[#0b0d17]/80 hover:bg-[#101426] active:scale-95 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer`}
+              >
+                <X className="w-4 h-4" strokeWidth={2.4} />
+              </button>
+
+              {/* Top-Right City Pill (fallback district; hidden if both empty) */}
+              {cityLabel && (
+                <div
+                  data-testid="user-profile-modal-city"
+                  aria-label={`Şehir: ${cityLabel}`}
+                  className={`pointer-events-none absolute ${
+                    photoCount > 1 ? 'top-5' : 'top-3.5'
+                  } right-3.5 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 text-xs font-semibold text-[#F8FAFC] max-w-[60%]`}
+                >
+                  <MapPin
+                    className="w-3.5 h-3.5 text-[#00E5FF] shrink-0"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{cityLabel}</span>
+                </div>
+              )}
+
+              {/* Carousel Chevron Controls when multiple photos exist */}
+              {photoCount > 1 && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="user-profile-modal-prev-photo"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePrevPhoto();
+                    }}
+                    aria-label="Önceki fotoğraf"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-[#0b0d17]/65 hover:bg-[#0b0d17]/85 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                  >
+                    <ChevronLeft className="w-4 h-4" strokeWidth={2.4} />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="user-profile-modal-next-photo"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleNextPhoto();
+                    }}
+                    aria-label="Sonraki fotoğraf"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-[#0b0d17]/65 hover:bg-[#0b0d17]/85 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                  >
+                    <ChevronRight className="w-4 h-4" strokeWidth={2.4} />
+                  </button>
+                </>
+              )}
+
+              {/* Bottom Gradient Scrim */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-[#070913]/96 via-[#070913]/72 to-transparent"
+              />
+
+              {/* Identity + Category & Online Status Overlay (Radar Card Parity) */}
+              <div className="absolute inset-x-0 bottom-0 z-20 px-4 pb-4 pt-6 space-y-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2
+                    id="user-profile-modal-title"
+                    data-testid="user-profile-modal-name"
+                    className="text-[22px] leading-tight tracking-tight text-white font-bold truncate"
+                  >
+                    {profile.displayName}
+                    {profile.age !== null && (
+                      <span className="font-normal text-white/85 tabular-nums">
+                        , {profile.age}
+                      </span>
+                    )}
+                  </h2>
+                  {genderBadge && <ModalGenderBadge meta={genderBadge} />}
+                  {hydrating && (
+                    <Loader2
+                      aria-label="Profil bilgileri güncelleniyor"
+                      className="w-3.5 h-3.5 text-cyan-300/90 animate-spin shrink-0 ml-auto"
+                    />
+                  )}
+                </div>
+
+                {/* Single Row: Category Chip + Compact Online/Offline Status Pill */}
+                {(profile.category !== null || profile.isOnline !== null) && (
+                  <div
+                    data-testid="user-profile-modal-meta"
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    {profile.category !== null && (
+                      <span
+                        data-testid="user-profile-modal-category"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0D1326]/90 border border-[#00E5FF]/35 text-[11px] font-semibold text-[#F8FAFC] shrink-0"
+                      >
+                        <IntentIcon
+                          intent={profile.category}
+                          className="w-3 h-3 text-[#00E5FF] shrink-0"
+                        />
+                        <span>{getIntentMeta(profile.category).label}</span>
+                      </span>
+                    )}
+
+                    {profile.isOnline !== null && (
+                      <span
+                        data-testid="user-profile-modal-online-status"
+                        data-online-state={profile.isOnline ? 'active' : 'offline'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                          profile.isOnline
+                            ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+                            : 'bg-[#0D1326]/85 border-rose-400/25 text-slate-300'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            profile.isOnline
+                              ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+                              : 'bg-rose-400/85'
+                          }`}
+                        />
+                        <span>{profile.isOnline ? 'Çevrimiçi' : 'Çevrimdışı'}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Details Section (Omit empty fields cleanly; show subtle shimmer while hydrating) */}
+            {(hasDetailContent || hydrating) && (
+              <div
+                data-testid="user-profile-modal-details"
+                className="px-4 py-4 space-y-3 bg-white dark:bg-[#0D101D]"
+              >
+                {profile.profession && (
+                  <div
+                    data-testid="user-profile-modal-profession"
+                    className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-[#E2E8F0]"
+                  >
+                    <div className="w-7 h-7 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/80 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                      <Briefcase
+                        className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]"
+                        strokeWidth={2.1}
+                      />
+                    </div>
+                    <span className="min-w-0 break-words">{profile.profession}</span>
+                  </div>
+                )}
+
+                {subtitleLocation && (
+                  <div
+                    data-testid="user-profile-modal-location-subtitle"
+                    className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-[#94A3B8]"
+                  >
+                    <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                      <MapPin
+                        className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]"
+                        strokeWidth={2.1}
+                      />
+                    </div>
+                    <span className="min-w-0 truncate">{subtitleLocation}</span>
+                  </div>
+                )}
+
+                {profile.statusNote && (
+                  <div
+                    data-testid="user-profile-modal-status-note"
+                    className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3 flex items-start gap-2.5"
+                  >
+                    <Quote
+                      className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0 mt-0.5"
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                    />
+                    <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed break-words">
+                      {profile.statusNote}
+                    </p>
+                  </div>
+                )}
+
+                {profile.bio && (
+                  <div
+                    data-testid="user-profile-modal-bio"
+                    className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3"
+                  >
+                    <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line break-words">
+                      {profile.bio}
+                    </p>
+                  </div>
+                )}
+
+                {hydrating && !hasDetailContent && (
+                  <div
+                    data-testid="user-profile-modal-hydrating-skeleton"
+                    className="space-y-2 animate-pulse"
+                    aria-hidden="true"
+                  >
+                    <div className="h-3.5 w-32 rounded-full bg-slate-200 dark:bg-white/10" />
+                    <div className="h-12 w-full rounded-2xl bg-slate-100 dark:bg-white/[0.06]" />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (typeof document === 'undefined') {
+    return modalContent;
+  }
+
+  return createPortal(modalContent, document.body);
+}

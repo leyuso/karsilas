@@ -80,6 +80,8 @@ import {
   validateUserTextSafety,
   type LinkRiskAssessment,
 } from '../utils/contentSafety';
+import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
+import { UserProfileCardModal } from './UserProfileCardModal';
 
 const CHAT_WALLPAPER_DARK_SVG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160' fill='none'%3E%3Cg stroke='%2300E5FF' stroke-opacity='0.045' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='34' cy='34' r='11'/%3E%3Ccircle cx='34' cy='34' r='5'/%3E%3Cpath d='M118 24c-5.5 0-10 4.2-10 9.5 0 7.2 10 16.5 10 16.5s10-9.3 10-16.5c0-5.3-4.5-9.5-10-9.5z'/%3E%3Ccircle cx='118' cy='33.5' r='3'/%3E%3Cpath d='M26 112h16v9a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-9z'/%3E%3Cpath d='M42 114h3a3 3 0 0 1 0 6h-3'/%3E%3Cpath d='M104 114a10 10 0 0 1 10-10h10a10 10 0 0 1 0 20h-4l-6 5v-5a10 10 0 0 1-10-10z'/%3E%3C/g%3E%3C/svg%3E")`;
 
@@ -631,6 +633,7 @@ interface SwipeableChatListItemProps {
   partnerOnline: boolean;
   lastMsg?: ChatMessage;
   onSelect: () => void;
+  onInspectProfile?: () => void;
   onRequestDelete: () => void;
 }
 
@@ -646,6 +649,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
   partnerOnline,
   lastMsg,
   onSelect,
+  onInspectProfile,
   onRequestDelete,
 }: SwipeableChatListItemProps) {
   const [offsetX, setOffsetX] = useState(0);
@@ -718,6 +722,41 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
       >
         <button
           type="button"
+          data-testid={`chat-list-avatar-btn-${match.id}`}
+          aria-label={`${peerDisplayName} profilini görüntüle`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (swipedRef.current) {
+              swipedRef.current = false;
+              return;
+            }
+            if (offsetX < 0) {
+              setOffsetX(0);
+              return;
+            }
+            onInspectProfile?.();
+          }}
+          className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+        >
+          <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
+            <SafePortrait
+              src={match.avatarSrc}
+              alt={peerDisplayName}
+              initials={peerDisplayName.slice(0, 1)}
+              loading="lazy"
+            />
+          </div>
+          {partnerOnline && (
+            <span
+              data-testid={`chat-list-online-dot-${match.id}`}
+              aria-label="Çevrimiçi"
+              className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#101426]"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
           data-testid={`chat-list-item-${match.id}`}
           onClick={() => {
             if (swipedRef.current) {
@@ -732,23 +771,6 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           }}
           className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
         >
-          <div className="relative shrink-0">
-            <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
-              <SafePortrait
-                src={match.avatarSrc}
-                alt={peerDisplayName}
-                initials={peerDisplayName.slice(0, 1)}
-                loading="lazy"
-              />
-            </div>
-            {partnerOnline && (
-              <span
-                data-testid={`chat-list-online-dot-${match.id}`}
-                aria-label="Çevrimiçi"
-                className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#101426]"
-              />
-            )}
-          </div>
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
@@ -890,10 +912,37 @@ export function ChatScreen({
     {}
   );
 
-  // Chats List ("Sohbetler") Safety Reminders Modal + Swipe Delete Target
+  // Chats List ("Sohbetler") Safety Reminders Modal + Swipe Delete Target + Read-Only Profile Modal
   const [safetyRemindersModalOpen, setSafetyRemindersModalOpen] = useState(false);
   const [listDeleteTarget, setListDeleteTarget] = useState<MatchThread | null>(null);
   const [submittingListDelete, setSubmittingListDelete] = useState(false);
+  const [profileModalTarget, setProfileModalTarget] = useState<{
+    userId: string;
+    preview: InitialUserProfilePreview;
+  } | null>(null);
+
+  const openPeerProfileModal = useCallback(
+    (match: MatchThread, displayName: string, online: boolean) => {
+      const peer = profiles.find((p) => p.id === match.profileId);
+      setProfileModalTarget({
+        userId: match.profileId,
+        preview: {
+          displayName,
+          avatarUrl: match.avatarSrc,
+          isOnline: online,
+          age: peer?.age ?? null,
+          gender: peer?.gender ?? null,
+          profession: peer?.occupation ?? null,
+          category: peer?.intent ?? null,
+          city: peer?.city ?? null,
+          district: peer?.district ?? null,
+          statusNote: peer?.liveNote ?? null,
+          photos: peer?.photos?.map((photo) => photo.src) ?? null,
+        },
+      });
+    },
+    [profiles]
+  );
 
   // Active Chat Three-Dot Menu + End Chat / Report / Follow-Up Block / Block Modals
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1205,6 +1254,7 @@ export function ChatScreen({
       !postReportBlockPromptOpen &&
       !blockModalOpen &&
       !pendingLinkWarning &&
+      !profileModalTarget &&
       safetyAcknowledged,
     historyKey: activeMatch ? `chat-room-${activeMatch.id}` : undefined,
     onSwipeBack: () => {
@@ -1627,50 +1677,60 @@ export function ChatScreen({
               <ChevronLeft className="w-5 h-5 -ml-0.5" strokeWidth={2.3} />
             </button>
 
-            <div className="relative shrink-0">
-              <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/15">
-                <SafePortrait
-                  src={activeMatch.avatarSrc}
-                  alt={activeDisplayName}
-                  initials={activeDisplayName.slice(0, 1)}
-                />
+            <button
+              type="button"
+              data-testid="active-chat-peer-profile-btn"
+              aria-label={`${activeDisplayName} profilini görüntüle`}
+              onClick={() =>
+                openPeerProfileModal(activeMatch, activeDisplayName, activePartnerOnline)
+              }
+              className="flex items-center gap-2 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 -ml-1 hover:bg-slate-100/80 dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            >
+              <div className="relative shrink-0">
+                <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/15">
+                  <SafePortrait
+                    src={activeMatch.avatarSrc}
+                    alt={activeDisplayName}
+                    initials={activeDisplayName.slice(0, 1)}
+                  />
+                </div>
+                {activePartnerOnline && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-[#0B1020]"
+                  />
+                )}
               </div>
-              {activePartnerOnline && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-[#0B1020]"
-                />
-              )}
-            </div>
 
-            <div className="min-w-0 flex-1">
-              <h1
-                data-testid="active-chat-peer-name"
-                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate leading-tight"
-              >
-                {activeDisplayName}
-              </h1>
+              <div className="min-w-0 flex-1">
+                <h1
+                  data-testid="active-chat-peer-name"
+                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate leading-tight"
+                >
+                  {activeDisplayName}
+                </h1>
 
-              {/* Single-line live status: ONLY Çevrimiçi or Yazıyor... (nothing when offline; zero last-seen) */}
-              {isPartnerTyping ? (
-                <p
-                  data-testid="chat-partner-status"
-                  data-status="typing"
-                  className="text-[11px] font-semibold text-cyan-600 dark:text-[#00E5FF] leading-tight mt-0.5 truncate"
-                >
-                  Yazıyor...
-                </p>
-              ) : activePartnerOnline ? (
-                <p
-                  data-testid="chat-partner-status"
-                  data-status="online"
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span>Çevrimiçi</span>
-                </p>
-              ) : null}
-            </div>
+                {/* Single-line live status: ONLY Çevrimiçi or Yazıyor... (nothing when offline; zero last-seen) */}
+                {isPartnerTyping ? (
+                  <p
+                    data-testid="chat-partner-status"
+                    data-status="typing"
+                    className="text-[11px] font-semibold text-cyan-600 dark:text-[#00E5FF] leading-tight mt-0.5 truncate"
+                  >
+                    Yazıyor...
+                  </p>
+                ) : activePartnerOnline ? (
+                  <p
+                    data-testid="chat-partner-status"
+                    data-status="online"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span>Çevrimiçi</span>
+                  </p>
+                ) : null}
+              </div>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -2884,6 +2944,11 @@ export function ChatScreen({
             </div>
           </div>
         )}
+        <UserProfileCardModal
+          userId={profileModalTarget?.userId ?? null}
+          initialProfile={profileModalTarget?.preview}
+          onClose={() => setProfileModalTarget(null)}
+        />
       </div>
     );
   }
@@ -2981,6 +3046,9 @@ export function ChatScreen({
                   partnerOnline={partnerOnline}
                   lastMsg={lastMsg}
                   onSelect={() => onSelectMatch(match.id)}
+                  onInspectProfile={() =>
+                    openPeerProfileModal(match, peerDisplayName, partnerOnline)
+                  }
                   onRequestDelete={() => setListDeleteTarget(match)}
                 />
               );
@@ -3118,6 +3186,11 @@ export function ChatScreen({
           </div>
         </div>
       )}
+      <UserProfileCardModal
+        userId={profileModalTarget?.userId ?? null}
+        initialProfile={profileModalTarget?.preview}
+        onClose={() => setProfileModalTarget(null)}
+      />
     </div>
   );
 }

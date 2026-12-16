@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  resolveRadarCardCityLabel,
+  resolveRadarCardScopeLocationLabel,
+  resolveRadarGenderBadgeMeta,
+} from './radarCardHelpers';
+
+describe('radarCardHelpers — City pill, Scope location badge & Gender icon resolution', () => {
+  it('prefers normalized city, falls back to district when city is empty, and hides pill when both are empty/generic', () => {
+    assert.equal(resolveRadarCardCityLabel({ city: 'Mersin İli', district: 'Mezitli' }), 'Mersin');
+    assert.equal(resolveRadarCardCityLabel({ city: 'istanbul', district: 'Kadıköy' }), 'İstanbul');
+    assert.equal(resolveRadarCardCityLabel({ city: '', district: 'Kadıköy' }), 'Kadıköy');
+    assert.equal(resolveRadarCardCityLabel({ city: 'Türkiye', district: 'Beşiktaş' }), 'Beşiktaş');
+    assert.equal(resolveRadarCardCityLabel({ city: null, district: null }), null);
+    assert.equal(resolveRadarCardCityLabel({ city: 'Türkiye', district: '0 m' }), null);
+    assert.equal(resolveRadarCardCityLabel({ city: 'NaN', district: 'null' }), null);
+  });
+
+  it('resolves dynamic top-right Radar card badge strictly by active scope', () => {
+    const full = {
+      city: 'Mersin İli',
+      district: 'Akdeniz İlçesi',
+      neighborhood: 'Gündoğdu Mahallesi',
+    };
+
+    // turkey -> city ONLY (never falls back to district or neighborhood)
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'turkey'), 'Mersin');
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: null, district: 'Akdeniz', neighborhood: 'Gündoğdu' },
+        'turkey'
+      ),
+      null
+    );
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: 'Türkiye', district: 'Kadıköy', neighborhood: 'Moda' },
+        'turkey'
+      ),
+      null
+    );
+
+    // near_5km -> district, fallback city only (never falls back to neighborhood)
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_5km'), 'Akdeniz');
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: 'Mersin', district: null, neighborhood: 'Gündoğdu' },
+        'near_5km'
+      ),
+      'Mersin'
+    );
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: null, district: null, neighborhood: 'Gündoğdu' },
+        'near_5km'
+      ),
+      null
+    );
+
+    // near_500m -> neighborhood, fallback district, fallback city
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_500m'), 'Gündoğdu');
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: 'Mersin', district: 'Akdeniz', neighborhood: null },
+        'near_500m'
+      ),
+      'Akdeniz'
+    );
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: 'Mersin', district: null, neighborhood: null },
+        'near_500m'
+      ),
+      'Mersin'
+    );
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: null, district: null, neighborhood: null },
+        'near_500m'
+      ),
+      null
+    );
+  });
+
+  it('maps male, female, prefer_not_to_say/other gender strings accurately and omits icon when empty', () => {
+    assert.deepEqual(resolveRadarGenderBadgeMeta('male'), { variant: 'male', ariaLabel: 'Erkek' });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('Erkek'), { variant: 'male', ariaLabel: 'Erkek' });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('m'), { variant: 'male', ariaLabel: 'Erkek' });
+
+    assert.deepEqual(resolveRadarGenderBadgeMeta('female'), { variant: 'female', ariaLabel: 'Kadın' });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('Kadın'), { variant: 'female', ariaLabel: 'Kadın' });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('kadin'), { variant: 'female', ariaLabel: 'Kadın' });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('F'), { variant: 'female', ariaLabel: 'Kadın' });
+
+    assert.deepEqual(resolveRadarGenderBadgeMeta('prefer_not_to_say'), {
+      variant: 'pride',
+      ariaLabel: 'Belirtmek istemiyorum',
+    });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('other'), {
+      variant: 'pride',
+      ariaLabel: 'Belirtmek istemiyorum',
+    });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('Belirtmek istemiyorum'), {
+      variant: 'pride',
+      ariaLabel: 'Belirtmek istemiyorum',
+    });
+    assert.deepEqual(resolveRadarGenderBadgeMeta('non_binary'), {
+      variant: 'pride',
+      ariaLabel: 'Belirtmek istemiyorum',
+    });
+
+    assert.equal(resolveRadarGenderBadgeMeta(''), null);
+    assert.equal(resolveRadarGenderBadgeMeta('   '), null);
+    assert.equal(resolveRadarGenderBadgeMeta(null), null);
+    assert.equal(resolveRadarGenderBadgeMeta(undefined), null);
+  });
+});

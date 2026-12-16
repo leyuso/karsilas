@@ -21,7 +21,10 @@ import {
   isInAppNotificationVisible,
 } from '../services/notificationService';
 import { useSwipeBack } from '../hooks/useSwipeBack';
+import { toSupabaseUuid } from '../utils/userId';
+import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { SafePortrait } from './SafePortrait';
+import { UserProfileCardModal } from './UserProfileCardModal';
 
 interface NotificationsScreenProps {
   notifications: AppNotification[];
@@ -48,6 +51,7 @@ function SwipeableNotificationRow({
   onReject,
   onMuteRequester,
   onOpen,
+  onInspectProfile,
   onDelete,
 }: {
   item: AppNotification;
@@ -57,6 +61,7 @@ function SwipeableNotificationRow({
   onReject: () => void;
   onMuteRequester?: () => void;
   onOpen: () => void;
+  onInspectProfile?: () => void;
   onDelete: () => void;
 }) {
   const [offsetX, setOffsetX] = useState(0);
@@ -200,31 +205,95 @@ function SwipeableNotificationRow({
           className={`flex items-start gap-3 ${isPendingRequest ? '' : 'cursor-pointer'}`}
         >
           {/* Sender Avatar + Type Indicator */}
-          <div className="relative shrink-0">
-            <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
-              <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
-                <SafePortrait
-                  src={resolvedAvatar ?? undefined}
-                  fallbackSrc={fallbackAvatar}
-                  alt={actorTitle}
-                  initials={actorTitle.slice(0, 1)}
-                  loading="lazy"
-                  className="w-full h-full object-cover"
-                />
+          {onInspectProfile ? (
+            <button
+              type="button"
+              data-testid={`notif-actor-avatar-btn-${item.id}`}
+              aria-label={`${item.actorName || actorTitle} profilini görüntüle`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (draggedHorizontallyRef.current) return;
+                if (offsetX < 0) {
+                  setOffsetX(0);
+                  return;
+                }
+                onInspectProfile();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.stopPropagation();
+                }
+              }}
+              className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+            >
+              <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
+                <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
+                  <SafePortrait
+                    src={resolvedAvatar ?? undefined}
+                    fallbackSrc={fallbackAvatar}
+                    alt={actorTitle}
+                    initials={actorTitle.slice(0, 1)}
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
               </div>
+              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/15 flex items-center justify-center">
+                {typeBadgeIcon}
+              </span>
+            </button>
+          ) : (
+            <div className="relative shrink-0">
+              <div className="w-12 h-12 rounded-full p-[1.5px] bg-neon-gradient overflow-hidden">
+                <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913]">
+                  <SafePortrait
+                    src={resolvedAvatar ?? undefined}
+                    fallbackSrc={fallbackAvatar}
+                    alt={actorTitle}
+                    initials={actorTitle.slice(0, 1)}
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </div>
+              <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/15 flex items-center justify-center">
+                {typeBadgeIcon}
+              </span>
             </div>
-            <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/15 flex items-center justify-center">
-              {typeBadgeIcon}
-            </span>
-          </div>
+          )}
 
           {/* Body */}
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
-                  {item.type === 'meetup_request' ? actorTitle : item.title}
-                </p>
+                {onInspectProfile ? (
+                  <button
+                    type="button"
+                    data-testid={`notif-actor-name-btn-${item.id}`}
+                    aria-label={`${item.actorName || actorTitle} profilini görüntüle`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (draggedHorizontallyRef.current) return;
+                      if (offsetX < 0) {
+                        setOffsetX(0);
+                        return;
+                      }
+                      onInspectProfile();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.stopPropagation();
+                      }
+                    }}
+                    className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] hover:text-cyan-600 dark:hover:text-[#00E5FF] transition-colors truncate block max-w-full text-left cursor-pointer focus:outline-none focus-visible:underline"
+                  >
+                    {item.type === 'meetup_request' ? actorTitle : item.title}
+                  </button>
+                ) : (
+                  <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
+                    {item.type === 'meetup_request' ? actorTitle : item.title}
+                  </p>
+                )}
                 {item.type === 'meetup_request' && item.actorProfession && (
                   <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] inline-flex items-center gap-1 truncate mt-0.5">
                     <Briefcase className="w-3 h-3 text-cyan-600/80 dark:text-[#00E5FF]/80 shrink-0" />
@@ -332,10 +401,14 @@ export function NotificationsScreen({
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [profileModalTarget, setProfileModalTarget] = useState<{
+    userId: string;
+    preview: InitialUserProfilePreview;
+  } | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useSwipeBack({
-    enabled: Boolean(onSwipeBack),
+    enabled: Boolean(onSwipeBack) && !profileModalTarget,
     historyKey: 'notifications',
     onSwipeBack: () => onSwipeBack?.(),
   });
@@ -489,23 +562,47 @@ export function NotificationsScreen({
             </p>
           </div>
         ) : (
-          visibleNotifications.map((item) => (
-            <SwipeableNotificationRow
-              key={item.id}
-              item={item}
-              now={now}
-              isBusy={processingId === item.id}
-              onAccept={() => void handleAction(item, 'accept')}
-              onReject={() => void handleAction(item, 'reject')}
-              onMuteRequester={
-                onMuteRequester ? () => void handleAction(item, 'mute') : undefined
-              }
-              onOpen={() => onOpenNotification(item)}
-              onDelete={() => onDeleteNotification(item.id)}
-            />
-          ))
+          visibleNotifications.map((item) => {
+            const validActorUuid = toSupabaseUuid(item.actorId ?? '');
+            return (
+              <SwipeableNotificationRow
+                key={item.id}
+                item={item}
+                now={now}
+                isBusy={processingId === item.id}
+                onAccept={() => void handleAction(item, 'accept')}
+                onReject={() => void handleAction(item, 'reject')}
+                onMuteRequester={
+                  onMuteRequester ? () => void handleAction(item, 'mute') : undefined
+                }
+                onOpen={() => onOpenNotification(item)}
+                onInspectProfile={
+                  validActorUuid
+                    ? () =>
+                        setProfileModalTarget({
+                          userId: validActorUuid,
+                          preview: {
+                            displayName: item.actorName ?? item.title,
+                            avatarUrl: item.actorAvatarUrl ?? null,
+                            age: item.actorAge ?? null,
+                            gender: item.actorGender ?? null,
+                            profession: item.actorProfession ?? null,
+                          },
+                        })
+                    : undefined
+                }
+                onDelete={() => onDeleteNotification(item.id)}
+              />
+            );
+          })
         )}
       </main>
+
+      <UserProfileCardModal
+        userId={profileModalTarget?.userId ?? null}
+        initialProfile={profileModalTarget?.preview}
+        onClose={() => setProfileModalTarget(null)}
+      />
     </div>
   );
 }

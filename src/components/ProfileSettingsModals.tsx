@@ -1,11 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  AtSign,
   Bell,
-  Briefcase,
   Building2,
-  Calendar,
   CheckCircle2,
   Clock,
   Eye,
@@ -13,7 +10,6 @@ import {
   ExternalLink,
   HelpCircle,
   KeyRound,
-  Mail,
   MapPin,
   PauseCircle,
   Scale,
@@ -22,19 +18,16 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
-  User,
-  Users,
   UserX,
   Volume2,
   X,
 } from 'lucide-react';
-import { GENDER_LABELS, type CurrentUserProfile } from '../types/radar';
+import type { CurrentUserProfile } from '../types/radar';
 import {
   checkPasswordStrength,
   createAccountPassword,
   updateAccountPassword,
 } from '../services/authService';
-import { resolveAccountDisplayAge } from '../services/chatSafetyService';
 import {
   FEEDBACK_TOPICS,
   LEGAL_HUB_URLS,
@@ -47,14 +40,12 @@ import {
 } from '../services/complianceService';
 import { playNotificationChime } from '../services/notificationSoundService';
 import { translateAuthError } from '../utils/authErrors';
-import { normalizeTurkishCityName } from '../constants/turkishCities';
 import { SafetyPillarsCard } from './TrustGuardModals';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 
 export type ProfileSettingsModalId =
   | null
   | 'blocked'
-  | 'account'
   | 'password'
   | 'notifications'
   | 'help'
@@ -135,20 +126,23 @@ interface ProfileSettingsModalsProps {
 
 export function ProfileSettingsModals({
   activeModal,
-  user,
-  displayName,
+  user: _user,
+  displayName: _displayName,
   accountEmail,
   blockedUsers,
   notificationPrefs,
   onClose,
   onUnblockUser,
   onUpdateNotificationPrefs,
-  onOpenEditProfile,
+  onOpenEditProfile: _onOpenEditProfile,
   hasPassword = true,
   onPasswordUpdated,
   onDeactivateAccount,
   onNotify,
 }: ProfileSettingsModalsProps) {
+  void _user;
+  void _displayName;
+  void _onOpenEditProfile;
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPw, setShowNewPw] = useState(false);
@@ -216,9 +210,6 @@ export function ProfileSettingsModals({
   const isHardDeleteConfirmed =
     deleteConfirmText.trim().toLocaleUpperCase('tr-TR') === 'SİL' ||
     deleteConfirmText.trim().toUpperCase() === 'SIL';
-
-  const resolvedAutoCity = normalizeTurkishCityName(user.city);
-  const resolvedAutoDistrict = user.district?.trim() || null;
 
   const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -288,7 +279,6 @@ export function ProfileSettingsModals({
 
   const modalTitle: Record<Exclude<ProfileSettingsModalId, null>, string> = {
     blocked: 'Engellenen Kullanıcılar',
-    account: 'Hesap Bilgileri',
     password: hasPassword ? 'Şifre Değiştir' : 'Şifre Oluştur',
     notifications: 'Bildirim Ayarları',
     help: 'Yardım ve Destek',
@@ -392,111 +382,6 @@ export function ProfileSettingsModals({
                 </div>
               )}
             </>
-          )}
-
-          {activeModal === 'account' && (
-            <div className="space-y-3">
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.06]">
-                {user.username && (
-                  <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                    <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                      <AtSign className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                      Kullanıcı Adı
-                    </span>
-                    <span
-                      data-testid="account-modal-username"
-                      className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                    >
-                      @{user.username}
-                    </span>
-                  </div>
-                )}
-                {displayableEmail && (
-                  <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                    <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                      <Mail className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                      E-posta
-                    </span>
-                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                      {displayableEmail}
-                    </span>
-                  </div>
-                )}
-                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <User className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Görünen Ad
-                  </span>
-                  <span
-                    data-testid="account-modal-name"
-                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                  >
-                    {displayName}
-                  </span>
-                </div>
-                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <Calendar className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Yaş
-                  </span>
-                  <span
-                    data-testid="account-modal-age"
-                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] tabular-nums"
-                  >
-                    {resolveAccountDisplayAge(user.birthDate, user.age)}
-                  </span>
-                </div>
-                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <Users className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Cinsiyet
-                  </span>
-                  <span
-                    data-testid="account-modal-gender"
-                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC]"
-                  >
-                    {user.gender ? GENDER_LABELS[user.gender] : 'Belirtilmedi'}
-                  </span>
-                </div>
-                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <Briefcase className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Meslek
-                  </span>
-                  <span
-                    data-testid="account-modal-profession"
-                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                  >
-                    {user.occupation?.trim() || 'Belirtilmedi'}
-                  </span>
-                </div>
-                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    Konum
-                  </span>
-                  <span
-                    data-testid="account-modal-city"
-                    className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] truncate text-right"
-                  >
-                    {resolvedAutoCity
-                      ? `Otomatik konum: ${resolvedAutoCity}${resolvedAutoDistrict ? ` / ${resolvedAutoDistrict}` : ''}`
-                      : 'Konum izniyle otomatik belirlenir'}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleClose();
-                  onOpenEditProfile();
-                }}
-                className="w-full min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.08] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer"
-              >
-                Profil Bilgilerini Düzenle
-              </button>
-            </div>
           )}
 
           {activeModal === 'password' && (

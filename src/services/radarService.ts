@@ -120,14 +120,17 @@ export function toDiscoveryCard(
   const bandLabel = getDistanceBandLabel(band);
   const cleanCity = cleanCardLocationValue(profile.city);
   const cleanDistrict = cleanCardLocationValue(profile.district);
+  const cleanNeighborhood = cleanCardLocationValue(profile.neighborhood);
   const cleanArea = cleanCardLocationValue(profile.areaLabel);
   const cleanFormatted = cleanCardLocationValue(profile.formattedDistanceLabel);
 
   let resolvedDistanceLabel: string;
   if (scope === 'turkey') {
-    resolvedDistanceLabel = cleanCity || cleanDistrict || cleanArea || '';
-  } else if (scope === 'near_500m' || scope === 'near_5km') {
-    resolvedDistanceLabel = cleanFormatted || cleanDistrict || cleanCity || '';
+    resolvedDistanceLabel = cleanCity || '';
+  } else if (scope === 'near_5km') {
+    resolvedDistanceLabel = cleanDistrict || cleanCity || '';
+  } else if (scope === 'near_500m') {
+    resolvedDistanceLabel = cleanNeighborhood || cleanDistrict || cleanCity || '';
   } else {
     resolvedDistanceLabel =
       cleanFormatted || cleanCity || cleanDistrict || cleanArea || (profile.isOnline === false ? '' : bandLabel);
@@ -145,7 +148,8 @@ export function toDiscoveryCard(
     liveNote: profile.liveNote ?? '',
     city: cleanCity || null,
     district: cleanDistrict || null,
-    areaLabel: cleanCity || cleanDistrict || cleanArea || '',
+    neighborhood: cleanNeighborhood || null,
+    areaLabel: cleanNeighborhood || cleanDistrict || cleanCity || cleanArea || '',
     distanceBand: band,
     distanceMeters: profile.distanceMeters ?? null,
     formattedDistanceLabel: resolvedDistanceLabel,
@@ -186,9 +190,6 @@ export function getDiscoveryQueue(
   const filtered = profiles.filter((profile) => {
     if (profile.status !== 'active') return false;
     if (excludedIds.has(profile.id)) return false;
-    if ((input.radarScope === 'near_500m' || input.radarScope === 'near_5km') && profile.isOnline === false) {
-      return false;
-    }
     if (!isTurkeyScope && !profile.fromNearbyRpc) {
       const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
       if (DISTANCE_BAND_RANK[band] > maxRank) return false;

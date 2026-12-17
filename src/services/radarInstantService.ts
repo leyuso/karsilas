@@ -40,8 +40,9 @@ export const INSTANT_IMAGE_TARGET_MAX_BYTES = 220 * 1024; // ~100–220 KB light
 export const INSTANT_IMAGE_MAX_INPUT_BYTES = 20 * 1024 * 1024; // 20 MB input safety limit
 export const INSTANT_JPEG_QUALITY_STEPS = [0.72, 0.66, 0.62, 0.58] as const;
 
-export const INSTANT_OVERLAY_MIN_Y_PERCENT = 0.16;
-export const INSTANT_OVERLAY_MAX_Y_PERCENT = 0.84;
+export const INSTANT_OVERLAY_MIN_Y_PERCENT = 0.15;
+export const INSTANT_OVERLAY_MAX_Y_PERCENT = 0.85;
+export const INSTANT_OVERLAY_FONT_WIDTH_RATIO = 0.048;
 
 export const SAFE_INSTANT_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
 const IMAGE_EXTENSION_RE = /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i;
@@ -709,9 +710,9 @@ export function drawInstantTextOverlayOnCanvas(
   const trimmed = overlay.text.trim();
   if (!trimmed) return;
 
-  const minSide = Math.min(width, height);
-  const fontSize = Math.round(Math.max(24, Math.min(54, minSide * 0.058)));
-  const lineHeight = Math.round(fontSize * 1.28);
+  // Scale font size strictly proportionally to canvas.width so preview & uploaded JPEG match 1:1
+  const fontSize = Math.round(Math.max(16, width * INSTANT_OVERLAY_FONT_WIDTH_RATIO));
+  const lineHeight = Math.round(fontSize * 1.3);
   const maxTextWidth = Math.round(width * 0.82);
 
   ctx.save();
@@ -733,20 +734,21 @@ export function drawInstantTextOverlayOnCanvas(
   const firstLineY = centerY - totalTextHeight / 2 + lineHeight / 2;
 
   if (overlay.style === 'dark_pill' || overlay.style === 'neon_emerald') {
-    const padX = Math.round(fontSize * 0.65);
-    const padY = Math.round(fontSize * 0.42);
+    const padX = Math.round(fontSize * 0.72);
+    const padY = Math.round(fontSize * 0.44);
     const boxW = Math.min(width * 0.9, maxMeasuredLineWidth + padX * 2);
     const boxH = totalTextHeight + padY * 2;
     const boxX = centerX - boxW / 2;
     const boxY = centerY - boxH / 2;
-    const radius = Math.round(fontSize * 0.55);
+    const radius = Math.round(fontSize * 0.62);
 
     if (overlay.style === 'dark_pill') {
+      // Koyu: dark translucent rounded pill with crisp pure white text
       ctx.fillStyle = 'rgba(15, 17, 21, 0.78)';
       drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
       ctx.fill();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.05));
+      ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.045));
       ctx.stroke();
 
       ctx.fillStyle = '#FFFFFF';
@@ -754,28 +756,29 @@ export function drawInstantTextOverlayOnCanvas(
         ctx.fillText(line, centerX, firstLineY + idx * lineHeight);
       });
     } else {
-      ctx.shadowColor = 'rgba(16, 185, 129, 0.45)';
-      ctx.shadowBlur = Math.round(fontSize * 0.5);
-      ctx.fillStyle = '#10B981';
+      // Neon: vibrant emerald-teal pill with crisp #0F1115 dark text
+      ctx.shadowColor = 'rgba(16, 185, 129, 0.42)';
+      ctx.shadowBlur = Math.round(fontSize * 0.45);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
       drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
       ctx.fill();
 
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#052319';
+      ctx.fillStyle = '#0F1115';
       lines.forEach((line, idx) => {
         ctx.fillText(line, centerX, firstLineY + idx * lineHeight);
       });
     }
   } else {
-    // Clean white text with crisp drop shadow + subtle outline for legibility on bright backgrounds
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = Math.round(fontSize * 0.35);
+    // Temiz: crisp white bold text with clean dark drop shadow
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+    ctx.shadowBlur = Math.round(fontSize * 0.32);
     ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = Math.max(2, Math.round(fontSize * 0.08));
+    ctx.shadowOffsetY = Math.max(2, Math.round(fontSize * 0.07));
     ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.09));
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.08));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
     ctx.fillStyle = '#FFFFFF';
 
     lines.forEach((line, idx) => {

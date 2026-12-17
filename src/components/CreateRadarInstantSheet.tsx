@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   INSTANT_IMAGE_MAX_DIMENSION,
+  INSTANT_OVERLAY_FONT_WIDTH_RATIO,
   MAX_INSTANT_CAPTION_LENGTH,
   clampInstantOverlayYPercent,
   computeInstantConstrainedDimensions,
@@ -140,6 +141,8 @@ export function CreateRadarInstantSheet({
   const [overlayYPercent, setOverlayYPercent] = useState<number>(0.5);
   const [isEditingText, setIsEditingText] = useState<boolean>(false);
   const [isDraggingText, setIsDraggingText] = useState<boolean>(false);
+  const [previewSurfaceWidth, setPreviewSurfaceWidth] = useState<number>(300);
+  const [previewAspectRatio, setPreviewAspectRatio] = useState<number>(9 / 16);
 
   const cameraFallbackInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -385,6 +388,29 @@ export function CreateRadarInstantSheet({
     };
   }, [previewUrl]);
 
+  // Measure the exact rendered preview image box width so preview text matches canvas font scaling 1:1
+  useEffect(() => {
+    if (!open || stage !== 'edit') return;
+    const el = previewSurfaceRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        setPreviewSurfaceWidth(rect.width);
+      }
+    };
+    updateWidth();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateWidth);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, [open, stage, previewUrl, previewAspectRatio]);
+
   // Focus overlay textarea smoothly when text editing opens
   useEffect(() => {
     if (!isEditingText) return;
@@ -492,9 +518,31 @@ export function CreateRadarInstantSheet({
 
     setCapturingFrame(true);
     try {
+      const srcW = videoEl.videoWidth;
+      const srcH = videoEl.videoHeight;
+
+      // Crop the live video frame to match the exact visible object-cover viewfinder frame (no black bars or aspect jump)
+      const viewW = videoEl.clientWidth || 9;
+      const viewH = videoEl.clientHeight || 16;
+      const targetAspect = viewW / viewH;
+      const srcAspect = srcW / srcH;
+
+      let cropX = 0;
+      let cropY = 0;
+      let cropW = srcW;
+      let cropH = srcH;
+
+      if (srcAspect > targetAspect) {
+        cropW = Math.round(srcH * targetAspect);
+        cropX = Math.round((srcW - cropW) / 2);
+      } else if (srcAspect < targetAspect) {
+        cropH = Math.round(srcW / targetAspect);
+        cropY = Math.round((srcH - cropH) / 2);
+      }
+
       const { width, height } = computeInstantConstrainedDimensions(
-        videoEl.videoWidth,
-        videoEl.videoHeight,
+        cropW,
+        cropH,
         INSTANT_IMAGE_MAX_DIMENSION
       );
 
@@ -511,7 +559,7 @@ export function CreateRadarInstantSheet({
         ctx.translate(width, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(videoEl, 0, 0, width, height);
+      ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, width, height);
 
       const blob = await new Promise<Blob | null>((resolve) => {
         canvas.toBlob((out) => resolve(out), 'image/jpeg', 0.9);
@@ -634,13 +682,20 @@ export function CreateRadarInstantSheet({
   };
 
   const trimmedOverlay = overlayText.trim();
+  const previewFontSizePx = Math.max(
+    12,
+    Math.round(previewSurfaceWidth * INSTANT_OVERLAY_FONT_WIDTH_RATIO)
+  );
+  const previewPadXPx = Math.round(previewFontSizePx * 0.72);
+  const previewPadYPx = Math.round(previewFontSizePx * 0.44);
+  const previewRadiusPx = Math.round(previewFontSizePx * 0.62);
 
   const overlayPreviewClass =
     overlayStyle === 'neon_emerald'
-      ? 'bg-[#10B981] text-[#052319] shadow-[0_0_20px_rgba(16,185,129,0.5)] px-3.5 py-2 rounded-2xl'
+      ? 'bg-[#10B981]/[0.92] text-[#0F1115] shadow-[0_0_20px_rgba(16,185,129,0.42)]'
       : overlayStyle === 'dark_pill'
-        ? 'bg-[#0F1115]/80 text-white border border-white/20 backdrop-blur-md px-3.5 py-2 rounded-2xl shadow-lg'
-        : 'text-white px-2.5 py-1 [text-shadow:0_2px_10px_rgba(0,0,0,0.92),0_1px_3px_rgba(0,0,0,0.95)]';
+        ? 'bg-[#0F1115]/[0.78] text-white border border-white/18 backdrop-blur-md shadow-lg'
+        : 'text-white [text-shadow:0_2px_10px_rgba(0,0,0,0.92),0_1px_3px_rgba(0,0,0,0.95)]';
 
   return createPortal(
     <div
@@ -671,137 +726,135 @@ export function CreateRadarInstantSheet({
       />
 
       {stage === 'camera' ? (
-        /* STAGE 2: FULL-BLEED LIVE CAMERA VIEWFINDER */
+        /* STAGE 2: FULL-BLEED LIVE CAMERA VIEWFINDER (zero aspect jump / zero black bars) */
         <div
           onClick={(e) => e.stopPropagation()}
           data-testid="create-instant-live-camera"
-          className="relative w-full h-[100dvh] sm:h-[min(86dvh,720px)] sm:max-w-[420px] sm:rounded-3xl bg-black text-white overflow-hidden flex flex-col shadow-2xl border-0 sm:border sm:border-white/15"
+          className="relative w-full h-[100dvh] sm:h-[min(86dvh,720px)] sm:max-w-[420px] sm:rounded-3xl bg-black text-white overflow-hidden flex items-center justify-center shadow-2xl border-0 sm:border sm:border-white/15"
         >
-          {/* Live Video Preview */}
-          <div className="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              data-testid="create-instant-camera-video"
-              className={`w-full h-full object-cover ${
-                facingMode === 'user' ? '-scale-x-100' : ''
-              } ${cameraError ? 'hidden' : ''}`}
-            />
+          {/* Full-Bleed Edge-to-Edge Live Video */}
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            data-testid="create-instant-camera-video"
+            className={`absolute inset-0 w-full h-full object-cover ${
+              facingMode === 'user' ? '-scale-x-100' : ''
+            } ${cameraError ? 'hidden' : ''}`}
+          />
 
-            {/* Top Viewfinder Controls */}
-            <div className="absolute top-0 inset-x-0 pt-[max(env(safe-area-inset-top),14px)] px-4 pb-6 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between z-20">
-              <button
-                type="button"
-                aria-label="Kameradan çık"
-                data-testid="create-instant-camera-close"
-                onClick={() => {
-                  stopCameraStream();
-                  setStage(selectedFile ? 'edit' : 'choose');
-                }}
-                className="min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" strokeWidth={2.3} />
-              </button>
+          {/* Top Viewfinder Controls (Floating) */}
+          <div className="absolute top-0 inset-x-0 pt-[max(env(safe-area-inset-top),14px)] px-4 pb-8 bg-gradient-to-b from-black/75 via-black/35 to-transparent flex items-center justify-between z-20">
+            <button
+              type="button"
+              aria-label="Kameradan çık"
+              data-testid="create-instant-camera-close"
+              onClick={() => {
+                stopCameraStream();
+                setStage(selectedFile ? 'edit' : 'choose');
+              }}
+              className="min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" strokeWidth={2.3} />
+            </button>
 
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 border border-white/15 text-[11.5px] font-bold tracking-wide text-white">
-                <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" aria-hidden="true" />
-                <span>Canlı Kamera</span>
-              </span>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 border border-white/15 text-[11.5px] font-bold tracking-wide text-white">
+              <Camera className="w-3.5 h-3.5 text-[#10B981]" strokeWidth={2.3} aria-hidden="true" />
+              <span>Kamera</span>
+            </span>
 
-              <button
-                type="button"
-                aria-label="Kamerayı çevir"
-                data-testid="create-instant-camera-flip"
-                disabled={cameraStarting || Boolean(cameraError)}
-                onClick={handleFlipCamera}
-                className="min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
-              >
-                <SwitchCamera className="w-5 h-5" strokeWidth={2.2} />
-              </button>
-            </div>
-
-            {/* Loading State */}
-            {cameraStarting && !cameraError && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 z-10 px-6 text-center">
-                <Loader2 className="w-8 h-8 text-[#10B981] animate-spin" strokeWidth={2.3} />
-                <p className="text-sm font-medium text-white/90">Kamera açılıyor...</p>
-              </div>
-            )}
-
-            {/* Clear Permission / Android Native Camera Fallback Panel */}
-            {cameraError && (
-              <div
-                data-testid="create-instant-camera-fallback"
-                data-error-kind={cameraErrorKind ?? 'generic'}
-                className="relative z-10 max-w-xs mx-auto px-5 py-6 rounded-3xl bg-[#12151C]/95 border border-white/15 text-center space-y-4"
-              >
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-300 flex items-center justify-center">
-                  <Camera className="w-6 h-6" strokeWidth={2.1} />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-sm font-bold text-white">
-                    {cameraErrorTitle || 'Kamera İzni Gerekli'}
-                  </h3>
-                  <p className="text-xs leading-relaxed text-slate-300">{cameraError}</p>
-                </div>
-                <div className="flex flex-col gap-2 pt-1">
-                  {cameraErrorKind !== 'unavailable' && (
-                    <button
-                      type="button"
-                      data-testid="create-instant-retry-permission-btn"
-                      onClick={handleRetryCameraPermission}
-                      className="w-full min-h-[44px] rounded-2xl bg-[#10B981] hover:bg-[#14cc8f] text-[#052319] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                    >
-                      <RefreshCw className="w-4 h-4" strokeWidth={2.3} />
-                      <span>Tekrar İzin İste</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="create-instant-native-camera-btn"
-                    onClick={handleOpenNativeCameraFallback}
-                    className={`w-full min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                      cameraErrorKind === 'unavailable'
-                        ? 'bg-[#10B981] hover:bg-[#14cc8f] text-[#052319]'
-                        : 'bg-white/12 hover:bg-white/18 border border-white/18 text-white'
-                    }`}
-                  >
-                    <Camera className="w-4 h-4" strokeWidth={2.3} />
-                    <span>Telefon Kamerasıyla Çek</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenGallery}
-                    className="w-full min-h-[42px] rounded-2xl bg-white/8 hover:bg-white/14 border border-white/12 text-white/90 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <ImageIcon className="w-4 h-4" strokeWidth={2.2} />
-                    <span>Galeriden Seç</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopCameraStream();
-                      setStage(selectedFile ? 'edit' : 'choose');
-                    }}
-                    className="w-full min-h-[38px] rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
-                  >
-                    Geri Dön
-                  </button>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              aria-label="Kamerayı çevir"
+              data-testid="create-instant-camera-flip"
+              disabled={cameraStarting || Boolean(cameraError)}
+              onClick={handleFlipCamera}
+              className="min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
+            >
+              <SwitchCamera className="w-5 h-5" strokeWidth={2.2} />
+            </button>
           </div>
 
-          {/* Bottom Shutter Bar */}
+          {/* Loading State */}
+          {cameraStarting && !cameraError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 z-10 px-6 text-center">
+              <Loader2 className="w-8 h-8 text-[#10B981] animate-spin" strokeWidth={2.3} />
+              <p className="text-sm font-medium text-white/90">Kamera açılıyor...</p>
+            </div>
+          )}
+
+          {/* Clear Permission / Android Native Camera Fallback Panel */}
+          {cameraError && (
+            <div
+              data-testid="create-instant-camera-fallback"
+              data-error-kind={cameraErrorKind ?? 'generic'}
+              className="relative z-10 max-w-xs mx-auto px-5 py-6 rounded-3xl bg-[#12151C]/95 border border-white/15 text-center space-y-4"
+            >
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-300 flex items-center justify-center">
+                <Camera className="w-6 h-6" strokeWidth={2.1} />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-bold text-white">
+                  {cameraErrorTitle || 'Kamera İzni Gerekli'}
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-300">{cameraError}</p>
+              </div>
+              <div className="flex flex-col gap-2 pt-1">
+                {cameraErrorKind !== 'unavailable' && (
+                  <button
+                    type="button"
+                    data-testid="create-instant-retry-permission-btn"
+                    onClick={handleRetryCameraPermission}
+                    className="w-full min-h-[44px] rounded-2xl bg-[#10B981] hover:bg-[#14cc8f] text-[#0F1115] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" strokeWidth={2.3} />
+                    <span>Tekrar İzin İste</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="create-instant-native-camera-btn"
+                  onClick={handleOpenNativeCameraFallback}
+                  className={`w-full min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                    cameraErrorKind === 'unavailable'
+                      ? 'bg-[#10B981] hover:bg-[#14cc8f] text-[#0F1115]'
+                      : 'bg-white/12 hover:bg-white/18 border border-white/18 text-white'
+                  }`}
+                >
+                  <Camera className="w-4 h-4" strokeWidth={2.3} />
+                  <span>Telefon Kamerasıyla Çek</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenGallery}
+                  className="w-full min-h-[42px] rounded-2xl bg-white/8 hover:bg-white/14 border border-white/12 text-white/90 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ImageIcon className="w-4 h-4" strokeWidth={2.2} />
+                  <span>Galeriden Seç</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopCameraStream();
+                    setStage(selectedFile ? 'edit' : 'choose');
+                  }}
+                  className="w-full min-h-[38px] rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  Geri Dön
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Bottom Shutter Bar */}
           {!cameraError && (
-            <div className="shrink-0 bg-gradient-to-t from-black via-black/95 to-black/75 pt-4 pb-[calc(env(safe-area-inset-bottom)+22px)] px-6 flex items-center justify-between">
+            <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-8 pb-[calc(env(safe-area-inset-bottom)+24px)] px-6 flex items-center justify-between">
               <button
                 type="button"
                 aria-label="Galeriden seç"
                 onClick={handleOpenGallery}
-                className="min-w-[48px] min-h-[48px] rounded-2xl bg-white/10 hover:bg-white/18 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="min-w-[48px] min-h-[48px] rounded-2xl bg-black/45 hover:bg-black/65 border border-white/20 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <ImageIcon className="w-5 h-5" strokeWidth={2.1} />
               </button>
@@ -865,12 +918,12 @@ export function CreateRadarInstantSheet({
           >
             {stage === 'edit' && previewUrl ? (
               <>
-                {/* Interactive 9:16 Story Preview & On-Photo Text Editor */}
+                {/* Interactive Story Preview & On-Photo Text Editor (exact matched image box = 1:1 canvas mapping) */}
                 <div
                   data-testid="create-instant-editor-stage"
-                  className="relative w-full aspect-[9/14] max-h-[52dvh] sm:max-h-[430px] rounded-2xl overflow-hidden bg-[#090B10] border border-slate-200 dark:border-white/12 flex items-center justify-center select-none"
+                  className="relative w-full h-[52dvh] max-h-[460px] min-h-[280px] rounded-2xl overflow-hidden bg-[#090B10] border border-slate-200 dark:border-white/12 flex items-center justify-center select-none"
                 >
-                  {/* Exact image-bounded interactive overlay layer so yPercent maps 1:1 to canvas burn-in */}
+                  {/* Exact aspect-matched image frame so yRatio (0.15-0.85) & width*0.048 font size map 1:1 to canvas */}
                   <div
                     ref={previewSurfaceRef}
                     onClick={() => {
@@ -878,14 +931,25 @@ export function CreateRadarInstantSheet({
                         setIsEditingText(true);
                       }
                     }}
-                    className="relative inline-flex max-w-full max-h-full items-center justify-center cursor-text"
+                    style={{ aspectRatio: String(previewAspectRatio) }}
+                    className="relative h-full max-w-full max-h-full overflow-hidden flex items-center justify-center cursor-text"
                   >
                     <img
                       src={previewUrl}
                       alt="Seçilen anlık önizlemesi"
                       data-testid="create-instant-preview"
                       draggable={false}
-                      className="max-w-full max-h-[52dvh] sm:max-h-[430px] w-auto h-auto object-contain block pointer-events-none"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setPreviewAspectRatio(img.naturalWidth / img.naturalHeight);
+                        }
+                        const rect = previewSurfaceRef.current?.getBoundingClientRect();
+                        if (rect && rect.width > 0) {
+                          setPreviewSurfaceWidth(rect.width);
+                        }
+                      }}
+                      className="w-full h-full object-cover block pointer-events-none"
                     />
 
                     {/* Draggable On-Photo Text Overlay (Preview Mode) */}
@@ -907,12 +971,21 @@ export function CreateRadarInstantSheet({
                           }
                         }}
                         style={{ top: `${overlayYPercent * 100}%` }}
-                        className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 max-w-[88%] z-20 touch-none cursor-grab active:cursor-grabbing transition-transform ${
+                        className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 max-w-[90%] z-20 touch-none cursor-grab active:cursor-grabbing transition-transform ${
                           isDraggingText ? 'scale-[1.03]' : ''
                         }`}
                       >
                         <p
-                          className={`text-center text-[15px] sm:text-base font-bold leading-snug break-words whitespace-pre-wrap ${overlayPreviewClass}`}
+                          style={{
+                            fontSize: `${previewFontSizePx}px`,
+                            lineHeight: 1.3,
+                            padding:
+                              overlayStyle === 'clean'
+                                ? `${Math.round(previewPadYPx * 0.4)}px ${Math.round(previewPadXPx * 0.4)}px`
+                                : `${previewPadYPx}px ${previewPadXPx}px`,
+                            borderRadius: overlayStyle === 'clean' ? undefined : `${previewRadiusPx}px`,
+                          }}
+                          className={`text-center font-bold break-words whitespace-pre-wrap ${overlayPreviewClass}`}
                         >
                           {trimmedOverlay}
                         </p>
@@ -920,30 +993,9 @@ export function CreateRadarInstantSheet({
                     )}
                   </div>
 
-                  {/* Top Floating Controls inside Preview */}
+                  {/* Top Floating Text Action Button (no Canlı Çekim badge) */}
                   {!isEditingText && (
-                    <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-2 z-30 pointer-events-none">
-                      <span
-                        data-testid="create-instant-capture-badge"
-                        className={`pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
-                          isLiveCapture
-                            ? 'bg-[#10B981] text-[#052319]'
-                            : 'bg-black/70 text-white border border-white/15 backdrop-blur-sm'
-                        }`}
-                      >
-                        {isLiveCapture ? (
-                          <>
-                            <Camera className="w-3 h-3" strokeWidth={2.4} />
-                            <span>Canlı Çekim</span>
-                          </>
-                        ) : (
-                          <>
-                            <ImageIcon className="w-3 h-3" strokeWidth={2.2} />
-                            <span>Galeri</span>
-                          </>
-                        )}
-                      </span>
-
+                    <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-end gap-2 z-30 pointer-events-none">
                       <button
                         type="button"
                         disabled={isBusy}
@@ -951,7 +1003,7 @@ export function CreateRadarInstantSheet({
                         onClick={() => setIsEditingText(true)}
                         className={`pointer-events-auto min-h-[38px] px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-lg ${
                           trimmedOverlay
-                            ? 'bg-[#10B981] text-[#052319]'
+                            ? 'bg-[#10B981] text-[#0F1115]'
                             : 'bg-black/75 hover:bg-black/90 text-white border border-white/20 backdrop-blur-sm'
                         }`}
                       >
@@ -1054,12 +1106,12 @@ export function CreateRadarInstantSheet({
                           }
                           placeholder="Fotoğrafın üstüne bir şey yaz..."
                           data-testid="create-instant-overlay-textarea"
-                          className={`w-full max-w-[92%] text-center text-base font-bold leading-snug resize-none focus:outline-none placeholder:text-white/60 ${
+                          className={`w-full max-w-[92%] text-center text-base font-bold leading-snug resize-none focus:outline-none ${
                             overlayStyle === 'neon_emerald'
-                              ? 'bg-[#10B981] text-[#052319] placeholder:text-[#052319]/60 px-4 py-2.5 rounded-2xl shadow-[0_0_20px_rgba(16,185,129,0.5)]'
+                              ? 'bg-[#10B981]/[0.92] text-[#0F1115] placeholder:text-[#0F1115]/60 px-4 py-2.5 rounded-2xl shadow-[0_0_20px_rgba(16,185,129,0.42)]'
                               : overlayStyle === 'dark_pill'
-                                ? 'bg-[#0F1115]/85 text-white border border-white/25 px-4 py-2.5 rounded-2xl'
-                                : 'bg-transparent text-white [text-shadow:0_2px_10px_rgba(0,0,0,0.95)] px-2 py-2'
+                                ? 'bg-[#0F1115]/[0.78] text-white placeholder:text-white/60 border border-white/20 px-4 py-2.5 rounded-2xl'
+                                : 'bg-transparent text-white placeholder:text-white/65 [text-shadow:0_2px_10px_rgba(0,0,0,0.95)] px-2 py-2'
                           }`}
                         />
                       </div>
@@ -1077,7 +1129,7 @@ export function CreateRadarInstantSheet({
                               className={`min-h-[34px] px-3 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                                 active
                                   ? styleOpt.id === 'neon_emerald'
-                                    ? 'bg-[#10B981] text-[#052319]'
+                                    ? 'bg-[#10B981] text-[#0F1115]'
                                     : 'bg-white text-slate-900'
                                   : 'bg-black/65 text-white/85 border border-white/20 hover:bg-black/80'
                               }`}
@@ -1143,7 +1195,7 @@ export function CreateRadarInstantSheet({
                     <div>
                       <p className="text-sm font-bold text-slate-900 dark:text-white">Canlı Çek</p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Canlı rozeti ile anında çek
+                        Kameranla anında çek
                       </p>
                     </div>
                   </button>

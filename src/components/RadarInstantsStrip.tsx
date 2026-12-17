@@ -4,7 +4,7 @@ import type { CurrentUserProfile } from '../types/radar';
 import type { RadarInstant, RadarInstantScope } from '../types/radarInstant';
 import {
   buildCircularInstantStripEntries,
-  getInstantScopeShortLabel,
+  resolveInstantStripEmptyState,
 } from '../utils/radarInstantUi';
 import { UserAvatar } from './UserAvatar';
 
@@ -16,6 +16,7 @@ export interface RadarInstantsStripProps {
   locallyViewedIds: ReadonlySet<string>;
   onOpenCreate: () => void;
   onOpenInstant: (index: number) => void;
+  onSelectScope?: (scope: RadarInstantScope) => void;
 }
 
 export const RadarInstantsStrip = memo(function RadarInstantsStrip({
@@ -26,13 +27,17 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
   locallyViewedIds,
   onOpenCreate,
   onOpenInstant,
+  onSelectScope,
 }: RadarInstantsStripProps) {
   const { own, others } = useMemo(
     () => buildCircularInstantStripEntries(instants, locallyViewedIds),
     [instants, locallyViewedIds]
   );
 
-  const scopeLabel = getInstantScopeShortLabel(radarScope);
+  const emptyState = useMemo(
+    () => resolveInstantStripEmptyState(own.hasActive, radarScope, Boolean(onSelectScope)),
+    [own.hasActive, radarScope, onSelectScope]
+  );
   const ownPhotoSrc = currentUser?.photos?.[0]?.src ?? null;
 
   return (
@@ -115,25 +120,52 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
             ))}
           </>
         ) : others.length === 0 ? (
-          /* Quiet inline empty state when no other users have active instants in scope */
-          <button
-            type="button"
-            data-testid="radar-instants-empty"
-            onClick={onOpenCreate}
-            className="self-center flex-1 min-w-[190px] min-h-[58px] px-3.5 py-2 rounded-2xl bg-white/80 dark:bg-[#0F1115]/90 border border-slate-200/90 dark:border-white/10 hover:border-[#06B6D4]/50 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
-          >
-            <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                {scopeLabel} kapsamında başka anlık yok
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                Bulunduğun andan ilk kareyi sen paylaş
-              </p>
+          emptyState.variant === 'own_only' ? (
+            /* Subtle muted inline chip when current user already has an active Instant */
+            <div
+              data-testid="radar-instants-empty"
+              data-empty-variant="own_only"
+              className="mt-[14px] inline-flex items-center gap-2 min-h-[38px] pl-3.5 pr-2 py-1 rounded-full bg-white/85 dark:bg-[#101426]/90 border border-slate-200/90 dark:border-white/[0.09] shrink-0"
+            >
+              <span className="text-[11.5px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                {emptyState.message}
+              </span>
+              <span
+                aria-hidden="true"
+                className="h-3 w-px bg-slate-200 dark:bg-white/12 shrink-0"
+              />
+              <button
+                type="button"
+                data-testid="radar-instants-empty-action"
+                onClick={() => {
+                  if (emptyState.actionKind === 'switch_scope' && emptyState.nextScope && onSelectScope) {
+                    onSelectScope(emptyState.nextScope);
+                  } else {
+                    onOpenCreate();
+                  }
+                }}
+                className="min-h-[28px] px-2 rounded-full text-[11px] font-semibold text-cyan-700 hover:text-cyan-800 hover:bg-cyan-50 dark:text-[#22D3EE] dark:hover:text-[#67E8F9] dark:hover:bg-white/[0.06] whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
+              >
+                {emptyState.actionLabel}
+              </button>
             </div>
-            <span className="shrink-0 text-[11px] font-semibold text-[#06B6D4] whitespace-nowrap">
-              Paylaş
-            </span>
-          </button>
+          ) : (
+            /* Compact inline prompt when nobody (including current user) has an active Instant */
+            <button
+              type="button"
+              data-testid="radar-instants-empty"
+              data-empty-variant="none"
+              onClick={onOpenCreate}
+              className="mt-[14px] inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1 rounded-full bg-white/90 hover:bg-white dark:bg-[#101426]/90 dark:hover:bg-[#141A31] border border-slate-200/90 hover:border-cyan-400/60 dark:border-white/[0.09] dark:hover:border-[#06B6D4]/45 transition-colors cursor-pointer shrink-0 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
+            >
+              <span className="text-[12px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                {emptyState.message}
+              </span>
+              <span className="text-[11px] font-semibold text-cyan-700 dark:text-[#22D3EE] whitespace-nowrap">
+                {emptyState.actionLabel}
+              </span>
+            </button>
+          )
         ) : (
           /* 3. Other Users' Circular Neon Avatar Items */
           others.map((entry, idx) => (
@@ -170,16 +202,6 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
                     </div>
                   </div>
                 </button>
-
-                {/* Tiny, non-intrusive "Canlı" pill overlapping bottom center when is_live_capture is true */}
-                {entry.isLiveCapture && (
-                  <span
-                    data-testid="radar-instant-live-badge"
-                    className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-[#10B981] text-[#052319] text-[9px] font-extrabold tracking-tight leading-tight border-2 border-[#F5F7FA] dark:border-[#0F1115] whitespace-nowrap shadow-sm"
-                  >
-                    Canlı
-                  </span>
-                )}
               </div>
 
               <span className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 leading-tight max-w-[72px] truncate text-center">

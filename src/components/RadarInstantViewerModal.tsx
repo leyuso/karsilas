@@ -11,7 +11,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Camera,
   Check,
   ChevronRight,
   ChevronUp,
@@ -37,9 +36,11 @@ import {
 import type {
   RadarInstant,
   RadarInstantActivityData,
+  RadarInstantActivityProfile,
   ReactToRadarInstantResult,
 } from '../types/radarInstant';
 import {
+  INSTANT_ICEBREAKER_CHIPS,
   formatInstantLocationMeta,
   formatInstantRemainingTime,
 } from '../utils/radarInstantUi';
@@ -95,8 +96,11 @@ export function RadarInstantViewerModal({
   const [noteInput, setNoteInput] = useState('');
   const [isInputFocused, setIsInputFocused] = useState(false);
   const [reacting, setReacting] = useState(false);
+  const [sendingChip, setSendingChip] = useState<string | null>(null);
+  const [acceptingActivityUserId, setAcceptingActivityUserId] = useState<string | null>(null);
   const [reactError, setReactError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -126,9 +130,11 @@ export function RadarInstantViewerModal({
   const swipeDirectionRef = useRef<'down' | 'up' | null>(null);
   const swipeUpDistanceRef = useRef(0);
   const reactLockRef = useRef(false);
+  const acceptLockRef = useRef(false);
   const deleteLockRef = useRef(false);
   const markedInModalRef = useRef<Set<string>>(new Set());
   const activityFetchSeqRef = useRef(0);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -144,6 +150,7 @@ export function RadarInstantViewerModal({
     setMatchSuccess(null);
     setDragY(0);
     setImgFailed(false);
+    setImgLoaded(false);
   }, [open, initialIndex, instants.length]);
 
   const currentInstant = open && instants.length > 0 ? instants[currentIndex] ?? null : null;
@@ -195,6 +202,13 @@ export function RadarInstantViewerModal({
     setActivitySheetTab(null);
     setSelectedActivityUser(null);
     setImgFailed(false);
+    const alreadyComplete = Boolean(
+      imgRef.current &&
+        imgRef.current.src === currentInstant.imageUrl &&
+        imgRef.current.complete &&
+        imgRef.current.naturalWidth > 0
+    );
+    setImgLoaded(alreadyComplete);
 
     if (!markedInModalRef.current.has(currentInstant.id)) {
       markedInModalRef.current.add(currentInstant.id);
@@ -443,6 +457,34 @@ export function RadarInstantViewerModal({
     [onSendMeetupRequest, currentInstant?.id, currentInstant?.isMine]
   );
 
+  const handleQuickAcceptIncomingRequest = useCallback(
+    async (person: RadarInstantActivityProfile) => {
+      if (!onSendMeetupRequest || acceptLockRef.current) return;
+      acceptLockRef.current = true;
+      setAcceptingActivityUserId(person.user_id);
+      try {
+        const res = await handleProfileCardMeetupRequest(person.user_id);
+        if (!res.ok) {
+          onShowToast?.(res.error ?? 'İstek kabul edilemedi. Lütfen tekrar dene.');
+          return;
+        }
+        if (res.matched) {
+          setSelectedActivityUser(null);
+          setProfileCardUserId(null);
+          setActivitySheetTab(null);
+          onClose();
+          onOpenMatchChat(res.matchId ?? null, person.display_name || 'Kullanıcı');
+        } else {
+          onShowToast?.('Tanışma isteğin gönderildi.');
+        }
+      } finally {
+        acceptLockRef.current = false;
+        setAcceptingActivityUserId(null);
+      }
+    },
+    [onSendMeetupRequest, handleProfileCardMeetupRequest, onClose, onOpenMatchChat, onShowToast]
+  );
+
   if (!open || !currentInstant || typeof document === 'undefined') {
     return null;
   }
@@ -527,16 +569,16 @@ export function RadarInstantViewerModal({
     }
   };
 
-  const handleReactSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitReaction = async (rawNote: string | null, chipLabel: string | null = null) => {
     if (reactLockRef.current || currentInstant.isMine || currentInstant.hasReacted) return;
 
     reactLockRef.current = true;
     setReacting(true);
+    setSendingChip(chipLabel);
     setReactError(null);
 
     try {
-      const trimmedNote = noteInput.trim().slice(0, MAX_INSTANT_REACTION_NOTE_LENGTH);
+      const trimmedNote = (rawNote ?? '').trim().slice(0, MAX_INSTANT_REACTION_NOTE_LENGTH);
       const res = await onReact(currentInstant.id, trimmedNote || null);
 
       if (!res.ok) {
@@ -553,12 +595,18 @@ export function RadarInstantViewerModal({
           partnerName: currentInstant.authorName,
         });
       } else {
-        onShowToast?.('Anlığa yanıtın iletildi.');
+        onShowToast?.(trimmedNote ? 'İsteğin ve notun iletildi!' : 'Anlığa yanıtın iletildi.');
       }
     } finally {
       reactLockRef.current = false;
       setReacting(false);
+      setSendingChip(null);
     }
+  };
+
+  const handleReactSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitReaction(noteInput, null);
   };
 
   const handleConfirmDelete = async () => {
@@ -610,15 +658,34 @@ export function RadarInstantViewerModal({
             <p className="text-sm font-medium text-slate-300">Görsel yüklenemedi</p>
           </div>
         ) : (
-          <img
-            key={currentInstant.id}
-            src={currentInstant.imageUrl}
-            alt={currentInstant.caption || `${currentInstant.authorName} anlığı`}
-            referrerPolicy="no-referrer"
-            draggable={false}
-            onError={() => setImgFailed(true)}
-            className="absolute inset-0 w-full h-full object-cover"
-          />
+          <>
+            {!imgLoaded && (
+              <div
+                data-testid="instant-viewer-image-loading"
+                aria-hidden="true"
+                className="absolute inset-0 bg-[#12151C] flex items-center justify-center overflow-hidden"
+              >
+                <div className="absolute inset-0 bg-gradient-to-br from-white/[0.03] via-white/[0.07] to-white/[0.02] animate-pulse" />
+                <Loader2 className="relative w-7 h-7 text-slate-400/80 animate-spin" strokeWidth={2.2} />
+              </div>
+            )}
+            <img
+              ref={imgRef}
+              key={currentInstant.id}
+              src={currentInstant.imageUrl}
+              alt={currentInstant.caption || `${currentInstant.authorName} anlığı`}
+              referrerPolicy="no-referrer"
+              draggable={false}
+              onLoad={() => setImgLoaded(true)}
+              onError={() => {
+                setImgFailed(true);
+                setImgLoaded(true);
+              }}
+              className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ease-out ${
+                imgLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </>
         )}
 
         {/* Top Contrast Scrim */}
@@ -697,16 +764,6 @@ export function RadarInstantViewerModal({
                     >
                       Sen
                     </span>
-
-                    {currentInstant.isLiveCapture && (
-                      <span
-                        data-testid="instant-viewer-live-badge"
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#10B981] text-[#052319] text-[10px] font-bold leading-none shrink-0"
-                      >
-                        <Camera className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
-                        <span>Canlı</span>
-                      </span>
-                    )}
                   </div>
 
                   <div
@@ -770,16 +827,6 @@ export function RadarInstantViewerModal({
                       strokeWidth={2.4}
                       aria-hidden="true"
                     />
-
-                    {currentInstant.isLiveCapture && (
-                      <span
-                        data-testid="instant-viewer-live-badge"
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#10B981] text-[#052319] text-[10px] font-bold leading-none shrink-0"
-                      >
-                        <Camera className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
-                        <span>Canlı</span>
-                      </span>
-                    )}
                   </div>
 
                   {/* Clean sleek metadata: omit raw/empty location clutter */}
@@ -857,42 +904,33 @@ export function RadarInstantViewerModal({
           )}
 
           {currentInstant.isMine ? (
-            <div className="space-y-1.5 pt-1">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <button
-                    type="button"
-                    data-testid="instant-viewer-open-viewers-btn"
-                    onClick={() => openActivitySheet('viewers')}
-                    aria-label={`${liveViewCount} görüntülenme listesini aç`}
-                    className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 tabular-nums transition-all cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5 text-[#10B981] shrink-0" strokeWidth={2.2} aria-hidden="true" />
-                    <span className="whitespace-nowrap">{liveViewCount} görüntülenme</span>
-                    <ChevronUp className="w-3.5 h-3.5 text-slate-300 shrink-0" strokeWidth={2.2} aria-hidden="true" />
-                  </button>
+            <div className="pt-1 flex items-center justify-start gap-2">
+              <button
+                type="button"
+                data-testid="instant-viewer-open-viewers-btn"
+                onClick={() => openActivitySheet('viewers')}
+                aria-label={`${liveViewCount} görüntülenme listesini aç`}
+                className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 tabular-nums transition-all cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-[#10B981] shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                <span className="whitespace-nowrap">{liveViewCount} görüntülenme</span>
+                <ChevronUp className="w-3.5 h-3.5 text-slate-300 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+              </button>
 
-                  <button
-                    type="button"
-                    data-testid="instant-viewer-open-reactions-btn"
-                    onClick={() => openActivitySheet('reactions')}
-                    aria-label={`${liveReactionCount} tepki listesini aç`}
-                    className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 tabular-nums transition-all cursor-pointer"
-                  >
-                    <Heart className="w-3.5 h-3.5 text-[#FF5A5F] shrink-0" strokeWidth={2.2} aria-hidden="true" />
-                    <span className="whitespace-nowrap">{liveReactionCount} tepki</span>
-                  </button>
-                </div>
+              <span className="text-slate-400 text-xs select-none" aria-hidden="true">
+                ·
+              </span>
 
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteOpen(true)}
-                  className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-[#FF5A5F]/25 border border-white/15 hover:border-[#FF5A5F]/50 text-xs font-semibold text-white inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5 text-[#FF5A5F]" strokeWidth={2.2} />
-                  <span>Sil</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                data-testid="instant-viewer-open-reactions-btn"
+                onClick={() => openActivitySheet('reactions')}
+                aria-label={`${liveReactionCount} tepki listesini aç`}
+                className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 tabular-nums transition-all cursor-pointer"
+              >
+                <Heart className="w-4 h-4 text-[#FF5A5F] shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                <span className="whitespace-nowrap">{liveReactionCount} tepki</span>
+              </button>
             </div>
           ) : currentInstant.hasReacted ? (
             <div
@@ -903,54 +941,82 @@ export function RadarInstantViewerModal({
               <span>Bu anlığa yanıt gönderdin</span>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleReactSubmit(e)} className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <input
-                    type="text"
-                    value={noteInput}
-                    maxLength={MAX_INSTANT_REACTION_NOTE_LENGTH}
-                    onFocus={() => setIsInputFocused(true)}
-                    onBlur={() => setIsInputFocused(false)}
-                    onChange={(e) =>
-                      setNoteInput(e.target.value.slice(0, MAX_INSTANT_REACTION_NOTE_LENGTH))
-                    }
-                    placeholder="Kısa bir not bırak veya tepki gönder..."
-                    aria-label="Anlığa not bırak"
-                    data-testid="instant-viewer-note-input"
-                    className="w-full min-h-[46px] pl-3.5 pr-12 rounded-2xl bg-white/12 backdrop-blur-md border border-white/20 focus:border-[#06B6D4] text-sm text-white placeholder:text-slate-300/75 focus:outline-none"
-                  />
-                  <span
-                    data-testid="instant-viewer-note-counter"
-                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10.5px] font-medium text-slate-300/80 tabular-nums"
-                  >
-                    {noteInput.length}/{MAX_INSTANT_REACTION_NOTE_LENGTH}
-                  </span>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={reacting}
-                  data-testid="instant-viewer-react-btn"
-                  aria-label="Tepki gönder"
-                  className="min-h-[46px] px-4 rounded-2xl bg-[#FF5A5F] hover:bg-[#ff6d72] active:scale-[0.98] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-all cursor-pointer"
-                >
-                  {reacting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.4} />
-                  ) : noteInput.trim().length > 0 ? (
-                    <>
-                      <Send className="w-3.5 h-3.5" strokeWidth={2.4} />
-                      <span>Gönder</span>
-                    </>
-                  ) : (
-                    <>
-                      <Heart className="w-3.5 h-3.5 fill-current" strokeWidth={2.2} />
-                      <span>İlgilen</span>
-                    </>
-                  )}
-                </button>
+            <div className="space-y-2">
+              {/* One-Tap Icebreaker Reaction Chips */}
+              <div
+                data-testid="instant-viewer-icebreakers"
+                aria-label="Hızlı tepki mesajları"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1"
+              >
+                {INSTANT_ICEBREAKER_CHIPS.map((chip, idx) => {
+                  const isThisChipSending = reacting && sendingChip === chip;
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      disabled={reacting}
+                      data-testid={`instant-icebreaker-chip-${idx}`}
+                      onClick={() => void submitReaction(chip, chip)}
+                      className="min-h-[34px] px-3 py-1 rounded-full bg-white/14 hover:bg-white/22 active:scale-[0.97] disabled:opacity-55 backdrop-blur-md border border-white/20 text-[12px] font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
+                    >
+                      {isThisChipSending && (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" strokeWidth={2.4} />
+                      )}
+                      <span>{chip}</span>
+                    </button>
+                  );
+                })}
               </div>
-            </form>
+
+              <form onSubmit={(e) => void handleReactSubmit(e)} className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type="text"
+                      value={noteInput}
+                      maxLength={MAX_INSTANT_REACTION_NOTE_LENGTH}
+                      onFocus={() => setIsInputFocused(true)}
+                      onBlur={() => setIsInputFocused(false)}
+                      onChange={(e) =>
+                        setNoteInput(e.target.value.slice(0, MAX_INSTANT_REACTION_NOTE_LENGTH))
+                      }
+                      placeholder="Kısa bir not bırak veya tepki gönder..."
+                      aria-label="Anlığa not bırak"
+                      data-testid="instant-viewer-note-input"
+                      className="w-full min-h-[46px] pl-3.5 pr-12 rounded-2xl bg-white/12 backdrop-blur-md border border-white/20 focus:border-[#06B6D4] text-sm text-white placeholder:text-slate-300/75 focus:outline-none"
+                    />
+                    <span
+                      data-testid="instant-viewer-note-counter"
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10.5px] font-medium text-slate-300/80 tabular-nums"
+                    >
+                      {noteInput.length}/{MAX_INSTANT_REACTION_NOTE_LENGTH}
+                    </span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={reacting}
+                    data-testid="instant-viewer-react-btn"
+                    aria-label="Tepki gönder"
+                    className="min-h-[46px] px-4 rounded-2xl bg-[#FF5A5F] hover:bg-[#ff6d72] active:scale-[0.98] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-all cursor-pointer"
+                  >
+                    {reacting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.4} />
+                    ) : noteInput.trim().length > 0 ? (
+                      <>
+                        <Send className="w-3.5 h-3.5" strokeWidth={2.4} />
+                        <span>Gönder</span>
+                      </>
+                    ) : (
+                      <>
+                        <Heart className="w-3.5 h-3.5 fill-current" strokeWidth={2.2} />
+                        <span>İlgilen</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
         </footer>
 
@@ -1052,9 +1118,13 @@ export function RadarInstantViewerModal({
           loading={activityLoadingId === currentInstant.id}
           error={activityErrorByInstantId[currentInstant.id] ?? null}
           isProfileCardOpen={isProfileCardOpen}
+          acceptingUserId={acceptingActivityUserId}
           onChangeTab={(nextTab) => setActivitySheetTab(nextTab)}
           onRetry={() => void loadOwnInstantActivity(currentInstant.id)}
           onSelectUser={(selection) => setSelectedActivityUser(selection)}
+          onAcceptIncomingRequest={
+            onSendMeetupRequest ? handleQuickAcceptIncomingRequest : undefined
+          }
           onClose={() => {
             setSelectedActivityUser(null);
             setActivitySheetTab(null);
@@ -1076,6 +1146,10 @@ export function RadarInstantViewerModal({
                     enabled: true,
                     activeMatchId: selectedActivityUser?.profile.active_match_id ?? null,
                     alreadySent: alreadySentMeetup,
+                    hasIncomingRequest: Boolean(
+                      selectedActivityUser?.profile.has_incoming_request &&
+                        !selectedActivityUser?.profile.active_match_id
+                    ),
                     onSendMeetupRequest: handleProfileCardMeetupRequest,
                     onOpenMatchChat: (matchId, partnerName) => {
                       setSelectedActivityUser(null);

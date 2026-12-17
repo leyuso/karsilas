@@ -46,6 +46,7 @@ export interface UserProfileCardMeetupAction {
   enabled: boolean;
   activeMatchId?: string | null;
   alreadySent?: boolean;
+  hasIncomingRequest?: boolean;
   onSendMeetupRequest: (userId: string) => Promise<ProfileCardMeetupResult>;
   onOpenMatchChat?: (matchId: string | null, partnerName: string) => void;
 }
@@ -343,9 +344,15 @@ export function UserProfileCardModal({
 
       setMeetupSentLocally(true);
       if (res.matched) {
+        const partnerName = profile?.displayName ?? initialProfile?.displayName ?? 'Kullanıcı';
+        if (meetupAction.hasIncomingRequest && meetupAction.onOpenMatchChat) {
+          onClose();
+          meetupAction.onOpenMatchChat(res.matchId ?? null, partnerName);
+          return;
+        }
         setMeetupMatch({
           matchId: res.matchId ?? null,
-          partnerName: profile?.displayName ?? initialProfile?.displayName ?? 'Kullanıcı',
+          partnerName,
         });
       }
     } finally {
@@ -800,6 +807,26 @@ export function UserProfileCardModal({
               >
                 <Check className="w-4 h-4" strokeWidth={2.5} aria-hidden="true" />
                 <span>İstek Gönderildi</span>
+              </button>
+            ) : meetupAction.hasIncomingRequest ? (
+              <button
+                type="button"
+                disabled={meetupSending}
+                data-testid="user-profile-modal-accept-incoming-btn"
+                onClick={() => void handleSendMeetupClick()}
+                className="w-full min-h-[48px] rounded-2xl border-0 bg-gradient-to-r from-[#10B981] via-[#06B6D4] to-[#EC4899] hover:brightness-110 active:scale-[0.99] disabled:opacity-65 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer shadow-[0_6px_18px_rgba(16,185,129,0.28)]"
+              >
+                {meetupSending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.4} aria-hidden="true" />
+                    <span>Kabul Ediliyor...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4" strokeWidth={2.5} aria-hidden="true" />
+                    <span>Tanışma İsteğini Kabul Et</span>
+                  </>
+                )}
               </button>
             ) : (
               <button

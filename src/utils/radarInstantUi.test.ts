@@ -1,9 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  INSTANT_ICEBREAKER_CHIPS,
   buildCircularInstantStripEntries,
   buildOptimisticRadarInstant,
   filterAndOrderRadarInstants,
+  findActiveInstantIndexForUser,
   formatInstantLocationMeta,
   formatInstantRelativeTime,
   formatInstantRemainingTime,
@@ -12,7 +14,9 @@ import {
   isInstantViewedByMe,
   mergeInstantWithPublicProfile,
   replaceOptimisticInstant,
+  resolveInstantStripEmptyState,
   rollbackOptimisticInstant,
+  sortInstantActivityByPriority,
 } from './radarInstantUi';
 import type { RadarInstant } from '../types/radarInstant';
 
@@ -296,5 +300,75 @@ describe('radarInstantUi — Formatting, Privacy, Blocking & Optimistic State', 
     assert.equal(formatInstantRelativeTime(new Date(now - 26 * 3600 * 1000).toISOString(), now), '1 gün önce');
     assert.equal(formatInstantRelativeTime('', now), '');
   });
+
+  test('resolves non-contradictory empty states for circular Radar Instants strip', () => {
+    // Nobody has an active instant -> prompt to share the first one
+    const emptyNone = resolveInstantStripEmptyState(false, 'turkey', true);
+    assert.equal(emptyNone.variant, 'none');
+    assert.equal(emptyNone.message, 'İlk anlığı sen paylaş');
+    assert.equal(emptyNone.actionKind, 'create');
+
+    // Own user has an active instant in Turkey -> muted text + "+ Ekle", never "ilk"
+    const ownTurkey = resolveInstantStripEmptyState(true, 'turkey', true);
+    assert.equal(ownTurkey.variant, 'own_only');
+    assert.equal(ownTurkey.message, 'Bu kapsamda başka anlık yok');
+    assert.equal(ownTurkey.actionKind, 'create');
+    assert.equal(ownTurkey.actionLabel, '+ Ekle');
+    assert.equal(ownTurkey.message.toLowerCase().includes('ilk'), false);
+
+    // Own user has an active instant in 500m / 5km -> subtle scope switch hint
+    const own500m = resolveInstantStripEmptyState(true, 'near_500m', true);
+    assert.equal(own500m.actionKind, 'switch_scope');
+    assert.equal(own500m.nextScope, 'near_5km');
+
+    const own5km = resolveInstantStripEmptyState(true, 'near_5km', true);
+    assert.equal(own5km.actionKind, 'switch_scope');
+    assert.equal(own5km.nextScope, 'turkey');
+
+    // Without scope switcher callback, falls back cleanly to "+ Ekle"
+    const ownNoSwitch = resolveInstantStripEmptyState(true, 'near_500m', false);
+    assert.equal(ownNoSwitch.actionKind, 'create');
+    assert.equal(ownNoSwitch.actionLabel, '+ Ekle');
+  });
+
+  test('exposes the 4 Turkish icebreaker chips and stably prioritizes incoming unmatched requests', () => {
+    assert.deepEqual(INSTANT_ICEBREAKER_CHIPS, [
+      '👋 Selam!',
+      '☕ Kahveye ne dersin?',
+      '🔥 Harika kare!',
+      '✨ Tanışalım mı?',
+    ]);
+
+    const rows = [
+      { id: 'regular-1', has_incoming_request: false, active_match_id: null },
+      { id: 'matched-incoming', has_incoming_request: true, active_match_id: 'm-1' },
+      { id: 'incoming-1', has_incoming_request: true, active_match_id: null },
+      { id: 'regular-2', has_incoming_request: false, active_match_id: null },
+      { id: 'incoming-2', has_incoming_request: true, active_match_id: null },
+    ];
+
+    const sorted = sortInstantActivityByPriority(rows);
+    assert.deepEqual(
+      sorted.map((r) => r.id),
+      ['incoming-1', 'incoming-2', 'regular-1', 'matched-incoming', 'regular-2']
+    );
+  });
+
+  test('finds active Instant index for a Radar card user, preferring first unviewed instant', () => {
+    const uid = '11111111-1111-4111-8111-111111111111';
+    const list: RadarInstant[] = [
+      makeInstant({ id: 'mine-1', userId: uid, isMine: true }),
+      makeInstant({ id: 'u1-viewed', userId: uid, isMine: false, hasViewed: true }),
+      makeInstant({ id: 'u2-other', userId: '22222222-2222-4222-8222-222222222222', hasViewed: false }),
+      makeInstant({ id: 'u1-unviewed', userId: uid, isMine: false, hasViewed: false }),
+    ];
+
+    assert.equal(findActiveInstantIndexForUser(list, uid.toUpperCase()), 3);
+    assert.equal(findActiveInstantIndexForUser(list, uid, new Set(['u1-unviewed'])), 1);
+    assert.equal(findActiveInstantIndexForUser(list, '99999999-9999-4999-8999-999999999999'), -1);
+    assert.equal(findActiveInstantIndexForUser(list, null), -1);
+  });
 });
+
+
 

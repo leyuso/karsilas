@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
+  Check,
   ChevronRight,
   Eye,
   Heart,
@@ -13,7 +14,10 @@ import type {
   RadarInstantReactionEntry,
   RadarInstantViewerEntry,
 } from '../types/radarInstant';
-import { formatInstantRelativeTime } from '../utils/radarInstantUi';
+import {
+  formatInstantRelativeTime,
+  sortInstantActivityByPriority,
+} from '../utils/radarInstantUi';
 import { UserAvatar } from './UserAvatar';
 
 export type InstantActivityTab = 'viewers' | 'reactions';
@@ -32,9 +36,11 @@ export interface RadarInstantActivitySheetProps {
   loading: boolean;
   error: string | null;
   isProfileCardOpen?: boolean;
+  acceptingUserId?: string | null;
   onChangeTab: (tab: InstantActivityTab) => void;
   onRetry: () => void;
   onSelectUser: (selection: SelectedActivityUser) => void;
+  onAcceptIncomingRequest?: (profile: RadarInstantActivityProfile) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -57,9 +63,11 @@ export function RadarInstantActivitySheet({
   loading,
   error,
   isProfileCardOpen = false,
+  acceptingUserId = null,
   onChangeTab,
   onRetry,
   onSelectUser,
+  onAcceptIncomingRequest,
   onClose,
 }: RadarInstantActivitySheetProps) {
   useEffect(() => {
@@ -75,13 +83,176 @@ export function RadarInstantActivitySheet({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, isProfileCardOpen, onClose]);
 
+  const sortedViewers = useMemo<readonly RadarInstantViewerEntry[]>(
+    () => sortInstantActivityByPriority(activity?.viewers ?? []),
+    [activity?.viewers]
+  );
+
+  const sortedReactions = useMemo<readonly RadarInstantReactionEntry[]>(
+    () => sortInstantActivityByPriority(activity?.reactions ?? []),
+    [activity?.reactions]
+  );
+
   if (!open) return null;
 
   const viewCount = activity?.view_count ?? fallbackViewCount;
   const reactionCount = activity?.reaction_count ?? fallbackReactionCount;
-  const viewers: readonly RadarInstantViewerEntry[] = activity?.viewers ?? [];
-  const reactions: readonly RadarInstantReactionEntry[] = activity?.reactions ?? [];
   const nowMs = Date.now();
+
+  const renderPriorityRow = (
+    person: RadarInstantActivityProfile,
+    keyPrefix: 'viewer' | 'reaction',
+    relativeTime: string,
+    reactionNote: string | null,
+    showHeartLine: boolean
+  ) => {
+    const avatarSrc = resolvePrimaryAvatarUrl(person);
+    const isIncomingPriority = Boolean(person.has_incoming_request && !person.active_match_id);
+    const isAccepting =
+      Boolean(acceptingUserId) &&
+      acceptingUserId?.trim().toLowerCase() === person.user_id.trim().toLowerCase();
+
+    return (
+      <li key={`${keyPrefix}-${person.user_id}`}>
+        <div
+          data-testid={`instant-activity-row-${person.user_id}`}
+          data-incoming-priority={isIncomingPriority ? 'true' : 'false'}
+          className={`w-full min-h-[64px] px-2.5 py-2 rounded-2xl flex items-center gap-2.5 transition-colors ${
+            isIncomingPriority
+              ? 'bg-gradient-to-r from-[#10B981]/[0.12] via-[#10B981]/[0.07] to-[#EC4899]/[0.10] border border-[#10B981]/30 hover:border-[#10B981]/45'
+              : 'hover:bg-white/[0.07] active:bg-white/[0.11] border border-transparent'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              onSelectUser({
+                profile: person,
+                reactionNote,
+              })
+            }
+            className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4] rounded-xl"
+          >
+            {/* Avatar + Online Dot */}
+            <div className="relative w-11 h-11 shrink-0">
+              <div
+                className={`w-11 h-11 rounded-full overflow-hidden bg-[#171A21] ${
+                  isIncomingPriority
+                    ? 'p-[1.5px] bg-gradient-to-tr from-[#10B981] to-[#EC4899]'
+                    : 'border border-white/12'
+                }`}
+              >
+                <div className="w-full h-full rounded-full overflow-hidden bg-[#171A21]">
+                  <UserAvatar
+                    src={avatarSrc}
+                    photos={person.photos}
+                    avatarId={person.avatar_id}
+                    gender={person.gender ?? undefined}
+                    alt={person.display_name}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </div>
+              {person.is_online && (
+                <span
+                  title="Çevrimiçi"
+                  aria-label="Çevrimiçi"
+                  className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#10B981] ring-2 ring-[#0F1115]"
+                />
+              )}
+            </div>
+
+            {/* Name, Age, Status & Time / Reaction Note */}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <span className="text-[13.5px] font-semibold text-white truncate max-w-full">
+                  {person.display_name}
+                  {person.age !== null && (
+                    <span className="font-normal text-slate-300 tabular-nums">, {person.age}</span>
+                  )}
+                </span>
+
+                {person.active_match_id ? (
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#10B981]/18 border border-[#10B981]/40 text-[10px] font-semibold text-emerald-300 shrink-0">
+                    Eşleşildi
+                  </span>
+                ) : isIncomingPriority ? (
+                  <span
+                    data-testid={`instant-activity-incoming-badge-${person.user_id}`}
+                    className="px-1.5 py-0.5 rounded-full bg-gradient-to-r from-[#10B981]/25 to-[#EC4899]/25 border border-[#10B981]/45 text-[10px] font-semibold text-emerald-200 shrink-0 whitespace-nowrap"
+                  >
+                    Sana istek gönderdi
+                  </span>
+                ) : person.has_pending_request ? (
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-semibold text-slate-300 shrink-0">
+                    İstek Gönderildi
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="flex items-center gap-1.5 mt-0.5 text-[11.5px] text-slate-400 min-w-0">
+                {showHeartLine && (
+                  <Heart
+                    className="w-3 h-3 fill-[#FF5A5F] text-[#FF5A5F] shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                {relativeTime && <span className="shrink-0">{relativeTime}</span>}
+                {!showHeartLine && reactionNote !== null ? (
+                  <>
+                    {relativeTime && <span aria-hidden="true">·</span>}
+                    <span className="inline-flex items-center gap-1 text-[#FF8589] font-medium min-w-0">
+                      <Heart
+                        className="w-3 h-3 fill-[#FF5A5F] text-[#FF5A5F] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        {reactionNote ? `“${reactionNote}”` : 'Tepki verdi'}
+                      </span>
+                    </span>
+                  </>
+                ) : showHeartLine && reactionNote ? (
+                  <>
+                    {relativeTime && <span aria-hidden="true">·</span>}
+                    <span className="text-slate-200 truncate">“{reactionNote}”</span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </button>
+
+          {isIncomingPriority && onAcceptIncomingRequest ? (
+            <button
+              type="button"
+              disabled={Boolean(acceptingUserId)}
+              data-testid={`instant-activity-accept-btn-${person.user_id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onAcceptIncomingRequest(person);
+              }}
+              aria-label={`${person.display_name} tanışma isteğini kabul et`}
+              className="min-h-[34px] px-3 rounded-full bg-gradient-to-r from-[#10B981] to-[#059669] hover:brightness-110 active:scale-[0.97] disabled:opacity-60 text-[#052319] text-[11.5px] font-bold inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-all cursor-pointer shadow-[0_2px_10px_rgba(16,185,129,0.35)]"
+            >
+              {isAccepting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2.5} />
+              ) : (
+                <>
+                  <Check className="w-3.5 h-3.5" strokeWidth={2.7} aria-hidden="true" />
+                  <span>Kabul Et</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <ChevronRight
+              className="w-4 h-4 text-slate-500 shrink-0 pointer-events-none"
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          )}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <div
@@ -191,7 +362,7 @@ export function RadarInstantActivitySheet({
               </button>
             </div>
           ) : activeTab === 'viewers' ? (
-            viewers.length === 0 ? (
+            sortedViewers.length === 0 ? (
               <div
                 data-testid="instant-activity-empty-viewers"
                 className="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5"
@@ -204,104 +375,19 @@ export function RadarInstantActivitySheet({
                 </p>
               </div>
             ) : (
-              <ul className="space-y-1" role="list">
-                {viewers.map((viewer) => {
-                  const avatarSrc = resolvePrimaryAvatarUrl(viewer);
-                  const relativeTime = formatInstantRelativeTime(viewer.viewed_at, nowMs);
-                  return (
-                    <li key={`viewer-${viewer.user_id}`}>
-                      <button
-                        type="button"
-                        data-testid={`instant-activity-row-${viewer.user_id}`}
-                        onClick={() =>
-                          onSelectUser({
-                            profile: viewer,
-                            reactionNote: viewer.has_reacted ? viewer.reaction_note : null,
-                          })
-                        }
-                        className="w-full min-h-[62px] px-2.5 py-2 rounded-2xl hover:bg-white/[0.07] active:bg-white/[0.11] flex items-center gap-3 text-left transition-colors cursor-pointer"
-                      >
-                        {/* Avatar + Online Dot */}
-                        <div className="relative w-11 h-11 shrink-0">
-                          <div className="w-11 h-11 rounded-full overflow-hidden bg-[#171A21] border border-white/12">
-                            <UserAvatar
-                              src={avatarSrc}
-                              photos={viewer.photos}
-                              avatarId={viewer.avatar_id}
-                              gender={viewer.gender ?? undefined}
-                              alt={viewer.display_name}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          {viewer.is_online && (
-                            <span
-                              title="Çevrimiçi"
-                              aria-label="Çevrimiçi"
-                              className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#10B981] ring-2 ring-[#0F1115]"
-                            />
-                          )}
-                        </div>
-
-                        {/* Name, Age, Status & Time / Reaction Note */}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[13.5px] font-semibold text-white truncate">
-                              {viewer.display_name}
-                              {viewer.age !== null && (
-                                <span className="font-normal text-slate-300 tabular-nums">
-                                  , {viewer.age}
-                                </span>
-                              )}
-                            </span>
-
-                            {viewer.active_match_id ? (
-                              <span className="px-1.5 py-0.5 rounded-full bg-[#10B981]/18 border border-[#10B981]/40 text-[10px] font-semibold text-emerald-300 shrink-0">
-                                Eşleşildi
-                              </span>
-                            ) : viewer.has_pending_request ? (
-                              <span className="px-1.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-semibold text-slate-300 shrink-0">
-                                İstek Gönderildi
-                              </span>
-                            ) : viewer.has_incoming_request ? (
-                              <span className="px-1.5 py-0.5 rounded-full bg-[#06B6D4]/18 border border-[#06B6D4]/40 text-[10px] font-semibold text-cyan-200 shrink-0">
-                                Tanışmak İstiyor
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <div className="flex items-center gap-1.5 mt-0.5 text-[11.5px] text-slate-400 min-w-0">
-                            {relativeTime && <span className="shrink-0">{relativeTime}</span>}
-                            {viewer.has_reacted && (
-                              <>
-                                {relativeTime && <span aria-hidden="true">·</span>}
-                                <span className="inline-flex items-center gap-1 text-[#FF8589] font-medium min-w-0">
-                                  <Heart
-                                    className="w-3 h-3 fill-[#FF5A5F] text-[#FF5A5F] shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate">
-                                    {viewer.reaction_note
-                                      ? `“${viewer.reaction_note}”`
-                                      : 'Tepki verdi'}
-                                  </span>
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        <ChevronRight
-                          className="w-4 h-4 text-slate-500 shrink-0"
-                          strokeWidth={2.2}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </li>
-                  );
-                })}
+              <ul className="space-y-1.5" role="list">
+                {sortedViewers.map((viewer) =>
+                  renderPriorityRow(
+                    viewer,
+                    'viewer',
+                    formatInstantRelativeTime(viewer.viewed_at, nowMs),
+                    viewer.has_reacted ? (viewer.reaction_note ?? '') : null,
+                    false
+                  )
+                )}
               </ul>
             )
-          ) : reactions.length === 0 ? (
+          ) : sortedReactions.length === 0 ? (
             <div
               data-testid="instant-activity-empty-reactions"
               className="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5"
@@ -312,95 +398,16 @@ export function RadarInstantActivitySheet({
               <p className="text-xs font-medium text-slate-300">Henüz kimse tepki vermedi.</p>
             </div>
           ) : (
-            <ul className="space-y-1" role="list">
-              {reactions.map((reaction) => {
-                const avatarSrc = resolvePrimaryAvatarUrl(reaction);
-                const relativeTime = formatInstantRelativeTime(reaction.reacted_at, nowMs);
-                return (
-                  <li key={`reaction-${reaction.user_id}`}>
-                    <button
-                      type="button"
-                      data-testid={`instant-activity-row-${reaction.user_id}`}
-                      onClick={() =>
-                        onSelectUser({
-                          profile: reaction,
-                          reactionNote: reaction.note,
-                        })
-                      }
-                      className="w-full min-h-[64px] px-2.5 py-2 rounded-2xl hover:bg-white/[0.07] active:bg-white/[0.11] flex items-center gap-3 text-left transition-colors cursor-pointer"
-                    >
-                      {/* Avatar + Online Dot */}
-                      <div className="relative w-11 h-11 shrink-0">
-                        <div className="w-11 h-11 rounded-full overflow-hidden bg-[#171A21] border border-white/12">
-                          <UserAvatar
-                            src={avatarSrc}
-                            photos={reaction.photos}
-                            avatarId={reaction.avatar_id}
-                            gender={reaction.gender ?? undefined}
-                            alt={reaction.display_name}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        {reaction.is_online && (
-                          <span
-                            title="Çevrimiçi"
-                            aria-label="Çevrimiçi"
-                            className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#10B981] ring-2 ring-[#0F1115]"
-                          />
-                        )}
-                      </div>
-
-                      {/* Name, Age, Status, Relative Time & Reaction Note */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-[13.5px] font-semibold text-white truncate">
-                            {reaction.display_name}
-                            {reaction.age !== null && (
-                              <span className="font-normal text-slate-300 tabular-nums">
-                                , {reaction.age}
-                              </span>
-                            )}
-                          </span>
-
-                          {reaction.active_match_id ? (
-                            <span className="px-1.5 py-0.5 rounded-full bg-[#10B981]/18 border border-[#10B981]/40 text-[10px] font-semibold text-emerald-300 shrink-0">
-                              Eşleşildi
-                            </span>
-                          ) : reaction.has_pending_request ? (
-                            <span className="px-1.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-semibold text-slate-300 shrink-0">
-                              İstek Gönderildi
-                            </span>
-                          ) : reaction.has_incoming_request ? (
-                            <span className="px-1.5 py-0.5 rounded-full bg-[#06B6D4]/18 border border-[#06B6D4]/40 text-[10px] font-semibold text-cyan-200 shrink-0">
-                              Tanışmak İstiyor
-                            </span>
-                          ) : null}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[11.5px] text-slate-400 min-w-0">
-                          <Heart
-                            className="w-3 h-3 fill-[#FF5A5F] text-[#FF5A5F] shrink-0"
-                            aria-hidden="true"
-                          />
-                          {relativeTime && <span className="shrink-0">{relativeTime}</span>}
-                          {reaction.note && (
-                            <>
-                              {relativeTime && <span aria-hidden="true">·</span>}
-                              <span className="text-slate-200 truncate">“{reaction.note}”</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <ChevronRight
-                        className="w-4 h-4 text-slate-500 shrink-0"
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </li>
-                );
-              })}
+            <ul className="space-y-1.5" role="list">
+              {sortedReactions.map((reaction) =>
+                renderPriorityRow(
+                  reaction,
+                  'reaction',
+                  formatInstantRelativeTime(reaction.reacted_at, nowMs),
+                  reaction.note,
+                  true
+                )
+              )}
             </ul>
           )}
         </div>
@@ -408,3 +415,4 @@ export function RadarInstantActivitySheet({
     </div>
   );
 }
+

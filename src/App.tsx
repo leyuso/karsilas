@@ -394,6 +394,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastTone, setToastTone] = useState<'default' | 'warning'>('default');
   const [instantModalResetSignal, setInstantModalResetSignal] = useState<number>(0);
+  const [openCreateInstantSignal, setOpenCreateInstantSignal] = useState<number>(0);
   const [proximityToast, setProximityToast] = useState<{
     id: string;
     profileName: string;
@@ -4314,7 +4315,11 @@ export default function App() {
             aria-live={toastTone === 'warning' ? 'assertive' : 'polite'}
             data-testid="app-toast"
             data-toast-tone={toastTone}
-            className="pointer-events-none fixed sm:absolute top-[calc(env(safe-area-inset-top)+72px)] inset-x-4 z-[140] flex justify-center animate-toast-enter"
+            className={`pointer-events-none fixed sm:absolute inset-x-4 z-[150] flex justify-center animate-toast-enter ${
+              isChatRoomOpen
+                ? 'top-[calc(env(safe-area-inset-top)+12px)]'
+                : 'bottom-[calc(env(safe-area-inset-bottom)+76px)] sm:bottom-[82px]'
+            }`}
           >
             <div
               className={`max-w-[396px] rounded-2xl backdrop-blur-md px-4 py-2.5 text-xs font-semibold shadow-lg text-center leading-relaxed flex items-center gap-2 ${
@@ -4439,6 +4444,8 @@ export default function App() {
                   instantsLoading={radarInstantsLoading}
                   instantsLocallyViewedIds={radarInstantsLocallyViewedIds}
                   instantModalResetSignal={instantModalResetSignal}
+                  openCreateInstantSignal={openCreateInstantSignal}
+                  onConsumeOpenCreateInstantSignal={() => setOpenCreateInstantSignal(0)}
                   onMarkInstantViewed={handleMarkRadarInstantViewed}
                   onReactToInstant={handleReactToRadarInstant}
                   onSendInstantAuthorMeetupRequest={handleSendInstantAuthorMeetupRequest}
@@ -4495,6 +4502,15 @@ export default function App() {
                   onBlockUser={handleBlockChatUser}
                   onNotify={showToast}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
+                  hasActiveOwnInstant={radarInstants.some((item) => item.isMine)}
+                  onOpenCreateInstant={() => {
+                    handleRequestTabSwitch('radar');
+                    if (!isVisible || locationPermissionDenied) {
+                      showToast('Anlık paylaşmak için önce konumunu açmalısın.');
+                      return;
+                    }
+                    setOpenCreateInstantSignal((prev) => prev + 1);
+                  }}
                   onRefreshMatches={handleRefreshMatchesList}
                 />
               )}
@@ -4511,6 +4527,16 @@ export default function App() {
                   onDeleteNotification={handleDeleteNotification}
                   onMarkAllRead={handleMarkAllNotificationsRead}
                   onClearAllNotifications={handleClearAllNotifications}
+                  onGoToRadar={() => handleRequestTabSwitch('radar')}
+                  hasActiveOwnInstant={radarInstants.some((item) => item.isMine)}
+                  onOpenCreateInstant={() => {
+                    handleRequestTabSwitch('radar');
+                    if (!isVisible || locationPermissionDenied) {
+                      showToast('Anlık paylaşmak için önce konumunu açmalısın.');
+                      return;
+                    }
+                    setOpenCreateInstantSignal((prev) => prev + 1);
+                  }}
                   onSwipeBack={() => handleRequestTabSwitch('radar')}
                   onRefreshNotifications={handleRefreshNotificationsList}
                 />

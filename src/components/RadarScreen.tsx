@@ -7,6 +7,7 @@ import {
   type TouchEvent,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -22,6 +23,7 @@ import {
   MapPin,
   MapPinOff,
   MoreVertical,
+  Play,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -63,6 +65,7 @@ import type {
   PublishRadarInstantOutcome,
 } from '../hooks/useRadarInstants';
 import type { ProfileCardMeetupResult } from './UserProfileCardModal';
+import { findActiveInstantIndexForUser } from '../utils/radarInstantUi';
 import { RadarInstantsStrip } from './RadarInstantsStrip';
 
 const RadarInstantViewerModal = lazy(() =>
@@ -310,6 +313,8 @@ interface RadarScreenProps {
   instantsLoading?: boolean;
   instantsLocallyViewedIds?: ReadonlySet<string>;
   instantModalResetSignal?: number;
+  openCreateInstantSignal?: number;
+  onConsumeOpenCreateInstantSignal?: () => void;
   onMarkInstantViewed?: (instantId: string) => Promise<void> | void;
   onReactToInstant?: (
     instantId: string,
@@ -361,6 +366,8 @@ export function RadarScreen({
   instantsLoading = false,
   instantsLocallyViewedIds,
   instantModalResetSignal = 0,
+  openCreateInstantSignal = 0,
+  onConsumeOpenCreateInstantSignal,
   onMarkInstantViewed,
   onReactToInstant,
   onSendInstantAuthorMeetupRequest,
@@ -390,12 +397,37 @@ export function RadarScreen({
   const [createInstantOpen, setCreateInstantOpen] = useState(false);
   const emptyViewedSetRef = useRef<ReadonlySet<string>>(new Set());
 
+  const topCardInstantIndex = useMemo(
+    () =>
+      findActiveInstantIndexForUser(
+        instants,
+        topCard?.id,
+        instantsLocallyViewedIds ?? emptyViewedSetRef.current
+      ),
+    [instants, topCard?.id, instantsLocallyViewedIds]
+  );
+
   // Immediately close any open Instant viewer, composer, or action menu on deep-link navigation or location off
   useEffect(() => {
     setInstantViewerState((prev) => (prev.open ? { open: false, initialIndex: 0 } : prev));
     setCreateInstantOpen(false);
     setCardMenuMode(null);
   }, [instantModalResetSignal, isVisible]);
+
+  // Open Create Instant sheet when routed from empty Sohbetler / Bildirimler secondary CTA
+  useEffect(() => {
+    if (openCreateInstantSignal <= 0) return;
+    if (isVisible && !locationPermissionDenied && onPublishInstant) {
+      setCreateInstantOpen(true);
+    }
+    onConsumeOpenCreateInstantSignal?.();
+  }, [
+    openCreateInstantSignal,
+    isVisible,
+    locationPermissionDenied,
+    onPublishInstant,
+    onConsumeOpenCreateInstantSignal,
+  ]);
 
   // Pull-to-refresh state
   const [pullDistance, setPullDistance] = useState(0);
@@ -932,6 +964,7 @@ export function RadarScreen({
             locallyViewedIds={instantsLocallyViewedIds ?? emptyViewedSetRef.current}
             onOpenCreate={() => setCreateInstantOpen(true)}
             onOpenInstant={(index) => setInstantViewerState({ open: true, initialIndex: index })}
+            onSelectScope={onSelectRadarScope}
           />
         )}
 
@@ -1011,7 +1044,7 @@ export function RadarScreen({
             </button>
           </div>
         ) : !topCard ? (
-          /* State 4: Empty Discovery Queue */
+          /* State 4: Zero Dead-End Empty Discovery Queue */
           <div
             data-testid="radar-empty-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
@@ -1021,51 +1054,79 @@ export function RadarScreen({
             </div>
 
             <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">
-              {radarScope === 'turkey'
-                ? 'Şu an listelenecek kullanıcı bulunamadı'
-                : radarScope === 'near_5km'
-                  ? 'Yakın çevrende şu an görünür kimse yok'
-                  : 'Çok yakınında şu an görünür kimse yok'}
+              {intentFilter !== 'all'
+                ? 'Bu kategoride şu an kimse görünmüyor'
+                : radarScope === 'turkey'
+                  ? 'Şu an listelenecek kullanıcı bulunamadı'
+                  : radarScope === 'near_5km'
+                    ? 'Yakın çevrende şu an görünür kimse yok'
+                    : 'Çok yakınında şu an görünür kimse yok'}
             </h2>
-            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
-              {radarScope === 'near_500m'
-                ? 'Arama alanını tek dokunuşla Yakın Çevrene genişletebilirsin.'
-                : radarScope === 'near_5km'
-                  ? 'Türkiye Geneline genişleterek diğer şehirlerdeki kullanıcıları keşfedebilirsin.'
-                  : 'Biraz sonra yenileyebilir veya kategori filtresini değiştirebilirsin.'}
+
+            {intentFilter !== 'all' && (
+              <p
+                data-testid="radar-empty-active-filter-notice"
+                className="mt-1.5 text-xs font-semibold text-cyan-700 dark:text-[#22D3EE]"
+              >
+                Şu an &apos;{getIntentMeta(intentFilter).label}&apos; filtresi aktif
+              </p>
+            )}
+
+            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-1.5 max-w-[300px] leading-relaxed">
+              {intentFilter !== 'all'
+                ? 'Tüm kategorileri açarak etrafındaki tüm aktif kişileri hemen görebilirsin.'
+                : radarScope === 'near_500m'
+                  ? 'Arama alanını 5 km çevrene genişleterek daha fazla kişi keşfedebilirsin.'
+                  : radarScope === 'near_5km'
+                    ? 'Türkiye geneline geçerek diğer şehirlerdeki aktif kullanıcılarla tanışabilirsin.'
+                    : 'Biraz sonra yenileyebilir veya anlık paylaşarak daha hızlı keşfedilebilirsin.'}
             </p>
+
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              {intentFilter !== 'all' && (
+                <button
+                  type="button"
+                  data-testid="radar-reset-all-categories-btn"
+                  onClick={() => onSelectIntentFilter('all')}
+                  className="min-h-[44px] px-4 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <span>Tüm Kategorileri Göster</span>
+                </button>
+              )}
+
               {radarScope === 'near_500m' && (
                 <button
                   type="button"
                   data-testid="radar-expand-5km-btn"
                   onClick={() => onSelectRadarScope('near_5km')}
-                  className="min-h-[44px] px-4 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className={`min-h-[44px] px-4 rounded-xl shadow-none text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    intentFilter === 'all'
+                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white font-bold'
+                      : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 font-semibold'
+                  }`}
                 >
                   <MapPin className="w-3.5 h-3.5" strokeWidth={2.2} />
-                  <span>Yakın Çevrene Genişlet</span>
+                  <span>Yakın Çevrende (5 km) Tara</span>
                 </button>
               )}
+
               {radarScope === 'near_5km' && (
                 <button
                   type="button"
                   data-testid="radar-expand-turkey-btn"
                   onClick={() => onSelectRadarScope('turkey')}
-                  className="min-h-[44px] px-4 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className={`min-h-[44px] px-4 rounded-xl shadow-none text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    intentFilter === 'all'
+                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white font-bold'
+                      : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 font-semibold'
+                  }`}
                 >
                   <Globe2 className="w-3.5 h-3.5" strokeWidth={2.2} />
-                  <span>Türkiye Geneline Genişlet</span>
+                  <span>Türkiye Geneline Geç</span>
                 </button>
               )}
-              {intentFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => onSelectIntentFilter('all')}
-                  className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 shadow-none text-xs font-semibold cursor-pointer transition-colors"
-                >
-                  Tüm Kategoriler
-                </button>
-              )}
+
               {canRewind && (
                 <button
                   type="button"
@@ -1079,6 +1140,7 @@ export function RadarScreen({
                   <span>Geri Al</span>
                 </button>
               )}
+
               <button
                 type="button"
                 data-testid="radar-refresh-btn"
@@ -1196,27 +1258,58 @@ export function RadarScreen({
                   </div>
                 )}
 
-                {/* Top-Right Scope-Aware Location Badge (turkey -> city; near_5km -> district/city; near_500m -> neighborhood/district/city) */}
-                {topLocationLabel && (
+                {/* Top-Right Stack: Scope-Aware Location Badge + Active Instant Bridge Pill */}
+                {(topLocationLabel || topCardInstantIndex >= 0) && (
                   <div
-                    data-testid="radar-card-city"
-                    aria-label={
-                      radarScope === 'turkey'
-                        ? `Şehir: ${topLocationLabel}`
-                        : radarScope === 'near_5km'
-                          ? `İlçe: ${topLocationLabel}`
-                          : `Mahalle: ${topLocationLabel}`
-                    }
-                    className={`pointer-events-none absolute ${
+                    className={`absolute ${
                       topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                    } right-3.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-[65%]`}
+                    } right-3.5 z-20 flex flex-col items-end gap-2 max-w-[68%]`}
                   >
-                    <MapPin
-                      className="w-3.5 h-3.5 text-[#00E5FF] shrink-0"
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{topLocationLabel}</span>
+                    {topLocationLabel && (
+                      <div
+                        data-testid="radar-card-city"
+                        aria-label={
+                          radarScope === 'turkey'
+                            ? `Şehir: ${topLocationLabel}`
+                            : radarScope === 'near_5km'
+                              ? `İlçe: ${topLocationLabel}`
+                              : `Mahalle: ${topLocationLabel}`
+                        }
+                        className="pointer-events-none inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/85 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-full"
+                      >
+                        <MapPin
+                          className="w-3.5 h-3.5 text-[#00E5FF] shrink-0"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{topLocationLabel}</span>
+                      </div>
+                    )}
+
+                    {topCardInstantIndex >= 0 && (
+                      <button
+                        type="button"
+                        data-testid="radar-card-instant-bridge"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setInstantViewerState({
+                            open: true,
+                            initialIndex: topCardInstantIndex,
+                          });
+                        }}
+                        aria-label={`${topDisplayName} aktif anlığını izle`}
+                        className="p-[1.5px] rounded-full bg-gradient-to-r from-[#06B6D4] via-[#A855F7] to-[#EC4899] shadow-[0_4px_16px_rgba(6,182,212,0.34)] hover:brightness-110 active:scale-[0.96] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
+                      >
+                        <span className="min-h-[30px] px-2.5 py-1 rounded-full bg-[#0b0d17]/92 backdrop-blur-md inline-flex items-center gap-1.5 text-[11.5px] font-bold text-white whitespace-nowrap">
+                          <Play
+                            className="w-3 h-3 text-[#22D3EE] fill-[#22D3EE] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Anlığı Var · İzle</span>
+                        </span>
+                      </button>
+                    )}
                   </div>
                 )}
 

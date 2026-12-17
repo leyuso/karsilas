@@ -172,8 +172,8 @@ test('strong compression constants target <= 220KB with 0.72->0.58 quality ladde
   assert.equal(INSTANT_JPEG_QUALITY_STEPS[0], 0.72);
   assert.equal(INSTANT_JPEG_QUALITY_STEPS[INSTANT_JPEG_QUALITY_STEPS.length - 1], 0.58);
 
-  assert.equal(clampInstantOverlayYPercent(0.02), 0.16);
-  assert.equal(clampInstantOverlayYPercent(0.99), 0.84);
+  assert.equal(clampInstantOverlayYPercent(0.02), 0.15);
+  assert.equal(clampInstantOverlayYPercent(0.99), 0.85);
   assert.equal(clampInstantOverlayYPercent(0.5), 0.5);
   assert.equal(clampInstantOverlayYPercent(Number.NaN), 0.5);
 

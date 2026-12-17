@@ -427,3 +427,122 @@ export function mergeInstantWithPublicProfile(
     district: instant.district ?? patch.district ?? null,
   };
 }
+
+export interface InstantStripEmptyState {
+  variant: 'own_only' | 'none';
+  message: string;
+  actionKind: 'create' | 'switch_scope';
+  actionLabel: string;
+  nextScope: RadarInstantScope | null;
+}
+
+/**
+ * Computes concise, non-contradictory empty-state copy and action for the
+ * circular Radar Instants strip when no other users have active instants in scope.
+ */
+export function resolveInstantStripEmptyState(
+  ownHasActive: boolean,
+  radarScope: RadarInstantScope,
+  canSwitchScope: boolean = true
+): InstantStripEmptyState {
+  if (!ownHasActive) {
+    return {
+      variant: 'none',
+      message: 'İlk anlığı sen paylaş',
+      actionKind: 'create',
+      actionLabel: '+ Ekle',
+      nextScope: null,
+    };
+  }
+
+  if (canSwitchScope && radarScope === 'near_500m') {
+    return {
+      variant: 'own_only',
+      message: 'Bu kapsamda başka anlık yok',
+      actionKind: 'switch_scope',
+      actionLabel: '5km’ye bak',
+      nextScope: 'near_5km',
+    };
+  }
+
+  if (canSwitchScope && radarScope === 'near_5km') {
+    return {
+      variant: 'own_only',
+      message: 'Bu kapsamda başka anlık yok',
+      actionKind: 'switch_scope',
+      actionLabel: 'Türkiye’ye bak',
+      nextScope: 'turkey',
+    };
+  }
+
+  return {
+    variant: 'own_only',
+    message: 'Bu kapsamda başka anlık yok',
+    actionKind: 'create',
+    actionLabel: '+ Ekle',
+    nextScope: null,
+  };
+}
+
+export const INSTANT_ICEBREAKER_CHIPS: readonly string[] = [
+  '👋 Selam!',
+  '☕ Kahveye ne dersin?',
+  '🔥 Harika kare!',
+  '✨ Tanışalım mı?',
+] as const;
+
+export interface IncomingPrioritySortable {
+  has_incoming_request: boolean;
+  active_match_id: string | null;
+}
+
+/**
+ * Stably sorts own-Instant viewers/reactors so users who already sent an
+ * incoming meetup request (and are not yet matched) always appear at the top.
+ */
+export function sortInstantActivityByPriority<T extends IncomingPrioritySortable>(
+  items: readonly T[]
+): T[] {
+  const priority: T[] = [];
+  const rest: T[] = [];
+
+  for (const item of items) {
+    if (item.has_incoming_request && !item.active_match_id) {
+      priority.push(item);
+    } else {
+      rest.push(item);
+    }
+  }
+
+  return [...priority, ...rest];
+}
+
+/**
+ * Finds the best active Instant index in `instants` for a given Radar profile user ID,
+ * preferring their first unviewed Instant (falling back to their first active Instant).
+ * Returns -1 when the user has no active Instant in the loaded list.
+ */
+export function findActiveInstantIndexForUser(
+  instants: readonly RadarInstant[],
+  targetUserId: string | null | undefined,
+  locallyViewedIds: ReadonlySet<string> = new Set()
+): number {
+  const normalizedTarget = (targetUserId ?? '').trim().toLowerCase();
+  if (!normalizedTarget) return -1;
+
+  let firstMatchIndex = -1;
+  for (let i = 0; i < instants.length; i += 1) {
+    const item = instants[i];
+    if (item.isMine) continue;
+    if (item.userId.trim().toLowerCase() !== normalizedTarget) continue;
+    if (firstMatchIndex === -1) {
+      firstMatchIndex = i;
+    }
+    if (!isInstantViewedByMe(item, locallyViewedIds)) {
+      return i;
+    }
+  }
+  return firstMatchIndex;
+}
+
+

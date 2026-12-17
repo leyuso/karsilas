@@ -7,8 +7,15 @@ import {
   reactToRadarInstant,
   uploadRadarInstantPhoto,
 } from '../services/radarInstantService';
+import { fetchPublicProfilesRpc } from '../services/betaSupabaseService';
+import {
+  getCachedPublicProfile,
+  normalizePublicProfileRow,
+  setCachedPublicProfile,
+} from '../services/publicProfileCardService';
 import type { CurrentUserProfile, LiveGpsCoordinate, RadarScope } from '../types/radar';
 import type {
+  InstantTextOverlayOptions,
   RadarInstant,
   RadarInstantScope,
   ReactToRadarInstantResult,
@@ -17,9 +24,12 @@ import {
   buildOptimisticRadarInstant,
   filterAndOrderRadarInstants,
   isOptimisticInstantId,
+  mergeInstantWithPublicProfile,
   replaceOptimisticInstant,
   rollbackOptimisticInstant,
+  type PublicProfileAvatarPatch,
 } from '../utils/radarInstantUi';
+import { toSupabaseUuid } from '../utils/userId';
 
 export interface UseRadarInstantsParams {
   enabled: boolean;
@@ -32,10 +42,9 @@ export interface UseRadarInstantsParams {
 
 export interface PublishRadarInstantInput {
   file: File;
-  caption?: string;
   scope: RadarInstantScope;
-  locationLabel?: string;
   isLiveCapture: boolean;
+  textOverlay?: InstantTextOverlayOptions | null;
   onStageChange?: (stage: 'uploading' | 'saving') => void;
 }
 
@@ -43,6 +52,20 @@ export interface PublishRadarInstantOutcome {
   ok: boolean;
   instant?: RadarInstant;
   error?: string;
+}
+
+function patchFromNormalizedProfile(
+  profile: ReturnType<typeof normalizePublicProfileRow>
+): PublicProfileAvatarPatch {
+  return {
+    displayName: profile.displayName,
+    avatarUrl: profile.photos[0] ?? null,
+    age: profile.age,
+    gender: profile.gender,
+    profession: profile.profession,
+    city: profile.city,
+    district: profile.district,
+  };
 }
 
 export function useRadarInstants({
@@ -57,6 +80,9 @@ export function useRadarInstants({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [locallyViewedIds, setLocallyViewedIds] = useState<Set<string>>(() => new Set());
+  const [authorProfilePatches, setAuthorProfilePatches] = useState<
+    Record<string, PublicProfileAvatarPatch>
+  >({});
 
   const requestSeqRef = useRef<number>(0);
   const inFlightKeyRef = useRef<string | null>(null);
@@ -66,6 +92,61 @@ export function useRadarInstants({
   scopeRef.current = radarScope;
   const currentUserRef = useRef<CurrentUserProfile>(currentUser);
   currentUserRef.current = currentUser;
+  const requestedProfileIdsRef = useRef<Set<string>>(new Set());
+
+  const hydrateMissingAuthorProfiles = useCallback(async (items: readonly RadarInstant[]) => {
+    const immediatePatches: Record<string, PublicProfileAvatarPatch> = {};
+    const idsToFetch: string[] = [];
+
+    for (const item of items) {
+      if (item.isMine) continue;
+      const uid = toSupabaseUuid(item.userId);
+      if (!uid) continue;
+
+      const cached = getCachedPublicProfile(uid);
+      if (cached) {
+        immediatePatches[uid] = patchFromNormalizedProfile(cached);
+        continue;
+      }
+
+      if (!item.authorAvatarUrl && !requestedProfileIdsRef.current.has(uid)) {
+        requestedProfileIdsRef.current.add(uid);
+        idsToFetch.push(uid);
+      }
+    }
+
+    if (Object.keys(immediatePatches).length > 0) {
+      setAuthorProfilePatches((prev) => ({ ...prev, ...immediatePatches }));
+    }
+
+    if (idsToFetch.length === 0) return;
+
+    try {
+      const profileMap = await fetchPublicProfilesRpc(idsToFetch);
+      if (profileMap.size === 0) return;
+
+      const fetchedPatches: Record<string, PublicProfileAvatarPatch> = {};
+      profileMap.forEach((row, rawId) => {
+        const uid = toSupabaseUuid(rawId);
+        if (!uid) return;
+        const normalized = normalizePublicProfileRow(row);
+        setCachedPublicProfile(uid, normalized);
+        fetchedPatches[uid] = {
+          ...patchFromNormalizedProfile(normalized),
+          avatarId: row.avatar_id ?? null,
+        };
+      });
+
+      if (Object.keys(fetchedPatches).length > 0) {
+        setAuthorProfilePatches((prev) => ({ ...prev, ...fetchedPatches }));
+      }
+    } catch {
+      // allow retry later if network call failed
+      for (const id of idsToFetch) {
+        requestedProfileIdsRef.current.delete(id);
+      }
+    }
+  }, []);
 
   const fetchInstants = useCallback(
     async (options?: { force?: boolean; scopeOverride?: RadarScope }) => {
@@ -115,7 +196,9 @@ export function useRadarInstants({
           return;
         }
 
-        setRawInstants(res.data ?? []);
+        const fetched = res.data ?? [];
+        setRawInstants(fetched);
+        void hydrateMissingAuthorProfiles(fetched);
       } finally {
         if (inFlightKeyRef.current === reqKey) {
           inFlightKeyRef.current = null;
@@ -125,7 +208,7 @@ export function useRadarInstants({
         }
       }
     },
-    [enabled, isVisible]
+    [enabled, isVisible, hydrateMissingAuthorProfiles]
   );
 
   // Sync cleanly whenever scope, visibility, or authenticated user changes (NO aggressive polling)
@@ -139,11 +222,26 @@ export function useRadarInstants({
     void fetchInstants({ force: true, scopeOverride: radarScope });
   }, [enabled, isVisible, currentUser.id, radarScope, fetchInstants]);
 
-  // Immediately filter out users blocked in the current session (`user_blocks`)
-  const instants = useMemo(
-    () => filterAndOrderRadarInstants(rawInstants, blockedUserIds, locallyViewedIds),
-    [rawInstants, blockedUserIds, locallyViewedIds]
-  );
+  // Enrich instants with real author profile photos & immediately hide blocked users (`user_blocks`)
+  const instants = useMemo(() => {
+    const me = currentUser;
+    const myPhoto = me.photos[0]?.src ?? null;
+    const enriched = rawInstants.map((item) => {
+      if (item.isMine) {
+        return mergeInstantWithPublicProfile(item, {
+          displayName: me.firstName || 'Sen',
+          avatarUrl: myPhoto,
+          avatarId: me.selectedAvatarId ?? null,
+          age: me.age,
+          gender: me.gender,
+        });
+      }
+      const uid = toSupabaseUuid(item.userId);
+      const patch = uid ? authorProfilePatches[uid] : undefined;
+      return mergeInstantWithPublicProfile(item, patch);
+    });
+    return filterAndOrderRadarInstants(enriched, blockedUserIds, locallyViewedIds);
+  }, [rawInstants, authorProfilePatches, blockedUserIds, locallyViewedIds, currentUser]);
 
   const markViewed = useCallback(async (instantId: string) => {
     if (!instantId || isOptimisticInstantId(instantId)) return;
@@ -230,6 +328,7 @@ export function useRadarInstants({
       input.onStageChange?.('uploading');
       const uploadRes = await uploadRadarInstantPhoto(input.file, {
         userId: me.id,
+        textOverlay: input.textOverlay ?? null,
       });
 
       if (!uploadRes.ok || !uploadRes.publicUrl) {
@@ -249,9 +348,9 @@ export function useRadarInstants({
         authorAvatarUrl: me.photos[0]?.src ?? null,
         authorAvatarId: me.selectedAvatarId ?? null,
         imageUrl: uploadRes.publicUrl,
-        caption: input.caption,
+        caption: null,
         scope: input.scope,
-        locationLabel: input.locationLabel,
+        locationLabel: null,
         isLiveCapture: input.isLiveCapture,
       });
 
@@ -277,11 +376,11 @@ export function useRadarInstants({
 
       const createRes = await createRadarInstant({
         imageUrl: uploadRes.publicUrl,
-        caption: input.caption,
+        caption: null,
         scope: input.scope,
         lat,
         lng,
-        locationLabel: input.locationLabel,
+        locationLabel: null,
         isLiveCapture: input.isLiveCapture,
         userId: me.id,
       });

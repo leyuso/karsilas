@@ -246,3 +246,155 @@ export function getInstantCardShortName(instant: Pick<RadarInstant, 'authorName'
   if (!trimmed) return 'Kullanıcı';
   return trimmed.split(/\s+/)[0] || trimmed;
 }
+
+export interface OwnCircularInstantSummary {
+  hasActive: boolean;
+  firstIndex: number;
+  count: number;
+  isLiveCapture: boolean;
+}
+
+export interface CircularInstantAuthorEntry {
+  userId: string;
+  authorName: string;
+  shortName: string;
+  authorAvatarUrl: string | null;
+  authorAvatarId: string | null;
+  authorGender?: Gender;
+  hasUnviewed: boolean;
+  isLiveCapture: boolean;
+  firstIndex: number;
+  count: number;
+}
+
+/**
+ * Groups ordered Radar Instants into Instagram-style circular story strip entries:
+ * - Separate `own` summary (always rendered first on the left with the `+` badge)
+ * - Deduplicated per-author circles for other users, opening on their first unviewed instant
+ *   (or first instant if all viewed), ordered unviewed-first then viewed.
+ */
+export function buildCircularInstantStripEntries(
+  instants: readonly RadarInstant[],
+  locallyViewedIds: ReadonlySet<string> = new Set()
+): {
+  own: OwnCircularInstantSummary;
+  others: CircularInstantAuthorEntry[];
+} {
+  const own: OwnCircularInstantSummary = {
+    hasActive: false,
+    firstIndex: -1,
+    count: 0,
+    isLiveCapture: false,
+  };
+
+  const otherMap = new Map<string, CircularInstantAuthorEntry>();
+
+  instants.forEach((instant, index) => {
+    if (instant.isMine) {
+      if (!own.hasActive) {
+        own.hasActive = true;
+        own.firstIndex = index;
+      }
+      own.count += 1;
+      if (instant.isLiveCapture) {
+        own.isLiveCapture = true;
+      }
+      return;
+    }
+
+    const viewed = isInstantViewedByMe(instant, locallyViewedIds);
+    const key = instant.userId.trim().toLowerCase() || instant.id;
+    const existing = otherMap.get(key);
+
+    if (!existing) {
+      otherMap.set(key, {
+        userId: instant.userId,
+        authorName: instant.authorName,
+        shortName: getInstantCardShortName(instant),
+        authorAvatarUrl: instant.authorAvatarUrl,
+        authorAvatarId: instant.authorAvatarId,
+        authorGender: instant.authorGender,
+        hasUnviewed: !viewed,
+        isLiveCapture: instant.isLiveCapture,
+        firstIndex: index,
+        count: 1,
+      });
+      return;
+    }
+
+    existing.count += 1;
+    if (!existing.authorAvatarUrl && instant.authorAvatarUrl) {
+      existing.authorAvatarUrl = instant.authorAvatarUrl;
+    }
+    if (!existing.authorAvatarId && instant.authorAvatarId) {
+      existing.authorAvatarId = instant.authorAvatarId;
+    }
+    if (instant.isLiveCapture) {
+      existing.isLiveCapture = true;
+    }
+    if (!viewed && !existing.hasUnviewed) {
+      existing.hasUnviewed = true;
+      existing.firstIndex = index;
+    }
+  });
+
+  const others = Array.from(otherMap.values()).sort((a, b) => {
+    if (a.hasUnviewed !== b.hasUnviewed) {
+      return a.hasUnviewed ? -1 : 1;
+    }
+    return a.firstIndex - b.firstIndex;
+  });
+
+  return { own, others };
+}
+
+export interface PublicProfileAvatarPatch {
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  avatarId?: string | null;
+  age?: number | null;
+  gender?: Gender | null;
+  profession?: string | null;
+  city?: string | null;
+  district?: string | null;
+}
+
+/**
+ * Enriches a RadarInstant with missing author profile photo / metadata resolved via
+ * `get_public_profiles`, preserving any non-empty data already on the instant row.
+ */
+export function mergeInstantWithPublicProfile(
+  instant: RadarInstant,
+  patch?: PublicProfileAvatarPatch | null
+): RadarInstant {
+  if (!patch) return instant;
+
+  const nextAvatarUrl = instant.authorAvatarUrl || patch.avatarUrl || null;
+  const nextAvatarId = instant.authorAvatarId || patch.avatarId || null;
+  const nextName =
+    instant.authorName && instant.authorName !== 'Kullanıcı'
+      ? instant.authorName
+      : patch.displayName?.trim() || instant.authorName;
+
+  if (
+    nextAvatarUrl === instant.authorAvatarUrl &&
+    nextAvatarId === instant.authorAvatarId &&
+    nextName === instant.authorName &&
+    (instant.authorAge !== undefined || patch.age == null) &&
+    (instant.authorGender !== undefined || patch.gender == null)
+  ) {
+    return instant;
+  }
+
+  return {
+    ...instant,
+    authorName: nextName,
+    authorAvatarUrl: nextAvatarUrl,
+    authorAvatarId: nextAvatarId,
+    authorAge: instant.authorAge ?? (typeof patch.age === 'number' ? patch.age : undefined),
+    authorGender: instant.authorGender ?? (patch.gender ?? undefined),
+    authorProfession: instant.authorProfession ?? (patch.profession ?? undefined),
+    city: instant.city ?? patch.city ?? null,
+    district: instant.district ?? patch.district ?? null,
+  };
+}

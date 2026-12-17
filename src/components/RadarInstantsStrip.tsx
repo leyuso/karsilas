@@ -1,15 +1,15 @@
-import { memo, useEffect, useState } from 'react';
-import { Camera, ImageOff, Plus } from 'lucide-react';
+import { memo, useMemo } from 'react';
+import { Plus } from 'lucide-react';
+import type { CurrentUserProfile } from '../types/radar';
 import type { RadarInstant, RadarInstantScope } from '../types/radarInstant';
 import {
-  formatInstantRemainingTime,
-  getInstantCardShortName,
+  buildCircularInstantStripEntries,
   getInstantScopeShortLabel,
-  isInstantViewedByMe,
 } from '../utils/radarInstantUi';
 import { UserAvatar } from './UserAvatar';
 
 export interface RadarInstantsStripProps {
+  currentUser?: CurrentUserProfile | null;
   instants: readonly RadarInstant[];
   loading: boolean;
   radarScope: RadarInstantScope;
@@ -18,58 +18,8 @@ export interface RadarInstantsStripProps {
   onOpenInstant: (index: number) => void;
 }
 
-const InstantThumb = memo(function InstantThumb({
-  src,
-  alt,
-  authorAvatarUrl,
-  authorAvatarId,
-  authorGender,
-}: {
-  src: string;
-  alt: string;
-  authorAvatarUrl: string | null;
-  authorAvatarId: string | null;
-  authorGender?: RadarInstant['authorGender'];
-}) {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (failed || !src) {
-    return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-800 dark:bg-[#171A21] text-slate-300">
-        {authorAvatarUrl || authorAvatarId ? (
-          <UserAvatar
-            src={authorAvatarUrl}
-            avatarId={authorAvatarId}
-            gender={authorGender}
-            alt={alt}
-            className="w-full h-full object-cover opacity-80"
-          />
-        ) : (
-          <ImageOff className="w-4 h-4 text-slate-400" strokeWidth={2} aria-hidden="true" />
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={src}
-      alt={alt}
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      draggable={false}
-      onError={() => setFailed(true)}
-      className="w-full h-full object-cover"
-    />
-  );
-});
-
 export const RadarInstantsStrip = memo(function RadarInstantsStrip({
+  currentUser,
   instants,
   loading,
   radarScope,
@@ -77,14 +27,13 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
   onOpenCreate,
   onOpenInstant,
 }: RadarInstantsStripProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const { own, others } = useMemo(
+    () => buildCircularInstantStripEntries(instants, locallyViewedIds),
+    [instants, locallyViewedIds]
+  );
 
   const scopeLabel = getInstantScopeShortLabel(radarScope);
+  const ownPhotoSrc = currentUser?.photos?.[0]?.src ?? null;
 
   return (
     <section
@@ -92,114 +41,152 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
       data-testid="radar-instants-strip"
       className="shrink-0 mb-1.5"
     >
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 px-0.5">
-        {/* "+" Share Card */}
-        <button
-          type="button"
-          data-testid="radar-instants-add-btn"
-          onClick={onOpenCreate}
-          aria-label="Anlık paylaş"
-          className="group relative w-[64px] h-[78px] rounded-2xl shrink-0 bg-white dark:bg-[#0F1115] border border-dashed border-emerald-500/60 dark:border-[#10B981]/55 hover:border-[#10B981] hover:bg-emerald-50/50 dark:hover:bg-[#151A22] active:scale-[0.97] flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
+      <div className="flex items-start gap-3 overflow-x-auto no-scrollbar py-1 px-0.5">
+        {/* 1. Own Story Item (Instagram-style "Your story" circular avatar + bottom-right "+" badge) */}
+        <div
+          data-testid="radar-instants-own-item"
+          className="flex flex-col items-center shrink-0 w-[72px]"
         >
-          <span className="w-7 h-7 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] flex items-center justify-center transition-transform group-hover:scale-105">
-            <Plus className="w-4 h-4" strokeWidth={2.6} aria-hidden="true" />
-          </span>
-          <span className="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 leading-none whitespace-nowrap">
-            Anlık Ekle
-          </span>
-        </button>
+          <div className="relative">
+            <button
+              type="button"
+              data-testid={own.hasActive ? 'radar-instants-own-view-btn' : 'radar-instants-add-btn'}
+              onClick={() => {
+                if (own.hasActive && own.firstIndex >= 0) {
+                  onOpenInstant(own.firstIndex);
+                } else {
+                  onOpenCreate();
+                }
+              }}
+              aria-label={own.hasActive ? 'Kendi anlığını görüntüle' : 'Anlık paylaş'}
+              className={`relative w-[66px] h-[66px] rounded-full flex items-center justify-center transition-transform active:scale-[0.95] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4] ${
+                own.hasActive
+                  ? 'p-[2.5px] bg-gradient-to-tr from-[#06B6D4] via-[#A855F7] to-[#EC4899] shadow-[0_0_12px_rgba(6,182,212,0.42)]'
+                  : 'p-[2px] bg-slate-300/90 dark:bg-[#374151]'
+              }`}
+            >
+              <div className="w-full h-full rounded-full p-[2px] bg-[#F5F7FA] dark:bg-[#0F1115]">
+                <div className="w-full h-full rounded-full overflow-hidden bg-slate-200 dark:bg-[#171A21]">
+                  <UserAvatar
+                    src={ownPhotoSrc}
+                    photos={currentUser?.photos}
+                    avatarId={currentUser?.selectedAvatarId}
+                    gender={currentUser?.gender}
+                    alt={currentUser?.firstName ? `${currentUser.firstName} profil fotoğrafı` : 'Profilin'}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </div>
+            </button>
 
-        {/* Loading skeleton tiles */}
-        {loading && instants.length === 0 ? (
+            {/* Bottom-right circular "+" badge */}
+            <button
+              type="button"
+              data-testid="radar-instants-own-plus-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCreate();
+              }}
+              aria-label="Yeni anlık ekle"
+              title="Anlık Ekle"
+              className="absolute -bottom-0.5 -right-0.5 w-[24px] h-[24px] rounded-full bg-gradient-to-tr from-[#06B6D4] via-[#8B5CF6] to-[#EC4899] text-white border-2 border-[#F5F7FA] dark:border-[#070913] flex items-center justify-center shadow-[0_2px_8px_rgba(6,182,212,0.45)] hover:brightness-110 active:scale-95 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+            </button>
+          </div>
+
+          <span className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 leading-tight max-w-[72px] truncate text-center">
+            {own.hasActive ? 'Anlığın' : 'Anlık Ekle'}
+          </span>
+        </div>
+
+        {/* 2. Loading skeleton circles */}
+        {loading && others.length === 0 ? (
           <>
-            {[0, 1, 2].map((idx) => (
+            {[0, 1, 2, 3].map((idx) => (
               <div
                 key={idx}
                 aria-hidden="true"
-                className="w-[64px] h-[78px] rounded-2xl shrink-0 bg-slate-200/80 dark:bg-[#161922] animate-pulse border border-slate-200 dark:border-white/5"
-              />
+                className="flex flex-col items-center shrink-0 w-[72px]"
+              >
+                <div className="w-[66px] h-[66px] rounded-full bg-slate-200/80 dark:bg-[#171A21] animate-pulse border border-slate-300/60 dark:border-white/10" />
+                <div className="mt-1.5 h-2.5 w-11 rounded-full bg-slate-200/80 dark:bg-[#171A21] animate-pulse" />
+              </div>
             ))}
           </>
-        ) : instants.length === 0 ? (
-          /* Clean inline empty state beside "+" button so vertical Radar space is preserved */
+        ) : others.length === 0 ? (
+          /* Quiet inline empty state when no other users have active instants in scope */
           <button
             type="button"
             data-testid="radar-instants-empty"
             onClick={onOpenCreate}
-            className="flex-1 min-w-[210px] h-[78px] rounded-2xl px-3.5 bg-white dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 hover:border-[#10B981]/45 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
+            className="self-center flex-1 min-w-[190px] min-h-[58px] px-3.5 py-2 rounded-2xl bg-white/80 dark:bg-[#0F1115]/90 border border-slate-200/90 dark:border-white/10 hover:border-[#06B6D4]/50 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
           >
             <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {scopeLabel} kapsamında anlık yok
+              <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                {scopeLabel} kapsamında başka anlık yok
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                Şu anki ortamından ilk anlığı sen paylaş
+                Bulunduğun andan ilk kareyi sen paylaş
               </p>
             </div>
-            <span className="shrink-0 text-[11px] font-semibold text-[#10B981] whitespace-nowrap">
+            <span className="shrink-0 text-[11px] font-semibold text-[#06B6D4] whitespace-nowrap">
               Paylaş
             </span>
           </button>
         ) : (
-          instants.map((instant, idx) => {
-            const viewed = isInstantViewedByMe(instant, locallyViewedIds);
-            const remaining = formatInstantRemainingTime(instant.expiresAt, nowMs, 'compact');
-            const shortName = getInstantCardShortName(instant);
-
-            return (
-              <button
-                key={instant.id}
-                type="button"
-                data-testid={`radar-instant-card-${idx}`}
-                data-instant-viewed={viewed ? 'true' : 'false'}
-                data-instant-live={instant.isLiveCapture ? 'true' : 'false'}
-                onClick={() => onOpenInstant(idx)}
-                aria-label={`${shortName} anlığı, ${remaining} kaldı`}
-                className={`relative w-[64px] h-[78px] rounded-2xl shrink-0 p-[2px] transition-transform active:scale-[0.97] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] ${
-                  viewed
-                    ? 'bg-slate-300/80 dark:bg-white/15'
-                    : 'bg-gradient-to-tr from-[#10B981] via-emerald-400 to-[#FF5A5F]'
-                }`}
-              >
-                <div className="relative w-full h-full rounded-[14px] overflow-hidden bg-[#0F1115]">
-                  <InstantThumb
-                    src={instant.imageUrl}
-                    alt={`${shortName} anlığı`}
-                    authorAvatarUrl={instant.authorAvatarUrl}
-                    authorAvatarId={instant.authorAvatarId}
-                    authorGender={instant.authorGender}
-                  />
-
-                  {/* Top-left "Canlı" live camera badge */}
-                  {instant.isLiveCapture && (
-                    <span
-                      data-testid="radar-instant-live-badge"
-                      className="pointer-events-none absolute top-1 left-1 inline-flex items-center gap-0.5 px-1.5 py-[2px] rounded-md bg-[#10B981] text-[#06241B] text-[9px] font-bold tracking-tight leading-none shadow-sm"
-                    >
-                      <Camera className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
-                      <span>Canlı</span>
-                    </span>
-                  )}
-
-                  {/* Measured dark bottom scrim for legibility */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-black/90 via-black/45 to-transparent"
-                  />
-
-                  {/* Author short name + remaining time */}
-                  <div className="pointer-events-none absolute inset-x-1 bottom-1 flex flex-col items-start leading-none">
-                    <span className="w-full text-[10.5px] font-semibold text-white truncate">
-                      {shortName}
-                    </span>
-                    <span className="text-[9px] font-medium text-emerald-300/95 tabular-nums mt-0.5">
-                      {remaining}
-                    </span>
+          /* 3. Other Users' Circular Neon Avatar Items */
+          others.map((entry, idx) => (
+            <div
+              key={entry.userId}
+              className="flex flex-col items-center shrink-0 w-[72px]"
+            >
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid={`radar-instant-card-${idx}`}
+                  data-instant-viewed={entry.hasUnviewed ? 'false' : 'true'}
+                  data-instant-live={entry.isLiveCapture ? 'true' : 'false'}
+                  onClick={() => onOpenInstant(entry.firstIndex)}
+                  aria-label={`${entry.authorName} anlığını görüntüle`}
+                  className={`relative w-[66px] h-[66px] rounded-full flex items-center justify-center transition-transform active:scale-[0.95] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4] ${
+                    entry.hasUnviewed
+                      ? 'p-[2.5px] bg-gradient-to-tr from-[#06B6D4] via-[#A855F7] to-[#EC4899] shadow-[0_0_13px_rgba(168,85,247,0.45)]'
+                      : 'p-[2.5px] bg-slate-300 dark:bg-[#374151]'
+                  }`}
+                >
+                  {/* 2px dark #0F1115 inner gap between ring and avatar */}
+                  <div className="w-full h-full rounded-full p-[2px] bg-[#F5F7FA] dark:bg-[#0F1115]">
+                    <div className="w-full h-full rounded-full overflow-hidden bg-slate-200 dark:bg-[#171A21]">
+                      <UserAvatar
+                        src={entry.authorAvatarUrl}
+                        avatarId={entry.authorAvatarId}
+                        gender={entry.authorGender}
+                        alt={`${entry.authorName} profil fotoğrafı`}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
                   </div>
-                </div>
-              </button>
-            );
-          })
+                </button>
+
+                {/* Tiny, non-intrusive "Canlı" pill overlapping bottom center when is_live_capture is true */}
+                {entry.isLiveCapture && (
+                  <span
+                    data-testid="radar-instant-live-badge"
+                    className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-[1px] rounded-full bg-[#10B981] text-[#052319] text-[9px] font-extrabold tracking-tight leading-tight border-2 border-[#F5F7FA] dark:border-[#0F1115] whitespace-nowrap shadow-sm"
+                  >
+                    Canlı
+                  </span>
+                )}
+              </div>
+
+              <span className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 leading-tight max-w-[72px] truncate text-center">
+                {entry.shortName}
+              </span>
+            </div>
+          ))
         )}
       </div>
     </section>

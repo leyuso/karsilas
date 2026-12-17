@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import {
   AlertCircle,
   Bell,
+  BellOff,
   BellRing,
   ChevronLeft,
   ChevronRight,
@@ -45,6 +46,7 @@ export interface ProfileSettingsViewProps {
   accountEmail: string;
   hasPassword: boolean;
   blockedUsers: BlockedUserSummary[];
+  mutedMeetupRequesters: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
   pushStatus: PushSubscriptionStatus;
@@ -62,6 +64,7 @@ export interface ProfileSettingsViewProps {
   onChangeTheme: (next: ThemePreference) => void;
   onToggleWebPush: () => Promise<void> | void;
   onUnblockUser: (profileId: string) => void;
+  onUnmuteMeetupRequester: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
@@ -76,6 +79,7 @@ export function ProfileSettingsView({
   accountEmail,
   hasPassword,
   blockedUsers,
+  mutedMeetupRequesters,
   notificationPrefs,
   themePreference,
   pushStatus,
@@ -87,6 +91,7 @@ export function ProfileSettingsView({
   onChangeTheme,
   onToggleWebPush,
   onUnblockUser,
+  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onOpenEditProfile,
   onUpdateCity,
@@ -165,6 +170,35 @@ export function ProfileSettingsView({
                 {blockedUsers.length > 0 && (
                   <span className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums">
                     {blockedUsers.length}
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" strokeWidth={2} />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              data-testid="profile-muted-requests-row"
+              onClick={() => onSetActiveModal('muted_requests')}
+              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-500/14 border border-amber-200 dark:border-amber-400/30 flex items-center justify-center shrink-0">
+                  <BellOff className="w-4 h-4 text-amber-600 dark:text-amber-300" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                    Tanışma İsteği Engellenenler
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                    Sana istek gönderemeyen kişiler
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {mutedMeetupRequesters.length > 0 && (
+                  <span className="text-xs font-semibold text-amber-600 dark:text-amber-300 tabular-nums">
+                    {mutedMeetupRequesters.length}
                   </span>
                 )}
                 <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" strokeWidth={2} />
@@ -411,9 +445,11 @@ export function ProfileSettingsView({
             displayName={displayName}
             accountEmail={accountEmail}
             blockedUsers={blockedUsers}
+            mutedMeetupRequesters={mutedMeetupRequesters}
             notificationPrefs={notificationPrefs}
             onClose={() => onSetActiveModal(null)}
             onUnblockUser={onUnblockUser}
+            onUnmuteMeetupRequester={onUnmuteMeetupRequester}
             onUpdateNotificationPrefs={onUpdateNotificationPrefs}
             onOpenEditProfile={onOpenEditProfile}
             onUpdateCity={onUpdateCity}

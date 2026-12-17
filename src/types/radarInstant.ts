@@ -103,6 +103,15 @@ export interface DeleteRadarInstantInput {
   userId?: string | null;
 }
 
+export type InstantTextOverlayStyle = 'clean' | 'dark_pill' | 'neon_emerald';
+
+export interface InstantTextOverlayOptions {
+  text: string;
+  /** Vertical position ratio within the photo (clamped to 0.16–0.84). */
+  yPercent: number;
+  style: InstantTextOverlayStyle;
+}
+
 export interface ProcessedRadarInstantImage {
   blob: Blob;
   width: number;

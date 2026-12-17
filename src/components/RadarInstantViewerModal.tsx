@@ -1,8 +1,11 @@
 import {
+  Suspense,
+  lazy,
   type FormEvent,
   type TouchEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -10,6 +13,7 @@ import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
+  ChevronRight,
   Eye,
   Heart,
   ImageOff,
@@ -21,23 +25,35 @@ import {
   X,
 } from 'lucide-react';
 import { MAX_INSTANT_REACTION_NOTE_LENGTH } from '../services/radarInstantService';
+import {
+  fetchPublicProfileCardById,
+  getCachedPublicProfile,
+  type InitialUserProfilePreview,
+} from '../services/publicProfileCardService';
 import type { RadarInstant, ReactToRadarInstantResult } from '../types/radarInstant';
 import {
   formatInstantLocationMeta,
   formatInstantRemainingTime,
 } from '../utils/radarInstantUi';
 import { UserAvatar } from './UserAvatar';
+import type { ProfileCardMeetupResult } from './UserProfileCardModal';
+
+const UserProfileCardModal = lazy(() =>
+  import('./UserProfileCardModal').then((m) => ({ default: m.UserProfileCardModal }))
+);
 
 export interface RadarInstantViewerModalProps {
   open: boolean;
   instants: readonly RadarInstant[];
   initialIndex: number;
+  sentMeetupUserIds?: readonly string[];
   onClose: () => void;
   onMarkViewed: (instantId: string) => Promise<void> | void;
   onReact: (
     instantId: string,
     note?: string | null
   ) => Promise<{ ok: boolean; data?: ReactToRadarInstantResult; error?: string }>;
+  onSendMeetupRequest?: (userId: string) => Promise<ProfileCardMeetupResult>;
   onDelete: (instant: RadarInstant) => Promise<{ ok: boolean; error?: string }>;
   onOpenMatchChat: (matchId: string | null, partnerName: string) => void;
   onShowToast?: (message: string) => void;
@@ -50,9 +66,11 @@ export function RadarInstantViewerModal({
   open,
   instants,
   initialIndex,
+  sentMeetupUserIds = [],
   onClose,
   onMarkViewed,
   onReact,
+  onSendMeetupRequest,
   onDelete,
   onOpenMatchChat,
   onShowToast,
@@ -68,6 +86,8 @@ export function RadarInstantViewerModal({
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [profileCardUserId, setProfileCardUserId] = useState<string | null>(null);
+  const [hydratedAuthorPhotos, setHydratedAuthorPhotos] = useState<Record<string, string | null>>({});
   const [matchSuccess, setMatchSuccess] = useState<{
     matchId: string | null;
     partnerName: string;
@@ -89,12 +109,14 @@ export function RadarInstantViewerModal({
     setNoteInput('');
     setReactError(null);
     setConfirmDeleteOpen(false);
+    setProfileCardUserId(null);
     setMatchSuccess(null);
     setDragY(0);
     setImgFailed(false);
   }, [open, initialIndex, instants.length]);
 
   const currentInstant = open && instants.length > 0 ? instants[currentIndex] ?? null : null;
+  const isProfileCardOpen = Boolean(profileCardUserId);
 
   // Close safely if list becomes empty (e.g. after deleting last instant or blocking user)
   useEffect(() => {
@@ -108,7 +130,7 @@ export function RadarInstantViewerModal({
     }
   }, [open, instants.length, currentIndex, onClose]);
 
-  // Reset per-slide UI state & call mark_radar_instant_viewed once per instant on open
+  // Reset per-slide UI state, call mark_radar_instant_viewed once per instant, and hydrate author photo if absent
   useEffect(() => {
     if (!open || !currentInstant) return;
     setProgress(0);
@@ -121,7 +143,33 @@ export function RadarInstantViewerModal({
       markedInModalRef.current.add(currentInstant.id);
       void onMarkViewed(currentInstant.id);
     }
-  }, [open, currentInstant?.id, onMarkViewed]);
+
+    if (
+      !currentInstant.isMine &&
+      !currentInstant.authorAvatarUrl &&
+      hydratedAuthorPhotos[currentInstant.userId] === undefined
+    ) {
+      const cached = getCachedPublicProfile(currentInstant.userId);
+      if (cached) {
+        setHydratedAuthorPhotos((prev) => ({
+          ...prev,
+          [currentInstant.userId]: cached.photos[0] ?? null,
+        }));
+      } else {
+        let cancelled = false;
+        void fetchPublicProfileCardById(currentInstant.userId).then((res) => {
+          if (cancelled) return;
+          setHydratedAuthorPhotos((prev) => ({
+            ...prev,
+            [currentInstant.userId]: res.ok ? res.profile.photos[0] ?? null : null,
+          }));
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+    }
+  }, [open, currentInstant?.id, currentInstant?.userId, currentInstant?.authorAvatarUrl, onMarkViewed, hydratedAuthorPhotos]);
 
   const goPrev = useCallback(() => {
     setProgress(0);
@@ -139,10 +187,11 @@ export function RadarInstantViewerModal({
     });
   }, [instants.length, onClose]);
 
-  // Keyboard navigation
+  // Keyboard navigation (yield Escape to UserProfileCardModal while it is open)
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isProfileCardOpen) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (confirmDeleteOpen) {
@@ -163,12 +212,20 @@ export function RadarInstantViewerModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isInputFocused, confirmDeleteOpen, matchSuccess, goPrev, goNext, onClose]);
+  }, [open, isProfileCardOpen, isInputFocused, confirmDeleteOpen, matchSuccess, goPrev, goNext, onClose]);
 
-  // Calm progress timer (pauses while typing, holding, deleting, or celebrating match)
+  // Calm progress timer (pauses cleanly when profile card is open, typing, holding, deleting, or celebrating match)
   useEffect(() => {
     if (!open || !currentInstant) return;
-    if (isPaused || isInputFocused || confirmDeleteOpen || Boolean(matchSuccess) || reacting || deleting) {
+    if (
+      isPaused ||
+      isProfileCardOpen ||
+      isInputFocused ||
+      confirmDeleteOpen ||
+      Boolean(matchSuccess) ||
+      reacting ||
+      deleting
+    ) {
       return;
     }
 
@@ -190,6 +247,7 @@ export function RadarInstantViewerModal({
     open,
     currentInstant?.id,
     isPaused,
+    isProfileCardOpen,
     isInputFocused,
     confirmDeleteOpen,
     matchSuccess,
@@ -197,6 +255,30 @@ export function RadarInstantViewerModal({
     deleting,
     goNext,
   ]);
+
+  const resolvedAuthorAvatarUrl = currentInstant
+    ? currentInstant.authorAvatarUrl || hydratedAuthorPhotos[currentInstant.userId] || null
+    : null;
+
+  const authorProfilePreview = useMemo<InitialUserProfilePreview | undefined>(() => {
+    if (!currentInstant || currentInstant.isMine) return undefined;
+    return {
+      displayName: currentInstant.authorName,
+      avatarUrl: resolvedAuthorAvatarUrl,
+      avatarId: currentInstant.authorAvatarId,
+      age: currentInstant.authorAge ?? null,
+      gender: currentInstant.authorGender ?? null,
+      profession: currentInstant.authorProfession ?? null,
+      city: currentInstant.city,
+      district: currentInstant.district,
+    };
+  }, [currentInstant, resolvedAuthorAvatarUrl]);
+
+  const alreadySentMeetup = useMemo(() => {
+    if (!currentInstant) return false;
+    const target = currentInstant.userId.trim().toLowerCase();
+    return sentMeetupUserIds.some((id) => id.trim().toLowerCase() === target);
+  }, [currentInstant, sentMeetupUserIds]);
 
   if (!open || !currentInstant || typeof document === 'undefined') {
     return null;
@@ -206,7 +288,15 @@ export function RadarInstantViewerModal({
   const remainingLabel = formatInstantRemainingTime(currentInstant.expiresAt, Date.now(), 'verbose');
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1 || isInputFocused || confirmDeleteOpen || matchSuccess) return;
+    if (
+      e.touches.length !== 1 ||
+      isProfileCardOpen ||
+      isInputFocused ||
+      confirmDeleteOpen ||
+      matchSuccess
+    ) {
+      return;
+    }
     const target = e.target as HTMLElement;
     if (target.closest('button, input, textarea, form')) return;
 
@@ -258,7 +348,9 @@ export function RadarInstantViewerModal({
       const res = await onReact(currentInstant.id, trimmedNote || null);
 
       if (!res.ok) {
-        setReactError(res.error ?? 'Tepki gönderilemedi. Lütfen tekrar dene.');
+        const errMsg = res.error ?? 'Tepki gönderilemedi. Lütfen tekrar dene.';
+        setReactError(errMsg);
+        onShowToast?.(errMsg);
         return;
       }
 
@@ -311,7 +403,10 @@ export function RadarInstantViewerModal({
       style={{
         transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0)` : undefined,
         opacity: modalOpacity,
-        transition: dragY > 0 ? 'none' : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease',
+        transition:
+          dragY > 0
+            ? 'none'
+            : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease',
       }}
       className="fixed inset-0 z-[95] bg-[#0F1115] text-white flex flex-col overflow-hidden select-none"
     >
@@ -347,7 +442,7 @@ export function RadarInstantViewerModal({
         />
 
         {/* Left / Right Tap Navigation Zones */}
-        {!matchSuccess && !confirmDeleteOpen && (
+        {!matchSuccess && !confirmDeleteOpen && !isProfileCardOpen && (
           <div className="absolute inset-0 z-10 flex">
             <button
               type="button"
@@ -369,10 +464,7 @@ export function RadarInstantViewerModal({
         {/* Top Progress Bars + Author Header */}
         <header className="relative z-20 pt-[calc(env(safe-area-inset-top)+12px)] px-3.5 pb-2">
           {/* Progress Bars */}
-          <div
-            data-testid="instant-viewer-progress-bars"
-            className="flex items-center gap-1 mb-3"
-          >
+          <div data-testid="instant-viewer-progress-bars" className="flex items-center gap-1 mb-3">
             {instants.map((item, idx) => {
               const fillPct = idx < currentIndex ? 100 : idx === currentIndex ? progress : 0;
               return (
@@ -381,7 +473,7 @@ export function RadarInstantViewerModal({
                   className="h-[2.5px] flex-1 rounded-full bg-white/25 overflow-hidden"
                 >
                   <div
-                    className="h-full bg-[#10B981] rounded-full transition-[width] duration-75 linear"
+                    className="h-full bg-gradient-to-r from-[#06B6D4] via-[#A855F7] to-[#EC4899] rounded-full transition-[width] duration-75 linear"
                     style={{ width: `${fillPct}%` }}
                   />
                 </div>
@@ -391,58 +483,136 @@ export function RadarInstantViewerModal({
 
           {/* Author Row */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-full overflow-hidden ring-2 ring-[#10B981]/60 shrink-0 bg-[#171A21]">
-                <UserAvatar
-                  src={currentInstant.authorAvatarUrl}
-                  avatarId={currentInstant.authorAvatarId}
-                  gender={currentInstant.authorGender}
-                  alt={currentInstant.authorName}
-                  className="w-full h-full object-cover"
-                />
-              </div>
+            {currentInstant.isMine ? (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-full p-[1.5px] bg-gradient-to-tr from-[#06B6D4] via-[#A855F7] to-[#EC4899] shrink-0">
+                  <div className="w-full h-full rounded-full overflow-hidden bg-[#171A21]">
+                    <UserAvatar
+                      src={resolvedAuthorAvatarUrl}
+                      avatarId={currentInstant.authorAvatarId}
+                      gender={currentInstant.authorGender}
+                      alt="Profilin"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                </div>
 
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    data-testid="instant-viewer-author-name"
-                    className="text-sm font-bold text-white truncate"
-                  >
-                    {currentInstant.isMine ? 'Sen' : currentInstant.authorName}
-                    {typeof currentInstant.authorAge === 'number' && !currentInstant.isMine && (
-                      <span className="font-normal text-white/80">, {currentInstant.authorAge}</span>
-                    )}
-                  </span>
-
-                  {currentInstant.isLiveCapture && (
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span
-                      data-testid="instant-viewer-live-badge"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#10B981] text-[#052319] text-[10px] font-bold leading-none shrink-0"
+                      data-testid="instant-viewer-author-name"
+                      className="text-sm font-bold text-white truncate"
                     >
-                      <Camera className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
-                      <span>Canlı</span>
+                      Sen
                     </span>
-                  )}
-                </div>
 
-                {/* Unboxed metadata line: location_label · rounded distance · remaining time */}
-                <div
-                  data-testid="instant-viewer-meta"
-                  className="flex items-center gap-1.5 text-[11.5px] text-slate-300 truncate mt-0.5"
-                >
-                  {locationMeta && (
-                    <>
-                      <span className="inline-flex items-center gap-1 truncate">
-                        <MapPin className="w-3 h-3 text-[#10B981] shrink-0" strokeWidth={2.2} aria-hidden="true" />
-                        <span className="truncate">{locationMeta}</span>
+                    {currentInstant.isLiveCapture && (
+                      <span
+                        data-testid="instant-viewer-live-badge"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#10B981] text-[#052319] text-[10px] font-bold leading-none shrink-0"
+                      >
+                        <Camera className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
+                        <span>Canlı</span>
                       </span>
-                      <span aria-hidden="true">·</span>
-                    </>
-                  )}
-                  <span className="tabular-nums shrink-0">{remainingLabel}</span>
+                    )}
+                  </div>
+
+                  <div
+                    data-testid="instant-viewer-meta"
+                    className="flex items-center gap-1.5 text-[11.5px] text-slate-300 truncate mt-0.5"
+                  >
+                    {locationMeta && (
+                      <>
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin
+                            className="w-3 h-3 text-[#06B6D4] shrink-0"
+                            strokeWidth={2.2}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{locationMeta}</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <span className="tabular-nums shrink-0">{remainingLabel}</span>
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              /* Clickable Author Profile Button — pauses story & opens full Profile Card */
+              <button
+                type="button"
+                data-testid="instant-viewer-author-btn"
+                onClick={() => setProfileCardUserId(currentInstant.userId)}
+                aria-label={`${currentInstant.authorName} profil kartını aç`}
+                className="group flex items-center gap-2.5 min-w-0 min-h-[44px] pr-2 py-0.5 rounded-full hover:bg-white/10 active:scale-[0.98] transition-all text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
+              >
+                <div className="w-10 h-10 rounded-full p-[1.5px] bg-gradient-to-tr from-[#06B6D4] via-[#A855F7] to-[#EC4899] shrink-0">
+                  <div className="w-full h-full rounded-full overflow-hidden bg-[#171A21]">
+                    <UserAvatar
+                      src={resolvedAuthorAvatarUrl}
+                      avatarId={currentInstant.authorAvatarId}
+                      gender={currentInstant.authorGender}
+                      alt={currentInstant.authorName}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      data-testid="instant-viewer-author-name"
+                      className="text-sm font-bold text-white truncate group-hover:text-cyan-200 transition-colors"
+                    >
+                      {currentInstant.authorName}
+                      {typeof currentInstant.authorAge === 'number' && (
+                        <span className="font-normal text-white/80">
+                          , {currentInstant.authorAge}
+                        </span>
+                      )}
+                    </span>
+
+                    <ChevronRight
+                      className="w-3.5 h-3.5 text-white/70 group-hover:translate-x-0.5 transition-transform shrink-0"
+                      strokeWidth={2.4}
+                      aria-hidden="true"
+                    />
+
+                    {currentInstant.isLiveCapture && (
+                      <span
+                        data-testid="instant-viewer-live-badge"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#10B981] text-[#052319] text-[10px] font-bold leading-none shrink-0"
+                      >
+                        <Camera className="w-2.5 h-2.5" strokeWidth={2.5} aria-hidden="true" />
+                        <span>Canlı</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Clean sleek metadata: omit raw/empty location clutter */}
+                  <div
+                    data-testid="instant-viewer-meta"
+                    className="flex items-center gap-1.5 text-[11.5px] text-slate-300 truncate mt-0.5"
+                  >
+                    {locationMeta && (
+                      <>
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <MapPin
+                            className="w-3 h-3 text-[#06B6D4] shrink-0"
+                            strokeWidth={2.2}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{locationMeta}</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
+                    <span className="tabular-nums shrink-0">{remainingLabel}</span>
+                  </div>
+                </div>
+              </button>
+            )}
 
             {/* Right Controls: Delete (if own) + Close */}
             <div className="flex items-center gap-1 shrink-0">
@@ -541,7 +711,7 @@ export function RadarInstantViewerModal({
                     placeholder="Kısa bir not bırak veya tepki gönder..."
                     aria-label="Anlığa not bırak"
                     data-testid="instant-viewer-note-input"
-                    className="w-full min-h-[46px] pl-3.5 pr-12 rounded-2xl bg-white/12 backdrop-blur-md border border-white/20 focus:border-[#10B981] text-sm text-white placeholder:text-slate-300/75 focus:outline-none"
+                    className="w-full min-h-[46px] pl-3.5 pr-12 rounded-2xl bg-white/12 backdrop-blur-md border border-white/20 focus:border-[#06B6D4] text-sm text-white placeholder:text-slate-300/75 focus:outline-none"
                   />
                   <span
                     data-testid="instant-viewer-note-counter"
@@ -609,11 +779,7 @@ export function RadarInstantViewerModal({
                   onClick={() => void handleConfirmDelete()}
                   className="flex-1 min-h-[44px] rounded-xl bg-[#FF5A5F] hover:bg-[#ff6d72] text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
                 >
-                  {deleting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <span>Anlığı Sil</span>
-                  )}
+                  {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Anlığı Sil</span>}
                 </button>
               </div>
             </div>
@@ -667,6 +833,31 @@ export function RadarInstantViewerModal({
           </div>
         )}
       </div>
+
+      {/* Author Profile Card Modal (pauses viewer timer while open; closing resumes cleanly) */}
+      <Suspense fallback={null}>
+        {profileCardUserId && (
+          <UserProfileCardModal
+            userId={profileCardUserId}
+            initialProfile={authorProfilePreview}
+            meetupAction={
+              onSendMeetupRequest
+                ? {
+                    enabled: true,
+                    alreadySent: alreadySentMeetup,
+                    onSendMeetupRequest,
+                    onOpenMatchChat: (matchId, partnerName) => {
+                      setProfileCardUserId(null);
+                      onClose();
+                      onOpenMatchChat(matchId, partnerName);
+                    },
+                  }
+                : undefined
+            }
+            onClose={() => setProfileCardUserId(null)}
+          />
+        )}
+      </Suspense>
     </div>,
     document.body
   );

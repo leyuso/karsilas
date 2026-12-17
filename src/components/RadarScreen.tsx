@@ -10,7 +10,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  BellOff,
   Briefcase,
   Flag,
   Globe2,
@@ -19,16 +21,19 @@ import {
   Loader2,
   MapPin,
   MapPinOff,
+  MoreVertical,
   Radio,
   RefreshCw,
   RotateCcw,
   Sparkles,
+  UserX,
   X,
 } from 'lucide-react';
 import {
   INTENT_OPTIONS,
   RADAR_SCOPE_OPTIONS,
   getIntentMeta,
+  type CurrentUserProfile,
   type DiscoveryCardProfile,
   type IntentFilter,
   type RadarScope,
@@ -58,6 +63,7 @@ import type {
   PublishRadarInstantInput,
   PublishRadarInstantOutcome,
 } from '../hooks/useRadarInstants';
+import type { ProfileCardMeetupResult } from './UserProfileCardModal';
 import { RadarInstantsStrip } from './RadarInstantsStrip';
 
 const RadarInstantViewerModal = lazy(() =>
@@ -291,9 +297,16 @@ interface RadarScreenProps {
   onWave: (profileId: string) => Promise<void> | void;
   onRewind: () => Promise<void> | void;
   onRefreshQueue: () => Promise<void> | void;
+  onBlockMeetupRequests?: (
+    profile: DiscoveryCardProfile
+  ) => Promise<{ ok: boolean; error?: string } | void>;
+  onReportProfile?: (profile: DiscoveryCardProfile) => Promise<void> | void;
+  onBlockProfile?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   onReportInappropriatePhoto?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
+  currentUser?: CurrentUserProfile | null;
+  sentMeetupUserIds?: readonly string[];
   instants?: readonly RadarInstant[];
   instantsLoading?: boolean;
   instantsLocallyViewedIds?: ReadonlySet<string>;
@@ -303,6 +316,7 @@ interface RadarScreenProps {
     instantId: string,
     note?: string | null
   ) => Promise<{ ok: boolean; data?: ReactToRadarInstantResult; error?: string }>;
+  onSendInstantAuthorMeetupRequest?: (userId: string) => Promise<ProfileCardMeetupResult>;
   onDeleteInstant?: (instant: RadarInstant) => Promise<{ ok: boolean; error?: string }>;
   onPublishInstant?: (input: PublishRadarInstantInput) => Promise<PublishRadarInstantOutcome>;
   onRefreshInstants?: () => Promise<void> | void;
@@ -336,15 +350,21 @@ export function RadarScreen({
   onWave,
   onRewind,
   onRefreshQueue,
+  onBlockMeetupRequests,
+  onReportProfile,
+  onBlockProfile,
   onReportInappropriatePhoto,
   onDismissProximityToast,
   onClickProximityToast,
+  currentUser = null,
+  sentMeetupUserIds = [],
   instants = [],
   instantsLoading = false,
   instantsLocallyViewedIds,
   instantModalResetSignal = 0,
   onMarkInstantViewed,
   onReactToInstant,
+  onSendInstantAuthorMeetupRequest,
   onDeleteInstant,
   onPublishInstant,
   onRefreshInstants,
@@ -359,8 +379,10 @@ export function RadarScreen({
   const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
-  const [photoReportMenuOpen, setPhotoReportMenuOpen] = useState(false);
-  const [reportingPhoto, setReportingPhoto] = useState(false);
+  const [cardMenuMode, setCardMenuMode] = useState<'menu' | 'confirm_mute' | 'confirm_block' | null>(
+    null
+  );
+  const [cardMenuSubmitting, setCardMenuSubmitting] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [instantViewerState, setInstantViewerState] = useState<{
     open: boolean;
@@ -369,10 +391,11 @@ export function RadarScreen({
   const [createInstantOpen, setCreateInstantOpen] = useState(false);
   const emptyViewedSetRef = useRef<ReadonlySet<string>>(new Set());
 
-  // Immediately close any open Instant viewer or composer on deep-link navigation or location off
+  // Immediately close any open Instant viewer, composer, or action menu on deep-link navigation or location off
   useEffect(() => {
     setInstantViewerState((prev) => (prev.open ? { open: false, initialIndex: 0 } : prev));
     setCreateInstantOpen(false);
+    setCardMenuMode(null);
   }, [instantModalResetSignal, isVisible]);
 
   // Pull-to-refresh state
@@ -398,7 +421,7 @@ export function RadarScreen({
     setDragOffset({ x: 0, y: 0 });
     setIsDragging(false);
     setExitDirection(null);
-    setPhotoReportMenuOpen(false);
+    setCardMenuMode(null);
   }, [topCard?.id]);
 
   useEffect(() => {
@@ -615,16 +638,49 @@ export function RadarScreen({
     }
   };
 
-  const handleConfirmReportInappropriatePhoto = async () => {
-    if (!topCard || !onReportInappropriatePhoto || reportingPhoto || actionLockRef.current) return;
+  const handleConfirmMuteMeetupRequests = async () => {
+    if (!topCard || !onBlockMeetupRequests || cardMenuSubmitting || actionLockRef.current) return;
     actionLockRef.current = true;
     setActionBusy(true);
-    setReportingPhoto(true);
+    setCardMenuSubmitting(true);
     try {
-      await onReportInappropriatePhoto(topCard);
-      setPhotoReportMenuOpen(false);
+      const result = await onBlockMeetupRequests(topCard);
+      if (!result || result.ok) {
+        setCardMenuMode(null);
+      }
     } finally {
-      setReportingPhoto(false);
+      setCardMenuSubmitting(false);
+      actionLockRef.current = false;
+      setActionBusy(false);
+    }
+  };
+
+  const handleOpenReportFromMenu = async () => {
+    if (!topCard || cardMenuSubmitting) return;
+    setCardMenuMode(null);
+    if (onReportProfile) {
+      await onReportProfile(topCard);
+      return;
+    }
+    if (onReportInappropriatePhoto) {
+      await onReportInappropriatePhoto(topCard);
+    }
+  };
+
+  const handleConfirmBlockFromMenu = async () => {
+    if (!topCard || cardMenuSubmitting || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setActionBusy(true);
+    setCardMenuSubmitting(true);
+    try {
+      if (onBlockProfile) {
+        await onBlockProfile(topCard);
+      } else if (onReportInappropriatePhoto) {
+        await onReportInappropriatePhoto(topCard);
+      }
+      setCardMenuMode(null);
+    } finally {
+      setCardMenuSubmitting(false);
       actionLockRef.current = false;
       setActionBusy(false);
     }
@@ -890,9 +946,10 @@ export function RadarScreen({
           </div>
         )}
 
-        {/* Radar Instants ("Anlıklar") Horizontal Strip — synced with active Radar scope */}
+        {/* Radar Instants ("Anlıklar") Instagram-Style Circular Neon Strip */}
         {isVisible && !locationPermissionDenied && onPublishInstant && (
           <RadarInstantsStrip
+            currentUser={currentUser}
             instants={instants}
             loading={instantsLoading}
             radarScope={radarScope}
@@ -1138,55 +1195,30 @@ export function RadarScreen({
                   </div>
                 )}
 
-                {/* Top-Left Quick Photo Safety Action */}
-                <div
-                  className={`absolute ${
-                    topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                  } left-3.5 z-20 flex items-center gap-1.5`}
-                >
-                  {onReportInappropriatePhoto && (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        data-testid="radar-report-photo-trigger"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPhotoReportMenuOpen((prev) => !prev);
-                        }}
-                        aria-label="Uygunsuz fotoğraf bildir"
-                        title="Uygunsuz Fotoğrafı Bildir & Engelle"
-                        className="w-7 h-7 rounded-full bg-[#0b0d17]/80 hover:bg-rose-600/90 active:scale-95 border border-white/15 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <Flag className="w-3.5 h-3.5" strokeWidth={2.2} />
-                      </button>
-
-                      {photoReportMenuOpen && (
-                        <div
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => e.stopPropagation()}
-                          data-testid="radar-report-photo-menu"
-                          className="absolute left-0 top-9 w-56 rounded-2xl bg-[#0D101D]/96 border border-rose-400/35 p-2 shadow-xl animate-toast-enter"
-                        >
-                          <button
-                            type="button"
-                            disabled={reportingPhoto}
-                            data-testid="radar-report-photo-confirm"
-                            onClick={() => void handleConfirmReportInappropriatePhoto()}
-                            className="w-full min-h-[38px] px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/35 text-[11.5px] font-semibold text-rose-200 flex items-center gap-2 text-left transition-colors cursor-pointer disabled:opacity-60"
-                          >
-                            <Flag className="w-3.5 h-3.5 text-rose-400 shrink-0" strokeWidth={2.2} />
-                            <span>
-                              {reportingPhoto
-                                ? 'Bildiriliyor...'
-                                : 'Uygunsuz Fotoğrafı Bildir & Engelle'}
-                            </span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                {/* Top-Left Prominent 3-Dot Profile Safety Menu */}
+                {(onBlockMeetupRequests || onReportProfile || onBlockProfile || onReportInappropriatePhoto) && (
+                  <div
+                    className={`absolute ${
+                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
+                    } left-3.5 z-20 flex items-center`}
+                  >
+                    <button
+                      type="button"
+                      data-testid="radar-card-more-trigger"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCardMenuMode('menu');
+                      }}
+                      aria-label={`${topDisplayName} için seçenekler`}
+                      aria-haspopup="dialog"
+                      title="Seçenekler"
+                      className="w-10 h-10 rounded-full bg-black/55 hover:bg-black/75 active:scale-95 backdrop-blur-md border border-white/25 text-white shadow-[0_4px_14px_rgba(0,0,0,0.35)] flex items-center justify-center transition-all cursor-pointer"
+                    >
+                      <MoreVertical className="w-5 h-5" strokeWidth={2.4} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
 
                 {/* Top-Right Scope-Aware Location Badge (turkey -> city; near_5km -> district/city; near_500m -> neighborhood/district/city) */}
                 {topLocationLabel && (
@@ -1411,9 +1443,11 @@ export function RadarScreen({
             open={instantViewerState.open}
             instants={instants}
             initialIndex={instantViewerState.initialIndex}
+            sentMeetupUserIds={sentMeetupUserIds}
             onClose={() => setInstantViewerState({ open: false, initialIndex: 0 })}
             onMarkViewed={onMarkInstantViewed}
             onReact={onReactToInstant}
+            onSendMeetupRequest={onSendInstantAuthorMeetupRequest}
             onDelete={onDeleteInstant}
             onOpenMatchChat={(matchId, partnerName) => {
               setInstantViewerState({ open: false, initialIndex: 0 });
@@ -1427,13 +1461,233 @@ export function RadarScreen({
           <CreateRadarInstantSheet
             open={createInstantOpen}
             defaultScope={radarScope}
-            suggestedLocationLabel={liveLocationLabel}
             onClose={() => setCreateInstantOpen(false)}
             onPublish={onPublishInstant}
             onSuccessToast={onShowToast}
           />
         )}
       </Suspense>
+
+      {/* Radar Card 3-Dot Bottom Action Sheet (Mute Meetup Requests / Report / Block) */}
+      {cardMenuMode &&
+        topCard &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Profil seçenekleri"
+            data-testid="radar-card-action-sheet"
+            onClick={() => {
+              if (!cardMenuSubmitting) setCardMenuMode(null);
+            }}
+            className="fixed inset-0 z-[105] bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[400px] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200/90 dark:border-white/12 text-slate-900 dark:text-[#F8FAFC] shadow-[0_24px_64px_rgba(0,0,0,0.5)] overflow-hidden animate-toast-enter pb-[calc(env(safe-area-inset-bottom)+14px)] sm:pb-4"
+            >
+              {/* Mobile grab handle */}
+              <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+                <span className="w-10 h-1 rounded-full bg-slate-300 dark:bg-white/20" aria-hidden="true" />
+              </div>
+
+              {cardMenuMode === 'menu' && (
+                <div className="px-4 pt-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
+                        {topDisplayName}
+                      </h3>
+                      <p className="text-[11.5px] text-slate-500 dark:text-[#94A3B8]">
+                        Güvenlik ve gizlilik seçenekleri
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Kapat"
+                      onClick={() => setCardMenuMode(null)}
+                      className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.07] dark:hover:bg-white/14 text-slate-500 dark:text-[#94A3B8] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" strokeWidth={2.2} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {onBlockMeetupRequests && (
+                      <button
+                        type="button"
+                        data-testid="radar-action-mute-meetup"
+                        onClick={() => setCardMenuMode('confirm_mute')}
+                        className="w-full min-h-[58px] px-3.5 py-3 rounded-2xl bg-amber-50/80 hover:bg-amber-100/80 dark:bg-amber-500/10 dark:hover:bg-amber-500/16 border border-amber-200/90 dark:border-amber-400/30 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="w-10 h-10 rounded-xl bg-amber-500/15 dark:bg-amber-400/18 border border-amber-400/35 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+                          <BellOff className="w-4.5 h-4.5" strokeWidth={2.2} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug">
+                            Bu kullanıcıdan tanışma isteğini engelle
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-amber-200/80 leading-snug mt-0.5">
+                            Sana tanışma isteği gönderemez, istek denerse uyarı alır.
+                          </p>
+                        </div>
+                      </button>
+                    )}
+
+                    {(onReportProfile || onReportInappropriatePhoto) && (
+                      <button
+                        type="button"
+                        data-testid="radar-action-report-user"
+                        onClick={() => void handleOpenReportFromMenu()}
+                        className="w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-slate-50 hover:bg-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] border border-slate-200/85 dark:border-white/10 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="w-10 h-10 rounded-xl bg-rose-500/12 border border-rose-400/30 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                          <Flag className="w-4 h-4" strokeWidth={2.2} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug">
+                            Şikayet Et
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug mt-0.5">
+                            Uygunsuz profil veya fotoğrafı bildir
+                          </p>
+                        </div>
+                      </button>
+                    )}
+
+                    {(onBlockProfile || onReportInappropriatePhoto) && (
+                      <button
+                        type="button"
+                        data-testid="radar-action-block-user"
+                        onClick={() => setCardMenuMode('confirm_block')}
+                        className="w-full min-h-[54px] px-3.5 py-2.5 rounded-2xl bg-red-50/70 hover:bg-red-100/75 dark:bg-red-500/10 dark:hover:bg-red-500/16 border border-red-200/80 dark:border-red-400/25 flex items-center gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <span className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-400/30 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                          <UserX className="w-4 h-4" strokeWidth={2.2} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-red-700 dark:text-red-300 leading-snug">
+                            Kullanıcıyı Engelle
+                          </p>
+                          <p className="text-[11px] text-red-600/80 dark:text-red-300/75 leading-snug mt-0.5">
+                            Radarda gizle ve tüm iletişimi engelle
+                          </p>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setCardMenuMode(null)}
+                    className="w-full min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    Vazgeç
+                  </button>
+                </div>
+              )}
+
+              {cardMenuMode === 'confirm_mute' && (
+                <div data-testid="radar-confirm-mute-panel" className="px-4 pt-3.5 space-y-3.5">
+                  <div className="flex items-start gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                      <BellOff className="w-5 h-5" strokeWidth={2.2} />
+                    </span>
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">
+                        Tanışma İsteklerini Engelle
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {topDisplayName}
+                        </span>{' '}
+                        sana tanışma isteği gönderemez, istek denerse uyarı alır. İstediğin zaman
+                        Ayarlar&apos;dan bu engeli kaldırabilirsin.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={cardMenuSubmitting}
+                      onClick={() => setCardMenuMode('menu')}
+                      className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Vazgeç
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cardMenuSubmitting}
+                      data-testid="radar-confirm-mute-btn"
+                      onClick={() => void handleConfirmMuteMeetupRequests()}
+                      className="min-h-[44px] rounded-2xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {cardMenuSubmitting ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Engelleniyor...</span>
+                        </>
+                      ) : (
+                        <span>İstekleri Engelle</span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {cardMenuMode === 'confirm_block' && (
+                <div data-testid="radar-confirm-block-panel" className="px-4 pt-3.5 space-y-3.5">
+                  <div className="flex items-start gap-3">
+                    <span className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-400/35 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0 mt-0.5">
+                      <UserX className="w-5 h-5" strokeWidth={2.2} />
+                    </span>
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]">
+                        Kullanıcıyı Engelle
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {topDisplayName}
+                        </span>{' '}
+                        engellendiğinde birbirinizi radarda görmez ve iletişim kuramazsınız.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={cardMenuSubmitting}
+                      onClick={() => setCardMenuMode('menu')}
+                      className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Vazgeç
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cardMenuSubmitting}
+                      data-testid="radar-confirm-block-btn"
+                      onClick={() => void handleConfirmBlockFromMenu()}
+                      className="min-h-[44px] rounded-2xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {cardMenuSubmitting ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Engelleniyor...</span>
+                        </>
+                      ) : (
+                        <span>Kullanıcıyı Engelle</span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -1,11 +1,15 @@
 import { memo, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Briefcase,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Hand,
   Loader2,
   MapPin,
+  MessageCircle,
   Quote,
   UserX,
   X,
@@ -28,9 +32,26 @@ import { useSwipeBack } from '../hooks/useSwipeBack';
 import { IntentIcon } from './IntentIcon';
 import { UserAvatar } from './UserAvatar';
 
+export interface ProfileCardMeetupResult {
+  ok: boolean;
+  matched?: boolean;
+  matchId?: string | null;
+  alreadySent?: boolean;
+  rejectedByTarget?: boolean;
+  error?: string;
+}
+
+export interface UserProfileCardMeetupAction {
+  enabled: boolean;
+  alreadySent?: boolean;
+  onSendMeetupRequest: (userId: string) => Promise<ProfileCardMeetupResult>;
+  onOpenMatchChat?: (matchId: string | null, partnerName: string) => void;
+}
+
 export interface UserProfileCardModalProps {
   userId: string | null;
   initialProfile?: InitialUserProfilePreview;
+  meetupAction?: UserProfileCardMeetupAction;
   onClose: () => void;
 }
 
@@ -130,6 +151,7 @@ const ModalGenderBadge = memo(function ModalGenderBadge({
 export function UserProfileCardModal({
   userId,
   initialProfile,
+  meetupAction,
   onClose,
 }: UserProfileCardModalProps) {
   const isOpen = Boolean(userId);
@@ -137,8 +159,16 @@ export function UserProfileCardModal({
   const [hydrating, setHydrating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [meetupSending, setMeetupSending] = useState(false);
+  const [meetupSentLocally, setMeetupSentLocally] = useState(false);
+  const [meetupError, setMeetupError] = useState<string | null>(null);
+  const [meetupMatch, setMeetupMatch] = useState<{
+    matchId: string | null;
+    partnerName: string;
+  } | null>(null);
 
   const requestSeqRef = useRef(0);
+  const meetupLockRef = useRef(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const initialPreviewRef = useRef<InitialUserProfilePreview | undefined>(initialProfile);
   initialPreviewRef.current = initialProfile;
@@ -172,6 +202,12 @@ export function UserProfileCardModal({
 
   // Hydrate profile strictly via RLS-safe `get_public_profiles` RPC with 60s TTL cache
   useEffect(() => {
+    setMeetupSending(false);
+    setMeetupSentLocally(false);
+    setMeetupError(null);
+    setMeetupMatch(null);
+    meetupLockRef.current = false;
+
     if (!userId) {
       requestSeqRef.current += 1;
       setProfile(null);
@@ -268,6 +304,34 @@ export function UserProfileCardModal({
       } else if (relX > rect.width * 0.58) {
         handleNextPhoto();
       }
+    }
+  };
+
+  const handleSendMeetupClick = async () => {
+    if (!userId || !meetupAction?.enabled || meetupLockRef.current) return;
+    if (meetupAction.alreadySent || meetupSentLocally || meetupMatch) return;
+
+    meetupLockRef.current = true;
+    setMeetupSending(true);
+    setMeetupError(null);
+
+    try {
+      const res = await meetupAction.onSendMeetupRequest(userId);
+      if (!res.ok) {
+        setMeetupError(res.error ?? 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.');
+        return;
+      }
+
+      setMeetupSentLocally(true);
+      if (res.matched) {
+        setMeetupMatch({
+          matchId: res.matchId ?? null,
+          partnerName: profile?.displayName ?? initialProfile?.displayName ?? 'Kullanıcı',
+        });
+      }
+    } finally {
+      meetupLockRef.current = false;
+      setMeetupSending(false);
     }
   };
 
@@ -618,6 +682,84 @@ export function UserProfileCardModal({
                   </div>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Optional Bottom Meetup CTA Footer (used when opened from Instant Viewer) */}
+        {meetupAction?.enabled && profile && !errorMessage && (
+          <div
+            data-testid="user-profile-modal-meetup-footer"
+            className="shrink-0 px-4 py-3.5 bg-white dark:bg-[#0F1115] border-t border-slate-200 dark:border-white/10 space-y-2"
+          >
+            {meetupError && (
+              <div
+                role="alert"
+                data-testid="user-profile-modal-meetup-error"
+                className="flex items-start gap-2 text-xs font-semibold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/15 border border-amber-300/90 dark:border-amber-400/35 rounded-xl px-3 py-2.5 text-left leading-snug"
+              >
+                <AlertTriangle
+                  className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5"
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                />
+                <span>{meetupError}</span>
+              </div>
+            )}
+
+            {meetupMatch ? (
+              <div
+                data-testid="user-profile-modal-match-banner"
+                className="space-y-2.5 text-center"
+              >
+                <p className="text-xs font-bold text-[#10B981]">
+                  Karşılıklı eşleşme! {meetupMatch.partnerName} ile sohbete başlayabilirsin.
+                </p>
+                <button
+                  type="button"
+                  data-testid="user-profile-modal-open-chat-btn"
+                  onClick={() => {
+                    const targetMatchId = meetupMatch.matchId;
+                    const partnerName = meetupMatch.partnerName;
+                    onClose();
+                    meetupAction.onOpenMatchChat?.(targetMatchId, partnerName);
+                  }}
+                  className="w-full min-h-[48px] rounded-2xl bg-[#10B981] hover:bg-emerald-400 active:scale-[0.99] text-[#052319] text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />
+                  <span>Sohbeti Aç</span>
+                </button>
+              </div>
+            ) : meetupAction.alreadySent || meetupSentLocally ? (
+              <button
+                type="button"
+                disabled
+                data-testid="user-profile-modal-meetup-sent-btn"
+                className="w-full min-h-[48px] rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-not-allowed"
+              >
+                <Check className="w-4 h-4" strokeWidth={2.5} aria-hidden="true" />
+                <span>İstek Gönderildi</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={meetupSending}
+                data-testid="user-profile-modal-meetup-btn"
+                onClick={() => void handleSendMeetupClick()}
+                className="w-full min-h-[48px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] disabled:opacity-65 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                {meetupSending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.4} aria-hidden="true" />
+                    <span>Gönderiliyor...</span>
+                  </>
+                ) : (
+                  <>
+                    <Hand className="w-4 h-4" strokeWidth={2.3} aria-hidden="true" />
+                    <span>Tanışmak İstiyorum</span>
+                  </>
+                )}
+              </button>
             )}
           </div>
         )}

@@ -26,6 +26,11 @@ import {
 } from './complianceService';
 import { MATCH_TTL_MS } from './radarService';
 import {
+  isMeetupRequestRejectedErrorText,
+  parseMeetupRequestRpcPayload,
+  resolveMeetupRequestRejectedMessage,
+} from '../utils/meetupRequestProtection';
+import {
   computeAdultAgeFromBirthDate,
   isBlindZoneError,
   isLocationRpcThrottled,
@@ -1304,6 +1309,7 @@ export async function swipeUserRpc(params: {
   matched: boolean;
   matchId?: string;
   limitReached?: boolean;
+  rejectedByTarget?: boolean;
   error?: string;
 }> {
   const targetUuid = toSupabaseUuid(params.targetId);
@@ -1318,6 +1324,14 @@ export async function swipeUserRpc(params: {
     });
 
     if (error) {
+      if (isMeetupRequestRejectedErrorText(error)) {
+        return {
+          ok: false,
+          matched: false,
+          rejectedByTarget: true,
+          error: resolveMeetupRequestRejectedMessage(error.message),
+        };
+      }
       return {
         ok: false,
         matched: false,
@@ -1325,42 +1339,52 @@ export async function swipeUserRpc(params: {
       };
     }
 
-    const payload = (Array.isArray(data) ? data[0] : data) as
-      | {
-          matched?: boolean;
-          match_id?: string;
-          status?: string;
-          message?: string;
-          success?: boolean;
-        }
-      | null
-      | undefined;
+    const parsed = parseMeetupRequestRpcPayload(data);
 
-    if (payload?.status === 'limit_reached') {
+    if (parsed.isRejected) {
+      return {
+        ok: false,
+        matched: false,
+        rejectedByTarget: true,
+        error: resolveMeetupRequestRejectedMessage(parsed.message),
+      };
+    }
+
+    if (parsed.isLimitReached) {
       return {
         ok: false,
         matched: false,
         limitReached: true,
         error:
-          payload.message?.trim() ||
+          parsed.message ||
           'Günlük etkileşim limitine ulaştın. Yarın tekrar deneyebilirsin.',
       };
     }
 
-    if (payload?.success === false) {
+    if (parsed.isFailure) {
       return {
         ok: false,
         matched: false,
-        error: payload.message?.trim() || 'İşlem tamamlanamadı. Lütfen tekrar dene.',
+        error: parsed.message || 'İşlem tamamlanamadı. Lütfen tekrar dene.',
       };
     }
 
     return {
       ok: true,
-      matched: Boolean(payload?.matched),
-      matchId: payload?.match_id ? String(payload.match_id) : undefined,
+      matched: parsed.matched,
+      matchId: parsed.matchId,
     };
   } catch (err) {
+    if (isMeetupRequestRejectedErrorText(err)) {
+      return {
+        ok: false,
+        matched: false,
+        rejectedByTarget: true,
+        error: resolveMeetupRequestRejectedMessage(
+          err instanceof Error ? err.message : undefined
+        ),
+      };
+    }
     return {
       ok: false,
       matched: false,
@@ -1377,6 +1401,7 @@ export async function sendInteractionRpc(params: {
   matched: boolean;
   matchId?: string;
   limitReached?: boolean;
+  rejectedByTarget?: boolean;
   error?: string;
 }> {
   const targetUuid = toSupabaseUuid(params.targetId);
@@ -1391,6 +1416,14 @@ export async function sendInteractionRpc(params: {
     });
 
     if (error) {
+      if (isMeetupRequestRejectedErrorText(error)) {
+        return {
+          ok: false,
+          matched: false,
+          rejectedByTarget: true,
+          error: resolveMeetupRequestRejectedMessage(error.message),
+        };
+      }
       return {
         ok: false,
         matched: false,
@@ -1398,42 +1431,52 @@ export async function sendInteractionRpc(params: {
       };
     }
 
-    const payload = (Array.isArray(data) ? data[0] : data) as
-      | {
-          status?: string;
-          matched?: boolean;
-          match_id?: string;
-          message?: string;
-          success?: boolean;
-        }
-      | null
-      | undefined;
+    const parsed = parseMeetupRequestRpcPayload(data);
 
-    if (payload?.status === 'limit_reached') {
+    if (parsed.isRejected) {
+      return {
+        ok: false,
+        matched: false,
+        rejectedByTarget: true,
+        error: resolveMeetupRequestRejectedMessage(parsed.message),
+      };
+    }
+
+    if (parsed.isLimitReached) {
       return {
         ok: false,
         matched: false,
         limitReached: true,
         error:
-          payload.message?.trim() ||
+          parsed.message ||
           'Günlük etkileşim limitine ulaştın. Yarın tekrar deneyebilirsin.',
       };
     }
 
-    if (payload?.success === false) {
+    if (parsed.isFailure) {
       return {
         ok: false,
         matched: false,
-        error: payload.message?.trim() || 'Etkileşim gönderilemedi. Lütfen tekrar dene.',
+        error: parsed.message || 'Etkileşim gönderilemedi. Lütfen tekrar dene.',
       };
     }
 
     return {
       ok: true,
-      matched: Boolean(payload?.matched || payload?.status === 'matched'),
-      matchId: payload?.match_id ? String(payload.match_id) : undefined,
+      matched: parsed.matched,
+      matchId: parsed.matchId,
     };
   } catch (err) {
+    if (isMeetupRequestRejectedErrorText(err)) {
+      return {
+        ok: false,
+        matched: false,
+        rejectedByTarget: true,
+        error: resolveMeetupRequestRejectedMessage(
+          err instanceof Error ? err.message : undefined
+        ),
+      };
+    }
     return {
       ok: false,
       matched: false,
@@ -1442,9 +1485,15 @@ export async function sendInteractionRpc(params: {
   }
 }
 
-export async function sendMeetupRequestRpc(
-  targetId: string
-): Promise<{ ok: boolean; limitReached?: boolean; error?: string }> {
+export async function sendMeetupRequestRpc(targetId: string): Promise<{
+  ok: boolean;
+  matched?: boolean;
+  matchId?: string;
+  alreadySent?: boolean;
+  limitReached?: boolean;
+  rejectedByTarget?: boolean;
+  error?: string;
+}> {
   const targetUuid = toSupabaseUuid(targetId);
   if (!targetUuid) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
 
@@ -1453,35 +1502,125 @@ export async function sendMeetupRequestRpc(
       p_target_id: targetUuid,
     });
     if (error) {
+      if (isMeetupRequestRejectedErrorText(error)) {
+        return {
+          ok: false,
+          rejectedByTarget: true,
+          error: resolveMeetupRequestRejectedMessage(error.message),
+        };
+      }
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('already') || msg.includes('zaten') || msg.includes('duplicate')) {
+        return { ok: true, alreadySent: true };
+      }
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
       };
     }
-    const payload = (Array.isArray(data) ? data[0] : data) as
-      | { status?: string; success?: boolean; message?: string }
-      | null
-      | undefined;
-    if (payload?.status === 'limit_reached') {
+
+    const parsed = parseMeetupRequestRpcPayload(data);
+
+    if (parsed.isRejected) {
+      return {
+        ok: false,
+        rejectedByTarget: true,
+        error: resolveMeetupRequestRejectedMessage(parsed.message),
+      };
+    }
+    if (parsed.isLimitReached) {
       return {
         ok: false,
         limitReached: true,
         error:
-          payload.message?.trim() ||
+          parsed.message ||
           'Günlük tanışma isteği limitine ulaştın. Yarın tekrar deneyebilirsin.',
       };
     }
-    if (payload?.success === false) {
+    if (parsed.isAlreadySent) {
       return {
-        ok: false,
-        error: payload.message?.trim() || 'Tanışma isteği gönderilemedi.',
+        ok: true,
+        alreadySent: true,
+        matched: parsed.matched,
+        matchId: parsed.matchId,
       };
     }
+    if (parsed.isFailure) {
+      return {
+        ok: false,
+        error: parsed.message || 'Tanışma isteği gönderilemedi.',
+      };
+    }
+    return {
+      ok: true,
+      matched: parsed.matched,
+      matchId: parsed.matchId,
+    };
+  } catch (err) {
+    if (isMeetupRequestRejectedErrorText(err)) {
+      return {
+        ok: false,
+        rejectedByTarget: true,
+        error: resolveMeetupRequestRejectedMessage(
+          err instanceof Error ? err.message : undefined
+        ),
+      };
+    }
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
+    };
+  }
+}
+
+/**
+ * Blocks future meetup requests from a specific user via the hardened
+ * `SECURITY DEFINER` RPC `block_meetup_requests_from_user({ p_target_user_id })`.
+ */
+export async function blockMeetupRequestsFromUserRpc(
+  targetUserId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const targetUuid = toSupabaseUuid(targetUserId);
+  if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği bulunamadı.' };
+
+  try {
+    const { data, error } = await supabase.rpc('block_meetup_requests_from_user', {
+      p_target_user_id: targetUuid,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(
+          error,
+          'Tanışma istekleri engellenemedi. Lütfen tekrar dene.'
+        ),
+      };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    const payload =
+      row && typeof row === 'object'
+        ? (row as { ok?: boolean; success?: boolean; message?: string })
+        : null;
+
+    if (payload?.ok === false || payload?.success === false) {
+      return {
+        ok: false,
+        error:
+          payload.message?.trim() ||
+          'Tanışma istekleri engellenemedi. Lütfen tekrar dene.',
+      };
+    }
+
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error: extractTurkishRpcError(err, 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
+      error: extractTurkishRpcError(
+        err,
+        'Tanışma istekleri engellenemedi. Lütfen tekrar dene.'
+      ),
     };
   }
 }
@@ -1507,6 +1646,99 @@ export async function muteMeetupRequesterRpc(
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'İstek kapatılamadı. Lütfen tekrar dene.'),
+    };
+  }
+}
+
+/**
+ * Fetches users whose meetup requests have been blocked/muted by the current user
+ * from `public.meetup_request_rejections` (`rejector_id = currentUserId`) and
+ * enriches display names and avatars via `fetchPublicProfilesRpc`.
+ */
+export async function fetchMutedMeetupRequestersFromSupabase(
+  userId: string
+): Promise<BlockedUserRecord[] | null> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('meetup_request_rejections')
+      .select('rejected_sender_id, created_at')
+      .eq('rejector_id', supabaseUserId)
+      .order('created_at', { ascending: false });
+
+    if (error || !Array.isArray(data)) return null;
+
+    const orderedRows: Array<{ id: string; createdAt: string | null }> = [];
+    const seen = new Set<string>();
+    for (const row of data as Array<{
+      rejected_sender_id?: string | null;
+      created_at?: string | null;
+    }>) {
+      const senderId =
+        typeof row.rejected_sender_id === 'string' ? row.rejected_sender_id.trim() : '';
+      if (!senderId || seen.has(senderId)) continue;
+      seen.add(senderId);
+      orderedRows.push({ id: senderId, createdAt: row.created_at ?? null });
+    }
+
+    if (orderedRows.length === 0) return [];
+
+    const profileMap = await fetchPublicProfilesRpc(orderedRows.map((r) => r.id));
+    return orderedRows.map(({ id, createdAt }) => {
+      const profile = profileMap.get(id) ?? null;
+      const photos = sanitizeProfilePhotoUrls(profile?.photos, profile?.avatar_url, 1);
+      return {
+        id,
+        displayName: resolveBlockedUserDisplayName(profile),
+        avatarUrl: resolveAvatarUrl(photos[0] ?? profile?.avatar_url),
+        areaLabel: '',
+        createdAt,
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes a user from `public.meetup_request_rejections` so they can send
+ * meetup requests to the current user again (`rejector_id = rejectorId`).
+ */
+export async function unmuteMeetupRequesterInSupabase(
+  rejectorId: string,
+  rejectedSenderId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const rejectorUuid = toSupabaseUuid(rejectorId);
+  const senderUuid = toSupabaseUuid(rejectedSenderId);
+  if (!rejectorUuid || !senderUuid) {
+    return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  }
+
+  try {
+    const { error } = await supabase
+      .from('meetup_request_rejections')
+      .delete()
+      .eq('rejector_id', rejectorUuid)
+      .eq('rejected_sender_id', senderUuid);
+    if (error) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(
+          error,
+          'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.'
+        ),
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractTurkishRpcError(
+        err,
+        'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.'
+      ),
     };
   }
 }

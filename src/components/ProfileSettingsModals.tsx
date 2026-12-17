@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  BellOff,
   Building2,
   CheckCircle2,
   Clock,
@@ -70,9 +71,11 @@ interface ProfileSettingsModalsProps {
   displayName: string;
   accountEmail: string;
   blockedUsers: BlockedUserSummary[];
+  mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   onClose: () => void;
   onUnblockUser: (profileId: string) => void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
@@ -88,9 +91,11 @@ export function ProfileSettingsModals({
   displayName: _displayName,
   accountEmail,
   blockedUsers,
+  mutedMeetupRequesters = [],
   notificationPrefs,
   onClose,
   onUnblockUser,
+  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onOpenEditProfile: _onOpenEditProfile,
   hasPassword = true,
@@ -237,6 +242,7 @@ export function ProfileSettingsModals({
 
   const modalTitle: Record<Exclude<ProfileSettingsModalId, null>, string> = {
     blocked: 'Engellenen Kullanıcılar',
+    muted_requests: 'Tanışma İsteği Engellenenler',
     password: hasPassword ? 'Şifre Değiştir' : 'Şifre Oluştur',
     notifications: 'Bildirim Ayarları',
     help: 'Yardım ve Destek',
@@ -329,6 +335,64 @@ export function ProfileSettingsModals({
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </>
+          )}
+
+          {activeModal === 'muted_requests' && (
+            <>
+              {mutedMeetupRequesters.length === 0 ? (
+                <div className="py-8 text-center space-y-2.5">
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/25 flex items-center justify-center">
+                    <BellOff className="w-5 h-5 text-amber-600 dark:text-amber-300" strokeWidth={2} />
+                  </div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                    Tanışma isteği engellenen kişi yok
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[268px] mx-auto leading-relaxed">
+                    Radardan veya bildirimlerden tanışma isteklerini engellediğin kişiler burada
+                    listelenir. İstediğin zaman engeli kaldırabilirsin.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
+                  {mutedMeetupRequesters.map((person) => (
+                    <div
+                      key={person.id}
+                      data-testid={`muted-requester-row-${person.id}`}
+                      className="px-3.5 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]">
+                          <UserAvatar
+                            src={person.avatarUrl}
+                            alt={person.displayName}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p
+                            data-testid="muted-requester-display-name"
+                            className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
+                          >
+                            {person.displayName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                            Tanışma isteği gönderemez
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`unmute-requester-btn-${person.id}`}
+                        onClick={() => void onUnmuteMeetupRequester?.(person.id)}
+                        className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                      >
+                        Engeli Kaldır
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </>

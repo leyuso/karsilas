@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCircularInstantStripEntries,
   buildOptimisticRadarInstant,
   filterAndOrderRadarInstants,
   formatInstantLocationMeta,
@@ -8,6 +9,7 @@ import {
   formatInstantRoundedDistance,
   getInstantCardShortName,
   isInstantViewedByMe,
+  mergeInstantWithPublicProfile,
   replaceOptimisticInstant,
   rollbackOptimisticInstant,
 } from './radarInstantUi';
@@ -190,5 +192,98 @@ describe('radarInstantUi — Formatting, Privacy, Blocking & Optimistic State', 
       rolledBack.map((i) => i.id),
       ['existing-1']
     );
+  });
+
+  test('groups instants into Instagram-style circular strip entries with own story separate and unviewed authors first', () => {
+    const items: RadarInstant[] = [
+      makeInstant({
+        id: 'mine-1',
+        userId: '99999999-9999-4999-8999-999999999999',
+        isMine: true,
+        isLiveCapture: true,
+      }),
+      makeInstant({
+        id: 'u1-viewed',
+        userId: '11111111-1111-4111-8111-111111111111',
+        authorName: 'Selin Kaya',
+        hasViewed: true,
+        isLiveCapture: false,
+      }),
+      makeInstant({
+        id: 'u2-unviewed',
+        userId: '22222222-2222-4222-8222-222222222222',
+        authorName: 'Emre Demir',
+        hasViewed: false,
+        isLiveCapture: true,
+      }),
+      makeInstant({
+        id: 'u1-unviewed-second',
+        userId: '11111111-1111-4111-8111-111111111111',
+        authorName: 'Selin Kaya',
+        hasViewed: false,
+        isLiveCapture: false,
+      }),
+    ];
+
+    const strip = buildCircularInstantStripEntries(items);
+    assert.equal(strip.own.hasActive, true);
+    assert.equal(strip.own.firstIndex, 0);
+    assert.equal(strip.own.count, 1);
+    assert.equal(strip.own.isLiveCapture, true);
+
+    assert.equal(strip.others.length, 2);
+    // Both users now have unviewed instants; Emre's first unviewed is index 2, Selin's jumps to her first unviewed at index 3
+    assert.equal(strip.others[0].shortName, 'Emre');
+    assert.equal(strip.others[0].hasUnviewed, true);
+    assert.equal(strip.others[0].isLiveCapture, true);
+    assert.equal(strip.others[0].firstIndex, 2);
+
+    assert.equal(strip.others[1].shortName, 'Selin');
+    assert.equal(strip.others[1].hasUnviewed, true);
+    assert.equal(strip.others[1].firstIndex, 3);
+    assert.equal(strip.others[1].count, 2);
+
+    // Once Selin's second instant is also locally viewed, she moves after Emre with hasUnviewed = false
+    const afterViewingSelin = buildCircularInstantStripEntries(
+      items,
+      new Set(['u1-unviewed-second'])
+    );
+    assert.equal(afterViewingSelin.others[0].shortName, 'Emre');
+    assert.equal(afterViewingSelin.others[0].hasUnviewed, true);
+    assert.equal(afterViewingSelin.others[1].shortName, 'Selin');
+    assert.equal(afterViewingSelin.others[1].hasUnviewed, false);
+  });
+
+  test('enriches missing authorAvatarUrl on RadarInstant from get_public_profiles patch without overwriting valid existing values', () => {
+    const raw = makeInstant({
+      authorName: 'Kullanıcı',
+      authorAvatarUrl: null,
+      authorAvatarId: null,
+      authorAge: undefined,
+    });
+    const enriched = mergeInstantWithPublicProfile(raw, {
+      displayName: 'Deniz Ak',
+      avatarUrl: 'https://cdn.example.com/deniz.jpg',
+      avatarId: 'preset_woman_2',
+      age: 25,
+      gender: 'female',
+    });
+
+    assert.equal(enriched.authorName, 'Deniz Ak');
+    assert.equal(enriched.authorAvatarUrl, 'https://cdn.example.com/deniz.jpg');
+    assert.equal(enriched.authorAvatarId, 'preset_woman_2');
+    assert.equal(enriched.authorAge, 25);
+
+    // Existing valid photo is preserved
+    const alreadyHasPhoto = makeInstant({
+      authorName: 'Mert',
+      authorAvatarUrl: 'https://cdn.example.com/mert.jpg',
+    });
+    const merged = mergeInstantWithPublicProfile(alreadyHasPhoto, {
+      displayName: 'Other Name',
+      avatarUrl: 'https://cdn.example.com/other.jpg',
+    });
+    assert.equal(merged.authorName, 'Mert');
+    assert.equal(merged.authorAvatarUrl, 'https://cdn.example.com/mert.jpg');
   });
 });

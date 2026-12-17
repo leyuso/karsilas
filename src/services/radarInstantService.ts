@@ -4,6 +4,7 @@ import type {
   DeleteRadarInstantInput,
   DeleteRadarInstantResult,
   GetRadarInstantsInput,
+  InstantTextOverlayOptions,
   MarkRadarInstantViewedResult,
   ProcessedRadarInstantImage,
   RadarInstant,
@@ -15,6 +16,11 @@ import type {
   UploadRadarInstantPhotoResult,
 } from '../types/radarInstant';
 import { normalizeProfileGender, parseNumericField } from './radarDiscoveryService';
+import {
+  isMeetupRequestRejectedErrorText,
+  parseMeetupRequestRpcPayload,
+  resolveMeetupRequestRejectedMessage,
+} from '../utils/meetupRequestProtection';
 import { toSupabaseUuid } from '../utils/userId';
 
 export const INSTANT_PHOTOS_BUCKET = 'instant-photos';
@@ -26,9 +32,12 @@ export const MAX_INSTANT_LOCATION_LABEL_LENGTH = 80;
 export const MAX_INSTANT_REACTION_NOTE_LENGTH = 100;
 
 export const INSTANT_IMAGE_MAX_DIMENSION = 1080;
-export const INSTANT_IMAGE_TARGET_MAX_BYTES = 500 * 1024; // ~300–500 KB target ceiling
+export const INSTANT_IMAGE_TARGET_MAX_BYTES = 220 * 1024; // ~100–220 KB lightweight ceiling
 export const INSTANT_IMAGE_MAX_INPUT_BYTES = 20 * 1024 * 1024; // 20 MB input safety limit
-export const INSTANT_JPEG_QUALITY_STEPS = [0.84, 0.76, 0.68, 0.58, 0.48] as const;
+export const INSTANT_JPEG_QUALITY_STEPS = [0.72, 0.66, 0.62, 0.58] as const;
+
+export const INSTANT_OVERLAY_MIN_Y_PERCENT = 0.16;
+export const INSTANT_OVERLAY_MAX_Y_PERCENT = 0.84;
 
 export const SAFE_INSTANT_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
 const IMAGE_EXTENSION_RE = /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i;
@@ -417,6 +426,11 @@ export function normalizeRadarInstantRpcError(
     return 'Geçersiz fotoğraf bağlantısı. Lütfen fotoğrafı yeniden seçip dene.';
   }
 
+  // Muted / rejected meetup requests (must run before generic blocked check)
+  if (isMeetupRequestRejectedErrorText(msg)) {
+    return resolveMeetupRequestRejectedMessage(msg);
+  }
+
   // Frozen / blocked / self reaction
   if (lower.includes('frozen') || lower.includes('dondur')) {
     return 'Hesabın şu an dondurulmuş durumda.';
@@ -543,12 +557,244 @@ export function mapRawRadarInstantRow(
 }
 
 /**
- * Resizes an image on an offscreen HTML5 `<canvas>` to max 1080px longest side and encodes
- * as JPEG (~300–500 KB), automatically stripping EXIF GPS metadata.
+ * Clamps vertical text-overlay ratio to safe viewport bounds so burned-in text never collides
+ * with the top author/progress bar or bottom reaction bar inside the Instant Viewer.
+ */
+export function clampInstantOverlayYPercent(rawY: number): number {
+  if (!Number.isFinite(rawY)) return 0.5;
+  return Math.max(INSTANT_OVERLAY_MIN_Y_PERCENT, Math.min(INSTANT_OVERLAY_MAX_Y_PERCENT, rawY));
+}
+
+/**
+ * Pure text line-wrapping helper for overlay text (respects explicit newlines and max chars/line).
+ */
+export function wrapInstantOverlayText(rawText: string, maxCharsPerLine = 24): string[] {
+  const cleaned = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, '')
+    .trim()
+    .slice(0, MAX_INSTANT_CAPTION_LENGTH);
+
+  if (!cleaned) return [];
+
+  const safeLimit = Math.max(8, Math.floor(maxCharsPerLine));
+  const paragraphs = cleaned.split('\n');
+  const lines: string[] = [];
+
+  for (const paragraph of paragraphs) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) continue;
+
+    let current = '';
+    for (const word of words) {
+      if (!current) {
+        if (word.length <= safeLimit) {
+          current = word;
+        } else {
+          // Break exceptionally long unbroken words cleanly
+          for (let i = 0; i < word.length; i += safeLimit) {
+            const chunk = word.slice(i, i + safeLimit);
+            if (i + safeLimit < word.length) {
+              lines.push(chunk);
+            } else {
+              current = chunk;
+            }
+          }
+        }
+      } else if (`${current} ${word}`.length <= safeLimit) {
+        current = `${current} ${word}`;
+      } else {
+        lines.push(current);
+        if (word.length <= safeLimit) {
+          current = word;
+        } else {
+          current = '';
+          for (let i = 0; i < word.length; i += safeLimit) {
+            const chunk = word.slice(i, i + safeLimit);
+            if (i + safeLimit < word.length) {
+              lines.push(chunk);
+            } else {
+              current = chunk;
+            }
+          }
+        }
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  return lines.slice(0, 6);
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number
+): void {
+  const r = Math.min(radius, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function wrapCanvasLinesByWidth(
+  ctx: CanvasRenderingContext2D,
+  rawText: string,
+  maxWidthPx: number
+): string[] {
+  const cleaned = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, '')
+    .trim()
+    .slice(0, MAX_INSTANT_CAPTION_LENGTH);
+
+  if (!cleaned) return [];
+
+  const paragraphs = cleaned.split('\n');
+  const lines: string[] = [];
+
+  for (const paragraph of paragraphs) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) continue;
+
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidthPx) {
+        current = candidate;
+      } else if (current) {
+        lines.push(current);
+        current = word;
+      } else {
+        // Word wider than maxWidthPx -> slice by chars
+        let piece = '';
+        for (const ch of word) {
+          if (ctx.measureText(piece + ch).width <= maxWidthPx || !piece) {
+            piece += ch;
+          } else {
+            lines.push(piece);
+            piece = ch;
+          }
+        }
+        current = piece;
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  return lines.slice(0, 6);
+}
+
+/**
+ * Burns Instagram-story-style overlay text directly onto the `<canvas>` before JPEG upload
+ * so it looks identical on iOS, Android, and Web without duplicating bottom captions.
+ */
+export function drawInstantTextOverlayOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  overlay: InstantTextOverlayOptions
+): void {
+  const trimmed = overlay.text.trim();
+  if (!trimmed) return;
+
+  const minSide = Math.min(width, height);
+  const fontSize = Math.round(Math.max(24, Math.min(54, minSide * 0.058)));
+  const lineHeight = Math.round(fontSize * 1.28);
+  const maxTextWidth = Math.round(width * 0.82);
+
+  ctx.save();
+  ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const lines = wrapCanvasLinesByWidth(ctx, trimmed, maxTextWidth);
+  if (lines.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const totalTextHeight = lines.length * lineHeight;
+  const maxMeasuredLineWidth = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  const clampedY = clampInstantOverlayYPercent(overlay.yPercent);
+  const centerX = width / 2;
+  const centerY = Math.round(height * clampedY);
+  const firstLineY = centerY - totalTextHeight / 2 + lineHeight / 2;
+
+  if (overlay.style === 'dark_pill' || overlay.style === 'neon_emerald') {
+    const padX = Math.round(fontSize * 0.65);
+    const padY = Math.round(fontSize * 0.42);
+    const boxW = Math.min(width * 0.9, maxMeasuredLineWidth + padX * 2);
+    const boxH = totalTextHeight + padY * 2;
+    const boxX = centerX - boxW / 2;
+    const boxY = centerY - boxH / 2;
+    const radius = Math.round(fontSize * 0.55);
+
+    if (overlay.style === 'dark_pill') {
+      ctx.fillStyle = 'rgba(15, 17, 21, 0.78)';
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.05));
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, firstLineY + idx * lineHeight);
+      });
+    } else {
+      ctx.shadowColor = 'rgba(16, 185, 129, 0.45)';
+      ctx.shadowBlur = Math.round(fontSize * 0.5);
+      ctx.fillStyle = '#10B981';
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
+      ctx.fill();
+
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#052319';
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, firstLineY + idx * lineHeight);
+      });
+    }
+  } else {
+    // Clean white text with crisp drop shadow + subtle outline for legibility on bright backgrounds
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = Math.round(fontSize * 0.35);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = Math.max(2, Math.round(fontSize * 0.08));
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.09));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.fillStyle = '#FFFFFF';
+
+    lines.forEach((line, idx) => {
+      const y = firstLineY + idx * lineHeight;
+      ctx.strokeText(line, centerX, y);
+      ctx.fillText(line, centerX, y);
+    });
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Resizes an image on an offscreen HTML5 `<canvas>` to max 1080px longest side (never upscaling),
+ * optionally burns in on-photo story text, and compresses strongly as JPEG (`0.72` -> `0.58`,
+ * targeting <= 220 KB) while stripping all EXIF GPS metadata.
  * Compatible with iOS Safari PWA and Android Chrome.
  */
 export async function processRadarInstantImage(
-  file: File | Blob
+  file: File | Blob,
+  options?: {
+    textOverlay?: InstantTextOverlayOptions | null;
+  }
 ): Promise<ProcessedRadarInstantImage> {
   const fileMeta = {
     type: file.type,
@@ -590,9 +836,13 @@ export async function processRadarInstantImage(
     }
 
     // Re-encoding on canvas strips all EXIF metadata (including GPS coordinates)
-    ctx.fillStyle = '#070913';
+    ctx.fillStyle = '#0F1115';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
+
+    if (options?.textOverlay && options.textOverlay.text.trim()) {
+      drawInstantTextOverlayOnCanvas(ctx, width, height, options.textOverlay);
+    }
 
     const encodeAtQuality = (quality: number): Promise<Blob> =>
       new Promise<Blob>((resolve, reject) => {
@@ -664,6 +914,7 @@ export async function uploadRadarInstantPhoto(
   file: File | Blob,
   options?: {
     userId?: string | null;
+    textOverlay?: InstantTextOverlayOptions | null;
     skipProcessing?: boolean;
     client?: RadarInstantRpcClientLike;
     filenameOverride?: string;
@@ -690,7 +941,9 @@ export async function uploadRadarInstantPhoto(
       }
       uploadBlob = file;
     } else {
-      const processed = await processRadarInstantImage(file);
+      const processed = await processRadarInstantImage(file, {
+        textOverlay: options?.textOverlay ?? null,
+      });
       uploadBlob = processed.blob;
       width = processed.width;
       height = processed.height;
@@ -1034,18 +1287,34 @@ export async function reactToRadarInstant(
       };
     }
 
-    const row = Array.isArray(data) ? data[0] : data;
-    const record = row && typeof row === 'object' ? (row as Record<string, unknown>) : null;
+    const parsed = parseMeetupRequestRpcPayload(data);
+    if (parsed.isRejected) {
+      return {
+        ok: false,
+        error: resolveMeetupRequestRejectedMessage(parsed.message),
+      };
+    }
+    if (parsed.isLimitReached) {
+      return {
+        ok: false,
+        error:
+          parsed.message ||
+          'Günlük tanışma isteği limitine ulaştın. Yarın tekrar deneyebilirsin.',
+      };
+    }
+    if (parsed.isFailure) {
+      return {
+        ok: false,
+        error: parsed.message || 'Anlığa tepki gönderilemedi. Lütfen tekrar dene.',
+      };
+    }
 
     return {
       ok: true,
       data: {
         instantId: cleanId,
-        matched: Boolean(record?.matched ?? record?.is_match),
-        matchId:
-          typeof (record?.match_id ?? record?.matchId) === 'string'
-            ? String(record?.match_id ?? record?.matchId)
-            : null,
+        matched: parsed.matched,
+        matchId: parsed.matchId ?? null,
         raw: data,
       },
     };

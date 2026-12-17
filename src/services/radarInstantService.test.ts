@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  INSTANT_IMAGE_TARGET_MAX_BYTES,
+  INSTANT_JPEG_QUALITY_STEPS,
   INSTANT_PHOTOS_BUCKET,
   MAX_INSTANT_CAPTION_LENGTH,
   MAX_INSTANT_LOCATION_LABEL_LENGTH,
   MAX_INSTANT_REACTION_NOTE_LENGTH,
   RADAR_INSTANT_PUBLIC_URL_BASE,
   SAFE_INSTANT_FILENAME_RE,
+  clampInstantOverlayYPercent,
   computeInstantConstrainedDimensions,
   containsRawCoordinates,
   createRadarInstant,
@@ -28,6 +31,7 @@ import {
   stripQueryFromUrl,
   uploadRadarInstantPhoto,
   validateRadarInstantImageFile,
+  wrapInstantOverlayText,
   type RadarInstantRpcClientLike,
 } from './radarInstantService';
 
@@ -159,6 +163,26 @@ test('computeInstantConstrainedDimensions caps longest side at 1080px while pres
   assert.deepEqual(computeInstantConstrainedDimensions(4032, 3024), { width: 1080, height: 810 });
   assert.deepEqual(computeInstantConstrainedDimensions(1200, 2400), { width: 540, height: 1080 });
   assert.deepEqual(computeInstantConstrainedDimensions(800, 600), { width: 800, height: 600 });
+});
+
+test('strong compression constants target <= 220KB with 0.72->0.58 quality ladder and overlay helpers clamp/wrap cleanly', () => {
+  assert.equal(INSTANT_IMAGE_TARGET_MAX_BYTES, 220 * 1024);
+  assert.equal(INSTANT_JPEG_QUALITY_STEPS[0], 0.72);
+  assert.equal(INSTANT_JPEG_QUALITY_STEPS[INSTANT_JPEG_QUALITY_STEPS.length - 1], 0.58);
+
+  assert.equal(clampInstantOverlayYPercent(0.02), 0.16);
+  assert.equal(clampInstantOverlayYPercent(0.99), 0.84);
+  assert.equal(clampInstantOverlayYPercent(0.5), 0.5);
+  assert.equal(clampInstantOverlayYPercent(Number.NaN), 0.5);
+
+  assert.deepEqual(wrapInstantOverlayText('   '), []);
+  assert.deepEqual(wrapInstantOverlayText('Moda sahilde kahve molası', 14), [
+    'Moda sahilde',
+    'kahve molası',
+  ]);
+  const longLines = wrapInstantOverlayText('a'.repeat(160), 24);
+  assert.ok(longLines.length >= 1 && longLines.length <= 6);
+  assert.ok(longLines.join('').length <= MAX_INSTANT_CAPTION_LENGTH);
 });
 
 test('validateRadarInstantImageFile accepts images and rejects non-images or empty files', () => {

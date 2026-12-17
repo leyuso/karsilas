@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, MessageCircle, Radio, User, X } from 'lucide-react';
+import { AlertTriangle, Bell, MessageCircle, Radio, User, X } from 'lucide-react';
 import type {
   AccountGateState,
   AppNotification,
@@ -77,6 +77,7 @@ import {
 } from './utils/radarUndoStack';
 import {
   blockAndReportUserInSupabase,
+  blockMeetupRequestsFromUserRpc,
   blockUserInSupabase,
   buildBlockedUsersSummary,
   checkMyAccountStatusRpc,
@@ -91,6 +92,7 @@ import {
   fetchAllBlockedPeerIdsFromSupabase,
   fetchBlockedUsersFromSupabase,
   fetchMatchMessagesFromSupabase,
+  fetchMutedMeetupRequestersFromSupabase,
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
   fetchUserProfileFromSupabase,
@@ -103,21 +105,23 @@ import {
   normalizeChatThemeKey,
   patchUserProfileFieldsInSupabase,
   reportUserInSupabase,
+  sendMeetupRequestRpc,
   sendMessageToSupabase,
   setAccountFrozenRpc,
   setActiveChatScreenRpc,
   setMatchThemeRpc,
   setRadarVisibilityRpc,
   skipRadarProfileInSupabase,
-  swipeUserRpc,
   togglePinMessageRpc,
   unblockUserInSupabase,
   undoLastPassInSupabase,
+  unmuteMeetupRequesterInSupabase,
   updateMyCityDistrictRpc,
   updateRadarScopeInSupabase,
   updateUserLocationRpc,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
+import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
 import {
   GLOBAL_PRESENCE_CHANNEL_NAME,
   PRESENCE_DB_HEARTBEAT_INTERVAL_MS,
@@ -350,6 +354,7 @@ export default function App() {
   const blockedIdsRef = useRef<string[]>(blockedIds);
   blockedIdsRef.current = blockedIds;
   const [blockedUserRecords, setBlockedUserRecords] = useState<Record<string, BlockedUserRecord>>({});
+  const [mutedRequesterRecords, setMutedRequesterRecords] = useState<BlockedUserRecord[]>([]);
   const blockedPeerIdsRef = useRef<string[]>([]);
   const [showPushOptInModal, setShowPushOptInModal] = useState<boolean>(false);
   const [pushSyncVersion, setPushSyncVersion] = useState<number>(0);
@@ -386,6 +391,7 @@ export default function App() {
     createFallbackCoordinate()
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastTone, setToastTone] = useState<'default' | 'warning'>('default');
   const [instantModalResetSignal, setInstantModalResetSignal] = useState<number>(0);
   const [proximityToast, setProximityToast] = useState<{
     id: string;
@@ -558,16 +564,21 @@ export default function App() {
     }
   }, [isAuthenticated, applyAppDeepLink]);
 
-  const showToast = useCallback((message: string, durationMs = 3800) => {
-    setToastMessage(message);
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    const effectiveDuration = durationMs === 0 ? 15000 : durationMs;
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
-    }, effectiveDuration);
-  }, []);
+  const showToast = useCallback(
+    (message: string, durationMs = 3800, tone: 'default' | 'warning' = 'default') => {
+      setToastTone(tone);
+      setToastMessage(message);
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      const effectiveDuration = durationMs === 0 ? 15000 : durationMs;
+      toastTimerRef.current = window.setTimeout(() => {
+        setToastMessage(null);
+        setToastTone('default');
+      }, effectiveDuration);
+    },
+    []
+  );
 
   const presentInAppNotification = useCallback(
     (
@@ -637,6 +648,7 @@ export default function App() {
         loadedNotifications,
         loadedBlockedUsers,
         loadedAllBlockedPeers,
+        loadedMutedRequesters,
       ] = await Promise.all([
         checkMyAccountStatusRpc(),
         fetchUserProfileFromSupabase(supabaseUid),
@@ -644,6 +656,7 @@ export default function App() {
         fetchNotificationsFromSupabase(supabaseUid),
         fetchBlockedUsersFromSupabase(supabaseUid),
         fetchAllBlockedPeerIdsFromSupabase(supabaseUid),
+        fetchMutedMeetupRequestersFromSupabase(supabaseUid),
       ]);
       setNotificationsLoading(false);
 
@@ -678,6 +691,7 @@ export default function App() {
         setNotifications([]);
         setBlockedIds([]);
         setBlockedUserRecords({});
+        setMutedRequesterRecords([]);
         blockedIdsRef.current = [];
         blockedPeerIdsRef.current = [];
         setTopBanner(null);
@@ -893,6 +907,9 @@ export default function App() {
           }
           return next;
         });
+      }
+      if (loadedMutedRequesters) {
+        setMutedRequesterRecords(loadedMutedRequesters);
       }
     },
     [setThemePreference]
@@ -2844,6 +2861,30 @@ export default function App() {
     [showToast]
   );
 
+  // Sends meetup request via `send_meetup_request` RPC (DB triggers handle push; NEVER call `/api/send-push`)
+  const handleSendInstantAuthorMeetupRequest = useCallback(
+    async (targetUserId: string) => {
+      const res = await sendMeetupRequestRpc(targetUserId);
+      if (res.ok) {
+        setWavedIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
+        if (!res.matched && !res.alreadySent) {
+          showToast('Tanışma isteği gönderildi!');
+        }
+      } else {
+        showToast(
+          res.error ||
+            (res.rejectedByTarget
+              ? DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE
+              : 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
+          4800,
+          'warning'
+        );
+      }
+      return res;
+    },
+    [showToast]
+  );
+
   // Handlers
   const handleAuthenticated = async (session: AuthSession) => {
     isSigningUpRef.current = false;
@@ -3158,60 +3199,36 @@ export default function App() {
   };
 
   const handleWave = async (profileId: string) => {
-    setWavedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) {
+      setWavedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
+      return;
+    }
 
-    const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
-    const targetProfile = profiles.find((p) => p.id === profileId);
-    const targetName = targetProfile?.firstName?.trim() || 'Bir kullanıcı';
-
-    const res = await swipeUserRpc({
-      currentUserId: userRef.current.id || authSession?.userId,
-      targetId: profileId,
-      action: 'like',
-    });
-    if (!res.ok || res.limitReached) {
+    // Use hardened `send_meetup_request` RPC so rejected/muted senders are strictly enforced
+    // server-side; DB triggers handle notifications & push (NEVER call `/api/send-push` on failure).
+    const res = await sendMeetupRequestRpc(profileId);
+    if (!res.ok || res.limitReached || res.rejectedByTarget) {
       setWavedIds((prev) => prev.filter((id) => id !== profileId));
       const trimmedServerErr = res.error?.trim();
       showToast(
         trimmedServerErr ||
-          (res.limitReached
-            ? 'Günlük tanışma isteği limitine ulaştın. Yarın tekrar deneyebilirsin.'
-            : 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.')
+          (res.rejectedByTarget
+            ? DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE
+            : res.limitReached
+              ? 'Günlük tanışma isteği limitine ulaştın. Yarın tekrar deneyebilirsin.'
+              : 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
+        4800,
+        'warning'
       );
       return;
     }
+
+    setWavedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
+
     if (res.matched) {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([40, 30, 60]);
       }
-
-      // Notify both users of the mutual match
-      void createNotificationInSupabase({
-        userId: profileId,
-        actorId: user.id,
-        type: 'match',
-        title: 'Eşleştiniz!',
-        body: `${myName} ile eşleştin! 10 dakikalık sohbet başladı.`,
-        status: 'info',
-        referenceId: res.matchId ?? null,
-      });
-      void triggerServerPushNotification({
-        recipientId: profileId,
-        type: 'match',
-        title: 'Yeni Karşılaşma! ✨',
-        body: `${myName} ile eşleştin! 10 dakikalık sohbet başladı.`,
-        url: res.matchId ? `/?chat=${res.matchId}` : '/?tab=chat',
-      });
-      void createNotificationInSupabase({
-        userId: user.id,
-        actorId: profileId,
-        type: 'match',
-        title: 'Eşleştiniz!',
-        body: `${targetName} ile eşleştin! 10 dakikalık sohbet başladı.`,
-        status: 'info',
-        referenceId: res.matchId ?? null,
-      });
 
       const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
       if (freshMatches) {
@@ -3225,22 +3242,10 @@ export default function App() {
       return;
     }
 
-    // Insert pending meetup_request notification for the target user
-    void createNotificationInSupabase({
-      userId: profileId,
-      actorId: user.id,
-      type: 'meetup_request',
-      title: 'Yeni Tanışma İsteği',
-      body: `${myName} seninle tanışmak istiyor.`,
-      status: 'pending',
-    });
-    void triggerServerPushNotification({
-      recipientId: profileId,
-      type: 'request',
-      title: 'Yeni Karşılaşma! ✨',
-      body: `${myName} seninle tanışmak istiyor.`,
-      url: '/?tab=notifications',
-    });
+    if (res.alreadySent) {
+      showToast('Bu kullanıcıya zaten tanışma isteği göndermişsin.');
+      return;
+    }
 
     showToast('Tanışalım isteğin iletildi. Karşılıklı onay olduğunda sohbet açılacak.');
   };
@@ -3335,12 +3340,26 @@ export default function App() {
     if (!notification.actorId) return;
     const res = await muteMeetupRequesterRpc(notification.actorId);
     if (!res.ok) {
-      showToast(res.error ?? 'İşlem tamamlanamadı. Lütfen tekrar dene.');
+      showToast(res.error ?? 'İşlem tamamlanamadı. Lütfen tekrar dene.', 4200, 'warning');
       return;
     }
+    const actorId = notification.actorId;
+    setMutedRequesterRecords((prev) => {
+      if (prev.some((item) => item.id === actorId)) return prev;
+      return [
+        {
+          id: actorId,
+          displayName: notification.actorName?.trim() || 'Kullanıcı',
+          avatarUrl: notification.actorAvatarUrl ?? null,
+          areaLabel: '',
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ];
+    });
     await respondToMeetupRequestInSupabase(notification.id, 'rejected');
     setNotifications((prev) => prev.filter((item) => item.id !== notification.id));
-    showToast('Bu kişiden artık tanışma isteği almayacaksın.');
+    showToast('Bu kullanıcıdan gelen tanışma istekleri engellendi.');
   };
 
   const handleOpenNotification = (notification: AppNotification) => {
@@ -3879,6 +3898,121 @@ export default function App() {
     showToast('Uygunsuz fotoğraf bildirildi ve kullanıcı engellendi.');
   };
 
+  const handleBlockMeetupRequestsFromRadar = async (profile: {
+    id: string;
+    displayName?: string;
+    firstName?: string;
+    photos?: Array<{ src: string }>;
+    areaLabel?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    const targetId = profile.id;
+    const resolvedName =
+      profile.displayName?.trim() || profile.firstName?.trim() || 'Kullanıcı';
+    const resolvedAvatar = profile.photos?.[0]?.src ?? null;
+
+    if (isAuthenticated && user.id) {
+      const res = await blockMeetupRequestsFromUserRpc(targetId);
+      if (!res.ok) {
+        const errMsg = res.error ?? 'Tanışma istekleri engellenemedi. Lütfen tekrar dene.';
+        showToast(errMsg, 4400, 'warning');
+        return { ok: false, error: errMsg };
+      }
+    }
+
+    setMutedRequesterRecords((prev) => {
+      if (prev.some((item) => item.id === targetId)) return prev;
+      return [
+        {
+          id: targetId,
+          displayName: resolvedName,
+          avatarUrl: resolvedAvatar,
+          areaLabel: profile.areaLabel ?? '',
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ];
+    });
+
+    // Advance the Radar card cleanly without force-deleting existing matches
+    setPassedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    showToast('Bu kullanıcıdan gelen tanışma istekleri engellendi.');
+    return { ok: true };
+  };
+
+  const handleReportRadarProfile = (profile: {
+    id: string;
+    displayName?: string;
+    firstName?: string;
+  }) => {
+    setReportTarget({
+      id: profile.id,
+      name: profile.displayName?.trim() || profile.firstName?.trim() || 'Kullanıcı',
+    });
+  };
+
+  const handleBlockRadarProfile = async (profile: {
+    id: string;
+    displayName?: string;
+    firstName?: string;
+    photos?: Array<{ src: string }>;
+    areaLabel?: string;
+  }) => {
+    const targetId = profile.id;
+    const resolvedName =
+      profile.displayName?.trim() || profile.firstName?.trim() || 'Engellenen Kullanıcı';
+    const resolvedAvatar = profile.photos?.[0]?.src ?? null;
+
+    setBlockedUserRecords((prev) => ({
+      ...prev,
+      [targetId]: {
+        id: targetId,
+        displayName: resolvedName,
+        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
+        areaLabel: profile.areaLabel || prev[targetId]?.areaLabel || '',
+      },
+    }));
+    if (!blockedIdsRef.current.includes(targetId)) {
+      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
+    }
+    if (!blockedPeerIdsRef.current.includes(targetId)) {
+      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
+    }
+    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    setProfiles((prev) => prev.filter((p) => p.id !== targetId));
+    setMatches((prev) => prev.filter((m) => m.profileId !== targetId));
+    clearLocalNotificationsForBlockedUser(targetId);
+
+    if (isAuthenticated && user.id) {
+      await blockUserInSupabase({
+        reporterId: user.id,
+        targetId,
+      });
+      if (isVisibleRef.current) {
+        void refreshNearbyActiveCount();
+      }
+    }
+    showToast('Kullanıcı engellendi.');
+  };
+
+  const handleUnmuteMeetupRequester = async (targetUserId: string) => {
+    const previousSnapshot = mutedRequesterRecords;
+    setMutedRequesterRecords((prev) => prev.filter((item) => item.id !== targetUserId));
+
+    if (isAuthenticated && user.id) {
+      const res = await unmuteMeetupRequesterInSupabase(user.id, targetUserId);
+      if (!res.ok) {
+        setMutedRequesterRecords(previousSnapshot);
+        showToast(
+          res.error ?? 'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.',
+          4200,
+          'warning'
+        );
+        return;
+      }
+    }
+    showToast('Tanışma isteği engeli kaldırıldı.');
+  };
+
   const handleUpdateProfile = async (
     updates: Partial<CurrentUserProfile>
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -4015,6 +4149,7 @@ export default function App() {
     setNotifications([]);
     setBlockedIds([]);
     setBlockedUserRecords({});
+    setMutedRequesterRecords([]);
     blockedIdsRef.current = [];
     blockedPeerIdsRef.current = [];
     setNearbyActiveCount(null);
@@ -4094,6 +4229,7 @@ export default function App() {
     setNotifications([]);
     setBlockedIds([]);
     setBlockedUserRecords({});
+    setMutedRequesterRecords([]);
     blockedIdsRef.current = [];
     blockedPeerIdsRef.current = [];
     setTopBanner(null);
@@ -4105,6 +4241,30 @@ export default function App() {
   const blockedUsersSummary = useMemo(
     () => buildBlockedUsersSummary(blockedIds, blockedUserRecords, profiles, matches),
     [blockedIds, blockedUserRecords, profiles, matches]
+  );
+
+  const mutedMeetupRequestersSummary = useMemo(
+    () =>
+      mutedRequesterRecords.map((rec) => {
+        const matchedProfile = profiles.find((p) => p.id === rec.id);
+        const matchedThread = matches.find((m) => m.profileId === rec.id);
+        return {
+          id: rec.id,
+          displayName:
+            rec.displayName && rec.displayName !== 'Engellenen Kullanıcı'
+              ? rec.displayName
+              : matchedProfile?.firstName?.trim() ||
+                matchedThread?.displayName?.trim() ||
+                'Kullanıcı',
+          avatarUrl:
+            rec.avatarUrl ??
+            matchedProfile?.photos?.[0]?.src ??
+            matchedThread?.avatarSrc ??
+            null,
+          areaLabel: rec.areaLabel || matchedProfile?.areaLabel || '',
+        };
+      }),
+    [mutedRequesterRecords, profiles, matches]
   );
 
   const isChatRoomOpen =
@@ -4125,13 +4285,27 @@ export default function App() {
 
         {toastMessage && (
           <div
-            role="status"
-            aria-live="polite"
+            role={toastTone === 'warning' ? 'alert' : 'status'}
+            aria-live={toastTone === 'warning' ? 'assertive' : 'polite'}
             data-testid="app-toast"
-            className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+72px)] inset-x-4 z-[85] flex justify-center animate-toast-enter"
+            data-toast-tone={toastTone}
+            className="pointer-events-none fixed sm:absolute top-[calc(env(safe-area-inset-top)+72px)] inset-x-4 z-[140] flex justify-center animate-toast-enter"
           >
-            <div className="max-w-full rounded-2xl bg-white/95 dark:bg-[#101426]/95 backdrop-blur-md border border-slate-200 dark:border-[#00E5FF]/35 px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-[#F8FAFC] shadow-lg shadow-slate-900/10 dark:shadow-black/50 text-center leading-relaxed">
-              {toastMessage}
+            <div
+              className={`max-w-[396px] rounded-2xl backdrop-blur-md px-4 py-2.5 text-xs font-semibold shadow-lg text-center leading-relaxed flex items-center gap-2 ${
+                toastTone === 'warning'
+                  ? 'bg-amber-50/95 dark:bg-[#23190B]/95 border border-amber-400/80 dark:border-amber-400/55 text-amber-950 dark:text-amber-100 shadow-amber-900/20 dark:shadow-black/70 text-left'
+                  : 'bg-white/95 dark:bg-[#101426]/95 border border-slate-200 dark:border-[#00E5FF]/35 text-slate-900 dark:text-[#F8FAFC] shadow-slate-900/10 dark:shadow-black/50'
+              }`}
+            >
+              {toastTone === 'warning' && (
+                <AlertTriangle
+                  className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0"
+                  strokeWidth={2.3}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{toastMessage}</span>
             </div>
           </div>
         )}
@@ -4235,18 +4409,24 @@ export default function App() {
                   onWave={(id) => handleWave(id)}
                   onRewind={() => handleRewindLastPass()}
                   onRefreshQueue={() => handleRefreshRadar()}
+                  onBlockMeetupRequests={(profile) => handleBlockMeetupRequestsFromRadar(profile)}
+                  onReportProfile={(profile) => handleReportRadarProfile(profile)}
+                  onBlockProfile={(profile) => handleBlockRadarProfile(profile)}
                   onReportInappropriatePhoto={(profile) => handleReportInappropriatePhoto(profile)}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
                     setIntentFilter('all');
                     setProximityToast(null);
                   }}
+                  currentUser={user}
+                  sentMeetupUserIds={wavedIds}
                   instants={radarInstants}
                   instantsLoading={radarInstantsLoading}
                   instantsLocallyViewedIds={radarInstantsLocallyViewedIds}
                   instantModalResetSignal={instantModalResetSignal}
                   onMarkInstantViewed={handleMarkRadarInstantViewed}
                   onReactToInstant={handleReactToRadarInstant}
+                  onSendInstantAuthorMeetupRequest={handleSendInstantAuthorMeetupRequest}
                   onDeleteInstant={handleDeleteRadarInstant}
                   onPublishInstant={handlePublishRadarInstant}
                   onRefreshInstants={() =>
@@ -4328,6 +4508,7 @@ export default function App() {
                   hasPassword={hasPassword}
                   onPasswordUpdated={refreshAccountStatus}
                   blockedUsers={blockedUsersSummary}
+                  mutedMeetupRequesters={mutedMeetupRequestersSummary}
                   notificationPrefs={notificationPrefs}
                   themePreference={themePreference}
                   pushSyncVersion={pushSyncVersion}
@@ -4337,6 +4518,7 @@ export default function App() {
                   onEditDirtyChange={(dirty) => {
                     profileEditDirtyRef.current = dirty;
                   }}
+                  onUnmuteMeetupRequester={(id) => handleUnmuteMeetupRequester(id)}
                   onUnblockUser={(id) => {
                     blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== id);
                     blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter(

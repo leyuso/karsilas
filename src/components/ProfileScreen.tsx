@@ -196,6 +196,7 @@ interface ProfileScreenProps {
   user: CurrentUserProfile;
   accountEmail: string;
   blockedUsers: BlockedUserSummary[];
+  mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
   pushSyncVersion?: number;
@@ -209,6 +210,7 @@ interface ProfileScreenProps {
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
   onUnblockUser: (profileId: string) => void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
   onNotify: (message: string) => void;
@@ -242,6 +244,7 @@ export function ProfileScreen({
   user,
   accountEmail,
   blockedUsers,
+  mutedMeetupRequesters = [],
   notificationPrefs,
   themePreference,
   pushSyncVersion = 0,
@@ -253,6 +256,7 @@ export function ProfileScreen({
   onHydrateProfile,
   onEditDirtyChange,
   onUnblockUser,
+  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onDeactivateAccount,
   onNotify,
@@ -1244,6 +1248,7 @@ export function ProfileScreen({
           accountEmail={accountEmail}
           hasPassword={hasPassword}
           blockedUsers={blockedUsers}
+          mutedMeetupRequesters={mutedMeetupRequesters}
           notificationPrefs={notificationPrefs}
           themePreference={themePreference}
           pushStatus={pushStatus}
@@ -1255,6 +1260,7 @@ export function ProfileScreen({
           onChangeTheme={onChangeTheme}
           onToggleWebPush={handleToggleWebPush}
           onUnblockUser={onUnblockUser}
+          onUnmuteMeetupRequester={(id) => onUnmuteMeetupRequester?.(id)}
           onUpdateNotificationPrefs={onUpdateNotificationPrefs}
           onOpenEditProfile={openEdit}
           onUpdateCity={onUpdateCity}
@@ -1554,9 +1560,11 @@ export function ProfileScreen({
             displayName={displayName}
             accountEmail={accountEmail}
             blockedUsers={blockedUsers}
+            mutedMeetupRequesters={mutedMeetupRequesters}
             notificationPrefs={notificationPrefs}
             onClose={() => setActiveModal(null)}
             onUnblockUser={onUnblockUser}
+            onUnmuteMeetupRequester={onUnmuteMeetupRequester}
             onUpdateNotificationPrefs={onUpdateNotificationPrefs}
             onOpenEditProfile={openEdit}
             onUpdateCity={onUpdateCity}

@@ -2,20 +2,25 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INSTANT_ICEBREAKER_CHIPS,
+  PWA_RESUME_STALE_REFRESH_MS,
   buildCircularInstantStripEntries,
   buildOptimisticRadarInstant,
   filterAndOrderRadarInstants,
   findActiveInstantIndexForUser,
+  findStoryGroupForUser,
   formatInstantLocationMeta,
   formatInstantRelativeTime,
   formatInstantRemainingTime,
   formatInstantRoundedDistance,
   getInstantCardShortName,
+  groupRadarInstantsByUser,
   isInstantViewedByMe,
   mergeInstantWithPublicProfile,
+  pruneExpiredRadarInstants,
   replaceOptimisticInstant,
   resolveInstantStripEmptyState,
   rollbackOptimisticInstant,
+  shouldRefreshOnResume,
   sortInstantActivityByPriority,
 } from './radarInstantUi';
 import type { RadarInstant } from '../types/radarInstant';
@@ -368,7 +373,161 @@ describe('radarInstantUi — Formatting, Privacy, Blocking & Optimistic State', 
     assert.equal(findActiveInstantIndexForUser(list, '99999999-9999-4999-8999-999999999999'), -1);
     assert.equal(findActiveInstantIndexForUser(list, null), -1);
   });
+
+  test('groups Instants per user_id in created_at ASC order, opens at first unviewed, and defers re-ordering while viewer is open', () => {
+    const meUid = '99999999-9999-4999-8999-999999999999';
+    const ayseUid = '11111111-1111-4111-8111-111111111111';
+    const mertUid = '22222222-2222-4222-8222-222222222222';
+    const denizUid = '33333333-3333-4333-8333-333333333333';
+
+    const items: RadarInstant[] = [
+      // Ayşe posted 3 instants (provided out of chronological order)
+      makeInstant({
+        id: 'ayse-3',
+        userId: ayseUid,
+        authorName: 'Ayşe',
+        createdAt: new Date(baseNow - 10 * 60_000).toISOString(),
+        hasViewed: false,
+      }),
+      makeInstant({
+        id: 'ayse-1',
+        userId: ayseUid,
+        authorName: 'Ayşe',
+        createdAt: new Date(baseNow - 60 * 60_000).toISOString(),
+        hasViewed: true,
+      }),
+      makeInstant({
+        id: 'ayse-2',
+        userId: ayseUid,
+        authorName: 'Ayşe',
+        createdAt: new Date(baseNow - 30 * 60_000).toISOString(),
+        hasViewed: false,
+      }),
+      // Mert posted 1 unviewed instant slightly older than Ayşe's latest
+      makeInstant({
+        id: 'mert-1',
+        userId: mertUid,
+        authorName: 'Mert',
+        createdAt: new Date(baseNow - 20 * 60_000).toISOString(),
+        hasViewed: false,
+      }),
+      // Deniz posted 2 instants, both already viewed
+      makeInstant({
+        id: 'deniz-2',
+        userId: denizUid,
+        authorName: 'Deniz',
+        createdAt: new Date(baseNow - 5 * 60_000).toISOString(),
+        hasViewed: true,
+      }),
+      makeInstant({
+        id: 'deniz-1',
+        userId: denizUid,
+        authorName: 'Deniz',
+        createdAt: new Date(baseNow - 45 * 60_000).toISOString(),
+        hasViewed: true,
+      }),
+      // Own 2 instants
+      makeInstant({
+        id: 'mine-2',
+        userId: meUid,
+        authorName: 'Sen',
+        isMine: true,
+        createdAt: new Date(baseNow - 2 * 60_000).toISOString(),
+        hasViewed: true,
+      }),
+      makeInstant({
+        id: 'mine-1',
+        userId: meUid,
+        authorName: 'Sen',
+        isMine: true,
+        createdAt: new Date(baseNow - 50 * 60_000).toISOString(),
+        hasViewed: true,
+      }),
+    ];
+
+    const initialGroups = groupRadarInstantsByUser(items, [], new Set(), baseNow, null);
+    // Order: Own first, then unviewed (Ayşe newer than Mert -> Ayşe, Mert), then viewed (Deniz)
+    assert.deepEqual(
+      initialGroups.map((g) => g.shortName),
+      ['Sen', 'Ayşe', 'Mert', 'Deniz']
+    );
+
+    // Inside each user group, instants are sorted chronologically (created_at ASC)
+    assert.deepEqual(
+      initialGroups[0].instants.map((i) => i.id),
+      ['mine-1', 'mine-2']
+    );
+    assert.deepEqual(
+      initialGroups[1].instants.map((i) => i.id),
+      ['ayse-1', 'ayse-2', 'ayse-3']
+    );
+    // Ayşe has 1 viewed + 2 unviewed -> hasUnviewed=true, starts directly at first unviewed (index 1 -> ayse-2)
+    assert.equal(initialGroups[1].hasUnviewed, true);
+    assert.equal(initialGroups[1].firstUnviewedIndex, 1);
+
+    // Deniz is all viewed -> hasUnviewed=false, starts at index 0
+    assert.equal(initialGroups[3].hasUnviewed, false);
+    assert.equal(initialGroups[3].firstUnviewedIndex, 0);
+
+    // Bridge lookup finds Ayşe's group cleanly
+    assert.equal(findStoryGroupForUser(initialGroups, ayseUid)?.userKey, initialGroups[1].userKey);
+    assert.equal(findStoryGroupForUser(initialGroups, meUid), null);
+
+    // Simulate opening viewer (freeze order) and viewing Ayşe's remaining two instants
+    const frozenOrder = initialGroups.map((g) => g.userKey);
+    const viewedAllAyse = new Set(['ayse-2', 'ayse-3']);
+
+    const whileViewerOpen = groupRadarInstantsByUser(items, [], viewedAllAyse, baseNow, frozenOrder);
+    // Order MUST NOT jump mid-swipe: Ayşe stays at index 1, while her ring immediately turns seen (hasUnviewed=false)
+    assert.deepEqual(
+      whileViewerOpen.map((g) => g.shortName),
+      ['Sen', 'Ayşe', 'Mert', 'Deniz']
+    );
+    assert.equal(whileViewerOpen[1].hasUnviewed, false);
+
+    // Once viewer closes (frozenUserOrder = null), strip re-sorts cleanly: Own -> Unviewed (Mert) -> Viewed (Deniz, Ayşe)
+    const afterViewerCloses = groupRadarInstantsByUser(items, [], viewedAllAyse, baseNow, null);
+    assert.deepEqual(
+      afterViewerCloses.map((g) => g.shortName),
+      ['Sen', 'Mert', 'Deniz', 'Ayşe']
+    );
+    assert.equal(afterViewerCloses[1].hasUnviewed, true);
+    assert.equal(afterViewerCloses[3].hasUnviewed, false);
+  });
+
+  test('prunes expired cached Instants on PWA resume and respects 60s stale refresh threshold', () => {
+    const active = makeInstant({
+      id: 'active-1',
+      expiresAt: new Date(baseNow + 60_000).toISOString(),
+    });
+    const expired = makeInstant({
+      id: 'expired-1',
+      expiresAt: new Date(baseNow - 1_000).toISOString(),
+    });
+    const optimistic = makeInstant({
+      id: 'optimistic_999',
+      expiresAt: new Date(baseNow - 10_000).toISOString(),
+    });
+
+    const pruned = pruneExpiredRadarInstants([active, expired, optimistic], baseNow);
+    assert.deepEqual(
+      pruned.map((i) => i.id),
+      ['active-1', 'optimistic_999']
+    );
+
+    // Preserves array reference when nothing expired
+    const alreadyClean = [active];
+    assert.equal(pruneExpiredRadarInstants(alreadyClean, baseNow), alreadyClean);
+
+    // 60s stale refresh guard
+    assert.equal(PWA_RESUME_STALE_REFRESH_MS, 60_000);
+    assert.equal(shouldRefreshOnResume(baseNow - 30_000, baseNow), false);
+    assert.equal(shouldRefreshOnResume(baseNow - 60_000, baseNow), false);
+    assert.equal(shouldRefreshOnResume(baseNow - 60_001, baseNow), true);
+    assert.equal(shouldRefreshOnResume(0, baseNow), true);
+  });
 });
+
 
 
 

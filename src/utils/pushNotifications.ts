@@ -451,8 +451,12 @@ export interface ServerPushDeliveryResponse {
 
 /**
  * Invokes the authenticated Vercel server-side Web Push sender (`/api/push/send`)
- * directly so background iOS PWA & Android devices receive push alerts for every
- * connection request, mutual match, chat message, and diagnostic test push.
+ * for diagnostic / non-DB-trigger push use cases only.
+ *
+ * IMPORTANT: Do NOT call this after inserting rows into `messages`, `matches`, or
+ * `meetup_requests` — Supabase DB triggers (`trg_queue_new_message_notification`,
+ * `trg_queue_new_match_notification`, `trg_queue_meetup_request_notification`)
+ * already queue and dispatch Web Push via the `send-push` Edge Function.
  */
 export async function triggerServerPushNotification(
   params: TriggerServerPushParams

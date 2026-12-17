@@ -21,12 +21,14 @@ import type {
   ReactToRadarInstantResult,
 } from '../types/radarInstant';
 import {
+  PWA_RESUME_STALE_REFRESH_MS,
   buildOptimisticRadarInstant,
-  filterAndOrderRadarInstants,
   isOptimisticInstantId,
   mergeInstantWithPublicProfile,
+  pruneExpiredRadarInstants,
   replaceOptimisticInstant,
   rollbackOptimisticInstant,
+  shouldRefreshOnResume,
   type PublicProfileAvatarPatch,
 } from '../utils/radarInstantUi';
 import { toSupabaseUuid } from '../utils/userId';
@@ -86,6 +88,7 @@ export function useRadarInstants({
 
   const requestSeqRef = useRef<number>(0);
   const inFlightKeyRef = useRef<string | null>(null);
+  const lastFetchedAtRef = useRef<number>(0);
   const coordsRef = useRef<LiveGpsCoordinate>(liveCoords);
   coordsRef.current = liveCoords;
   const scopeRef = useRef<RadarScope>(radarScope);
@@ -149,7 +152,7 @@ export function useRadarInstants({
   }, []);
 
   const fetchInstants = useCallback(
-    async (options?: { force?: boolean; scopeOverride?: RadarScope }) => {
+    async (options?: { force?: boolean; silent?: boolean; scopeOverride?: RadarScope }) => {
       const uid = currentUserRef.current.id;
       if (!enabled || !isVisible || !uid) {
         setRawInstants([]);
@@ -178,7 +181,10 @@ export function useRadarInstants({
 
       const seq = ++requestSeqRef.current;
       inFlightKeyRef.current = reqKey;
-      setLoading(true);
+      lastFetchedAtRef.current = Date.now();
+      if (!options?.silent) {
+        setLoading(true);
+      }
       setError(null);
 
       try {
@@ -196,14 +202,15 @@ export function useRadarInstants({
           return;
         }
 
-        const fetched = res.data ?? [];
+        const fetched = pruneExpiredRadarInstants(res.data ?? [], Date.now());
+        lastFetchedAtRef.current = Date.now();
         setRawInstants(fetched);
         void hydrateMissingAuthorProfiles(fetched);
       } finally {
         if (inFlightKeyRef.current === reqKey) {
           inFlightKeyRef.current = null;
         }
-        if (seq === requestSeqRef.current) {
+        if (seq === requestSeqRef.current && !options?.silent) {
           setLoading(false);
         }
       }
@@ -214,6 +221,7 @@ export function useRadarInstants({
   // Sync cleanly whenever scope, visibility, or authenticated user changes (NO aggressive polling)
   useEffect(() => {
     if (!enabled || !isVisible || !currentUser.id) {
+      lastFetchedAtRef.current = 0;
       setRawInstants([]);
       setLoading(false);
       setError(null);
@@ -222,26 +230,88 @@ export function useRadarInstants({
     void fetchInstants({ force: true, scopeOverride: radarScope });
   }, [enabled, isVisible, currentUser.id, radarScope, fetchInstants]);
 
-  // Enrich instants with real author profile photos & immediately hide blocked users (`user_blocks`)
+  // PWA background-resume stale expiration cleanup + >60s silent lightweight refresh
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const handleResumeCleanup = () => {
+      if (document.visibilityState === 'hidden') return;
+      const nowMs = Date.now();
+
+      // Immediately purge any cached Instants whose expires_at <= Date.now()
+      setRawInstants((prev) => pruneExpiredRadarInstants(prev, nowMs));
+
+      if (!enabled || !isVisible || !currentUserRef.current.id) {
+        return;
+      }
+
+      // Silently refresh active Instants only if > 60s have elapsed since last fetch
+      if (shouldRefreshOnResume(lastFetchedAtRef.current, nowMs, PWA_RESUME_STALE_REFRESH_MS)) {
+        lastFetchedAtRef.current = nowMs;
+        void fetchInstants({
+          force: true,
+          silent: true,
+          scopeOverride: scopeRef.current,
+        });
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleResumeCleanup();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleResumeCleanup);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleResumeCleanup);
+    };
+  }, [enabled, isVisible, fetchInstants]);
+
+  // Enrich instants with real author profile photos & immediately hide blocked/expired items
+  // (Instagram grouping & deferred re-ordering are performed in RadarScreen so viewer never jumps mid-swipe)
   const instants = useMemo(() => {
     const me = currentUser;
     const myPhoto = me.photos[0]?.src ?? null;
-    const enriched = rawInstants.map((item) => {
-      if (item.isMine) {
-        return mergeInstantWithPublicProfile(item, {
-          displayName: me.firstName || 'Sen',
-          avatarUrl: myPhoto,
-          avatarId: me.selectedAvatarId ?? null,
-          age: me.age,
-          gender: me.gender,
-        });
+    const blockedSet = new Set(
+      blockedUserIds.map((id) => id.trim().toLowerCase()).filter(Boolean)
+    );
+    const nowMs = Date.now();
+    const enriched: RadarInstant[] = [];
+
+    for (const item of rawInstants) {
+      const normalizedAuthorId = item.userId.trim().toLowerCase();
+      if (!item.isMine && normalizedAuthorId && blockedSet.has(normalizedAuthorId)) {
+        continue;
       }
-      const uid = toSupabaseUuid(item.userId);
-      const patch = uid ? authorProfilePatches[uid] : undefined;
-      return mergeInstantWithPublicProfile(item, patch);
-    });
-    return filterAndOrderRadarInstants(enriched, blockedUserIds, locallyViewedIds);
-  }, [rawInstants, authorProfilePatches, blockedUserIds, locallyViewedIds, currentUser]);
+      if (!isOptimisticInstantId(item.id)) {
+        const expiresMs = Date.parse(item.expiresAt);
+        if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+          continue;
+        }
+      }
+
+      if (item.isMine) {
+        enriched.push(
+          mergeInstantWithPublicProfile(item, {
+            displayName: me.firstName || 'Sen',
+            avatarUrl: myPhoto,
+            avatarId: me.selectedAvatarId ?? null,
+            age: me.age,
+            gender: me.gender,
+          })
+        );
+      } else {
+        const uid = toSupabaseUuid(item.userId);
+        const patch = uid ? authorProfilePatches[uid] : undefined;
+        enriched.push(mergeInstantWithPublicProfile(item, patch));
+      }
+    }
+
+    return enriched;
+  }, [rawInstants, authorProfilePatches, blockedUserIds, currentUser]);
 
   const markViewed = useCallback(async (instantId: string) => {
     if (!instantId || isOptimisticInstantId(instantId)) return;

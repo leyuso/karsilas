@@ -90,6 +90,7 @@ export interface DiscoveryQueueInput {
   wavedIds: string[];
   matchedProfileIds: string[];
   blockedIds: string[];
+  mutedIds?: string[];
 }
 
 function cleanCardLocationValue(raw?: string | null): string {
@@ -186,6 +187,7 @@ export function getDiscoveryQueue(
     ...input.wavedIds,
     ...input.matchedProfileIds,
     ...input.blockedIds,
+    ...(input.mutedIds ?? []),
   ]);
 
   const filtered = profiles.filter((profile) => {
@@ -302,22 +304,28 @@ export function clampMatchToEphemeralWindow(
 
 export function purgeExpiredMatches(
   matches: MatchThread[],
-  now = Date.now()
+  now = Date.now(),
+  preserveOpenMatchId?: string | null
 ): { activeMatches: MatchThread[]; purgedMatchIds: string[] } {
   const activeMatches: MatchThread[] = [];
   const purgedMatchIds: string[] = [];
 
   for (const match of matches) {
-    // Do not auto-purge a chat that hasn't started its 10-min timer yet (waiting for partner)
-    if (match.timerStartedAt === null) {
-      activeMatches.push(match);
+    const isExplicitlyExpired = match.status === 'expired';
+    const isTimerExpired = Boolean(match.timerStartedAt) && match.expiresAt <= now;
+
+    if (isExplicitlyExpired || isTimerExpired) {
+      if (preserveOpenMatchId && match.id === preserveOpenMatchId) {
+        activeMatches.push(
+          match.status === 'expired' ? match : { ...match, status: 'expired' }
+        );
+      } else {
+        purgedMatchIds.push(match.id);
+      }
       continue;
     }
-    if (match.expiresAt <= now) {
-      purgedMatchIds.push(match.id);
-    } else {
-      activeMatches.push(match);
-    }
+
+    activeMatches.push(match);
   }
 
   return { activeMatches, purgedMatchIds };

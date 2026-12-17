@@ -43,6 +43,7 @@ import {
   INSTANT_ICEBREAKER_CHIPS,
   formatInstantLocationMeta,
   formatInstantRemainingTime,
+  type RadarInstantUserGroup,
 } from '../utils/radarInstantUi';
 import {
   RadarInstantActivitySheet,
@@ -58,8 +59,9 @@ const UserProfileCardModal = lazy(() =>
 
 export interface RadarInstantViewerModalProps {
   open: boolean;
-  instants: readonly RadarInstant[];
-  initialIndex: number;
+  groups: readonly RadarInstantUserGroup[];
+  initialUserKey: string | null;
+  initialSlideIndex?: number;
   sentMeetupUserIds?: readonly string[];
   onClose: () => void;
   onMarkViewed: (instantId: string) => Promise<void> | void;
@@ -79,8 +81,9 @@ const SWIPE_UP_ACTIVITY_THRESHOLD_PX = 56;
 
 export function RadarInstantViewerModal({
   open,
-  instants,
-  initialIndex,
+  groups,
+  initialUserKey,
+  initialSlideIndex = 0,
   sentMeetupUserIds = [],
   onClose,
   onMarkViewed,
@@ -90,7 +93,8 @@ export function RadarInstantViewerModal({
   onOpenMatchChat,
   onShowToast,
 }: RadarInstantViewerModalProps) {
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
+  const [activeUserKey, setActiveUserKey] = useState<string | null>(initialUserKey);
+  const [slideIndex, setSlideIndex] = useState(initialSlideIndex);
   const [progress, setProgress] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [noteInput, setNoteInput] = useState('');
@@ -136,10 +140,26 @@ export function RadarInstantViewerModal({
   const activityFetchSeqRef = useRef(0);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const lastGroupIndexRef = useRef(0);
+
+  // Initialize viewer state only when opening or when explicit target changes
   useEffect(() => {
     if (!open) return;
-    const clamped = Math.max(0, Math.min(initialIndex, Math.max(0, instants.length - 1)));
-    setCurrentIndex(clamped);
+    const currentGroups = groupsRef.current;
+    const targetIdx =
+      initialUserKey != null
+        ? currentGroups.findIndex((g) => g.userKey === initialUserKey)
+        : 0;
+    const resolvedIdx = targetIdx >= 0 ? targetIdx : 0;
+    const targetGroup = currentGroups[resolvedIdx] ?? null;
+    const maxSlide = targetGroup ? Math.max(0, targetGroup.instants.length - 1) : 0;
+    const clampedSlide = Math.max(0, Math.min(initialSlideIndex, maxSlide));
+
+    lastGroupIndexRef.current = resolvedIdx;
+    setActiveUserKey(targetGroup?.userKey ?? null);
+    setSlideIndex(clampedSlide);
     setProgress(0);
     setNoteInput('');
     setReactError(null);
@@ -151,9 +171,29 @@ export function RadarInstantViewerModal({
     setDragY(0);
     setImgFailed(false);
     setImgLoaded(false);
-  }, [open, initialIndex, instants.length]);
+  }, [open, initialUserKey, initialSlideIndex]);
 
-  const currentInstant = open && instants.length > 0 ? instants[currentIndex] ?? null : null;
+  const foundGroupIndex = useMemo(() => {
+    if (!open || groups.length === 0) return -1;
+    if (activeUserKey) {
+      const idx = groups.findIndex((g) => g.userKey === activeUserKey);
+      if (idx >= 0) return idx;
+    }
+    return Math.min(lastGroupIndexRef.current, groups.length - 1);
+  }, [open, groups, activeUserKey]);
+
+  const currentGroup = foundGroupIndex >= 0 ? groups[foundGroupIndex] ?? null : null;
+  if (foundGroupIndex >= 0) {
+    lastGroupIndexRef.current = foundGroupIndex;
+  }
+
+  const clampedSlideIndex = currentGroup
+    ? Math.max(0, Math.min(slideIndex, Math.max(0, currentGroup.instants.length - 1)))
+    : 0;
+  const currentInstant =
+    open && currentGroup && currentGroup.instants.length > 0
+      ? (currentGroup.instants[clampedSlideIndex] ?? null)
+      : null;
   const isActivitySheetOpen = Boolean(activitySheetTab);
   const activeProfileUserId = selectedActivityUser?.profile.user_id ?? profileCardUserId;
   const isProfileCardOpen = Boolean(activeProfileUserId);
@@ -180,17 +220,22 @@ export function RadarInstantViewerModal({
     }
   }, []);
 
-  // Close safely if list becomes empty (e.g. after deleting last instant or blocking user)
+  // Close safely if all groups disappear, or sync active user / slide index if current user's instant was deleted
   useEffect(() => {
     if (!open) return;
-    if (instants.length === 0) {
+    if (groups.length === 0) {
       onClose();
       return;
     }
-    if (currentIndex >= instants.length) {
-      setCurrentIndex(instants.length - 1);
+    if (currentGroup && activeUserKey !== currentGroup.userKey) {
+      setActiveUserKey(currentGroup.userKey);
+      setSlideIndex(currentGroup.firstUnviewedIndex);
+      return;
     }
-  }, [open, instants.length, currentIndex, onClose]);
+    if (currentGroup && slideIndex >= currentGroup.instants.length) {
+      setSlideIndex(Math.max(0, currentGroup.instants.length - 1));
+    }
+  }, [open, groups.length, currentGroup, activeUserKey, slideIndex, onClose]);
 
   // Reset per-slide UI state, mark viewed, background-fetch own activity, and hydrate author photo if absent
   useEffect(() => {
@@ -257,19 +302,42 @@ export function RadarInstantViewerModal({
 
   const goPrev = useCallback(() => {
     setProgress(0);
-    setCurrentIndex((prev) => (prev > 0 ? prev - 1 : 0));
-  }, []);
+    if (!currentGroup) return;
+    if (clampedSlideIndex > 0) {
+      setSlideIndex(clampedSlideIndex - 1);
+      return;
+    }
+    if (foundGroupIndex > 0) {
+      const prevGroup = groups[foundGroupIndex - 1];
+      if (prevGroup && prevGroup.instants.length > 0) {
+        setActiveUserKey(prevGroup.userKey);
+        setSlideIndex(prevGroup.instants.length - 1);
+        return;
+      }
+    }
+    setSlideIndex(0);
+  }, [currentGroup, clampedSlideIndex, foundGroupIndex, groups]);
 
   const goNext = useCallback(() => {
     setProgress(0);
-    setCurrentIndex((prev) => {
-      if (prev + 1 >= instants.length) {
-        onClose();
-        return prev;
+    if (!currentGroup) {
+      onClose();
+      return;
+    }
+    if (clampedSlideIndex + 1 < currentGroup.instants.length) {
+      setSlideIndex(clampedSlideIndex + 1);
+      return;
+    }
+    if (foundGroupIndex + 1 < groups.length) {
+      const nextGroup = groups[foundGroupIndex + 1];
+      if (nextGroup && nextGroup.instants.length > 0) {
+        setActiveUserKey(nextGroup.userKey);
+        setSlideIndex(nextGroup.firstUnviewedIndex);
+        return;
       }
-      return prev + 1;
-    });
-  }, [instants.length, onClose]);
+    }
+    onClose();
+  }, [currentGroup, clampedSlideIndex, foundGroupIndex, groups, onClose]);
 
   // Keyboard navigation (yield Escape to Profile Card and Activity Sheet while open)
   useEffect(() => {
@@ -722,10 +790,11 @@ export function RadarInstantViewerModal({
 
         {/* Top Progress Bars + Author Header */}
         <header className="relative z-20 pt-[calc(env(safe-area-inset-top)+12px)] px-3.5 pb-2">
-          {/* Progress Bars */}
+          {/* Per-User Segmented Progress Bars (current user's active Instants in created_at ASC order) */}
           <div data-testid="instant-viewer-progress-bars" className="flex items-center gap-1 mb-3">
-            {instants.map((item, idx) => {
-              const fillPct = idx < currentIndex ? 100 : idx === currentIndex ? progress : 0;
+            {(currentGroup?.instants ?? [currentInstant]).map((item, idx) => {
+              const fillPct =
+                idx < clampedSlideIndex ? 100 : idx === clampedSlideIndex ? progress : 0;
               return (
                 <div
                   key={item.id}

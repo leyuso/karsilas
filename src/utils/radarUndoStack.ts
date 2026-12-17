@@ -56,3 +56,122 @@ export function promoteRestoredProfileToTop(
 ): NearbyProfileRecord[] {
   return [restored, ...profiles.filter((item) => item.id !== restored.id)];
 }
+
+function normalizeUserIdKey(id: string | null | undefined): string {
+  return (id ?? '').trim().toLowerCase();
+}
+
+/**
+ * Removes a muted or blocked user from the Radar Undo profile stack immediately.
+ */
+export function removeProfileFromUndoStack(
+  stack: readonly NearbyProfileRecord[],
+  targetId: string
+): NearbyProfileRecord[] {
+  const normalized = normalizeUserIdKey(targetId);
+  if (!normalized) return [...stack];
+  return stack.filter((item) => normalizeUserIdKey(item.id) !== normalized);
+}
+
+/**
+ * Removes a muted or blocked user ID from the passed/skipped ID list immediately.
+ */
+export function removeIdFromUndoIds(ids: readonly string[], targetId: string): string[] {
+  const normalized = normalizeUserIdKey(targetId);
+  if (!normalized) return [...ids];
+  return ids.filter((id) => normalizeUserIdKey(id) !== normalized);
+}
+
+/**
+ * Returns true only when there is at least one regularly passed profile eligible
+ * for "Geri Al" (excluding any muted or blocked users).
+ */
+export function canRewindFromUndoStack(
+  stack: readonly NearbyProfileRecord[],
+  passedIds: readonly string[],
+  excludedUserIds: readonly string[] = []
+): boolean {
+  const excludedSet = new Set(excludedUserIds.map(normalizeUserIdKey).filter(Boolean));
+  if (stack.some((item) => !excludedSet.has(normalizeUserIdKey(item.id)))) {
+    return true;
+  }
+  return passedIds.some((id) => {
+    const key = normalizeUserIdKey(id);
+    return Boolean(key) && !excludedSet.has(key);
+  });
+}
+
+/**
+ * Pops the most recently passed profile that is NOT muted or blocked.
+ * Never restores any user present in `excludedUserIds`, and purges excluded entries
+ * from the returned `nextStack` and `nextPassedIds`.
+ */
+export function popEligibleSkippedProfile(
+  stack: readonly NearbyProfileRecord[],
+  passedIds: readonly string[],
+  excludedUserIds: readonly string[] = [],
+  specificProfileId?: string
+): {
+  targetId: string | null;
+  restored: NearbyProfileRecord | null;
+  nextStack: NearbyProfileRecord[];
+  nextPassedIds: string[];
+} {
+  const excludedSet = new Set(excludedUserIds.map(normalizeUserIdKey).filter(Boolean));
+  const cleanStack = stack.filter((item) => !excludedSet.has(normalizeUserIdKey(item.id)));
+  const cleanPassedIds = passedIds.filter((id) => {
+    const key = normalizeUserIdKey(id);
+    return Boolean(key) && !excludedSet.has(key);
+  });
+
+  if (specificProfileId) {
+    const specificKey = normalizeUserIdKey(specificProfileId);
+    if (!specificKey || excludedSet.has(specificKey)) {
+      return {
+        targetId: null,
+        restored: null,
+        nextStack: cleanStack,
+        nextPassedIds: cleanPassedIds,
+      };
+    }
+    const { restored, nextStack } = popSkippedProfile(cleanStack, specificProfileId);
+    const matchedPassedId = cleanPassedIds.find((id) => normalizeUserIdKey(id) === specificKey);
+    const targetId = restored?.id ?? matchedPassedId ?? null;
+    if (!targetId) {
+      return {
+        targetId: null,
+        restored: null,
+        nextStack: cleanStack,
+        nextPassedIds: cleanPassedIds,
+      };
+    }
+    return {
+      targetId,
+      restored,
+      nextStack,
+      nextPassedIds: cleanPassedIds.filter((id) => normalizeUserIdKey(id) !== specificKey),
+    };
+  }
+
+  const { restored, nextStack } = popSkippedProfile(cleanStack);
+  const targetId =
+    restored?.id ?? (cleanPassedIds.length > 0 ? cleanPassedIds[cleanPassedIds.length - 1] : null);
+
+  if (!targetId) {
+    return {
+      targetId: null,
+      restored: null,
+      nextStack: cleanStack,
+      nextPassedIds: cleanPassedIds,
+    };
+  }
+
+  const targetKey = normalizeUserIdKey(targetId);
+  return {
+    targetId,
+    restored,
+    nextStack,
+    nextPassedIds: cleanPassedIds.filter((id) => normalizeUserIdKey(id) !== targetKey),
+  };
+}
+

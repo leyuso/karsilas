@@ -65,7 +65,10 @@ import type {
   PublishRadarInstantOutcome,
 } from '../hooks/useRadarInstants';
 import type { ProfileCardMeetupResult } from './UserProfileCardModal';
-import { findActiveInstantIndexForUser } from '../utils/radarInstantUi';
+import {
+  findStoryGroupForUser,
+  groupRadarInstantsByUser,
+} from '../utils/radarInstantUi';
 import { RadarInstantsStrip } from './RadarInstantsStrip';
 
 const RadarInstantViewerModal = lazy(() =>
@@ -392,24 +395,74 @@ export function RadarScreen({
   const [actionBusy, setActionBusy] = useState(false);
   const [instantViewerState, setInstantViewerState] = useState<{
     open: boolean;
-    initialIndex: number;
-  }>({ open: false, initialIndex: 0 });
+    initialUserKey: string | null;
+    initialSlideIndex: number;
+    frozenUserOrder: string[] | null;
+  }>({
+    open: false,
+    initialUserKey: null,
+    initialSlideIndex: 0,
+    frozenUserOrder: null,
+  });
   const [createInstantOpen, setCreateInstantOpen] = useState(false);
   const emptyViewedSetRef = useRef<ReadonlySet<string>>(new Set());
 
-  const topCardInstantIndex = useMemo(
+  const storyGroups = useMemo(
     () =>
-      findActiveInstantIndexForUser(
+      groupRadarInstantsByUser(
         instants,
-        topCard?.id,
-        instantsLocallyViewedIds ?? emptyViewedSetRef.current
+        [],
+        instantsLocallyViewedIds ?? emptyViewedSetRef.current,
+        Date.now(),
+        instantViewerState.open ? instantViewerState.frozenUserOrder : null
       ),
-    [instants, topCard?.id, instantsLocallyViewedIds]
+    [
+      instants,
+      instantsLocallyViewedIds,
+      instantViewerState.open,
+      instantViewerState.frozenUserOrder,
+    ]
+  );
+
+  const openUserStoryGroup = (userKey: string, initialSlideIndex: number) => {
+    setInstantViewerState({
+      open: true,
+      initialUserKey: userKey,
+      initialSlideIndex,
+      frozenUserOrder: storyGroups.map((g) => g.userKey),
+    });
+  };
+
+  const closeInstantViewer = () => {
+    setInstantViewerState((prev) =>
+      prev.open
+        ? {
+            open: false,
+            initialUserKey: null,
+            initialSlideIndex: 0,
+            frozenUserOrder: null,
+          }
+        : prev
+    );
+  };
+
+  const topCardInstantGroup = useMemo(
+    () => findStoryGroupForUser(storyGroups, topCard?.id),
+    [storyGroups, topCard?.id]
   );
 
   // Immediately close any open Instant viewer, composer, or action menu on deep-link navigation or location off
   useEffect(() => {
-    setInstantViewerState((prev) => (prev.open ? { open: false, initialIndex: 0 } : prev));
+    setInstantViewerState((prev) =>
+      prev.open
+        ? {
+            open: false,
+            initialUserKey: null,
+            initialSlideIndex: 0,
+            frozenUserOrder: null,
+          }
+        : prev
+    );
     setCreateInstantOpen(false);
     setCardMenuMode(null);
   }, [instantModalResetSignal, isVisible]);
@@ -417,13 +470,14 @@ export function RadarScreen({
   // Open Create Instant sheet when routed from empty Sohbetler / Bildirimler secondary CTA
   useEffect(() => {
     if (openCreateInstantSignal <= 0) return;
-    if (isVisible && !locationPermissionDenied && onPublishInstant) {
+    if (isVisible && (radarScope === 'turkey' || !locationPermissionDenied) && onPublishInstant) {
       setCreateInstantOpen(true);
     }
     onConsumeOpenCreateInstantSignal?.();
   }, [
     openCreateInstantSignal,
     isVisible,
+    radarScope,
     locationPermissionDenied,
     onPublishInstant,
     onConsumeOpenCreateInstantSignal,
@@ -955,69 +1009,73 @@ export function RadarScreen({
         )}
 
         {/* Radar Instants ("Anlıklar") Instagram-Style Circular Neon Strip */}
-        {isVisible && !locationPermissionDenied && onPublishInstant && (
+        {isVisible && (isTurkeyScope || !locationPermissionDenied) && onPublishInstant && (
           <RadarInstantsStrip
             currentUser={currentUser}
-            instants={instants}
+            groups={storyGroups}
             loading={instantsLoading}
             radarScope={radarScope}
-            locallyViewedIds={instantsLocallyViewedIds ?? emptyViewedSetRef.current}
             onOpenCreate={() => setCreateInstantOpen(true)}
-            onOpenInstant={(index) => setInstantViewerState({ open: true, initialIndex: index })}
+            onOpenUserGroup={openUserStoryGroup}
             onSelectScope={onSelectRadarScope}
           />
         )}
 
-        {/* State 1: Location Toggle OFF ("Konum Kapalı") — hides cards across ALL scopes */}
+        {/* State 1: Visibility OFF — clear friendly Turkish banner preventing "nobody here" confusion */}
         {!isVisible ? (
           <div
             data-testid="radar-location-off-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
           >
-            <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/12 flex items-center justify-center mb-4">
-              <MapPinOff
-                className="w-7 h-7 text-slate-400 dark:text-[#94A3B8]"
-                strokeWidth={2}
-                aria-hidden="true"
-              />
-            </div>
+            <div className="w-full max-w-[340px] rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/12 px-5 py-6 flex flex-col items-center shadow-sm dark:shadow-none">
+              <div className="w-14 h-14 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/10 border border-cyan-200/80 dark:border-[#00E5FF]/25 flex items-center justify-center mb-4">
+                <MapPinOff
+                  className="w-6 h-6 text-cyan-600 dark:text-[#22D3EE]"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              </div>
 
-            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
-              Konumun şu an kapalı
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
-              Etrafındaki ve Türkiye genelindeki kişileri görebilmek için konumunu açmalısın.
-            </p>
-
-            <button
-              type="button"
-              disabled={visibilityBusy}
-              data-testid="radar-go-visible-btn"
-              onClick={() => void handleToggleVisibility()}
-              className="mt-5 min-h-[48px] px-6 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] shadow-none text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-            >
-              {visibilityBusy ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.3} />
-                  <span>Konum Açılıyor...</span>
-                </>
-              ) : (
-                <>
-                  <MapPin className="w-4 h-4" strokeWidth={2.2} />
-                  <span>Konumu Aç</span>
-                </>
-              )}
-            </button>
-
-            {locationPermissionDenied && (
+              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
+                Görünürlüğün Kapalı
+              </h2>
               <p
-                role="alert"
-                data-testid="location-permission-fallback"
-                className="mt-3 text-xs text-rose-600 dark:text-rose-300 max-w-[290px] leading-relaxed"
+                data-testid="radar-visibility-off-banner-copy"
+                className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed"
               >
-                Tarayıcı konum izni kapalı görünüyor. İzin verdikten sonra tekrar dokunabilirsin.
+                Görünürlüğün kapalı. Yakındakileri ve anlıkları görmek için görünürlüğünü aç.
               </p>
-            )}
+
+              <button
+                type="button"
+                disabled={visibilityBusy}
+                data-testid="radar-go-visible-btn"
+                onClick={() => void handleToggleVisibility()}
+                className="mt-5 w-full min-h-[48px] px-6 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] shadow-none text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+              >
+                {visibilityBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.3} />
+                    <span>Görünürlük Açılıyor...</span>
+                  </>
+                ) : (
+                  <>
+                    <MapPin className="w-4 h-4" strokeWidth={2.2} />
+                    <span>Görünürlüğü Aç</span>
+                  </>
+                )}
+              </button>
+
+              {locationPermissionDenied && (
+                <p
+                  role="alert"
+                  data-testid="location-permission-fallback"
+                  className="mt-3 text-xs text-rose-600 dark:text-rose-300 max-w-[280px] leading-relaxed"
+                >
+                  Tarayıcı konum izni kapalı görünüyor. İzin verdikten sonra tekrar dokunabilirsin.
+                </p>
+              )}
+            </div>
           </div>
         ) : !isTurkeyScope && locationPermissionDenied ? (
           /* State 2: Location Permission Fallback (nearby scopes) */
@@ -1259,7 +1317,7 @@ export function RadarScreen({
                 )}
 
                 {/* Top-Right Stack: Scope-Aware Location Badge + Active Instant Bridge Pill */}
-                {(topLocationLabel || topCardInstantIndex >= 0) && (
+                {(topLocationLabel || topCardInstantGroup) && (
                   <div
                     className={`absolute ${
                       topPhotos.length > 1 ? 'top-5' : 'top-3.5'
@@ -1286,17 +1344,17 @@ export function RadarScreen({
                       </div>
                     )}
 
-                    {topCardInstantIndex >= 0 && (
+                    {topCardInstantGroup && (
                       <button
                         type="button"
                         data-testid="radar-card-instant-bridge"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setInstantViewerState({
-                            open: true,
-                            initialIndex: topCardInstantIndex,
-                          });
+                          openUserStoryGroup(
+                            topCardInstantGroup.userKey,
+                            topCardInstantGroup.firstUnviewedIndex
+                          );
                         }}
                         aria-label={`${topDisplayName} aktif anlığını izle`}
                         className="p-[1.5px] rounded-full bg-gradient-to-r from-[#06B6D4] via-[#A855F7] to-[#EC4899] shadow-[0_4px_16px_rgba(6,182,212,0.34)] hover:brightness-110 active:scale-[0.96] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4]"
@@ -1510,16 +1568,17 @@ export function RadarScreen({
         {instantViewerState.open && onMarkInstantViewed && onReactToInstant && onDeleteInstant && (
           <RadarInstantViewerModal
             open={instantViewerState.open}
-            instants={instants}
-            initialIndex={instantViewerState.initialIndex}
+            groups={storyGroups}
+            initialUserKey={instantViewerState.initialUserKey}
+            initialSlideIndex={instantViewerState.initialSlideIndex}
             sentMeetupUserIds={sentMeetupUserIds}
-            onClose={() => setInstantViewerState({ open: false, initialIndex: 0 })}
+            onClose={closeInstantViewer}
             onMarkViewed={onMarkInstantViewed}
             onReact={onReactToInstant}
             onSendMeetupRequest={onSendInstantAuthorMeetupRequest}
             onDelete={onDeleteInstant}
             onOpenMatchChat={(matchId, partnerName) => {
-              setInstantViewerState({ open: false, initialIndex: 0 });
+              closeInstantViewer();
               onOpenInstantMatchChat?.(matchId, partnerName);
             }}
             onShowToast={onShowToast}

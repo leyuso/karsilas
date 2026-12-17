@@ -94,11 +94,23 @@ export interface ChatTimerSnapshot {
  * Pure server-enforced 10-minute timer & mutual `+10 dk Uzat` state resolver.
  */
 export function evaluateChatTimerState(
-  match: Pick<MatchThread, 'timerStartedAt' | 'expiresAt' | 'extendedOnce' | 'extensionRequestedBy'>,
+  match: Pick<
+    MatchThread,
+    'timerStartedAt' | 'expiresAt' | 'extendedOnce' | 'extensionRequestedBy' | 'status'
+  >,
   currentUserId: string,
   nowMs: number
 ): ChatTimerSnapshot {
-  if (match.timerStartedAt === null) {
+  if (match.status === 'expired') {
+    return {
+      phase: 'expired',
+      remainingMs: 0,
+      formattedTime: '00:00',
+      extensionState: 'hidden',
+    };
+  }
+
+  if (!match.timerStartedAt) {
     return {
       phase: 'waiting_for_partner',
       remainingMs: 10 * 60 * 1000,

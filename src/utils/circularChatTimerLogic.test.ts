@@ -24,13 +24,31 @@ describe('circularChatTimerLogic', () => {
     assert.equal(formatTimerMinutesSeconds(active.remainingSeconds), '08:08');
 
     const waiting = computeRemainingChatSeconds({
-      expiresAt,
+      expiresAt: nowMs + 24 * 60 * 60 * 1000, // 24-hour waiting expiry from send_meetup_request
       timerStartedAt: null,
       nowMs,
     });
     assert.equal(waiting.isWaiting, true);
     assert.equal(waiting.remainingSeconds, STANDARD_CHAT_DURATION_SECONDS);
     assert.equal(formatTimerMinutesSeconds(waiting.remainingSeconds), '10:00');
+
+    const waitingUndefined = computeRemainingChatSeconds({
+      expiresAt: nowMs + 24 * 60 * 60 * 1000,
+      timerStartedAt: undefined,
+      nowMs,
+    });
+    assert.equal(waitingUndefined.isWaiting, true);
+    assert.equal(waitingUndefined.remainingSeconds, STANDARD_CHAT_DURATION_SECONDS);
+    assert.equal(formatTimerMinutesSeconds(waitingUndefined.remainingSeconds), '10:00');
+
+    const startedFromWaiting = computeRemainingChatSeconds({
+      expiresAt: nowMs + 599_000,
+      timerStartedAt: nowMs - 1_000,
+      nowMs,
+    });
+    assert.equal(startedFromWaiting.isWaiting, false);
+    assert.equal(startedFromWaiting.remainingSeconds, 599);
+    assert.equal(formatTimerMinutesSeconds(startedFromWaiting.remainingSeconds), '09:59');
 
     const expired = computeRemainingChatSeconds({
       expiresAt: nowMs - 5_000,

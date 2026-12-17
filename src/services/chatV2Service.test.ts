@@ -43,13 +43,45 @@ describe('chatV2Service', () => {
     const now = 1_700_000_000_000;
 
     const waiting = evaluateChatTimerState(
-      { timerStartedAt: null, expiresAt: now + 600_000, extendedOnce: false, extensionRequestedBy: null },
+      {
+        timerStartedAt: null,
+        expiresAt: now + 24 * 60 * 60 * 1000,
+        extendedOnce: false,
+        extensionRequestedBy: null,
+      },
       'u1',
       now
     );
     assert.equal(waiting.phase, 'waiting_for_partner');
     assert.equal(waiting.formattedTime, '10:00');
     assert.equal(waiting.extensionState, 'hidden');
+
+    const waitingUndefined = evaluateChatTimerState(
+      {
+        timerStartedAt: undefined,
+        expiresAt: now + 24 * 60 * 60 * 1000,
+        extendedOnce: false,
+        extensionRequestedBy: null,
+      },
+      'u1',
+      now
+    );
+    assert.equal(waitingUndefined.phase, 'waiting_for_partner');
+    assert.equal(waitingUndefined.formattedTime, '10:00');
+    assert.equal(waitingUndefined.extensionState, 'hidden');
+
+    const activeStarted = evaluateChatTimerState(
+      {
+        timerStartedAt: now - 5_000,
+        expiresAt: now + 595_000,
+        extendedOnce: false,
+        extensionRequestedBy: null,
+      },
+      'u1',
+      now
+    );
+    assert.equal(activeStarted.phase, 'active');
+    assert.equal(activeStarted.formattedTime, '09:55');
 
     const lastTwo = evaluateChatTimerState(
       { timerStartedAt: now - 500_000, expiresAt: now + 90_000, extendedOnce: false, extensionRequestedBy: null },
@@ -75,6 +107,34 @@ describe('chatV2Service', () => {
       now
     );
     assert.equal(selfRequested.extensionState, 'waiting_for_partner');
+
+    const alreadyExtended = evaluateChatTimerState(
+      {
+        timerStartedAt: now - 555_000,
+        expiresAt: now + 645_000,
+        extendedOnce: true,
+        extensionRequestedBy: null,
+      },
+      'u1',
+      now
+    );
+    assert.equal(alreadyExtended.phase, 'active');
+    assert.equal(alreadyExtended.extensionState, 'already_extended');
+
+    const partnerDeletedWaiting = evaluateChatTimerState(
+      {
+        timerStartedAt: null,
+        expiresAt: now + 24 * 60 * 60 * 1000,
+        status: 'expired',
+        extendedOnce: false,
+        extensionRequestedBy: null,
+      },
+      'u1',
+      now
+    );
+    assert.equal(partnerDeletedWaiting.phase, 'expired');
+    assert.equal(partnerDeletedWaiting.formattedTime, '00:00');
+    assert.equal(partnerDeletedWaiting.extensionState, 'hidden');
 
     const expired = evaluateChatTimerState(
       { timerStartedAt: now - 610_000, expiresAt: now - 1000, extendedOnce: false, extensionRequestedBy: null },

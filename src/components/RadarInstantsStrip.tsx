@@ -1,42 +1,50 @@
 import { memo, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import type { CurrentUserProfile } from '../types/radar';
-import type { RadarInstant, RadarInstantScope } from '../types/radarInstant';
+import type { RadarInstantScope } from '../types/radarInstant';
 import {
-  buildCircularInstantStripEntries,
   resolveInstantStripEmptyState,
+  type RadarInstantUserGroup,
 } from '../utils/radarInstantUi';
 import { UserAvatar } from './UserAvatar';
 
 export interface RadarInstantsStripProps {
   currentUser?: CurrentUserProfile | null;
-  instants: readonly RadarInstant[];
+  groups: readonly RadarInstantUserGroup[];
   loading: boolean;
   radarScope: RadarInstantScope;
-  locallyViewedIds: ReadonlySet<string>;
   onOpenCreate: () => void;
-  onOpenInstant: (index: number) => void;
+  onOpenUserGroup: (userKey: string, initialSlideIndex: number) => void;
   onSelectScope?: (scope: RadarInstantScope) => void;
 }
 
 export const RadarInstantsStrip = memo(function RadarInstantsStrip({
   currentUser,
-  instants,
+  groups,
   loading,
   radarScope,
-  locallyViewedIds,
   onOpenCreate,
-  onOpenInstant,
+  onOpenUserGroup,
   onSelectScope,
 }: RadarInstantsStripProps) {
-  const { own, others } = useMemo(
-    () => buildCircularInstantStripEntries(instants, locallyViewedIds),
-    [instants, locallyViewedIds]
-  );
+  const { ownGroup, otherGroups } = useMemo(() => {
+    let own: RadarInstantUserGroup | null = null;
+    const others: RadarInstantUserGroup[] = [];
+    for (const group of groups) {
+      if (group.isMine) {
+        own = group;
+      } else {
+        others.push(group);
+      }
+    }
+    return { ownGroup: own, otherGroups: others };
+  }, [groups]);
+
+  const ownHasActive = Boolean(ownGroup && ownGroup.instants.length > 0);
 
   const emptyState = useMemo(
-    () => resolveInstantStripEmptyState(own.hasActive, radarScope, Boolean(onSelectScope)),
-    [own.hasActive, radarScope, onSelectScope]
+    () => resolveInstantStripEmptyState(ownHasActive, radarScope, Boolean(onSelectScope)),
+    [ownHasActive, radarScope, onSelectScope]
   );
   const ownPhotoSrc = currentUser?.photos?.[0]?.src ?? null;
 
@@ -55,19 +63,19 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
           <div className="relative">
             <button
               type="button"
-              data-testid={own.hasActive ? 'radar-instants-own-view-btn' : 'radar-instants-add-btn'}
+              data-testid={ownHasActive ? 'radar-instants-own-view-btn' : 'radar-instants-add-btn'}
               onClick={() => {
-                if (own.hasActive && own.firstIndex >= 0) {
-                  onOpenInstant(own.firstIndex);
+                if (ownGroup && ownGroup.instants.length > 0) {
+                  onOpenUserGroup(ownGroup.userKey, 0);
                 } else {
                   onOpenCreate();
                 }
               }}
-              aria-label={own.hasActive ? 'Kendi anlığını görüntüle' : 'Anlık paylaş'}
+              aria-label={ownHasActive ? 'Kendi anlığını görüntüle' : 'Anlık paylaş'}
               className={`relative w-[66px] h-[66px] rounded-full flex items-center justify-center transition-transform active:scale-[0.95] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4] ${
-                own.hasActive
+                ownHasActive
                   ? 'p-[2.5px] bg-gradient-to-tr from-[#06B6D4] via-[#A855F7] to-[#EC4899] shadow-[0_0_12px_rgba(6,182,212,0.42)]'
-                  : 'p-[2px] bg-slate-300/90 dark:bg-[#374151]'
+                  : 'p-[1px] border-2 border-slate-300 dark:border-slate-600/70 bg-transparent'
               }`}
             >
               <div className="w-full h-full rounded-full p-[2px] bg-[#F5F7FA] dark:bg-[#0F1115]">
@@ -101,12 +109,12 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
           </div>
 
           <span className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 leading-tight max-w-[72px] truncate text-center">
-            {own.hasActive ? 'Anlığın' : 'Anlık Ekle'}
+            {ownHasActive ? 'Anlığın' : 'Anlık Ekle'}
           </span>
         </div>
 
         {/* 2. Loading skeleton circles */}
-        {loading && others.length === 0 ? (
+        {loading && otherGroups.length === 0 ? (
           <>
             {[0, 1, 2, 3].map((idx) => (
               <div
@@ -119,7 +127,7 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
               </div>
             ))}
           </>
-        ) : others.length === 0 ? (
+        ) : otherGroups.length === 0 ? (
           emptyState.variant === 'own_only' ? (
             /* Subtle muted inline chip when current user already has an active Instant */
             <div
@@ -167,27 +175,29 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
             </button>
           )
         ) : (
-          /* 3. Other Users' Circular Neon Avatar Items */
-          others.map((entry, idx) => (
+          /* 3. Other Users' Circular Story Items (one circle per user_id) */
+          otherGroups.map((entry, idx) => (
             <div
-              key={entry.userId}
+              key={entry.userKey}
               className="flex flex-col items-center shrink-0 w-[72px]"
             >
               <div className="relative">
                 <button
                   type="button"
                   data-testid={`radar-instant-card-${idx}`}
+                  data-instant-user-id={entry.userId}
                   data-instant-viewed={entry.hasUnviewed ? 'false' : 'true'}
+                  data-instant-count={entry.instants.length}
                   data-instant-live={entry.isLiveCapture ? 'true' : 'false'}
-                  onClick={() => onOpenInstant(entry.firstIndex)}
+                  onClick={() => onOpenUserGroup(entry.userKey, entry.firstUnviewedIndex)}
                   aria-label={`${entry.authorName} anlığını görüntüle`}
                   className={`relative w-[66px] h-[66px] rounded-full flex items-center justify-center transition-transform active:scale-[0.95] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06B6D4] ${
                     entry.hasUnviewed
                       ? 'p-[2.5px] bg-gradient-to-tr from-[#06B6D4] via-[#A855F7] to-[#EC4899] shadow-[0_0_13px_rgba(168,85,247,0.45)]'
-                      : 'p-[2.5px] bg-slate-300 dark:bg-[#374151]'
+                      : 'p-[1px] border-2 border-slate-300 dark:border-slate-600/70 bg-transparent'
                   }`}
                 >
-                  {/* 2px dark #0F1115 inner gap between ring and avatar */}
+                  {/* 2px theme-matched inner gap between ring and avatar */}
                   <div className="w-full h-full rounded-full p-[2px] bg-[#F5F7FA] dark:bg-[#0F1115]">
                     <div className="w-full h-full rounded-full overflow-hidden bg-slate-200 dark:bg-[#171A21]">
                       <UserAvatar
@@ -204,7 +214,13 @@ export const RadarInstantsStrip = memo(function RadarInstantsStrip({
                 </button>
               </div>
 
-              <span className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 leading-tight max-w-[72px] truncate text-center">
+              <span
+                className={`mt-1.5 text-[11px] leading-tight max-w-[72px] truncate text-center ${
+                  entry.hasUnviewed
+                    ? 'font-semibold text-slate-800 dark:text-slate-100'
+                    : 'font-medium text-slate-500 dark:text-slate-400'
+                }`}
+              >
                 {entry.shortName}
               </span>
             </div>

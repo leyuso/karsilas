@@ -545,4 +545,239 @@ export function findActiveInstantIndexForUser(
   return firstMatchIndex;
 }
 
+export const PWA_RESUME_STALE_REFRESH_MS = 60_000;
+
+/**
+ * Removes expired non-optimistic Instants whose `expiresAt <= nowMs`.
+ * Preserves array reference when nothing expired to avoid redundant re-renders.
+ */
+export function pruneExpiredRadarInstants(
+  instants: readonly RadarInstant[],
+  nowMs: number = Date.now()
+): RadarInstant[] {
+  let expiredCount = 0;
+  for (const item of instants) {
+    if (isOptimisticInstantId(item.id)) continue;
+    const expiresMs = Date.parse(item.expiresAt);
+    if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+      expiredCount += 1;
+    }
+  }
+  if (expiredCount === 0) {
+    return instants as RadarInstant[];
+  }
+  return instants.filter((item) => {
+    if (isOptimisticInstantId(item.id)) return true;
+    const expiresMs = Date.parse(item.expiresAt);
+    return !Number.isFinite(expiresMs) || expiresMs > nowMs;
+  });
+}
+
+/**
+ * Returns true if enough time (> 60s by default) has elapsed since the last fetch
+ * to justify a silent background-resume refresh.
+ */
+export function shouldRefreshOnResume(
+  lastFetchedAtMs: number,
+  nowMs: number = Date.now(),
+  staleThresholdMs: number = PWA_RESUME_STALE_REFRESH_MS
+): boolean {
+  if (!Number.isFinite(lastFetchedAtMs) || lastFetchedAtMs <= 0) {
+    return true;
+  }
+  return nowMs - lastFetchedAtMs > staleThresholdMs;
+}
+
+export interface RadarInstantUserGroup {
+  userKey: string;
+  userId: string;
+  isMine: boolean;
+  authorName: string;
+  shortName: string;
+  authorAvatarUrl: string | null;
+  authorAvatarId: string | null;
+  authorGender?: Gender;
+  /** Active Instants belonging to this user, sorted chronologically (`created_at ASC`). */
+  instants: RadarInstant[];
+  /** Latest `created_at` timestamp (ms) among this user's active Instants. */
+  latestCreatedAtMs: number;
+  /** True if at least one of this user's active Instants is unviewed (always false for own). */
+  hasUnviewed: boolean;
+  /** Index within `instants` of the first unviewed Instant, or `0` if all are already viewed. */
+  firstUnviewedIndex: number;
+  isLiveCapture: boolean;
+}
+
+function parseInstantTimestampMs(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Groups active, non-blocked Radar Instants into one Instagram-style story group per `user_id`.
+ *
+ * Ordering rules:
+ * - Inside each user group, Instants are sorted chronologically (`created_at ASC`).
+ * - `hasUnviewed` is true if *at least one* active Instant for that user has `hasViewed === false`
+ *   (and is not in `locallyViewedIds`).
+ * - `firstUnviewedIndex` points to the first unviewed Instant in `group.instants`, or `0` if all viewed.
+ * - Across users (when `frozenUserOrder` is NOT active):
+ *   1. Current user's own group first,
+ *   2. Users with any unviewed Instant (`latestCreatedAtMs DESC`),
+ *   3. Users whose Instants are all viewed at the very end (`latestCreatedAtMs DESC`).
+ * - When `frozenUserOrder` IS provided (while the Instant Viewer is open), preserves the exact
+ *   user order so marking an Instant viewed turns its ring muted without mid-swipe jumping.
+ */
+export function groupRadarInstantsByUser(
+  instants: readonly RadarInstant[],
+  blockedUserIds: readonly string[] = [],
+  locallyViewedIds: ReadonlySet<string> = new Set(),
+  nowMs: number = Date.now(),
+  frozenUserOrder?: readonly string[] | null
+): RadarInstantUserGroup[] {
+  const blockedSet = new Set(
+    blockedUserIds.map((id) => id.trim().toLowerCase()).filter(Boolean)
+  );
+
+  const buckets = new Map<string, { items: RadarInstant[]; isMine: boolean }>();
+
+  for (const item of instants) {
+    const normalizedAuthorId = item.userId.trim().toLowerCase();
+    if (!item.isMine && normalizedAuthorId && blockedSet.has(normalizedAuthorId)) {
+      continue;
+    }
+    if (!isOptimisticInstantId(item.id)) {
+      const expiresMs = Date.parse(item.expiresAt);
+      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+        continue;
+      }
+    }
+
+    const userKey = item.isMine
+      ? `self:${normalizedAuthorId || 'me'}`
+      : normalizedAuthorId || `instant:${item.id}`;
+    const bucket = buckets.get(userKey);
+    if (!bucket) {
+      buckets.set(userKey, { items: [item], isMine: item.isMine });
+    } else {
+      bucket.items.push(item);
+      if (item.isMine) bucket.isMine = true;
+    }
+  }
+
+  const groups: RadarInstantUserGroup[] = [];
+
+  for (const [userKey, bucket] of buckets.entries()) {
+    // Chronological order within each user's story reel (`created_at ASC`)
+    const sortedItems = [...bucket.items].sort((a, b) => {
+      const diff = parseInstantTimestampMs(a.createdAt) - parseInstantTimestampMs(b.createdAt);
+      if (diff !== 0) return diff;
+      return a.id.localeCompare(b.id);
+    });
+
+    const firstItem = sortedItems[0];
+    let latestCreatedAtMs = 0;
+    let authorAvatarUrl: string | null = null;
+    let authorAvatarId: string | null = null;
+    let authorGender: Gender | undefined = firstItem.authorGender;
+    let authorName = firstItem.authorName;
+    let isLiveCapture = false;
+    let firstUnviewedIndex = -1;
+
+    sortedItems.forEach((item, idx) => {
+      const createdMs = parseInstantTimestampMs(item.createdAt);
+      if (createdMs > latestCreatedAtMs) {
+        latestCreatedAtMs = createdMs;
+      }
+      if (!authorAvatarUrl && item.authorAvatarUrl) {
+        authorAvatarUrl = item.authorAvatarUrl;
+      }
+      if (!authorAvatarId && item.authorAvatarId) {
+        authorAvatarId = item.authorAvatarId;
+      }
+      if (!authorGender && item.authorGender) {
+        authorGender = item.authorGender;
+      }
+      if ((!authorName || authorName === 'Kullanıcı') && item.authorName) {
+        authorName = item.authorName;
+      }
+      if (item.isLiveCapture) {
+        isLiveCapture = true;
+      }
+      if (!bucket.isMine && firstUnviewedIndex === -1 && !isInstantViewedByMe(item, locallyViewedIds)) {
+        firstUnviewedIndex = idx;
+      }
+    });
+
+    const hasUnviewed = !bucket.isMine && firstUnviewedIndex !== -1;
+
+    groups.push({
+      userKey,
+      userId: firstItem.userId,
+      isMine: bucket.isMine,
+      authorName: bucket.isMine ? authorName || 'Sen' : authorName || 'Kullanıcı',
+      shortName: getInstantCardShortName({ authorName, isMine: bucket.isMine }),
+      authorAvatarUrl,
+      authorAvatarId,
+      authorGender,
+      instants: sortedItems,
+      latestCreatedAtMs,
+      hasUnviewed,
+      firstUnviewedIndex: hasUnviewed ? firstUnviewedIndex : 0,
+      isLiveCapture,
+    });
+  }
+
+  const compareInstagramOrder = (a: RadarInstantUserGroup, b: RadarInstantUserGroup): number => {
+    if (a.isMine !== b.isMine) {
+      return a.isMine ? -1 : 1;
+    }
+    if (a.hasUnviewed !== b.hasUnviewed) {
+      return a.hasUnviewed ? -1 : 1;
+    }
+    if (b.latestCreatedAtMs !== a.latestCreatedAtMs) {
+      return b.latestCreatedAtMs - a.latestCreatedAtMs;
+    }
+    return a.userKey.localeCompare(b.userKey);
+  };
+
+  if (frozenUserOrder && frozenUserOrder.length > 0) {
+    const orderIndex = new Map<string, number>();
+    frozenUserOrder.forEach((key, idx) => {
+      orderIndex.set(key, idx);
+    });
+
+    return groups.sort((a, b) => {
+      const ia = orderIndex.get(a.userKey);
+      const ib = orderIndex.get(b.userKey);
+      if (ia !== undefined && ib !== undefined) {
+        return ia - ib;
+      }
+      if (ia !== undefined) return -1;
+      if (ib !== undefined) return 1;
+      return compareInstagramOrder(a, b);
+    });
+  }
+
+  return groups.sort(compareInstagramOrder);
+}
+
+/**
+ * Finds the active story group for a given Radar profile user ID (excluding own group).
+ */
+export function findStoryGroupForUser(
+  groups: readonly RadarInstantUserGroup[],
+  targetUserId: string | null | undefined
+): RadarInstantUserGroup | null {
+  const normalizedTarget = (targetUserId ?? '').trim().toLowerCase();
+  if (!normalizedTarget) return null;
+  return (
+    groups.find(
+      (group) => !group.isMine && group.userId.trim().toLowerCase() === normalizedTarget
+    ) ?? null
+  );
+}
+
+
 

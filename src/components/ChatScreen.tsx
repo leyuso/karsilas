@@ -769,6 +769,8 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                 {peerDisplayName}
               </span>
               <span
+                data-testid={`chat-list-timer-${match.id}`}
+                data-waiting={isWaitingStart ? 'true' : 'false'}
                 className={`text-[11px] font-semibold tabular-nums shrink-0 ${
                   isWaitingStart
                     ? 'text-slate-500 dark:text-[#94A3B8]'
@@ -777,7 +779,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                       : 'text-cyan-600 dark:text-[#00E5FF]'
                 }`}
               >
-                {isWaitingStart ? 'Hazır · 10:00' : formatChatCountdown(remainingMs)}
+                {isWaitingStart ? 'Başlamadı · 10 dk' : formatChatCountdown(remainingMs)}
               </span>
             </div>
             <p
@@ -1006,7 +1008,9 @@ export function ChatScreen({
     [activeMatch, currentUserId, now]
   );
 
-  const isChatExpired = Boolean(timerState?.phase === 'expired');
+  const isChatExpired = Boolean(
+    activeMatch?.status === 'expired' || timerState?.phase === 'expired'
+  );
   const isChatLocked = isPeerSuspended || isChatExpired;
 
   const groupedMessages = useMemo(
@@ -1195,9 +1199,21 @@ export function ChatScreen({
     };
   }, []);
 
+  // Clear transient composer states immediately if the open chat ends
+  useEffect(() => {
+    if (!isChatExpired) return;
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setEditDraft('');
+    setEditError(null);
+    setPendingLinkWarning(null);
+    setModerationError(null);
+    setActionMessage(null);
+  }, [isChatExpired]);
+
   // 45-second DB window active-chat push silence sync: refresh every 25s while visible,
   // and immediately clear via `keepalive: true` on visibilitychange(hidden), pagehide, and unmount.
-  const openMatchId = activeMatch?.id ?? null;
+  const openMatchId = activeMatch && !isChatExpired ? activeMatch.id : null;
   useEffect(() => {
     if (!openMatchId) return;
 
@@ -1368,7 +1384,15 @@ export function ChatScreen({
   };
 
   const handleTriggerExtension = async () => {
-    if (!activeMatch || requestingExtension) return;
+    if (
+      !activeMatch ||
+      !activeMatch.timerStartedAt ||
+      activeMatch.extendedOnce ||
+      isChatLocked ||
+      requestingExtension
+    ) {
+      return;
+    }
     setRequestingExtension(true);
     try {
       await onRequestExtension(activeMatch.id);
@@ -1737,12 +1761,33 @@ export function ChatScreen({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <CircularChatTimer
-              matchId={activeMatch.id}
-              expiresAt={activeMatch.expiresAt}
-              timerStartedAt={activeMatch.timerStartedAt}
-              phase={timerState.phase}
-            />
+            {timerState.phase === 'waiting_for_partner' ? (
+              <div
+                role="timer"
+                aria-live="off"
+                aria-label="10:00 · Bekleniyor — Karşı taraf sohbete girince 10 dakikalık süre başlayacak."
+                title="Karşı taraf sohbete girince 10 dakikalık süre başlayacak."
+                data-testid="chat-ttl-countdown"
+                data-phase={timerState.phase}
+                data-tone="waiting"
+                data-urgent="false"
+                className="h-9 px-2 sm:px-2.5 rounded-full inline-flex items-center gap-1 sm:gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-cyan-200/80 dark:border-[#00E5FF]/30 text-[10.5px] sm:text-[11px] font-bold tabular-nums tracking-tight text-slate-700 dark:text-sky-200 whitespace-nowrap select-none"
+              >
+                <Clock
+                  className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                />
+                <span>10:00 · Bekleniyor</span>
+              </div>
+            ) : (
+              <CircularChatTimer
+                matchId={activeMatch.id}
+                expiresAt={activeMatch.expiresAt}
+                timerStartedAt={activeMatch.timerStartedAt}
+                phase={timerState.phase}
+              />
+            )}
 
             {/* Chat Theme Picker */}
             {onSelectChatTheme && !isChatLocked && (
@@ -1876,61 +1921,85 @@ export function ChatScreen({
             <div
               role="status"
               data-testid="chat-timer-waiting-banner"
-              className="mt-2.5 mx-auto w-fit max-w-full rounded-full bg-white/90 dark:bg-[#121829]/90 backdrop-blur-md border border-cyan-200 dark:border-[#00E5FF]/30 px-3.5 py-1.5 flex items-center gap-2 text-[11.5px] font-semibold text-slate-700 dark:text-[#E2E8F0]"
+              className="mt-2.5 mx-auto w-fit max-w-full rounded-2xl sm:rounded-full bg-white/90 dark:bg-[#121829]/90 backdrop-blur-md border border-cyan-200/80 dark:border-[#00E5FF]/30 px-3.5 py-1.5 flex items-center gap-2 text-[11.5px] font-medium text-slate-600 dark:text-[#CBD5E1] leading-snug"
             >
-              <Clock className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
-              <span>Karşı taraf katılınca 10 dk başlayacak</span>
+              <Clock
+                className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                strokeWidth={2.2}
+                aria-hidden="true"
+              />
+              <span>Karşı taraf sohbete girince 10 dakikalık süre başlayacak.</span>
             </div>
           )}
 
-          {timerState.extensionState === 'partner_requested' && (
-            <div
-              role="status"
-              data-testid="chat-extension-partner-banner"
-              className="mt-2.5 rounded-2xl bg-cyan-50/95 dark:bg-[#0F2438]/90 backdrop-blur-md border border-cyan-300 dark:border-[#00E5FF]/45 px-3 py-2.5 flex items-center justify-between gap-2.5 animate-toast-enter"
-            >
-              <p className="text-[11.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] leading-snug">
-                Karşı taraf sohbeti +10 dk uzatmak istiyor
-              </p>
-              <button
-                type="button"
-                disabled={requestingExtension}
-                data-testid="chat-extension-approve-btn"
-                onClick={() => void handleTriggerExtension()}
-                className="min-h-[34px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
+          {!isChatLocked &&
+            Boolean(activeMatch.timerStartedAt) &&
+            timerState.extensionState === 'partner_requested' && (
+              <div
+                role="status"
+                data-testid="chat-extension-partner-banner"
+                className="mt-2.5 rounded-2xl bg-cyan-50/95 dark:bg-[#0F2438]/90 backdrop-blur-md border border-cyan-300 dark:border-[#00E5FF]/45 px-3 py-2.5 flex items-center justify-between gap-2.5 animate-toast-enter"
               >
-                {requestingExtension ? 'Onaylanıyor...' : 'Onayla (+10 dk)'}
-              </button>
-            </div>
-          )}
+                <p className="text-[11.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] leading-snug">
+                  Karşı taraf +10 dk süre uzatmak istiyor
+                </p>
+                <button
+                  type="button"
+                  disabled={requestingExtension}
+                  data-testid="chat-extension-approve-btn"
+                  onClick={() => void handleTriggerExtension()}
+                  className="min-h-[34px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  {requestingExtension ? 'Onaylanıyor...' : 'Onayla (+10 dk)'}
+                </button>
+              </div>
+            )}
 
-          {timerState.extensionState === 'waiting_for_partner' && (
-            <div
-              role="status"
-              data-testid="chat-extension-waiting-pill"
-              className="mt-2.5 mx-auto w-fit rounded-full bg-white/90 dark:bg-[#121829]/90 backdrop-blur-md border border-violet-200 dark:border-[#8B5CF6]/40 px-3.5 py-1.5 text-[11px] font-semibold text-violet-700 dark:text-[#C4B5FD]"
-            >
-              Karşı tarafın onayı bekleniyor...
-            </div>
-          )}
-
-          {timerState.extensionState === 'can_request' && (
-            <div className="mt-2 flex items-center justify-between gap-2 rounded-2xl bg-amber-50/95 dark:bg-[#1C1628]/90 backdrop-blur-md border border-amber-300 dark:border-[#F59E0B]/40 px-3 py-2">
-              <span className="text-[11.5px] font-medium text-amber-900 dark:text-[#FEF3C7] leading-snug">
-                Süre azalıyor, istersen uzatma isteği gönderebilirsin.
-              </span>
-              <button
-                type="button"
-                disabled={requestingExtension}
-                data-testid="chat-extension-request-btn"
-                onClick={() => void handleTriggerExtension()}
-                className="min-h-[32px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
+          {!isChatLocked &&
+            Boolean(activeMatch.timerStartedAt) &&
+            timerState.extensionState === 'waiting_for_partner' && (
+              <div
+                role="status"
+                data-testid="chat-extension-waiting-pill"
+                className="mt-2.5 mx-auto w-fit max-w-full rounded-2xl sm:rounded-full bg-white/90 dark:bg-[#121829]/90 backdrop-blur-md border border-violet-200 dark:border-[#8B5CF6]/40 px-3.5 py-1.5 text-[11px] font-semibold text-violet-700 dark:text-[#C4B5FD] text-center"
               >
-                <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-                <span>{requestingExtension ? 'Gönderiliyor...' : '+10 dk Uzat'}</span>
-              </button>
-            </div>
-          )}
+                Uzatma isteği gönderildi · Onay bekleniyor
+              </div>
+            )}
+
+          {!isChatLocked &&
+            Boolean(activeMatch.timerStartedAt) &&
+            timerState.extensionState === 'already_extended' && (
+              <div
+                role="status"
+                data-testid="chat-extension-completed-pill"
+                className="mt-2 mx-auto w-fit rounded-full bg-emerald-50/95 dark:bg-emerald-500/12 backdrop-blur-md border border-emerald-200 dark:border-emerald-400/35 px-3 py-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                <span>Süre uzatıldı</span>
+              </div>
+            )}
+
+          {!isChatLocked &&
+            Boolean(activeMatch.timerStartedAt) &&
+            !activeMatch.extendedOnce &&
+            timerState.extensionState === 'can_request' && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-2xl bg-amber-50/95 dark:bg-[#1C1628]/90 backdrop-blur-md border border-amber-300 dark:border-[#F59E0B]/40 px-3 py-2">
+                <span className="text-[11.5px] font-medium text-amber-900 dark:text-[#FEF3C7] leading-snug">
+                  Süre azalıyor, istersen uzatma isteği gönderebilirsin.
+                </span>
+                <button
+                  type="button"
+                  disabled={requestingExtension}
+                  data-testid="chat-extension-request-btn"
+                  onClick={() => void handleTriggerExtension()}
+                  className="min-h-[32px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  <span>{requestingExtension ? 'Gönderiliyor...' : '+10 dk Uzat'}</span>
+                </button>
+              </div>
+            )}
 
           {showFiveMinBanner && timerState.extensionState === 'hidden' && (
             <div
@@ -2168,10 +2237,29 @@ export function ChatScreen({
             <div
               role="status"
               data-testid="chat-expired-locked-banner"
-              className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-4 py-3 flex items-center justify-center gap-2 text-xs font-semibold text-slate-600 dark:text-[#CBD5E1]"
+              className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-4 py-3 flex items-center justify-between gap-3"
             >
-              <Lock className="w-4 h-4 text-red-500 dark:text-[#FCA5A5] shrink-0" strokeWidth={2.1} />
-              <span>10 dakikalık sohbet süresi doldu</span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Lock
+                  className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0"
+                  strokeWidth={2.1}
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                  Bu sohbet sona erdi.
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="chat-ended-back-btn"
+                onClick={() => {
+                  onStopTyping?.(activeMatch.id);
+                  onSelectMatch(null);
+                }}
+                className="min-h-[36px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white/12 dark:hover:bg-white/18 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                Sohbetlere Dön
+              </button>
             </div>
           ) : (
             <>
@@ -3075,7 +3163,7 @@ export function ChatScreen({
         ) : (
           <div className="space-y-2">
             {matches.map((match) => {
-              const isWaitingStart = match.timerStartedAt === null;
+              const isWaitingStart = !match.timerStartedAt;
               const remainingMs = isWaitingStart
                 ? 10 * 60 * 1000
                 : Math.max(0, match.expiresAt - now);

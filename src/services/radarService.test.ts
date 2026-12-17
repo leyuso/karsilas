@@ -114,5 +114,22 @@ describe('radarService — V2 Indefinite Visibility, Distance Bands & Server-Enf
     assert.equal(purged.activeMatches.length, 1);
     assert.equal(purged.activeMatches[0].id, 'waiting-1');
     assert.deepEqual(purged.purgedMatchIds, ['started-1']);
+
+    // When the expired match is currently open, preserve it with status='expired' for the calm in-room banner
+    const preservedOpen = purgeExpiredMatches(
+      [waitingThread, startedExpiredThread],
+      1_000_000 + MATCH_TTL_MS + 1,
+      'started-1'
+    );
+    assert.equal(preservedOpen.activeMatches.length, 2);
+    assert.equal(preservedOpen.activeMatches[1].id, 'started-1');
+    assert.equal(preservedOpen.activeMatches[1].status, 'expired');
+    assert.deepEqual(preservedOpen.purgedMatchIds, []);
+
+    // Explicitly expired status (e.g. partner called delete_my_chat while waiting) is purged when not open
+    const partnerEnded = { ...waitingThread, id: 'ended-wait-1', status: 'expired' as const };
+    const purgedEnded = purgeExpiredMatches([partnerEnded], 1_000_000);
+    assert.equal(purgedEnded.activeMatches.length, 0);
+    assert.deepEqual(purgedEnded.purgedMatchIds, ['ended-wait-1']);
   });
 });

@@ -24,14 +24,14 @@ export function formatTimerMinutesSeconds(remainingSeconds: number): string {
 
 /**
  * Computes remaining seconds directly from wall-clock time (`expiresAt - nowMs`),
- * respecting `timerStartedAt === null` (waiting for partner to join).
+ * respecting falsy `timerStartedAt` (`null` / `undefined` — waiting for partner to join).
  */
 export function computeRemainingChatSeconds(params: {
   expiresAt: number | string | null | undefined;
   timerStartedAt?: number | null;
   nowMs?: number;
 }): { remainingSeconds: number; isWaiting: boolean } {
-  if (params.timerStartedAt === null) {
+  if (!params.timerStartedAt || !Number.isFinite(params.timerStartedAt)) {
     return {
       remainingSeconds: STANDARD_CHAT_DURATION_SECONDS,
       isWaiting: true,

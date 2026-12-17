@@ -49,7 +49,7 @@ export const CircularChatTimer = memo(function CircularChatTimer({
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    if (timerStartedAt === null) {
+    if (!timerStartedAt || phase === 'expired') {
       return () => {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
@@ -60,13 +60,16 @@ export const CircularChatTimer = memo(function CircularChatTimer({
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [matchId, expiresAt, timerStartedAt]);
+  }, [matchId, expiresAt, timerStartedAt, phase]);
 
-  const { remainingSeconds, isWaiting } = computeRemainingChatSeconds({
-    expiresAt,
-    timerStartedAt,
-    nowMs,
-  });
+  const { remainingSeconds, isWaiting } =
+    phase === 'expired'
+      ? { remainingSeconds: 0, isWaiting: false }
+      : computeRemainingChatSeconds({
+          expiresAt,
+          timerStartedAt,
+          nowMs,
+        });
 
   if (observedMaxRef.current.matchId !== matchId) {
     observedMaxRef.current = { matchId, maxSeconds: 600 };

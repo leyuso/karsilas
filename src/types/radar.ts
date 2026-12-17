@@ -290,6 +290,8 @@ export interface MatchThread {
   /** Server-controlled timer start timestamp (null while waiting for partner to join) */
   timerStartedAt?: number | null;
   expiresAt: number;
+  /** Server match status (e.g. 'active' | 'expired' when timer ends or partner deletes chat) */
+  status?: 'active' | 'expired' | string | null;
   /** True once the mutual +10 min extension has been used */
   extendedOnce?: boolean;
   /** UUID of the user who requested the +10 min extension (null if none pending) */

@@ -8,10 +8,12 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="bg-amber-50 dark:bg-[#F59E0B]/15 border-b border-amber-200 dark:border-[#F59E0B]/35 px-4 pt-[max(env(safe-area-inset-top),8px)] pb-2 flex items-center justify-center gap-2 text-xs font-medium text-amber-800 dark:text-[#FDE68A] shrink-0 z-[70]"
+      aria-live="polite"
+      data-testid="offline-indicator"
+      className="bg-amber-50/95 dark:bg-[#1E1608]/95 backdrop-blur-md border-b border-amber-200/90 dark:border-[#F59E0B]/35 px-3.5 pt-[max(env(safe-area-inset-top),6px)] pb-1.5 flex items-center justify-center gap-2 text-[11.5px] font-semibold text-amber-900 dark:text-[#FDE68A] shrink-0 z-[70]"
     >
-      <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-[#F59E0B]" strokeWidth={2} />
-      <span>Çevrimdışı mod — Önbellekteki veriler gösteriliyor</span>
+      <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-[#F59E0B] shrink-0" strokeWidth={2.2} aria-hidden="true" />
+      <span>İnternet bağlantısı bekleniyor...</span>
     </div>
   );
 }

@@ -2,9 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { NearbyProfileRecord } from '../types/radar';
 import {
+  canRewindFromUndoStack,
+  popEligibleSkippedProfile,
   popSkippedProfile,
   promoteRestoredProfileToTop,
   pushSkippedProfile,
+  removeIdFromUndoIds,
+  removeProfileFromUndoStack,
 } from './radarUndoStack';
 
 function makeProfile(id: string, firstName: string): NearbyProfileRecord {
@@ -91,4 +95,37 @@ describe('radarUndoStack', () => {
       ['p-2', 'p-1', 'p-3']
     );
   });
+
+  it('purges muted and blocked users from Undo stack and never restores them via Geri Al', () => {
+    const passed = makeProfile('p-pass', 'Ayşe');
+    const muted = makeProfile('p-mute', 'Mert');
+    const blocked = makeProfile('p-block', 'Can');
+
+    const stack = [passed, muted, blocked];
+    const passedIds = ['p-pass', 'p-mute', 'p-block'];
+
+    // Removing a user immediately strips them from both stack and ID list (case-insensitive)
+    assert.deepEqual(
+      removeProfileFromUndoStack(stack, 'P-MUTE').map((p) => p.id),
+      ['p-pass', 'p-block']
+    );
+    assert.deepEqual(removeIdFromUndoIds(passedIds, 'P-BLOCK'), ['p-pass', 'p-mute']);
+
+    // canRewindFromUndoStack is false if only muted/blocked users exist
+    assert.equal(canRewindFromUndoStack([muted, blocked], ['p-mute', 'p-block'], ['p-mute', 'p-block']), false);
+    assert.equal(canRewindFromUndoStack(stack, passedIds, ['p-mute', 'p-block']), true);
+
+    // Popping skips muted/blocked users and restores only the regular passed profile
+    const popped = popEligibleSkippedProfile(stack, passedIds, ['p-mute', 'p-block']);
+    assert.equal(popped.targetId, 'p-pass');
+    assert.equal(popped.restored?.id, 'p-pass');
+    assert.deepEqual(popped.nextStack, []);
+    assert.deepEqual(popped.nextPassedIds, []);
+
+    // Targeted rewind on a muted or blocked user returns null
+    const blockedTargeted = popEligibleSkippedProfile(stack, passedIds, ['p-mute', 'p-block'], 'p-mute');
+    assert.equal(blockedTargeted.targetId, null);
+    assert.equal(blockedTargeted.restored, null);
+  });
 });
+

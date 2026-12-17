@@ -8,6 +8,7 @@ import type {
   AccountGateState,
   AccountStatusResult,
   ChatMessage,
+  ChatThemeKey,
   CurrentUserProfile,
   DistanceBand,
   Gender,
@@ -1888,6 +1889,37 @@ export async function heartbeatMyPresenceRpc(
   }
 }
 
+/**
+ * Mobile-safe `keepalive: true` RPC beacon to immediately mark presence offline/online
+ * via `heartbeat_my_presence(p_online boolean)` on `visibilitychange` (hidden) or `pagehide`
+ * so locking the phone never leaks online state or suppresses push notifications.
+ */
+export function sendHeartbeatPresenceKeepalive(
+  online: boolean,
+  accessToken: string | null
+): void {
+  if (!isSupabaseConfigured || !accessToken || typeof fetch === 'undefined') return;
+  const endpoint = `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/rpc/heartbeat_my_presence`;
+  try {
+    void fetch(endpoint, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        p_online: online,
+      }),
+    }).catch(() => {
+      // fail-silent on background teardown
+    });
+  } catch {
+    // ignore fetch teardown errors
+  }
+}
+
 const PRESENCE_WRITE_COOLDOWN_MS = 15_000;
 let lastPresenceWrite: { uid: string; online: boolean; at: number } | null = null;
 let presenceWriteInFlight: Promise<{ ok: boolean; error?: string }> | null = null;
@@ -1967,6 +1999,7 @@ export async function fetchActiveMatchesFromSupabase(
       created_at?: string | null;
       expires_at?: string | null;
       timer_started_at?: string | null;
+      status?: string | null;
       extended_once?: boolean | null;
       extension_requested_by?: string | null;
       chat_theme?: string | null;
@@ -1985,6 +2018,7 @@ export async function fetchActiveMatchesFromSupabase(
         'created_at',
         'expires_at',
         'timer_started_at',
+        'status',
         'extended_once',
         'extension_requested_by',
         'chat_theme_a',
@@ -2007,11 +2041,12 @@ export async function fetchActiveMatchesFromSupabase(
       const isUserA = row.user_a === supabaseUserId;
       const isUserB = row.user_b === supabaseUserId;
       if (!isUserA && !isUserB) return false;
-      // Exclude chats soft-deleted by the signed-in caller
+      // Exclude chats soft-deleted by the signed-in caller or explicitly expired
       if (isUserA && row.deleted_by_a_at) return false;
       if (isUserB && row.deleted_by_b_at) return false;
+      if (row.status === 'expired') return false;
       // Keep matches whose timer hasn't started yet (timer_started_at === null) OR haven't expired
-      if (row.timer_started_at === null) return true;
+      if (!row.timer_started_at) return true;
       if (!row.expires_at) return true;
       const exp = Date.parse(row.expires_at);
       return !Number.isFinite(exp) || exp > nowMs;
@@ -2146,6 +2181,7 @@ export async function fetchActiveMatchesFromSupabase(
               ? timerStartedMs
               : undefined,
         expiresAt: Number.isFinite(expiresMs) ? expiresMs : Date.now() + MATCH_TTL_MS,
+        status: row.status ? String(row.status) : 'active',
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
         isCurrentUserA: isUserA,
@@ -2160,6 +2196,114 @@ export async function fetchActiveMatchesFromSupabase(
         partnerLastSeenAt: peer?.last_seen_at ?? peer?.last_seen ?? null,
       };
     });
+  } catch {
+    return null;
+  }
+}
+
+export interface SingleMatchStatusSnapshot {
+  found: boolean;
+  deletedByMe?: boolean;
+  status?: string;
+  timerStartedAt?: number | null;
+  expiresAt?: number;
+  extendedOnce?: boolean;
+  extensionRequestedBy?: string | null;
+  chatTheme?: ChatThemeKey;
+  chatThemeA?: ChatThemeKey;
+  chatThemeB?: ChatThemeKey;
+}
+
+/**
+ * Lightweight single-row `matches` refresh for the currently open chat room on PWA wake/reconnect
+ * so timer starts, extensions, or partner deletions appear immediately without refetching all matches.
+ * Returns `null` on transient network errors so a live room is never falsely marked expired.
+ */
+export async function fetchSingleMatchStatusFromSupabase(
+  matchId: string,
+  currentUserId: string
+): Promise<SingleMatchStatusSnapshot | null> {
+  const supabaseUserId = toSupabaseUuid(currentUserId);
+  if (!matchId || !supabaseUserId) return null;
+
+  try {
+    type RawSingleMatchRow = {
+      id: string;
+      user_a?: string | null;
+      user_b?: string | null;
+      status?: string | null;
+      timer_started_at?: string | null;
+      expires_at?: string | null;
+      extended_once?: boolean | null;
+      extension_requested_by?: string | null;
+      deleted_by_a_at?: string | null;
+      deleted_by_b_at?: string | null;
+      chat_theme_a?: string | null;
+      chat_theme_b?: string | null;
+    };
+
+    const { rows, error } = await selectRowsWithMissingColumnFallback<RawSingleMatchRow>(
+      'matches',
+      [
+        'id',
+        'user_a',
+        'user_b',
+        'status',
+        'timer_started_at',
+        'expires_at',
+        'extended_once',
+        'extension_requested_by',
+        'deleted_by_a_at',
+        'deleted_by_b_at',
+        'chat_theme_a',
+        'chat_theme_b',
+      ],
+      (cols) => supabase.from('matches').select(cols).eq('id', matchId).limit(1)
+    );
+
+    if (error || !Array.isArray(rows)) return null;
+    const row = rows[0];
+    if (!row) {
+      return { found: false };
+    }
+
+    const isUserA = row.user_a === supabaseUserId;
+    const isUserB = row.user_b === supabaseUserId;
+    const deletedByMe =
+      (isUserA && Boolean(row.deleted_by_a_at)) || (isUserB && Boolean(row.deleted_by_b_at));
+    const parsedTimerStart =
+      row.timer_started_at === null
+        ? null
+        : row.timer_started_at && Number.isFinite(Date.parse(row.timer_started_at))
+          ? Date.parse(row.timer_started_at)
+          : undefined;
+    const parsedExpires =
+      row.expires_at && Number.isFinite(Date.parse(row.expires_at))
+        ? Date.parse(row.expires_at)
+        : undefined;
+    const myThemeRaw = isUserA ? row.chat_theme_a : isUserB ? row.chat_theme_b : undefined;
+
+    return {
+      found: true,
+      deletedByMe,
+      status: row.status ? String(row.status) : 'active',
+      timerStartedAt: parsedTimerStart,
+      expiresAt: parsedExpires,
+      extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
+      extensionRequestedBy:
+        row.extension_requested_by !== undefined
+          ? row.extension_requested_by
+            ? String(row.extension_requested_by)
+            : null
+          : undefined,
+      ...(myThemeRaw !== undefined ? { chatTheme: normalizeChatThemeKey(myThemeRaw) } : {}),
+      ...(row.chat_theme_a !== undefined
+        ? { chatThemeA: normalizeChatThemeKey(row.chat_theme_a) }
+        : {}),
+      ...(row.chat_theme_b !== undefined
+        ? { chatThemeB: normalizeChatThemeKey(row.chat_theme_b) }
+        : {}),
+    };
   } catch {
     return null;
   }

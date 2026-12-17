@@ -923,4 +923,58 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(normalizeTurkishCityName('Türkiye'), null);
     assert.equal(normalizeTurkishCityName(''), null);
   });
+
+  test('propagates avatar_id from Radar RPC rows to DiscoveryCardProfile when cover_photo is absent', () => {
+    const mapped = mapNearbyUsersRpcRows(
+      [
+        {
+          user_id: 'peer-svg-avatar',
+          display_name: 'Deniz',
+          age: 26,
+          gender: 'female',
+          category: 'coffee',
+          status_note: 'Sahilde yürüyüş',
+          city: 'İzmir',
+          district: 'Karşıyaka',
+          cover_photo: null,
+          avatar_id: 'preset_woman_2',
+          is_online: true,
+          distance_meters: 250,
+        },
+        {
+          user_id: 'peer-no-photo-no-avatar',
+          display_name: 'Kaan',
+          age: 28,
+          gender: 'male',
+          category: 'walk',
+          city: 'İstanbul',
+          cover_photo: null,
+          avatar_id: null,
+          is_online: true,
+          distance_meters: 310,
+        },
+      ],
+      { currentUserId: 'viewer-1', requestedScope: 'near_500m' }
+    );
+
+    assert.equal(mapped.length, 2);
+    assert.equal(mapped[0].avatarId, 'preset_woman_2');
+    assert.equal(mapped[1].avatarId, null);
+
+    const queue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: true,
+      blindZones: [],
+      radarScope: 'near_500m',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+
+    assert.equal(queue.length, 2);
+    assert.equal(queue[0].avatarId, 'preset_woman_2');
+    assert.equal(queue[1].avatarId, null);
+  });
 });

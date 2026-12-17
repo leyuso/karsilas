@@ -185,6 +185,7 @@ export interface NearbyProfileRecord {
   age?: number;
   gender?: Gender;
   occupation?: string;
+  avatarId?: string | null;
   photos: ProfilePhoto[];
   intent: IntentId;
   liveNote: string;
@@ -232,6 +233,7 @@ export interface DiscoveryCardProfile {
   age?: number;
   gender?: Gender;
   occupation?: string;
+  avatarId?: string | null;
   photos: ProfilePhoto[];
   intent: IntentId;
   hasExplicitCategory?: boolean;

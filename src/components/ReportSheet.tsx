@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react';
 import { REPORT_CATEGORIES, type ReportCategoryId } from '../types/radar';
 
 interface ReportSheetProps {
   targetName: string;
-  onSubmit: (category: ReportCategoryId) => void;
+  onSubmit: (category: ReportCategoryId) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -12,6 +12,20 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
   const [selectedCategory, setSelectedCategory] = useState<ReportCategoryId>(
     'underage_or_urgent_safety'
   );
+  const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
+
+  const handleConfirmSubmit = async () => {
+    if (submitLockRef.current || submitting) return;
+    submitLockRef.current = true;
+    setSubmitting(true);
+    try {
+      await onSubmit(selectedCategory);
+    } finally {
+      submitLockRef.current = false;
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div
@@ -39,15 +53,16 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
 
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Kapat"
-            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-transparent dark:hover:bg-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer"
+            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-transparent dark:hover:bg-white/10 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer disabled:opacity-50"
           >
             <X className="w-5 h-5" strokeWidth={2} />
           </button>
         </div>
 
-        <fieldset className="mt-4 space-y-2">
+        <fieldset className="mt-4 space-y-2" disabled={submitting}>
           <legend className="text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-2">Bildirim nedeni seç</legend>
           {REPORT_CATEGORIES.map((category) => {
             const active = selectedCategory === category.id;
@@ -102,18 +117,20 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
         <div className="mt-4 flex gap-2.5">
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="flex-1 min-h-[46px] rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-sm font-medium text-slate-700 dark:bg-white/[0.06] dark:border-white/10 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer"
+            className="flex-1 min-h-[46px] rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-sm font-medium text-slate-700 dark:bg-white/[0.06] dark:border-white/10 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer disabled:opacity-50"
           >
             Vazgeç
           </button>
           <button
             type="button"
+            disabled={submitting}
             data-testid="report-submit-btn"
-            onClick={() => onSubmit(selectedCategory)}
-            className="flex-1 min-h-[46px] rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors cursor-pointer"
+            onClick={() => void handleConfirmSubmit()}
+            className="flex-1 min-h-[46px] rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
-            Bildir ve Engelle
+            {submitting ? 'Gönderiliyor...' : 'Bildir ve Engelle'}
           </button>
         </div>
       </div>

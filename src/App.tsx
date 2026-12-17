@@ -163,7 +163,7 @@ import {
   loadNotificationPrefs,
   saveNotificationPrefs,
   type NotificationPrefs,
-} from './components/ProfileSettingsModals';
+} from './utils/notificationPrefs';
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
@@ -200,6 +200,7 @@ import {
   type RawNotificationRow,
 } from './services/notificationService';
 import { useTheme } from './hooks/useTheme';
+import { useRadarInstants } from './hooks/useRadarInstants';
 import {
   parseThemePreference,
   type ThemePreference,
@@ -385,6 +386,7 @@ export default function App() {
     createFallbackCoordinate()
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [instantModalResetSignal, setInstantModalResetSignal] = useState<number>(0);
   const [proximityToast, setProximityToast] = useState<{
     id: string;
     profileName: string;
@@ -520,12 +522,14 @@ export default function App() {
         normalizedTab === 'notifications' ||
         normalizedTab === 'profile'
       ) {
+        setInstantModalResetSignal((prev) => prev + 1);
         setActiveTab(normalizedTab);
         if (normalizedTab !== 'chat') {
           setActiveMatchId(null);
         }
       }
       if (matchParam) {
+        setInstantModalResetSignal((prev) => prev + 1);
         setActiveTab('chat');
         setActiveMatchId(matchParam);
       }
@@ -2220,6 +2224,7 @@ export default function App() {
       if (!data?.type) return;
 
       if (data.type === 'KARSILAS_NAVIGATE' && typeof data.url === 'string') {
+        setInstantModalResetSignal((prev) => prev + 1);
         applyAppDeepLink(data.url);
         return;
       }
@@ -2772,6 +2777,73 @@ export default function App() {
     [notifications]
   );
 
+  const allBlockedUserIds = useMemo(
+    () => Array.from(new Set([...blockedIds, ...blockedPeerIdsRef.current])),
+    [blockedIds, profiles]
+  );
+
+  const {
+    instants: radarInstants,
+    loading: radarInstantsLoading,
+    locallyViewedIds: radarInstantsLocallyViewedIds,
+    refreshInstants: refreshRadarInstants,
+    markViewed: handleMarkRadarInstantViewed,
+    reactToInstant: handleReactToRadarInstant,
+    removeInstant: handleDeleteRadarInstant,
+    publishInstant: handlePublishRadarInstant,
+  } = useRadarInstants({
+    enabled:
+      isAuthenticated && accountGateState === 'ACTIVE' && Boolean(user.onboardingCompleted),
+    isVisible,
+    currentUser: user,
+    radarScope,
+    liveCoords,
+    blockedUserIds: allBlockedUserIds,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setInstantModalResetSignal((prev) => prev + 1);
+      applyAppDeepLink(window.location.href);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [applyAppDeepLink]);
+
+  const handleOpenInstantMatchChat = useCallback(
+    async (matchId: string | null, partnerName: string) => {
+      setInstantModalResetSignal((prev) => prev + 1);
+      const currentUid = userRef.current.id;
+      if (currentUid) {
+        try {
+          const freshMatches = await fetchActiveMatchesFromSupabase(currentUid);
+          if (freshMatches) {
+            setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
+            const targetMatch = matchId
+              ? freshMatches.find((m) => m.id === matchId) ?? null
+              : null;
+            if (targetMatch) {
+              setActiveTab('chat');
+              setActiveMatchId(targetMatch.id);
+              showToast(`${targetMatch.displayName} ile 10 dakikalık sohbet başladı!`);
+              return;
+            }
+          }
+        } catch {
+          // fall through to direct matchId navigation
+        }
+      }
+
+      setActiveTab('chat');
+      if (matchId) {
+        setActiveMatchId(matchId);
+      }
+      showToast(`${partnerName || 'Eşleşmen'} ile sohbet açıldı!`);
+    },
+    [showToast]
+  );
+
   // Handlers
   const handleAuthenticated = async (session: AuthSession) => {
     isSigningUpRef.current = false;
@@ -3049,7 +3121,7 @@ export default function App() {
     await syncOwnOsmLocation(posRes.coord);
   };
 
-  const handlePass = (profileId: string) => {
+  const handlePass = async (profileId: string) => {
     const target = profiles.find((p) => p.id === profileId);
 
     if (target) {
@@ -3057,14 +3129,14 @@ export default function App() {
     }
     setPassedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
     if (isAuthenticated) {
-      void skipRadarProfileInSupabase({
+      await skipRadarProfileInSupabase({
         currentUserId: userRef.current.id || authSession?.userId,
         targetId: profileId,
       });
     }
   };
 
-  const handleRewindLastPass = (specificProfileId?: string) => {
+  const handleRewindLastPass = async (specificProfileId?: string) => {
     const { restored, nextStack } = popSkippedProfile(skippedHistory, specificProfileId);
     const targetId =
       restored?.id ??
@@ -3081,7 +3153,7 @@ export default function App() {
     }
     const uid = userRef.current.id || authSession?.userId;
     if (isAuthenticated && uid) {
-      void undoLastPassInSupabase(uid, targetId);
+      await undoLastPassInSupabase(uid, targetId);
     }
   };
 
@@ -4056,9 +4128,9 @@ export default function App() {
             role="status"
             aria-live="polite"
             data-testid="app-toast"
-            className="pointer-events-none absolute bottom-20 inset-x-4 z-[90] flex justify-center animate-toast-enter"
+            className="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+72px)] inset-x-4 z-[85] flex justify-center animate-toast-enter"
           >
-            <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-[#00E5FF]/35 px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-[#F8FAFC] shadow-none text-center leading-relaxed">
+            <div className="max-w-full rounded-2xl bg-white/95 dark:bg-[#101426]/95 backdrop-blur-md border border-slate-200 dark:border-[#00E5FF]/35 px-4 py-2.5 text-xs font-medium text-slate-900 dark:text-[#F8FAFC] shadow-lg shadow-slate-900/10 dark:shadow-black/50 text-center leading-relaxed">
               {toastMessage}
             </div>
           </div>
@@ -4159,20 +4231,31 @@ export default function App() {
                       });
                     }
                   }}
-                  onPass={handlePass}
-                  onWave={(id) => void handleWave(id)}
+                  onPass={(id) => handlePass(id)}
+                  onWave={(id) => handleWave(id)}
                   onRewind={() => handleRewindLastPass()}
-                  onRefreshQueue={() => {
-                    void handleRefreshRadar();
-                  }}
-                  onReportInappropriatePhoto={(profile) => {
-                    void handleReportInappropriatePhoto(profile);
-                  }}
+                  onRefreshQueue={() => handleRefreshRadar()}
+                  onReportInappropriatePhoto={(profile) => handleReportInappropriatePhoto(profile)}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
                     setIntentFilter('all');
                     setProximityToast(null);
                   }}
+                  instants={radarInstants}
+                  instantsLoading={radarInstantsLoading}
+                  instantsLocallyViewedIds={radarInstantsLocallyViewedIds}
+                  instantModalResetSignal={instantModalResetSignal}
+                  onMarkInstantViewed={handleMarkRadarInstantViewed}
+                  onReactToInstant={handleReactToRadarInstant}
+                  onDeleteInstant={handleDeleteRadarInstant}
+                  onPublishInstant={handlePublishRadarInstant}
+                  onRefreshInstants={() =>
+                    refreshRadarInstants({ force: true, scopeOverride: radarScope })
+                  }
+                  onOpenInstantMatchChat={(matchId, partnerName) =>
+                    void handleOpenInstantMatchChat(matchId, partnerName)
+                  }
+                  onShowToast={showToast}
                 />
               )}
 
@@ -4402,7 +4485,7 @@ export default function App() {
             {reportTarget && (
               <ReportSheet
                 targetName={reportTarget.name}
-                onSubmit={(category) => void handleSubmitReport(category)}
+                onSubmit={(category) => handleSubmitReport(category)}
                 onClose={() => setReportTarget(null)}
               />
             )}

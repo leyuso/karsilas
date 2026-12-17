@@ -1,0 +1,194 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildOptimisticRadarInstant,
+  filterAndOrderRadarInstants,
+  formatInstantLocationMeta,
+  formatInstantRemainingTime,
+  formatInstantRoundedDistance,
+  getInstantCardShortName,
+  isInstantViewedByMe,
+  replaceOptimisticInstant,
+  rollbackOptimisticInstant,
+} from './radarInstantUi';
+import type { RadarInstant } from '../types/radarInstant';
+
+function makeInstant(overrides: Partial<RadarInstant> = {}): RadarInstant {
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  return {
+    id: 'inst-1',
+    userId: '11111111-1111-4111-8111-111111111111',
+    imageUrl:
+      'https://fcdexgbbrqczhtwgrnat.supabase.co/storage/v1/object/public/instant-photos/11111111-1111-4111-8111-111111111111/1700000_abcd.jpg',
+    caption: 'Moda sahilde kahve',
+    scope: 'near_5km',
+    locationLabel: 'Moda, Kadıköy',
+    isLiveCapture: true,
+    createdAt: new Date(now - 3600_000).toISOString(),
+    expiresAt: new Date(now + 18 * 3600_000).toISOString(),
+    viewCount: 3,
+    reactionCount: 1,
+    hasViewed: false,
+    hasReacted: false,
+    isMine: false,
+    distanceMeters: 420,
+    authorName: 'Selin Kaya',
+    authorAge: 26,
+    authorGender: 'female',
+    authorAvatarUrl: null,
+    authorAvatarId: 'preset_woman_1',
+    city: 'İstanbul',
+    district: 'Kadıköy',
+    neighborhood: 'Moda',
+    ...overrides,
+  };
+}
+
+describe('radarInstantUi — Formatting, Privacy, Blocking & Optimistic State', () => {
+  const baseNow = Date.UTC(2026, 11, 17, 12, 0, 0);
+
+  test('formats remaining time in concise Turkish for hours, minutes, under-a-minute, and expired', () => {
+    assert.equal(
+      formatInstantRemainingTime(new Date(baseNow + 12 * 3600_000).toISOString(), baseNow),
+      '12 sa'
+    );
+    assert.equal(
+      formatInstantRemainingTime(new Date(baseNow + 2 * 3600_000 + 15 * 60_000).toISOString(), baseNow, 'verbose'),
+      '2 sa 15 dk kaldı'
+    );
+    assert.equal(
+      formatInstantRemainingTime(new Date(baseNow + 42 * 60_000).toISOString(), baseNow),
+      '42 dk'
+    );
+    assert.equal(
+      formatInstantRemainingTime(new Date(baseNow + 25_000).toISOString(), baseNow),
+      '< 1 dk'
+    );
+    assert.equal(
+      formatInstantRemainingTime(new Date(baseNow - 1000).toISOString(), baseNow),
+      'Süresi doldu'
+    );
+  });
+
+  test('rounds server distances and never leaks raw lat/lng coordinates in location metadata', () => {
+    assert.equal(formatInstantRoundedDistance(12), '~50 m');
+    assert.equal(formatInstantRoundedDistance(332), '~350 m');
+    assert.equal(formatInstantRoundedDistance(1840), '1.8 km');
+    assert.equal(formatInstantRoundedDistance(null), null);
+
+    assert.equal(
+      formatInstantLocationMeta({
+        locationLabel: 'Moda Sahil',
+        distanceMeters: 320,
+        scope: 'near_500m',
+      }),
+      'Moda Sahil · ~300 m'
+    );
+
+    // Raw coordinates must be completely stripped, keeping only rounded distance
+    assert.equal(
+      formatInstantLocationMeta({
+        locationLabel: '40.9862, 29.0285',
+        distanceMeters: 410,
+        scope: 'near_5km',
+      }),
+      '~400 m'
+    );
+
+    // Turkey scope hides local distance and strips raw coords
+    assert.equal(
+      formatInstantLocationMeta({
+        locationLabel: 'lat: 41.01 lng: 28.97',
+        distanceMeters: 4200,
+        scope: 'turkey',
+      }),
+      null
+    );
+    assert.equal(
+      formatInstantLocationMeta({
+        locationLabel: 'Beşiktaş, İstanbul',
+        distanceMeters: 4200,
+        scope: 'turkey',
+      }),
+      'Beşiktaş, İstanbul'
+    );
+  });
+
+  test('immediately hides instants from blocked users and expired instants, ordering own -> unviewed -> viewed', () => {
+    const blockedUid = '22222222-2222-4222-8222-222222222222';
+    const list: RadarInstant[] = [
+      makeInstant({ id: 'viewed-1', userId: '33333333-3333-4333-8333-333333333333', hasViewed: true }),
+      makeInstant({ id: 'blocked-1', userId: blockedUid, hasViewed: false }),
+      makeInstant({ id: 'unviewed-1', userId: '44444444-4444-4444-8444-444444444444', hasViewed: false }),
+      makeInstant({
+        id: 'expired-1',
+        userId: '55555555-5555-4555-8555-555555555555',
+        expiresAt: new Date(baseNow - 5000).toISOString(),
+      }),
+      makeInstant({ id: 'mine-1', userId: '99999999-9999-4999-8999-999999999999', isMine: true, hasViewed: true }),
+    ];
+
+    const result = filterAndOrderRadarInstants(
+      list,
+      [blockedUid.toUpperCase()],
+      new Set<string>(),
+      baseNow
+    );
+
+    assert.deepEqual(
+      result.map((i) => i.id),
+      ['mine-1', 'unviewed-1', 'viewed-1']
+    );
+
+    // Once unviewed-1 is viewed locally in the current session, it moves to viewed tier
+    const afterView = filterAndOrderRadarInstants(
+      list,
+      [blockedUid],
+      new Set<string>(['unviewed-1']),
+      baseNow
+    );
+    assert.equal(isInstantViewedByMe(list[2], new Set(['unviewed-1'])), true);
+    assert.deepEqual(
+      afterView.map((i) => i.id),
+      ['mine-1', 'viewed-1', 'unviewed-1']
+    );
+  });
+
+  test('supports optimistic instant creation, server confirmation replacement, and error rollback', () => {
+    const existing = [makeInstant({ id: 'existing-1' })];
+    const optimistic = buildOptimisticRadarInstant({
+      tempId: 'optimistic_123',
+      userId: '99999999-9999-4999-8999-999999999999',
+      authorName: 'İbrahim',
+      imageUrl:
+        'https://fcdexgbbrqczhtwgrnat.supabase.co/storage/v1/object/public/instant-photos/99999999-9999-4999-8999-999999999999/123_aa.jpg',
+      caption: '  Yeni kahve molası  ',
+      scope: 'near_5km',
+      locationLabel: '41.0082, 28.9784',
+      isLiveCapture: true,
+      nowMs: baseNow,
+    });
+
+    assert.equal(optimistic.caption, 'Yeni kahve molası');
+    assert.equal(optimistic.locationLabel, null);
+    assert.equal(optimistic.isMine, true);
+    assert.equal(getInstantCardShortName(optimistic), 'Sen');
+    assert.equal(getInstantCardShortName(existing[0]), 'Selin');
+
+    const withOptimistic = [optimistic, ...existing];
+    assert.equal(withOptimistic.length, 2);
+
+    const confirmed = makeInstant({ id: 'server-uuid-999', isMine: true, userId: optimistic.userId });
+    const replaced = replaceOptimisticInstant(withOptimistic, 'optimistic_123', confirmed);
+    assert.deepEqual(
+      replaced.map((i) => i.id),
+      ['server-uuid-999', 'existing-1']
+    );
+
+    const rolledBack = rollbackOptimisticInstant(withOptimistic, 'optimistic_123');
+    assert.deepEqual(
+      rolledBack.map((i) => i.id),
+      ['existing-1']
+    );
+  });
+});

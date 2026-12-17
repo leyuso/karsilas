@@ -142,6 +142,7 @@ export function toDiscoveryCard(
     age: profile.age,
     gender: profile.gender,
     occupation: profile.occupation,
+    avatarId: profile.avatarId ?? null,
     photos: Array.isArray(profile.photos) ? profile.photos : [],
     intent: profile.intent,
     hasExplicitCategory: profile.hasExplicitCategory,

@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   memo,
   type FormEvent,
   type KeyboardEvent,
@@ -82,8 +84,11 @@ import {
   type LinkRiskAssessment,
 } from '../utils/contentSafety';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
-import { UserProfileCardModal } from './UserProfileCardModal';
 import { PullToRefresh } from './PullToRefresh';
+
+const UserProfileCardModal = lazy(() =>
+  import('./UserProfileCardModal').then((m) => ({ default: m.UserProfileCardModal }))
+);
 
 const CHAT_WALLPAPER_DARK_SVG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160' fill='none'%3E%3Cg stroke='%2300E5FF' stroke-opacity='0.045' stroke-width='1.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='34' cy='34' r='11'/%3E%3Ccircle cx='34' cy='34' r='5'/%3E%3Cpath d='M118 24c-5.5 0-10 4.2-10 9.5 0 7.2 10 16.5 10 16.5s10-9.3 10-16.5c0-5.3-4.5-9.5-10-9.5z'/%3E%3Ccircle cx='118' cy='33.5' r='3'/%3E%3Cpath d='M26 112h16v9a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-9z'/%3E%3Cpath d='M42 114h3a3 3 0 0 1 0 6h-3'/%3E%3Cpath d='M104 114a10 10 0 0 1 10-10h10a10 10 0 0 1 0 20h-4l-6 5v-5a10 10 0 0 1-10-10z'/%3E%3C/g%3E%3C/svg%3E")`;
 
@@ -2960,11 +2965,15 @@ export function ChatScreen({
             </div>
           </div>
         )}
-        <UserProfileCardModal
-          userId={profileModalTarget?.userId ?? null}
-          initialProfile={profileModalTarget?.preview}
-          onClose={() => setProfileModalTarget(null)}
-        />
+        {profileModalTarget && (
+          <Suspense fallback={null}>
+            <UserProfileCardModal
+              userId={profileModalTarget.userId}
+              initialProfile={profileModalTarget.preview}
+              onClose={() => setProfileModalTarget(null)}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -3206,11 +3215,15 @@ export function ChatScreen({
           </div>
         </div>
       )}
-      <UserProfileCardModal
-        userId={profileModalTarget?.userId ?? null}
-        initialProfile={profileModalTarget?.preview}
-        onClose={() => setProfileModalTarget(null)}
-      />
+      {profileModalTarget && (
+        <Suspense fallback={null}>
+          <UserProfileCardModal
+            userId={profileModalTarget.userId}
+            initialProfile={profileModalTarget.preview}
+            onClose={() => setProfileModalTarget(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

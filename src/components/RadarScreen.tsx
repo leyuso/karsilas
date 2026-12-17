@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   memo,
   type KeyboardEvent,
   type PointerEvent,
@@ -46,6 +48,112 @@ import {
 } from '../utils/radarCardHelpers';
 import { IntentIcon } from './IntentIcon';
 import { UserAvatar } from './UserAvatar';
+import {
+  extractFirstPhotoSrc,
+  resolveUserAvatarVisual,
+  type AvatarPhotoInput,
+} from '../utils/userAvatarLogic';
+import type { RadarInstant, ReactToRadarInstantResult } from '../types/radarInstant';
+import type {
+  PublishRadarInstantInput,
+  PublishRadarInstantOutcome,
+} from '../hooks/useRadarInstants';
+import { RadarInstantsStrip } from './RadarInstantsStrip';
+
+const RadarInstantViewerModal = lazy(() =>
+  import('./RadarInstantViewerModal').then((m) => ({ default: m.RadarInstantViewerModal }))
+);
+
+const CreateRadarInstantSheet = lazy(() =>
+  import('./CreateRadarInstantSheet').then((m) => ({ default: m.CreateRadarInstantSheet }))
+);
+
+interface RadarCardMediaProps {
+  src?: string | null;
+  photos?: readonly AvatarPhotoInput[] | null;
+  avatarId?: string | null;
+  gender?: DiscoveryCardProfile['gender'];
+  alt: string;
+  objectPosition?: string;
+  loading?: 'eager' | 'lazy';
+  decoding?: 'sync' | 'async';
+  fetchPriority?: 'high' | 'low' | 'auto';
+}
+
+const RadarCardMedia = memo(function RadarCardMedia({
+  src,
+  photos,
+  avatarId,
+  gender,
+  alt,
+  objectPosition = 'center 20%',
+  loading = 'eager',
+  decoding = 'async',
+  fetchPriority,
+}: RadarCardMediaProps) {
+  const firstPhotoSrc = extractFirstPhotoSrc(photos);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [src, firstPhotoSrc, avatarId, gender]);
+
+  const visual = resolveUserAvatarVisual({
+    src,
+    photos,
+    avatarId,
+    gender,
+    imgError,
+    resolveUrl: resolveAvatarUrl,
+  });
+
+  if (visual.kind === 'photo') {
+    return (
+      <img
+        src={visual.src}
+        alt=""
+        aria-label={alt}
+        data-testid="radar-card-photo"
+        data-avatar-kind="photo"
+        loading={loading}
+        decoding={decoding}
+        fetchPriority={fetchPriority}
+        referrerPolicy="no-referrer"
+        draggable={false}
+        style={{ objectPosition }}
+        onError={() => setImgError(true)}
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+
+  return (
+    <div
+      data-testid="radar-card-avatar-fallback"
+      data-avatar-kind="preset"
+      className="relative w-full h-full flex items-center justify-center pb-28 bg-gradient-to-br from-slate-200 via-cyan-50/90 to-indigo-100/90 dark:from-[#0C1226] dark:via-[#121B38] dark:to-[#1B1130] overflow-hidden"
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-[28%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full blur-3xl opacity-45 dark:opacity-35 bg-[radial-gradient(circle,_rgba(0,229,255,0.42)_0%,_rgba(139,92,246,0.28)_55%,_transparent_75%)]"
+      />
+      <div className="relative w-40 h-40 sm:w-44 sm:h-44 rounded-[36px] p-1.5 bg-white/75 dark:bg-white/[0.08] border border-slate-300/80 dark:border-white/15 shadow-lg shadow-slate-900/10 dark:shadow-black/45">
+        <div className="w-full h-full rounded-[30px] overflow-hidden bg-[#0A1320]">
+          <UserAvatar
+            src={visual.src}
+            avatarId={avatarId}
+            gender={gender}
+            alt={alt}
+            loading={loading}
+            decoding={decoding}
+            fetchPriority={fetchPriority}
+            className="w-full h-full object-cover"
+          />
+        </div>
+      </div>
+    </div>
+  );
+});
 
 const RadarGenderBadge = memo(function RadarGenderBadge({
   meta,
@@ -179,13 +287,27 @@ interface RadarScreenProps {
   onRequestCountLocationPermission: () => void;
   onSelectRadarScope: (scope: RadarScope) => void;
   onSelectIntentFilter: (filter: IntentFilter) => void;
-  onPass: (profileId: string) => void;
-  onWave: (profileId: string) => void;
-  onRewind: () => void;
+  onPass: (profileId: string) => Promise<void> | void;
+  onWave: (profileId: string) => Promise<void> | void;
+  onRewind: () => Promise<void> | void;
   onRefreshQueue: () => Promise<void> | void;
   onReportInappropriatePhoto?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
+  instants?: readonly RadarInstant[];
+  instantsLoading?: boolean;
+  instantsLocallyViewedIds?: ReadonlySet<string>;
+  instantModalResetSignal?: number;
+  onMarkInstantViewed?: (instantId: string) => Promise<void> | void;
+  onReactToInstant?: (
+    instantId: string,
+    note?: string | null
+  ) => Promise<{ ok: boolean; data?: ReactToRadarInstantResult; error?: string }>;
+  onDeleteInstant?: (instant: RadarInstant) => Promise<{ ok: boolean; error?: string }>;
+  onPublishInstant?: (input: PublishRadarInstantInput) => Promise<PublishRadarInstantOutcome>;
+  onRefreshInstants?: () => Promise<void> | void;
+  onOpenInstantMatchChat?: (matchId: string | null, partnerName: string) => void;
+  onShowToast?: (message: string) => void;
 }
 
 const COMMIT_EXIT_DURATION_MS = 270;
@@ -217,6 +339,17 @@ export function RadarScreen({
   onReportInappropriatePhoto,
   onDismissProximityToast,
   onClickProximityToast,
+  instants = [],
+  instantsLoading = false,
+  instantsLocallyViewedIds,
+  instantModalResetSignal = 0,
+  onMarkInstantViewed,
+  onReactToInstant,
+  onDeleteInstant,
+  onPublishInstant,
+  onRefreshInstants,
+  onOpenInstantMatchChat,
+  onShowToast,
 }: RadarScreenProps) {
   const topCard = queue[0] ?? null;
   const secondCard = queue[1] ?? null;
@@ -228,6 +361,19 @@ export function RadarScreen({
   const [visibilityBusy, setVisibilityBusy] = useState(false);
   const [photoReportMenuOpen, setPhotoReportMenuOpen] = useState(false);
   const [reportingPhoto, setReportingPhoto] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [instantViewerState, setInstantViewerState] = useState<{
+    open: boolean;
+    initialIndex: number;
+  }>({ open: false, initialIndex: 0 });
+  const [createInstantOpen, setCreateInstantOpen] = useState(false);
+  const emptyViewedSetRef = useRef<ReadonlySet<string>>(new Set());
+
+  // Immediately close any open Instant viewer or composer on deep-link navigation or location off
+  useEffect(() => {
+    setInstantViewerState((prev) => (prev.open ? { open: false, initialIndex: 0 } : prev));
+    setCreateInstantOpen(false);
+  }, [instantModalResetSignal, isVisible]);
 
   // Pull-to-refresh state
   const [pullDistance, setPullDistance] = useState(0);
@@ -245,6 +391,7 @@ export function RadarScreen({
   const movedDuringPointerRef = useRef(false);
   const cardWidthRef = useRef(360);
   const exitTimerRef = useRef<number | null>(null);
+  const actionLockRef = useRef(false);
 
   useEffect(() => {
     setActivePhotoIndex(0);
@@ -310,9 +457,11 @@ export function RadarScreen({
   };
 
   const triggerCardExit = (direction: 'left' | 'right') => {
-    if (!topCard || exitDirection) return;
+    if (!topCard || exitDirection || actionLockRef.current) return;
     const targetId = topCard.id;
 
+    actionLockRef.current = true;
+    setActionBusy(true);
     setExitDirection(direction);
     setIsDragging(false);
     setDragOffset({ x: direction === 'right' ? 460 : -460, y: 24 });
@@ -322,14 +471,34 @@ export function RadarScreen({
     }
 
     exitTimerRef.current = window.setTimeout(() => {
+      exitTimerRef.current = null;
       setExitDirection(null);
       setDragOffset({ x: 0, y: 0 });
-      if (direction === 'right') {
-        onWave(targetId);
-      } else {
-        onPass(targetId);
-      }
+      void (async () => {
+        try {
+          if (direction === 'right') {
+            await onWave(targetId);
+          } else {
+            await onPass(targetId);
+          }
+        } finally {
+          actionLockRef.current = false;
+          setActionBusy(false);
+        }
+      })();
     }, COMMIT_EXIT_DURATION_MS);
+  };
+
+  const handleRewindAction = async () => {
+    if (!canRewind || exitDirection || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setActionBusy(true);
+    try {
+      await onRewind();
+    } finally {
+      actionLockRef.current = false;
+      setActionBusy(false);
+    }
   };
 
   const handleCardPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -436,7 +605,7 @@ export function RadarScreen({
       setIsPullRefreshing(true);
       setPullDistance(48);
       try {
-        await onRefreshQueue();
+        await Promise.all([onRefreshQueue(), onRefreshInstants?.()]);
       } finally {
         setIsPullRefreshing(false);
         setPullDistance(0);
@@ -447,13 +616,17 @@ export function RadarScreen({
   };
 
   const handleConfirmReportInappropriatePhoto = async () => {
-    if (!topCard || !onReportInappropriatePhoto || reportingPhoto) return;
+    if (!topCard || !onReportInappropriatePhoto || reportingPhoto || actionLockRef.current) return;
+    actionLockRef.current = true;
+    setActionBusy(true);
     setReportingPhoto(true);
     try {
       await onReportInappropriatePhoto(topCard);
       setPhotoReportMenuOpen(false);
     } finally {
       setReportingPhoto(false);
+      actionLockRef.current = false;
+      setActionBusy(false);
     }
   };
 
@@ -717,6 +890,18 @@ export function RadarScreen({
           </div>
         )}
 
+        {/* Radar Instants ("Anlıklar") Horizontal Strip — synced with active Radar scope */}
+        {isVisible && !locationPermissionDenied && onPublishInstant && (
+          <RadarInstantsStrip
+            instants={instants}
+            loading={instantsLoading}
+            radarScope={radarScope}
+            locallyViewedIds={instantsLocallyViewedIds ?? emptyViewedSetRef.current}
+            onOpenCreate={() => setCreateInstantOpen(true)}
+            onOpenInstant={(index) => setInstantViewerState({ open: true, initialIndex: index })}
+          />
+        )}
+
         {/* State 1: Location Toggle OFF ("Konum Kapalı") — hides cards across ALL scopes */}
         {!isVisible ? (
           <div
@@ -852,9 +1037,10 @@ export function RadarScreen({
                 <button
                   type="button"
                   data-testid="radar-empty-rewind-btn"
-                  onClick={onRewind}
+                  disabled={actionBusy}
+                  onClick={() => void handleRewindAction()}
                   aria-label="Geri Al"
-                  className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 shadow-none text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 shadow-none text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
                   <span>Geri Al</span>
@@ -891,15 +1077,15 @@ export function RadarScreen({
                     opacity: 0.72 + dragProgress * 0.28,
                   }}
                 >
-                  <UserAvatar
+                  <RadarCardMedia
                     src={secondPhotos[0]?.src}
                     photos={secondPhotos}
+                    avatarId={secondCard.avatarId}
                     gender={secondCard.gender}
                     alt={secondDisplayName}
                     objectPosition={secondPhotos[0]?.objectPosition}
                     loading="lazy"
                     decoding="async"
-                    className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-x-0 bottom-0 h-[40%] bg-gradient-to-t from-[#070913]/95 via-[#070913]/55 to-transparent" />
                 </div>
@@ -924,9 +1110,10 @@ export function RadarScreen({
                     : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease',
                 }}
               >
-                <UserAvatar
+                <RadarCardMedia
                   src={topPhotos[activePhotoIndex]?.src ?? topPhotos[0]?.src}
                   photos={topPhotos}
+                  avatarId={topCard.avatarId}
                   gender={topCard.gender}
                   alt={topPhotos[activePhotoIndex]?.alt ?? topDisplayName}
                   objectPosition={
@@ -935,7 +1122,6 @@ export function RadarScreen({
                   loading="eager"
                   decoding="async"
                   fetchPriority="high"
-                  className="w-full h-full object-cover"
                 />
 
                 {/* Photo progress bars if multiple photos */}
@@ -1154,17 +1340,16 @@ export function RadarScreen({
                     <button
                       type="button"
                       data-testid="radar-rewind-btn"
-                      disabled={!canRewind}
+                      disabled={!canRewind || actionBusy}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (!canRewind) return;
-                        onRewind();
+                        void handleRewindAction();
                       }}
                       aria-label="Geri Al"
                       title="Geri Al"
                       className={`w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl border shadow-none whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                        canRewind
+                        canRewind && !actionBusy
                           ? 'bg-[#0b0d17]/85 hover:bg-[#161C34] active:scale-[0.97] border-white/20 text-[#F8FAFC] cursor-pointer'
                           : 'bg-[#0b0d17]/60 border-white/12 text-white/70 opacity-40 cursor-not-allowed'
                       }`}
@@ -1182,13 +1367,14 @@ export function RadarScreen({
                     <button
                       type="button"
                       data-testid="radar-wave-btn"
+                      disabled={actionBusy}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         triggerCardExit('right');
                       }}
                       aria-label={`${topDisplayName} ile tanışmak istiyorum`}
-                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-wait"
                     >
                       <Hand className="w-4 h-4 shrink-0" strokeWidth={2.3} aria-hidden="true" />
                       <span className="truncate">Tanışmak İstiyorum</span>
@@ -1197,6 +1383,7 @@ export function RadarScreen({
                     <button
                       type="button"
                       data-testid="radar-pass-btn"
+                      disabled={actionBusy}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1204,7 +1391,7 @@ export function RadarScreen({
                       }}
                       aria-label={`${topDisplayName} profilini geç`}
                       title="Geç"
-                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-red-500/20 hover:bg-red-500/30 active:scale-[0.97] border border-red-500/55 shadow-none text-red-400 hover:text-red-300 whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-red-500/20 hover:bg-red-500/30 active:scale-[0.97] border border-red-500/55 shadow-none text-red-400 hover:text-red-300 whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                     >
                       <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       <span className="text-[10px] font-bold leading-none">Geç</span>
@@ -1216,6 +1403,37 @@ export function RadarScreen({
           </div>
         )}
       </main>
+
+      {/* Lazy Full-Screen Instant Viewer & Create Drawer */}
+      <Suspense fallback={null}>
+        {instantViewerState.open && onMarkInstantViewed && onReactToInstant && onDeleteInstant && (
+          <RadarInstantViewerModal
+            open={instantViewerState.open}
+            instants={instants}
+            initialIndex={instantViewerState.initialIndex}
+            onClose={() => setInstantViewerState({ open: false, initialIndex: 0 })}
+            onMarkViewed={onMarkInstantViewed}
+            onReact={onReactToInstant}
+            onDelete={onDeleteInstant}
+            onOpenMatchChat={(matchId, partnerName) => {
+              setInstantViewerState({ open: false, initialIndex: 0 });
+              onOpenInstantMatchChat?.(matchId, partnerName);
+            }}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {createInstantOpen && onPublishInstant && (
+          <CreateRadarInstantSheet
+            open={createInstantOpen}
+            defaultScope={radarScope}
+            suggestedLocationLabel={liveLocationLabel}
+            onClose={() => setCreateInstantOpen(false)}
+            onPublish={onPublishInstant}
+            onSuccessToast={onShowToast}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

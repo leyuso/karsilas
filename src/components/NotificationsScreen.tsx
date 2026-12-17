@@ -1,4 +1,4 @@
-import { memo, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -22,8 +22,11 @@ import { useSwipeBack } from '../hooks/useSwipeBack';
 import { toSupabaseUuid } from '../utils/userId';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { UserAvatar } from './UserAvatar';
-import { UserProfileCardModal } from './UserProfileCardModal';
 import { PullToRefresh } from './PullToRefresh';
+
+const UserProfileCardModal = lazy(() =>
+  import('./UserProfileCardModal').then((m) => ({ default: m.UserProfileCardModal }))
+);
 
 interface NotificationsScreenProps {
   notifications: AppNotification[];
@@ -643,11 +646,15 @@ export function NotificationsScreen({
         )}
       </PullToRefresh>
 
-      <UserProfileCardModal
-        userId={profileModalTarget?.userId ?? null}
-        initialProfile={profileModalTarget?.preview}
-        onClose={handleCloseProfileModal}
-      />
+      {profileModalTarget && (
+        <Suspense fallback={null}>
+          <UserProfileCardModal
+            userId={profileModalTarget.userId}
+            initialProfile={profileModalTarget.preview}
+            onClose={handleCloseProfileModal}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

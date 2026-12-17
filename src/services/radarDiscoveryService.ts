@@ -557,7 +557,9 @@ export function filterAndMapNearbyProfileRows(
       (row.nickname ?? '').trim() ||
       'Kullanıcı';
     const gender = normalizeProfileGender(row.gender);
-    const avatarSrc = resolveAvatarUrl(row.avatar_url) || getDefaultAvatarForGender(gender).src;
+    const presetAvatar = findPresetAvatar(row.avatar_id) ?? findPresetAvatar(row.avatar_url);
+    const avatarSrc =
+      presetAvatar?.src || resolveAvatarUrl(row.avatar_url) || getDefaultAvatarForGender(gender).src;
     const resolvedAge =
       typeof row.age === 'number' && row.age >= 18
         ? Math.round(row.age)
@@ -571,6 +573,7 @@ export function filterAndMapNearbyProfileRows(
       age: resolvedAge,
       gender,
       occupation: row.profession?.trim() || undefined,
+      avatarId: presetAvatar?.id ?? (row.avatar_id?.trim() || null),
       photos: [
         {
           id: `sb_${row.id}_0`,
@@ -811,6 +814,13 @@ export function mapNearbyUsersRpcRows(
         ? row.previous_chat_notice.trim()
         : null;
 
+    const resolvedAvatarId =
+      activePreset?.id ??
+      (typeof row.avatar_id === 'string' && row.avatar_id.trim() ? row.avatar_id.trim() : null) ??
+      (typeof enriched?.avatar_id === 'string' && enriched.avatar_id.trim()
+        ? enriched.avatar_id.trim()
+        : null);
+
     mapped.push({
       id: uid,
       firstName: displayName,
@@ -818,6 +828,7 @@ export function mapNearbyUsersRpcRows(
       age: resolvedAge,
       gender,
       occupation: profession,
+      avatarId: resolvedAvatarId,
       photos: resolvedPhotos,
       intent,
       hasExplicitCategory,

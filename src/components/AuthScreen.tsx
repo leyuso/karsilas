@@ -415,7 +415,9 @@ export function AuthScreen({
         return;
       }
 
-      setResetSuccess(res.message ?? 'Şifre sıfırlama bağlantısı e-posta adresine gönderildi.');
+      setResetSuccess(
+        'Eğer bu e-posta adresine kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi.'
+      );
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'karsilas-pwa-v8';
+const CACHE_NAME = 'karsilas-pwa-v9';
 const CORE_ASSETS = [
   '/logo.png',
   '/pwa-192x192.png',
@@ -30,6 +30,22 @@ const GENERIC_MSG_TITLE_REGEX = /^(kar[şs][ıiİ]la[şs]|yeni mesaj|yeni bildir
 const ENGAGEMENT_REPLACEMENT_TAG = 'karsilas-engagement';
 const STATIC_COLLAPSING_TAG_REGEX =
   /^(karsilas[-_]?push|chat[-_]?.*|match[-_]?.*|room[-_]?.*|thread[-_]?.*|conversation[-_]?.*|default|notification)$/i;
+
+function supportsNotificationActions() {
+  try {
+    return typeof Notification !== 'undefined' && 'actions' in Notification.prototype;
+  } catch {
+    return false;
+  }
+}
+
+function showSafeNotification(title, options) {
+  return self.registration.showNotification(title, options).catch(() => {
+    const fallbackOptions = { ...options };
+    delete fallbackOptions.actions;
+    return self.registration.showNotification(title, fallbackOptions);
+  });
+}
 
 function resolvePushNotificationType(payload) {
   if (!payload || typeof payload !== 'object') return 'general';
@@ -326,6 +342,17 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const matchId =
+    (payload.data && (payload.data.matchId || payload.data.match_id)) ||
+    payload.matchId ||
+    payload.match_id ||
+    null;
+  const senderId =
+    (payload.data && (payload.data.senderId || payload.data.sender_id)) ||
+    payload.senderId ||
+    payload.sender_id ||
+    null;
+
   let title = DEFAULT_PUSH_TITLE;
   let body = DEFAULT_PUSH_BODY;
   let icon = DEFAULT_PUSH_ICON;
@@ -346,24 +373,40 @@ self.addEventListener('push', (event) => {
       typeof payload.badge === 'string' && payload.badge.trim()
         ? payload.badge.trim()
         : DEFAULT_PUSH_ICON;
+
+    const fallbackUrl =
+      pushType === 'message' || pushType === 'match'
+        ? matchId
+          ? `/?tab=chat&match=${encodeURIComponent(String(matchId))}`
+          : '/?tab=chat'
+        : pushType === 'meetup_request'
+          ? '/?tab=notifications'
+          : '/';
+
     targetUrl = sanitizeNotificationUrl(
-      (payload.data && payload.data.url) || payload.url
+      (payload.data && payload.data.url) || payload.url || fallbackUrl
     );
     uniqueTag = resolvePushNotificationTag(payload);
   } catch {
     // Keep safe defaults so showNotification ALWAYS executes on iOS Safari PWA
   }
 
-  const matchId =
-    (payload.data && (payload.data.matchId || payload.data.match_id)) ||
-    payload.matchId ||
-    payload.match_id ||
-    null;
-  const senderId =
-    (payload.data && (payload.data.senderId || payload.data.sender_id)) ||
-    payload.senderId ||
-    payload.sender_id ||
-    null;
+  const notificationOptions = {
+    body,
+    icon,
+    badge,
+    tag: uniqueTag,
+    renotify: true,
+    silent: false,
+    data: { url: targetUrl, type: pushType, matchId },
+  };
+
+  if (pushType === 'message' && supportsNotificationActions()) {
+    notificationOptions.actions = [
+      { action: 'reply', title: 'Cevapla' },
+      { action: 'dismiss', title: 'Kapat' },
+    ];
+  }
 
   event.waitUntil(
     self.clients
@@ -401,32 +444,20 @@ self.addEventListener('push', (event) => {
           return undefined;
         }
 
-        return self.registration.showNotification(title, {
-          body,
-          icon,
-          badge,
-          tag: uniqueTag,
-          renotify: true,
-          silent: false,
-          data: { url: targetUrl, type: pushType, matchId },
-        });
+        return showSafeNotification(title, notificationOptions);
       })
-      .catch(() =>
-        self.registration.showNotification(title, {
-          body,
-          icon,
-          badge,
-          tag: uniqueTag,
-          renotify: true,
-          silent: false,
-          data: { url: targetUrl, type: pushType, matchId },
-        })
-      )
+      .catch(() => showSafeNotification(title, notificationOptions))
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+
+  // "Kapat" butonuna basıldıysa uygulamayı açma
+  if (event.action === 'dismiss') {
+    return;
+  }
+
   const targetUrl = sanitizeNotificationUrl(event.notification?.data?.url);
 
   event.waitUntil(
@@ -441,6 +472,7 @@ self.addEventListener('notificationclick', (event) => {
                 client.postMessage({
                   type: 'KARSILAS_NAVIGATE',
                   url: targetUrl,
+                  action: event.action || 'open',
                 });
               } catch {
                 if ('navigate' in client && targetUrl !== '/') {

@@ -14,6 +14,7 @@ import {
   Camera,
   Check,
   ChevronRight,
+  ChevronUp,
   Eye,
   Heart,
   ImageOff,
@@ -24,17 +25,29 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { MAX_INSTANT_REACTION_NOTE_LENGTH } from '../services/radarInstantService';
+import {
+  MAX_INSTANT_REACTION_NOTE_LENGTH,
+  getMyRadarInstantActivity,
+} from '../services/radarInstantService';
 import {
   fetchPublicProfileCardById,
   getCachedPublicProfile,
   type InitialUserProfilePreview,
 } from '../services/publicProfileCardService';
-import type { RadarInstant, ReactToRadarInstantResult } from '../types/radarInstant';
+import type {
+  RadarInstant,
+  RadarInstantActivityData,
+  ReactToRadarInstantResult,
+} from '../types/radarInstant';
 import {
   formatInstantLocationMeta,
   formatInstantRemainingTime,
 } from '../utils/radarInstantUi';
+import {
+  RadarInstantActivitySheet,
+  type InstantActivityTab,
+  type SelectedActivityUser,
+} from './RadarInstantActivitySheet';
 import { UserAvatar } from './UserAvatar';
 import type { ProfileCardMeetupResult } from './UserProfileCardModal';
 
@@ -61,6 +74,7 @@ export interface RadarInstantViewerModalProps {
 
 const STORY_AUTO_ADVANCE_MS = 8000;
 const SWIPE_DOWN_CLOSE_THRESHOLD_PX = 82;
+const SWIPE_UP_ACTIVITY_THRESHOLD_PX = 56;
 
 export function RadarInstantViewerModal({
   open,
@@ -87,19 +101,34 @@ export function RadarInstantViewerModal({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [profileCardUserId, setProfileCardUserId] = useState<string | null>(null);
-  const [hydratedAuthorPhotos, setHydratedAuthorPhotos] = useState<Record<string, string | null>>({});
+  const [activitySheetTab, setActivitySheetTab] = useState<InstantActivityTab | null>(null);
+  const [selectedActivityUser, setSelectedActivityUser] = useState<SelectedActivityUser | null>(
+    null
+  );
+  const [activityByInstantId, setActivityByInstantId] = useState<
+    Record<string, RadarInstantActivityData>
+  >({});
+  const [activityLoadingId, setActivityLoadingId] = useState<string | null>(null);
+  const [activityErrorByInstantId, setActivityErrorByInstantId] = useState<
+    Record<string, string | null>
+  >({});
+  const [hydratedAuthorPhotos, setHydratedAuthorPhotos] = useState<Record<string, string | null>>(
+    {}
+  );
   const [matchSuccess, setMatchSuccess] = useState<{
     matchId: string | null;
     partnerName: string;
   } | null>(null);
 
-  // Swipe-down to dismiss state
+  // Swipe-down to dismiss / Swipe-up to open own activity sheet state
   const [dragY, setDragY] = useState(0);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
-  const isVerticalSwipeRef = useRef(false);
+  const swipeDirectionRef = useRef<'down' | 'up' | null>(null);
+  const swipeUpDistanceRef = useRef(0);
   const reactLockRef = useRef(false);
   const deleteLockRef = useRef(false);
   const markedInModalRef = useRef<Set<string>>(new Set());
+  const activityFetchSeqRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
@@ -110,13 +139,39 @@ export function RadarInstantViewerModal({
     setReactError(null);
     setConfirmDeleteOpen(false);
     setProfileCardUserId(null);
+    setActivitySheetTab(null);
+    setSelectedActivityUser(null);
     setMatchSuccess(null);
     setDragY(0);
     setImgFailed(false);
   }, [open, initialIndex, instants.length]);
 
   const currentInstant = open && instants.length > 0 ? instants[currentIndex] ?? null : null;
-  const isProfileCardOpen = Boolean(profileCardUserId);
+  const isActivitySheetOpen = Boolean(activitySheetTab);
+  const activeProfileUserId = selectedActivityUser?.profile.user_id ?? profileCardUserId;
+  const isProfileCardOpen = Boolean(activeProfileUserId);
+
+  const loadOwnInstantActivity = useCallback(async (instantId: string) => {
+    const seq = ++activityFetchSeqRef.current;
+    setActivityLoadingId(instantId);
+    setActivityErrorByInstantId((prev) => ({ ...prev, [instantId]: null }));
+
+    const res = await getMyRadarInstantActivity(instantId);
+    if (activityFetchSeqRef.current !== seq) return;
+
+    setActivityLoadingId((prev) => (prev === instantId ? null : prev));
+    if (res.ok && res.data) {
+      setActivityByInstantId((prev) => ({
+        ...prev,
+        [instantId]: res.data!,
+      }));
+    } else if (!res.ok) {
+      setActivityErrorByInstantId((prev) => ({
+        ...prev,
+        [instantId]: res.error ?? 'Anlık etkileşimleri şu an yüklenemedi.',
+      }));
+    }
+  }, []);
 
   // Close safely if list becomes empty (e.g. after deleting last instant or blocking user)
   useEffect(() => {
@@ -130,13 +185,15 @@ export function RadarInstantViewerModal({
     }
   }, [open, instants.length, currentIndex, onClose]);
 
-  // Reset per-slide UI state, call mark_radar_instant_viewed once per instant, and hydrate author photo if absent
+  // Reset per-slide UI state, mark viewed, background-fetch own activity, and hydrate author photo if absent
   useEffect(() => {
     if (!open || !currentInstant) return;
     setProgress(0);
     setNoteInput('');
     setReactError(null);
     setConfirmDeleteOpen(false);
+    setActivitySheetTab(null);
+    setSelectedActivityUser(null);
     setImgFailed(false);
 
     if (!markedInModalRef.current.has(currentInstant.id)) {
@@ -144,8 +201,12 @@ export function RadarInstantViewerModal({
       void onMarkViewed(currentInstant.id);
     }
 
+    if (currentInstant.isMine) {
+      void loadOwnInstantActivity(currentInstant.id);
+      return;
+    }
+
     if (
-      !currentInstant.isMine &&
       !currentInstant.authorAvatarUrl &&
       hydratedAuthorPhotos[currentInstant.userId] === undefined
     ) {
@@ -169,7 +230,16 @@ export function RadarInstantViewerModal({
         };
       }
     }
-  }, [open, currentInstant?.id, currentInstant?.userId, currentInstant?.authorAvatarUrl, onMarkViewed, hydratedAuthorPhotos]);
+  }, [
+    open,
+    currentInstant?.id,
+    currentInstant?.isMine,
+    currentInstant?.userId,
+    currentInstant?.authorAvatarUrl,
+    onMarkViewed,
+    loadOwnInstantActivity,
+    hydratedAuthorPhotos,
+  ]);
 
   const goPrev = useCallback(() => {
     setProgress(0);
@@ -187,11 +257,11 @@ export function RadarInstantViewerModal({
     });
   }, [instants.length, onClose]);
 
-  // Keyboard navigation (yield Escape to UserProfileCardModal while it is open)
+  // Keyboard navigation (yield Escape to Profile Card and Activity Sheet while open)
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isProfileCardOpen) return;
+      if (isProfileCardOpen || isActivitySheetOpen) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (confirmDeleteOpen) {
@@ -212,13 +282,24 @@ export function RadarInstantViewerModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isProfileCardOpen, isInputFocused, confirmDeleteOpen, matchSuccess, goPrev, goNext, onClose]);
+  }, [
+    open,
+    isProfileCardOpen,
+    isActivitySheetOpen,
+    isInputFocused,
+    confirmDeleteOpen,
+    matchSuccess,
+    goPrev,
+    goNext,
+    onClose,
+  ]);
 
-  // Calm progress timer (pauses cleanly when profile card is open, typing, holding, deleting, or celebrating match)
+  // Calm progress timer (pauses cleanly when activity sheet or profile card is open, typing, holding, deleting, or celebrating match)
   useEffect(() => {
     if (!open || !currentInstant) return;
     if (
       isPaused ||
+      isActivitySheetOpen ||
       isProfileCardOpen ||
       isInputFocused ||
       confirmDeleteOpen ||
@@ -247,6 +328,7 @@ export function RadarInstantViewerModal({
     open,
     currentInstant?.id,
     isPaused,
+    isActivitySheetOpen,
     isProfileCardOpen,
     isInputFocused,
     confirmDeleteOpen,
@@ -260,7 +342,23 @@ export function RadarInstantViewerModal({
     ? currentInstant.authorAvatarUrl || hydratedAuthorPhotos[currentInstant.userId] || null
     : null;
 
-  const authorProfilePreview = useMemo<InitialUserProfilePreview | undefined>(() => {
+  const activeProfilePreview = useMemo<InitialUserProfilePreview | undefined>(() => {
+    if (selectedActivityUser) {
+      const p = selectedActivityUser.profile;
+      return {
+        displayName: p.display_name,
+        avatarUrl: p.avatar_url,
+        avatarId: p.avatar_id,
+        photos: p.photos,
+        age: p.age,
+        gender: p.gender,
+        city: p.city,
+        category: p.category,
+        bio: p.bio,
+        statusNote: p.status_note,
+        isOnline: p.is_online,
+      };
+    }
     if (!currentInstant || currentInstant.isMine) return undefined;
     return {
       displayName: currentInstant.authorName,
@@ -272,17 +370,95 @@ export function RadarInstantViewerModal({
       city: currentInstant.city,
       district: currentInstant.district,
     };
-  }, [currentInstant, resolvedAuthorAvatarUrl]);
+  }, [selectedActivityUser, currentInstant, resolvedAuthorAvatarUrl]);
 
   const alreadySentMeetup = useMemo(() => {
-    if (!currentInstant) return false;
-    const target = currentInstant.userId.trim().toLowerCase();
+    if (!activeProfileUserId) return false;
+    if (selectedActivityUser?.profile.has_pending_request) return true;
+    const target = activeProfileUserId.trim().toLowerCase();
     return sentMeetupUserIds.some((id) => id.trim().toLowerCase() === target);
-  }, [currentInstant, sentMeetupUserIds]);
+  }, [activeProfileUserId, selectedActivityUser, sentMeetupUserIds]);
+
+  const handleProfileCardMeetupRequest = useCallback(
+    async (targetUserId: string): Promise<ProfileCardMeetupResult> => {
+      if (!onSendMeetupRequest) {
+        return { ok: false, error: 'Tanışma isteği şu an gönderilemiyor.' };
+      }
+      const res = await onSendMeetupRequest(targetUserId);
+      if (res.ok && currentInstant?.isMine) {
+        const normalizedTarget = targetUserId.trim().toLowerCase();
+        setActivityByInstantId((prev) => {
+          const existing = prev[currentInstant.id];
+          if (!existing) return prev;
+          const patchRow = <
+            T extends {
+              user_id: string;
+              active_match_id: string | null;
+              has_pending_request: boolean;
+            },
+          >(
+            row: T
+          ): T => {
+            if (row.user_id.trim().toLowerCase() !== normalizedTarget) return row;
+            if (res.matched) {
+              return {
+                ...row,
+                active_match_id: res.matchId ?? row.active_match_id,
+                has_pending_request: false,
+              };
+            }
+            return {
+              ...row,
+              has_pending_request: true,
+            };
+          };
+          return {
+            ...prev,
+            [currentInstant.id]: {
+              ...existing,
+              viewers: existing.viewers.map(patchRow),
+              reactions: existing.reactions.map(patchRow),
+            },
+          };
+        });
+
+        setSelectedActivityUser((prev) => {
+          if (!prev || prev.profile.user_id.trim().toLowerCase() !== normalizedTarget) {
+            return prev;
+          }
+          return {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              active_match_id: res.matched
+                ? (res.matchId ?? prev.profile.active_match_id)
+                : prev.profile.active_match_id,
+              has_pending_request: res.matched ? false : true,
+            },
+          };
+        });
+      }
+      return res;
+    },
+    [onSendMeetupRequest, currentInstant?.id, currentInstant?.isMine]
+  );
 
   if (!open || !currentInstant || typeof document === 'undefined') {
     return null;
   }
+
+  const ownActivity = currentInstant.isMine
+    ? (activityByInstantId[currentInstant.id] ?? null)
+    : null;
+  const liveViewCount = ownActivity?.view_count ?? currentInstant.viewCount;
+  const liveReactionCount = ownActivity?.reaction_count ?? currentInstant.reactionCount;
+
+  const openActivitySheet = (tab: InstantActivityTab) => {
+    setActivitySheetTab(tab);
+    if (!ownActivity && activityLoadingId !== currentInstant.id) {
+      void loadOwnInstantActivity(currentInstant.id);
+    }
+  };
 
   const locationMeta = formatInstantLocationMeta(currentInstant);
   const remainingLabel = formatInstantRemainingTime(currentInstant.expiresAt, Date.now(), 'verbose');
@@ -290,6 +466,7 @@ export function RadarInstantViewerModal({
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     if (
       e.touches.length !== 1 ||
+      isActivitySheetOpen ||
       isProfileCardOpen ||
       isInputFocused ||
       confirmDeleteOpen ||
@@ -302,7 +479,8 @@ export function RadarInstantViewerModal({
 
     const touch = e.touches[0];
     touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
-    isVerticalSwipeRef.current = false;
+    swipeDirectionRef.current = null;
+    swipeUpDistanceRef.current = 0;
     setIsPaused(true);
   };
 
@@ -313,26 +491,40 @@ export function RadarInstantViewerModal({
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
 
-    if (!isVerticalSwipeRef.current && dy > 14 && Math.abs(dy) > Math.abs(dx) * 1.25) {
-      isVerticalSwipeRef.current = true;
+    if (!swipeDirectionRef.current && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+      if (dy > 0) {
+        swipeDirectionRef.current = 'down';
+      } else if (dy < 0 && currentInstant.isMine) {
+        swipeDirectionRef.current = 'up';
+      }
     }
 
-    if (isVerticalSwipeRef.current && dy > 0) {
+    if (swipeDirectionRef.current === 'down' && dy > 0) {
       setDragY(Math.min(220, dy));
+    } else if (swipeDirectionRef.current === 'up' && dy < 0) {
+      swipeUpDistanceRef.current = Math.abs(dy);
     }
   };
 
   const handleTouchEnd = () => {
     setIsPaused(false);
     touchStartRef.current = null;
-    if (isVerticalSwipeRef.current && dragY >= SWIPE_DOWN_CLOSE_THRESHOLD_PX) {
+    const direction = swipeDirectionRef.current;
+    const upDistance = swipeUpDistanceRef.current;
+    swipeDirectionRef.current = null;
+    swipeUpDistanceRef.current = 0;
+
+    if (direction === 'down' && dragY >= SWIPE_DOWN_CLOSE_THRESHOLD_PX) {
       setDragY(0);
-      isVerticalSwipeRef.current = false;
       onClose();
       return;
     }
-    isVerticalSwipeRef.current = false;
+
     setDragY(0);
+
+    if (direction === 'up' && upDistance >= SWIPE_UP_ACTIVITY_THRESHOLD_PX && currentInstant.isMine) {
+      openActivitySheet(liveViewCount === 0 && liveReactionCount > 0 ? 'reactions' : 'viewers');
+    }
   };
 
   const handleReactSubmit = async (e: FormEvent) => {
@@ -442,7 +634,7 @@ export function RadarInstantViewerModal({
         />
 
         {/* Left / Right Tap Navigation Zones */}
-        {!matchSuccess && !confirmDeleteOpen && !isProfileCardOpen && (
+        {!matchSuccess && !confirmDeleteOpen && !isProfileCardOpen && !isActivitySheetOpen && (
           <div className="absolute inset-0 z-10 flex">
             <button
               type="button"
@@ -665,27 +857,42 @@ export function RadarInstantViewerModal({
           )}
 
           {currentInstant.isMine ? (
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-3 text-xs font-medium text-slate-300 tabular-nums">
-                <span className="inline-flex items-center gap-1.5">
-                  <Eye className="w-4 h-4 text-[#10B981]" strokeWidth={2.1} aria-hidden="true" />
-                  <span>{currentInstant.viewCount} görüntülenme</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Heart className="w-4 h-4 text-[#FF5A5F]" strokeWidth={2.1} aria-hidden="true" />
-                  <span>{currentInstant.reactionCount} tepki</span>
-                </span>
-              </div>
+            <div className="space-y-1.5 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    data-testid="instant-viewer-open-viewers-btn"
+                    onClick={() => openActivitySheet('viewers')}
+                    aria-label={`${liveViewCount} görüntülenme listesini aç`}
+                    className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 tabular-nums transition-all cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-[#10B981] shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                    <span className="whitespace-nowrap">{liveViewCount} görüntülenme</span>
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-300 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteOpen(true)}
-                className="min-h-[40px] px-3.5 rounded-xl bg-white/10 hover:bg-[#FF5A5F]/25 border border-white/15 hover:border-[#FF5A5F]/50 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-[#FF5A5F]" strokeWidth={2.2} />
-                <span>Sil</span>
-              </button>
+                  <button
+                    type="button"
+                    data-testid="instant-viewer-open-reactions-btn"
+                    onClick={() => openActivitySheet('reactions')}
+                    aria-label={`${liveReactionCount} tepki listesini aç`}
+                    className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/16 active:scale-[0.98] border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 tabular-nums transition-all cursor-pointer"
+                  >
+                    <Heart className="w-3.5 h-3.5 text-[#FF5A5F] shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                    <span className="whitespace-nowrap">{liveReactionCount} tepki</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-[#FF5A5F]/25 border border-white/15 hover:border-[#FF5A5F]/50 text-xs font-semibold text-white inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-[#FF5A5F]" strokeWidth={2.2} />
+                  <span>Sil</span>
+                </button>
+              </div>
             </div>
           ) : currentInstant.hasReacted ? (
             <div
@@ -834,27 +1041,56 @@ export function RadarInstantViewerModal({
         )}
       </div>
 
-      {/* Author Profile Card Modal (pauses viewer timer while open; closing resumes cleanly) */}
+      {/* Own Instant Viewers & Reactions Bottom Sheet (pauses story timer while open) */}
+      {currentInstant.isMine && (
+        <RadarInstantActivitySheet
+          open={isActivitySheetOpen}
+          activeTab={activitySheetTab ?? 'viewers'}
+          activity={ownActivity}
+          fallbackViewCount={currentInstant.viewCount}
+          fallbackReactionCount={currentInstant.reactionCount}
+          loading={activityLoadingId === currentInstant.id}
+          error={activityErrorByInstantId[currentInstant.id] ?? null}
+          isProfileCardOpen={isProfileCardOpen}
+          onChangeTab={(nextTab) => setActivitySheetTab(nextTab)}
+          onRetry={() => void loadOwnInstantActivity(currentInstant.id)}
+          onSelectUser={(selection) => setSelectedActivityUser(selection)}
+          onClose={() => {
+            setSelectedActivityUser(null);
+            setActivitySheetTab(null);
+          }}
+        />
+      )}
+
+      {/* Profile Card Modal (author profile OR viewer/reactor profile; pauses viewer timer while open) */}
       <Suspense fallback={null}>
-        {profileCardUserId && (
+        {activeProfileUserId && (
           <UserProfileCardModal
-            userId={profileCardUserId}
-            initialProfile={authorProfilePreview}
+            userId={activeProfileUserId}
+            initialProfile={activeProfilePreview}
+            reactionNote={selectedActivityUser?.reactionNote ?? null}
+            preferInitialOnError={Boolean(selectedActivityUser)}
             meetupAction={
               onSendMeetupRequest
                 ? {
                     enabled: true,
+                    activeMatchId: selectedActivityUser?.profile.active_match_id ?? null,
                     alreadySent: alreadySentMeetup,
-                    onSendMeetupRequest,
+                    onSendMeetupRequest: handleProfileCardMeetupRequest,
                     onOpenMatchChat: (matchId, partnerName) => {
+                      setSelectedActivityUser(null);
                       setProfileCardUserId(null);
+                      setActivitySheetTab(null);
                       onClose();
                       onOpenMatchChat(matchId, partnerName);
                     },
                   }
                 : undefined
             }
-            onClose={() => setProfileCardUserId(null)}
+            onClose={() => {
+              setSelectedActivityUser(null);
+              setProfileCardUserId(null);
+            }}
           />
         )}
       </Suspense>

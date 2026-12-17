@@ -75,6 +75,35 @@ export function formatInstantRemainingTime(
 }
 
 /**
+ * Formats a past ISO timestamp into concise natural Turkish relative time
+ * (e.g. "Az önce", "2 dk önce", "3 sa önce", "1 gün önce").
+ */
+export function formatInstantRelativeTime(
+  isoTimestamp?: string | null,
+  nowMs: number = Date.now()
+): string {
+  if (!isoTimestamp) return '';
+  const tsMs = Date.parse(isoTimestamp);
+  if (!Number.isFinite(tsMs)) return '';
+
+  const diffSec = Math.max(0, Math.floor((nowMs - tsMs) / 1000));
+  if (diffSec < 60) {
+    return 'Az önce';
+  }
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return `${diffMin} dk önce`;
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) {
+    return `${diffHours} sa önce`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  return `${diffDays} gün önce`;
+}
+
+
+/**
  * Formats rounded server-provided distance without ever revealing exact precision or coordinates.
  */
 export function formatInstantRoundedDistance(distanceMeters?: number | null): string | null {

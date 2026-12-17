@@ -5,6 +5,7 @@ import {
   buildOptimisticRadarInstant,
   filterAndOrderRadarInstants,
   formatInstantLocationMeta,
+  formatInstantRelativeTime,
   formatInstantRemainingTime,
   formatInstantRoundedDistance,
   getInstantCardShortName,
@@ -286,4 +287,14 @@ describe('radarInstantUi — Formatting, Privacy, Blocking & Optimistic State', 
     assert.equal(merged.authorName, 'Mert');
     assert.equal(merged.authorAvatarUrl, 'https://cdn.example.com/mert.jpg');
   });
+
+  test('formats relative viewer/reaction timestamps in concise Turkish', () => {
+    const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+    assert.equal(formatInstantRelativeTime(new Date(now - 20 * 1000).toISOString(), now), 'Az önce');
+    assert.equal(formatInstantRelativeTime(new Date(now - 2 * 60 * 1000).toISOString(), now), '2 dk önce');
+    assert.equal(formatInstantRelativeTime(new Date(now - 3 * 3600 * 1000).toISOString(), now), '3 sa önce');
+    assert.equal(formatInstantRelativeTime(new Date(now - 26 * 3600 * 1000).toISOString(), now), '1 gün önce');
+    assert.equal(formatInstantRelativeTime('', now), '');
+  });
 });
+

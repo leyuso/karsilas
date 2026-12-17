@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bell, MessageCircle, Radio, User, X } from 'lucide-react';
-import type {
-  AccountGateState,
-  AppNotification,
-  AppTab,
-  ChatMessage,
-  ChatThemeKey,
-  CurrentUserProfile,
-  IntentFilter,
-  LiveGpsCoordinate,
-  MatchThread,
-  NearbyProfileRecord,
-  RadarScope,
-  ReportCategoryId,
-  TopBannerNotification,
+import {
+  INTENT_OPTIONS,
+  type AccountGateState,
+  type AppNotification,
+  type AppTab,
+  type ChatMessage,
+  type ChatThemeKey,
+  type CurrentUserProfile,
+  type IntentFilter,
+  type LiveGpsCoordinate,
+  type MatchThread,
+  type NearbyProfileRecord,
+  type RadarScope,
+  type ReportCategoryId,
+  type TopBannerNotification,
 } from './types/radar';
 import {
   getDiscoveryQueue,
@@ -704,11 +705,16 @@ export default function App() {
         return;
       }
 
-      // Always initialize launch/login/signup Radar scope strictly to Türkiye Geneli ('turkey') & category 'all'
+      // Initialize launch/login Radar scope to Türkiye Geneli ('turkey') and restore user's saved Radar category filter (default 'all')
+      const persistedIntentFilter: IntentFilter =
+        typeof localPrefs.radarIntentFilter === 'string' &&
+        INTENT_OPTIONS.some((opt) => opt.id === localPrefs.radarIntentFilter)
+          ? (localPrefs.radarIntentFilter as IntentFilter)
+          : 'all';
       radarScopeRef.current = 'turkey';
       setRadarScope('turkey');
-      intentFilterRef.current = 'all';
-      setIntentFilter('all');
+      intentFilterRef.current = persistedIntentFilter;
+      setIntentFilter(persistedIntentFilter);
 
       const isServerFrozen =
         accountStatus?.account_state === 'FROZEN' ||
@@ -4120,6 +4126,25 @@ export default function App() {
     [setThemePreference, authSession?.userId, authSession?.nickname, isAuthenticated]
   );
 
+  const handleSelectIntentFilter = useCallback(
+    (nextCategory: IntentFilter) => {
+      intentFilterRef.current = nextCategory;
+      setIntentFilter(nextCategory);
+      const uid = userRef.current.id || authSession?.userId;
+      if (uid) {
+        savePersistedUserPrefs(uid, { radarIntentFilter: nextCategory });
+      }
+      if (isVisibleRef.current) {
+        void refreshNearbyProfiles({
+          force: true,
+          syncOwnFirst: false,
+          categoryOverride: nextCategory,
+        });
+      }
+    },
+    [authSession?.userId, refreshNearbyProfiles]
+  );
+
   const refreshAccountStatus = useCallback(async () => {
     if (!isAuthenticated) return;
     const status = await checkMyAccountStatusRpc();
@@ -4394,17 +4419,7 @@ export default function App() {
                   onRetryLocationPermission={handleRetryLocationPermission}
                   onRequestCountLocationPermission={() => void handleRequestCountLocationPermission()}
                   onSelectRadarScope={(nextScope) => void handleSelectRadarScope(nextScope)}
-                  onSelectIntentFilter={(nextCategory) => {
-                    intentFilterRef.current = nextCategory;
-                    setIntentFilter(nextCategory);
-                    if (isVisibleRef.current) {
-                      void refreshNearbyProfiles({
-                        force: true,
-                        syncOwnFirst: false,
-                        categoryOverride: nextCategory,
-                      });
-                    }
-                  }}
+                  onSelectIntentFilter={handleSelectIntentFilter}
                   onPass={(id) => handlePass(id)}
                   onWave={(id) => handleWave(id)}
                   onRewind={() => handleRewindLastPass()}
@@ -4415,7 +4430,7 @@ export default function App() {
                   onReportInappropriatePhoto={(profile) => handleReportInappropriatePhoto(profile)}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
-                    setIntentFilter('all');
+                    handleSelectIntentFilter('all');
                     setProximityToast(null);
                   }}
                   currentUser={user}
@@ -4511,6 +4526,8 @@ export default function App() {
                   mutedMeetupRequesters={mutedMeetupRequestersSummary}
                   notificationPrefs={notificationPrefs}
                   themePreference={themePreference}
+                  intentFilter={intentFilter}
+                  onSelectIntentFilter={handleSelectIntentFilter}
                   pushSyncVersion={pushSyncVersion}
                   onChangeTheme={handleChangeTheme}
                   onUpdateProfile={handleUpdateProfile}

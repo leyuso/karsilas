@@ -30,7 +30,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  INTENT_OPTIONS,
   RADAR_SCOPE_OPTIONS,
   getIntentMeta,
   type CurrentUserProfile,
@@ -900,49 +899,26 @@ export function RadarScreen({
           })}
         </div>
 
-        {/* Slim Horizontal 4-Category Filter Chips (visible only when location is ON) */}
-        {isVisible && !locationPermissionDenied && (
+        {/* Compact active category filter pill (only shown when a specific category is selected in Profile) */}
+        {isVisible && !locationPermissionDenied && intentFilter !== 'all' && (
           <div
-            role="tablist"
-            aria-label="Aktivite filtresi"
-            data-testid="radar-category-bar"
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 pb-2 shrink-0"
+            data-testid="radar-active-category-pill"
+            className="flex items-center justify-between gap-2 px-3 py-1.5 mt-1 mb-1 rounded-full bg-cyan-50/90 dark:bg-[#00E5FF]/10 border border-cyan-200/80 dark:border-[#00E5FF]/30 shrink-0"
           >
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-cyan-800 dark:text-[#7CF0FF] truncate">
+              <IntentIcon intent={intentFilter} className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Filtre: {getIntentMeta(intentFilter).label}</span>
+            </span>
             <button
               type="button"
-              role="tab"
-              aria-selected={intentFilter === 'all'}
-              data-testid="radar-category-all"
+              data-testid="radar-reset-category-filter"
               onClick={() => onSelectIntentFilter('all')}
-              className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 shadow-none transition-colors cursor-pointer ${
-                intentFilter === 'all'
-                  ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
-                  : 'border bg-white border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
-              }`}
+              aria-label="Kategori filtresini sıfırla"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/90 hover:bg-white dark:bg-[#101426] dark:hover:bg-[#181F3A] text-slate-700 dark:text-[#F8FAFC] border border-cyan-200/80 dark:border-white/15 shrink-0 transition-colors cursor-pointer"
             >
-              Tümü
+              <span>Tümü</span>
+              <X className="w-3 h-3" />
             </button>
-            {INTENT_OPTIONS.map((option) => {
-              const selected = intentFilter === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  data-testid={`radar-category-${option.id}`}
-                  onClick={() => onSelectIntentFilter(option.id)}
-                  className={`min-h-[32px] px-3 rounded-full text-xs font-semibold whitespace-nowrap border shadow-none transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
-                    selected
-                      ? 'bg-neon-gradient-subtle border-cyan-500/60 dark:border-[#00E5FF]/60 text-slate-900 dark:text-[#F8FAFC]'
-                      : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#101426] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
-                  }`}
-                >
-                  <IntentIcon intent={option.id} className="w-3.5 h-3.5 shrink-0" />
-                  <span>{option.label}</span>
-                </button>
-              );
-            })}
           </div>
         )}
 

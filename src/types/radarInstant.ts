@@ -153,3 +153,40 @@ export interface DeleteRadarInstantResult {
   instantId: string;
   storageRemoved: boolean;
 }
+
+export interface RadarInstantActivityProfile {
+  user_id: string;
+  display_name: string;
+  age: number | null;
+  gender: Gender | null;
+  avatar_url: string | null;
+  avatar_id: string | null;
+  photos: string[];
+  city: string | null;
+  category: string | null;
+  bio: string | null;
+  status_note: string | null;
+  is_online: boolean;
+  active_match_id: string | null;
+  has_pending_request: boolean;
+  has_incoming_request: boolean;
+}
+
+export interface RadarInstantViewerEntry extends RadarInstantActivityProfile {
+  viewed_at: string;
+  has_reacted: boolean;
+  reaction_note: string | null;
+}
+
+export interface RadarInstantReactionEntry extends RadarInstantActivityProfile {
+  reacted_at: string;
+  note: string | null;
+}
+
+export interface RadarInstantActivityData {
+  view_count: number;
+  reaction_count: number;
+  viewers: RadarInstantViewerEntry[];
+  reactions: RadarInstantReactionEntry[];
+}
+

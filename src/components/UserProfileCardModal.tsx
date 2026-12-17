@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Hand,
+  Heart,
   Loader2,
   MapPin,
   MessageCircle,
@@ -43,6 +44,7 @@ export interface ProfileCardMeetupResult {
 
 export interface UserProfileCardMeetupAction {
   enabled: boolean;
+  activeMatchId?: string | null;
   alreadySent?: boolean;
   onSendMeetupRequest: (userId: string) => Promise<ProfileCardMeetupResult>;
   onOpenMatchChat?: (matchId: string | null, partnerName: string) => void;
@@ -51,6 +53,8 @@ export interface UserProfileCardMeetupAction {
 export interface UserProfileCardModalProps {
   userId: string | null;
   initialProfile?: InitialUserProfilePreview;
+  reactionNote?: string | null;
+  preferInitialOnError?: boolean;
   meetupAction?: UserProfileCardMeetupAction;
   onClose: () => void;
 }
@@ -151,6 +155,8 @@ const ModalGenderBadge = memo(function ModalGenderBadge({
 export function UserProfileCardModal({
   userId,
   initialProfile,
+  reactionNote,
+  preferInitialOnError = false,
   meetupAction,
   onClose,
 }: UserProfileCardModalProps) {
@@ -226,17 +232,21 @@ export function UserProfileCardModal({
 
     const cached = getCachedPublicProfile(userId);
     if (cached) {
-      const mergedCached =
-        typeof preview?.isOnline === 'boolean' && cached.isOnline === null
-          ? { ...cached, isOnline: preview.isOnline }
-          : cached;
+      const mergedCached = {
+        ...cached,
+        isOnline:
+          typeof preview?.isOnline === 'boolean' ? preview.isOnline : cached.isOnline,
+        statusNote: cached.statusNote ?? (preview?.statusNote?.trim() || null),
+        bio: cached.bio ?? (preview?.bio?.trim() || null),
+      };
       setProfile(mergedCached);
       setHydrating(false);
       return;
     }
 
     // Open instantaneously with optimistic preview while RPC resolves
-    setProfile(preview ? buildOptimisticProfileCard(userId, preview) : null);
+    const optimisticCard = preview ? buildOptimisticProfileCard(userId, preview) : null;
+    setProfile(optimisticCard);
     setHydrating(true);
 
     void fetchPublicProfileCardById(userId, { preview }).then((res) => {
@@ -244,7 +254,16 @@ export function UserProfileCardModal({
       setHydrating(false);
 
       if (res.ok) {
-        setProfile(res.profile);
+        setProfile({
+          ...res.profile,
+          isOnline:
+            typeof preview?.isOnline === 'boolean' && res.profile.isOnline === null
+              ? preview.isOnline
+              : res.profile.isOnline,
+        });
+        setErrorMessage(null);
+      } else if (preferInitialOnError && optimisticCard) {
+        setProfile(optimisticCard);
         setErrorMessage(null);
       } else {
         setProfile(null);
@@ -255,7 +274,7 @@ export function UserProfileCardModal({
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, preferInitialOnError]);
 
   const photos = profile?.photos ?? [];
   const photoCount = photos.length;
@@ -346,9 +365,15 @@ export function UserProfileCardModal({
       ? `${profile.district}, ${profile.city}`
       : null;
 
+  const trimmedReactionNote = reactionNote?.trim() || null;
+
   const hasDetailContent = Boolean(
     profile &&
-      (profile.profession || subtitleLocation || profile.statusNote || profile.bio)
+      (profile.profession ||
+        subtitleLocation ||
+        profile.statusNote ||
+        profile.bio ||
+        trimmedReactionNote)
   );
 
   const modalContent = (
@@ -660,6 +685,27 @@ export function UserProfileCardModal({
                   </div>
                 )}
 
+                {trimmedReactionNote && (
+                  <div
+                    data-testid="user-profile-modal-reaction-note"
+                    className="rounded-2xl bg-[#FF5A5F]/10 border border-[#FF5A5F]/30 px-3.5 py-3 flex items-start gap-2.5"
+                  >
+                    <Heart
+                      className="w-3.5 h-3.5 text-[#FF5A5F] fill-[#FF5A5F] shrink-0 mt-0.5"
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-[#FF8589]">
+                        Anlığına Tepki Notu
+                      </p>
+                      <p className="text-[13px] text-slate-900 dark:text-white leading-relaxed break-words">
+                        “{trimmedReactionNote}”
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {profile.bio && (
                   <div
                     data-testid="user-profile-modal-bio"
@@ -727,9 +773,24 @@ export function UserProfileCardModal({
                   className="w-full min-h-[48px] rounded-2xl bg-[#10B981] hover:bg-emerald-400 active:scale-[0.99] text-[#052319] text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
                 >
                   <MessageCircle className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />
-                  <span>Sohbeti Aç</span>
+                  <span>Sohbete Başla</span>
                 </button>
               </div>
+            ) : meetupAction.activeMatchId ? (
+              <button
+                type="button"
+                data-testid="user-profile-modal-go-chat-btn"
+                onClick={() => {
+                  const targetMatchId = meetupAction.activeMatchId ?? null;
+                  const partnerName = profile.displayName || initialProfile?.displayName || 'Kullanıcı';
+                  onClose();
+                  meetupAction.onOpenMatchChat?.(targetMatchId, partnerName);
+                }}
+                className="w-full min-h-[48px] rounded-2xl bg-[#10B981] hover:bg-emerald-400 active:scale-[0.99] text-[#052319] text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <MessageCircle className="w-4 h-4" strokeWidth={2.4} aria-hidden="true" />
+                <span>Sohbete Git</span>
+              </button>
             ) : meetupAction.alreadySent || meetupSentLocally ? (
               <button
                 type="button"

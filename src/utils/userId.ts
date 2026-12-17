@@ -78,6 +78,7 @@ export interface PersistedUserPrefs {
   radiusMeters?: number;
   selectiveVisibilityEnabled?: boolean;
   themePreference?: string;
+  radarIntentFilter?: string;
 }
 
 function normalizeCacheKey(rawUserId: string): string {

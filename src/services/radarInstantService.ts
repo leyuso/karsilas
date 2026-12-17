@@ -8,8 +8,12 @@ import type {
   MarkRadarInstantViewedResult,
   ProcessedRadarInstantImage,
   RadarInstant,
+  RadarInstantActivityData,
+  RadarInstantActivityProfile,
+  RadarInstantReactionEntry,
   RadarInstantScope,
   RadarInstantServiceResult,
+  RadarInstantViewerEntry,
   RawRadarInstantRow,
   ReactToRadarInstantInput,
   ReactToRadarInstantResult,
@@ -1402,3 +1406,219 @@ export async function deleteRadarInstant(
     };
   }
 }
+
+function cleanOptionalActivityText(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined' || lower === 'nan') return null;
+  return trimmed;
+}
+
+function parseActivityPhotos(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => cleanOptionalActivityText(item))
+      .filter((item): item is string => item !== null && !item.toLowerCase().startsWith('data:'));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parseActivityPhotos(parsed);
+        }
+      } catch {
+        return [];
+      }
+    }
+    return trimmed.toLowerCase().startsWith('data:') ? [] : [trimmed];
+  }
+  return [];
+}
+
+function mapRawActivityProfileBase(row: Record<string, unknown>): RadarInstantActivityProfile | null {
+  const userId = cleanOptionalActivityText(row.user_id ?? row.id);
+  if (!userId) return null;
+
+  const displayName =
+    cleanOptionalActivityText(row.display_name) ??
+    cleanOptionalActivityText(row.nickname) ??
+    cleanOptionalActivityText(row.full_name) ??
+    'Kullanıcı';
+
+  const ageInput =
+    typeof row.age === 'number' || typeof row.age === 'string' ? row.age : null;
+  const ageRaw = parseNumericField(ageInput);
+  const age = ageRaw !== null && ageRaw >= 18 && ageRaw < 120 ? Math.round(ageRaw) : null;
+
+  const avatarUrlRaw = cleanOptionalActivityText(row.avatar_url);
+  const avatarUrl = avatarUrlRaw && !avatarUrlRaw.toLowerCase().startsWith('data:') ? avatarUrlRaw : null;
+
+  return {
+    user_id: userId,
+    display_name: displayName,
+    age,
+    gender: normalizeProfileGender(typeof row.gender === 'string' ? row.gender : null) ?? null,
+    avatar_url: avatarUrl,
+    avatar_id: cleanOptionalActivityText(row.avatar_id),
+    photos: parseActivityPhotos(row.photos),
+    city: cleanOptionalActivityText(row.city),
+    category: cleanOptionalActivityText(row.category),
+    bio: cleanOptionalActivityText(row.bio),
+    status_note: cleanOptionalActivityText(row.status_note),
+    is_online: Boolean(row.is_online),
+    active_match_id: cleanOptionalActivityText(row.active_match_id),
+    has_pending_request: Boolean(row.has_pending_request),
+    has_incoming_request: Boolean(row.has_incoming_request),
+  };
+}
+
+/**
+ * Normalizes the JSON payload returned by `get_my_radar_instant_activity`.
+ */
+export function mapRawRadarInstantActivityPayload(raw: unknown): RadarInstantActivityData {
+  let payload: unknown = raw;
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      payload = null;
+    }
+  }
+  if (Array.isArray(payload)) {
+    payload = payload[0] ?? null;
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    return {
+      view_count: 0,
+      reaction_count: 0,
+      viewers: [],
+      reactions: [],
+    };
+  }
+
+  const record = payload as Record<string, unknown>;
+  const rawViewers = Array.isArray(record.viewers) ? record.viewers : [];
+  const rawReactions = Array.isArray(record.reactions) ? record.reactions : [];
+
+  const viewers: RadarInstantViewerEntry[] = [];
+  for (const item of rawViewers) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const base = mapRawActivityProfileBase(row);
+    if (!base) continue;
+    viewers.push({
+      ...base,
+      viewed_at: cleanOptionalActivityText(row.viewed_at) ?? '',
+      has_reacted: Boolean(row.has_reacted),
+      reaction_note: sanitizeInstantReactionNote(
+        typeof row.reaction_note === 'string' ? row.reaction_note : null
+      ),
+    });
+  }
+
+  const reactions: RadarInstantReactionEntry[] = [];
+  for (const item of rawReactions) {
+    if (!item || typeof item !== 'object') continue;
+    const row = item as Record<string, unknown>;
+    const base = mapRawActivityProfileBase(row);
+    if (!base) continue;
+    reactions.push({
+      ...base,
+      reacted_at: cleanOptionalActivityText(row.reacted_at) ?? '',
+      note: sanitizeInstantReactionNote(typeof row.note === 'string' ? row.note : null),
+    });
+  }
+
+  const rawViewCountInput =
+    typeof record.view_count === 'number' || typeof record.view_count === 'string'
+      ? record.view_count
+      : null;
+  const rawReactionCountInput =
+    typeof record.reaction_count === 'number' || typeof record.reaction_count === 'string'
+      ? record.reaction_count
+      : null;
+  const parsedViewCount = parseNumericField(rawViewCountInput);
+  const parsedReactionCount = parseNumericField(rawReactionCountInput);
+
+  return {
+    view_count:
+      parsedViewCount !== null && parsedViewCount >= 0
+        ? Math.floor(parsedViewCount)
+        : viewers.length,
+    reaction_count:
+      parsedReactionCount !== null && parsedReactionCount >= 0
+        ? Math.floor(parsedReactionCount)
+        : reactions.length,
+    viewers,
+    reactions,
+  };
+}
+
+/**
+ * RPC 6: `get_my_radar_instant_activity`
+ * Fetches live viewer and reaction lists (with full profile preview & meetup status)
+ * for an Instant owned by the authenticated user.
+ */
+export async function getMyRadarInstantActivity(
+  instantId: string,
+  client: RadarInstantRpcClientLike = supabase as unknown as RadarInstantRpcClientLike
+): Promise<RadarInstantServiceResult<RadarInstantActivityData>> {
+  const cleanId = (instantId ?? '').trim();
+  if (!cleanId) {
+    return { ok: false, error: 'Geçersiz anlık kimliği.' };
+  }
+
+  // Optimistic client-only IDs do not exist on server yet
+  if (cleanId.startsWith('optimistic_')) {
+    return {
+      ok: true,
+      data: {
+        view_count: 0,
+        reaction_count: 0,
+        viewers: [],
+        reactions: [],
+      },
+    };
+  }
+
+  if (client === (supabase as unknown as RadarInstantRpcClientLike) && !isSupabaseConfigured) {
+    return { ok: false, error: 'Sunucu bağlantısı yapılandırılmamış.' };
+  }
+
+  try {
+    const { data, error } = await client.rpc('get_my_radar_instant_activity', {
+      p_instant_id: cleanId,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: normalizeRadarInstantRpcError(
+          error,
+          'Anlık etkileşimleri şu an yüklenemedi. Lütfen tekrar dene.'
+        ),
+        errorCode: error.code,
+      };
+    }
+
+    return {
+      ok: true,
+      data: mapRawRadarInstantActivityPayload(data),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: normalizeRadarInstantRpcError(
+        err,
+        'Anlık etkileşimleri şu an yüklenemedi. Lütfen tekrar dene.'
+      ),
+    };
+  }
+}
+

@@ -45,6 +45,7 @@ import type {
 
 type ComposerStage = 'choose' | 'camera' | 'edit';
 type CameraFacingMode = 'environment' | 'user';
+type CameraErrorKind = 'permission' | 'unavailable' | 'generic' | null;
 
 const TEXT_STYLE_OPTIONS: ReadonlyArray<{
   id: InstantTextOverlayStyle;
@@ -63,21 +64,49 @@ export interface CreateRadarInstantSheetProps {
   onSuccessToast?: (message: string) => void;
 }
 
-function getCameraErrorMessage(err: unknown): string {
+function classifyCameraError(err: unknown): {
+  kind: Exclude<CameraErrorKind, null>;
+  title: string;
+  message: string;
+} {
   const name =
     err && typeof err === 'object' && 'name' in err
       ? String((err as { name?: unknown }).name ?? '')
       : '';
-  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Kamera izni verilmedi. Cihaz kamerasını açabilir veya galeriden fotoğraf seçebilirsin.';
+
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return {
+      kind: 'permission',
+      title: 'Kamera İzni Gerekli',
+      message:
+        'Kamera izni gerekli. Devam etmek için kamera iznine izin ver veya tarayıcı ayarlarından (adres çubuğundaki kilit/ayar simgesi) Kamera iznini aç.',
+    };
   }
+
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'Bu cihazda kullanılabilir kamera bulunamadı. Galeriden fotoğraf seçebilirsin.';
+    return {
+      kind: 'unavailable',
+      title: 'Kamera Bulunamadı',
+      message:
+        'Bu cihazda canlı kamera bulunamadı. Telefon kamerasıyla çekebilir veya galeriden fotoğraf seçebilirsin.',
+    };
   }
+
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Kamera başka bir uygulama tarafından kullanılıyor olabilir. Tekrar dene veya cihaz kamerasını kullan.';
+    return {
+      kind: 'generic',
+      title: 'Kamera Meşgul',
+      message:
+        'Kamera başka bir uygulama tarafından kullanılıyor olabilir. Tekrar dene veya telefon kamerasıyla çek.',
+    };
   }
-  return 'Canlı kamera başlatılamadı. Cihaz kamerasını açabilir veya galeriden fotoğraf seçebilirsin.';
+
+  return {
+    kind: 'generic',
+    title: 'Canlı Kamera Açılamadı',
+    message:
+      'Canlı kamera başlatılamadı. Tekrar izin isteyebilir, telefon kamerasıyla çekebilir veya galeriden fotoğraf seçebilirsin.',
+  };
 }
 
 export function CreateRadarInstantSheet({
@@ -99,6 +128,9 @@ export function CreateRadarInstantSheet({
   const [facingMode, setFacingMode] = useState<CameraFacingMode>('environment');
   const [cameraStarting, setCameraStarting] = useState<boolean>(false);
   const [cameraReady, setCameraReady] = useState<boolean>(false);
+  const [activeStream, setActiveStream] = useState<MediaStream | null>(null);
+  const [cameraErrorKind, setCameraErrorKind] = useState<CameraErrorKind>(null);
+  const [cameraErrorTitle, setCameraErrorTitle] = useState<string>('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [capturingFrame, setCapturingFrame] = useState<boolean>(false);
 
@@ -114,6 +146,7 @@ export function CreateRadarInstantSheet({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const streamRequestSeqRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
   const previewSurfaceRef = useRef<HTMLDivElement | null>(null);
   const overlayTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dragStateRef = useRef<{
@@ -128,9 +161,9 @@ export function CreateRadarInstantSheet({
 
   const stopCameraStream = useCallback(() => {
     streamRequestSeqRef.current += 1;
-    const activeStream = streamRef.current;
-    if (activeStream) {
-      activeStream.getTracks().forEach((track) => {
+    const currentStream = streamRef.current;
+    if (currentStream) {
+      currentStream.getTracks().forEach((track) => {
         try {
           track.stop();
         } catch {
@@ -147,9 +180,155 @@ export function CreateRadarInstantSheet({
       }
       videoRef.current.srcObject = null;
     }
+    setActiveStream(null);
     setCameraReady(false);
     setCameraStarting(false);
   }, []);
+
+  /**
+   * Requests camera permission directly inside the user's click gesture so Android Chrome,
+   * Android PWA, and iOS Safari preserve user activation and immediately display the prompt.
+   * Uses `{ facingMode: { ideal } }` (never `exact`) and automatically retries with `{ video: true }`.
+   */
+  const requestCameraStreamInGesture = useCallback(
+    (targetFacing: CameraFacingMode) => {
+      const canUseGetUserMedia =
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices) &&
+        typeof navigator.mediaDevices.getUserMedia === 'function';
+
+      if (!canUseGetUserMedia) {
+        stopCameraStream();
+        cameraFallbackInputRef.current?.click();
+        return;
+      }
+
+      // Stop any previously active tracks before requesting the next stream
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {
+            // ignore
+          }
+        });
+        streamRef.current = null;
+      }
+
+      const reqId = ++streamRequestSeqRef.current;
+      setFacingMode(targetFacing);
+      setStage('camera');
+      setActiveStream(null);
+      setCameraReady(false);
+      setCameraStarting(true);
+      setCameraError(null);
+      setCameraErrorKind(null);
+      setCameraErrorTitle('');
+
+      // Invoke getUserMedia synchronously inside the click gesture (no async delay before prompt)
+      const primaryPromise = navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: targetFacing } },
+        audio: false,
+      });
+
+      void (async () => {
+        let acquiredStream: MediaStream | null = null;
+        let lastError: unknown = null;
+
+        try {
+          acquiredStream = await primaryPromise;
+        } catch (err) {
+          lastError = err;
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: unknown }).name ?? '')
+              : '';
+
+          // Automatically retry with generic `{ video: true, audio: false }` on constraint/device errors
+          if (
+            errName === 'OverconstrainedError' ||
+            errName === 'NotFoundError' ||
+            errName === 'ConstraintNotSatisfiedError'
+          ) {
+            try {
+              acquiredStream = await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: false,
+              });
+              lastError = null;
+            } catch (fallbackErr) {
+              lastError = fallbackErr;
+            }
+          }
+        }
+
+        // Discard stream cleanly if user closed sheet, switched stages, or flipped camera mid-flight
+        if (!mountedRef.current || reqId !== streamRequestSeqRef.current) {
+          if (acquiredStream) {
+            acquiredStream.getTracks().forEach((t) => {
+              try {
+                t.stop();
+              } catch {
+                // ignore
+              }
+            });
+          }
+          return;
+        }
+
+        if (!acquiredStream) {
+          const classified = classifyCameraError(lastError);
+          setCameraStarting(false);
+          setCameraReady(false);
+          setActiveStream(null);
+          setCameraErrorKind(classified.kind);
+          setCameraErrorTitle(classified.title);
+          setCameraError(classified.message);
+          return;
+        }
+
+        streamRef.current = acquiredStream;
+        setActiveStream(acquiredStream);
+        setCameraStarting(false);
+        setCameraReady(true);
+
+        // Attach immediately if `<video>` is already mounted in the DOM
+        const videoEl = videoRef.current;
+        if (videoEl) {
+          videoEl.srcObject = acquiredStream;
+          try {
+            await videoEl.play();
+          } catch {
+            // Video playback will also retry in the srcObject effect when metadata loads
+          }
+        }
+      })();
+    },
+    [stopCameraStream]
+  );
+
+  // Attach acquired MediaStream to `<video>` as soon as the viewfinder mounts and call `video.play()`
+  useEffect(() => {
+    if (!open || stage !== 'camera' || !activeStream) return;
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    if (videoEl.srcObject !== activeStream) {
+      videoEl.srcObject = activeStream;
+    }
+
+    const playSafe = () => {
+      void videoEl.play().catch(() => {
+        // Autoplay retry on loadedmetadata handles WebKit / Android Chrome edge cases
+      });
+    };
+
+    playSafe();
+    videoEl.addEventListener('loadedmetadata', playSafe);
+    return () => {
+      videoEl.removeEventListener('loadedmetadata', playSafe);
+    };
+  }, [open, stage, activeStream]);
 
   const clearDraft = useCallback(() => {
     stopCameraStream();
@@ -165,6 +344,8 @@ export function CreateRadarInstantSheet({
     setIsEditingText(false);
     setIsDraggingText(false);
     setCameraError(null);
+    setCameraErrorKind(null);
+    setCameraErrorTitle('');
     setErrorMessage(null);
     setSubmittingStage('idle');
     setStage('choose');
@@ -172,7 +353,16 @@ export function CreateRadarInstantSheet({
     if (galleryInputRef.current) galleryInputRef.current.value = '';
   }, [stopCameraStream]);
 
-  // Reset scope when opening fresh without a draft image, and always stop camera when sheet closes
+  // Track mount lifecycle and guarantee all camera tracks stop on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopCameraStream();
+    };
+  }, [stopCameraStream]);
+
+  // Reset scope when opening fresh without a draft image, and stop camera whenever sheet closes
   useEffect(() => {
     if (!open) {
       stopCameraStream();
@@ -194,124 +384,6 @@ export function CreateRadarInstantSheet({
       }
     };
   }, [previewUrl]);
-
-  // Always stop camera tracks on unmount
-  useEffect(() => {
-    return () => {
-      stopCameraStream();
-    };
-  }, [stopCameraStream]);
-
-  // Manage live getUserMedia stream when in 'camera' stage
-  useEffect(() => {
-    if (!open || stage !== 'camera') {
-      stopCameraStream();
-      return;
-    }
-
-    const canUseGetUserMedia =
-      typeof navigator !== 'undefined' &&
-      Boolean(navigator.mediaDevices) &&
-      typeof navigator.mediaDevices.getUserMedia === 'function';
-
-    if (!canUseGetUserMedia) {
-      setCameraStarting(false);
-      setCameraReady(false);
-      setCameraError(
-        'Bu tarayıcı canlı kamera önizlemesini desteklemiyor. Cihaz kamerasını açabilir veya galeriden seçebilirsin.'
-      );
-      return;
-    }
-
-    let cancelled = false;
-    const reqId = ++streamRequestSeqRef.current;
-
-    const startStream = async () => {
-      // Stop any previous tracks first
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-      }
-      setCameraStarting(true);
-      setCameraReady(false);
-      setCameraError(null);
-
-      const attemptConstraints: MediaStreamConstraints[] = [
-        {
-          audio: false,
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 1080 },
-            height: { ideal: 1440 },
-          },
-        },
-        {
-          audio: false,
-          video: { facingMode },
-        },
-        {
-          audio: false,
-          video: true,
-        },
-      ];
-
-      let acquiredStream: MediaStream | null = null;
-      let lastError: unknown = null;
-
-      for (const constraints of attemptConstraints) {
-        try {
-          acquiredStream = await navigator.mediaDevices.getUserMedia(constraints);
-          break;
-        } catch (err) {
-          lastError = err;
-          const errName =
-            err && typeof err === 'object' && 'name' in err
-              ? String((err as { name?: unknown }).name ?? '')
-              : '';
-          // Permission denied won't succeed with looser constraints
-          if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-            break;
-          }
-        }
-      }
-
-      if (cancelled || reqId !== streamRequestSeqRef.current) {
-        if (acquiredStream) {
-          acquiredStream.getTracks().forEach((t) => t.stop());
-        }
-        return;
-      }
-
-      if (!acquiredStream) {
-        setCameraStarting(false);
-        setCameraReady(false);
-        setCameraError(getCameraErrorMessage(lastError));
-        return;
-      }
-
-      streamRef.current = acquiredStream;
-      const videoEl = videoRef.current;
-      if (videoEl) {
-        videoEl.srcObject = acquiredStream;
-        try {
-          await videoEl.play();
-        } catch {
-          // Some iOS WebKit builds resolve play() lazily once metadata loads
-        }
-      }
-      if (!cancelled && reqId === streamRequestSeqRef.current) {
-        setCameraStarting(false);
-        setCameraReady(true);
-      }
-    };
-
-    void startStream();
-
-    return () => {
-      cancelled = true;
-      stopCameraStream();
-    };
-  }, [open, stage, facingMode, stopCameraStream]);
 
   // Focus overlay textarea smoothly when text editing opens
   useEffect(() => {
@@ -354,18 +426,17 @@ export function CreateRadarInstantSheet({
   const handleOpenLiveCamera = () => {
     if (isBusy) return;
     setErrorMessage(null);
-    const hasMediaDevices =
-      typeof navigator !== 'undefined' &&
-      Boolean(navigator.mediaDevices) &&
-      typeof navigator.mediaDevices.getUserMedia === 'function';
+    requestCameraStreamInGesture('environment');
+  };
 
-    if (!hasMediaDevices) {
-      cameraFallbackInputRef.current?.click();
-      return;
-    }
+  const handleFlipCamera = () => {
+    if (cameraStarting || Boolean(cameraError)) return;
+    const nextFacing: CameraFacingMode = facingMode === 'environment' ? 'user' : 'environment';
+    requestCameraStreamInGesture(nextFacing);
+  };
 
-    setCameraError(null);
-    setStage('camera');
+  const handleRetryCameraPermission = () => {
+    requestCameraStreamInGesture(facingMode);
   };
 
   const handleOpenGallery = () => {
@@ -413,6 +484,8 @@ export function CreateRadarInstantSheet({
     if (capturingFrame || !cameraReady) return;
     const videoEl = videoRef.current;
     if (!videoEl || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) {
+      setCameraErrorKind('generic');
+      setCameraErrorTitle('Kamera Hazırlanıyor');
       setCameraError('Kamera görüntüsü henüz hazır değil. Bir saniye bekleyip tekrar dene.');
       return;
     }
@@ -455,7 +528,9 @@ export function CreateRadarInstantSheet({
 
       acceptPickedFile(capturedFile, true);
     } catch {
-      setCameraError('Fotoğraf çekilemedi. Cihaz kamerasını deneyebilir veya tekrar çekebilirsin.');
+      setCameraErrorKind('generic');
+      setCameraErrorTitle('Fotoğraf Çekilemedi');
+      setCameraError('Fotoğraf çekilemedi. Telefon kamerasıyla çekebilir veya tekrar deneyebilirsin.');
     } finally {
       setCapturingFrame(false);
     }
@@ -576,7 +651,7 @@ export function CreateRadarInstantSheet({
       className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
       onClick={handleCloseRequest}
     >
-      {/* Hidden Safe File Inputs (iOS Safari PWA & Android Chrome compatible) */}
+      {/* Hidden Safe File Inputs (Android Chrome / PWA & iOS Safari compatible) */}
       <input
         ref={cameraFallbackInputRef}
         type="file"
@@ -640,9 +715,7 @@ export function CreateRadarInstantSheet({
                 aria-label="Kamerayı çevir"
                 data-testid="create-instant-camera-flip"
                 disabled={cameraStarting || Boolean(cameraError)}
-                onClick={() =>
-                  setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
-                }
+                onClick={handleFlipCamera}
                 className="min-w-[44px] min-h-[44px] rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45"
               >
                 <SwitchCamera className="w-5 h-5" strokeWidth={2.2} />
@@ -657,33 +730,51 @@ export function CreateRadarInstantSheet({
               </div>
             )}
 
-            {/* Automatic Permission / Unsupported Fallback Panel */}
+            {/* Clear Permission / Android Native Camera Fallback Panel */}
             {cameraError && (
               <div
                 data-testid="create-instant-camera-fallback"
+                data-error-kind={cameraErrorKind ?? 'generic'}
                 className="relative z-10 max-w-xs mx-auto px-5 py-6 rounded-3xl bg-[#12151C]/95 border border-white/15 text-center space-y-4"
               >
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FF5A5F]/15 border border-[#FF5A5F]/35 text-[#FF5A5F] flex items-center justify-center">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-300 flex items-center justify-center">
                   <Camera className="w-6 h-6" strokeWidth={2.1} />
                 </div>
                 <div className="space-y-1.5">
-                  <h3 className="text-sm font-bold text-white">Canlı Kamera Açılamadı</h3>
+                  <h3 className="text-sm font-bold text-white">
+                    {cameraErrorTitle || 'Kamera İzni Gerekli'}
+                  </h3>
                   <p className="text-xs leading-relaxed text-slate-300">{cameraError}</p>
                 </div>
                 <div className="flex flex-col gap-2 pt-1">
+                  {cameraErrorKind !== 'unavailable' && (
+                    <button
+                      type="button"
+                      data-testid="create-instant-retry-permission-btn"
+                      onClick={handleRetryCameraPermission}
+                      className="w-full min-h-[44px] rounded-2xl bg-[#10B981] hover:bg-[#14cc8f] text-[#052319] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4" strokeWidth={2.3} />
+                      <span>Tekrar İzin İste</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-testid="create-instant-native-camera-btn"
                     onClick={handleOpenNativeCameraFallback}
-                    className="w-full min-h-[44px] rounded-2xl bg-[#10B981] hover:bg-[#14cc8f] text-[#052319] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className={`w-full min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                      cameraErrorKind === 'unavailable'
+                        ? 'bg-[#10B981] hover:bg-[#14cc8f] text-[#052319]'
+                        : 'bg-white/12 hover:bg-white/18 border border-white/18 text-white'
+                    }`}
                   >
                     <Camera className="w-4 h-4" strokeWidth={2.3} />
-                    <span>Cihaz Kamerasını Aç</span>
+                    <span>Telefon Kamerasıyla Çek</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleOpenGallery}
-                    className="w-full min-h-[44px] rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="w-full min-h-[42px] rounded-2xl bg-white/8 hover:bg-white/14 border border-white/12 text-white/90 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <ImageIcon className="w-4 h-4" strokeWidth={2.2} />
                     <span>Galeriden Seç</span>
@@ -694,7 +785,7 @@ export function CreateRadarInstantSheet({
                       stopCameraStream();
                       setStage(selectedFile ? 'edit' : 'choose');
                     }}
-                    className="w-full min-h-[40px] rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+                    className="w-full min-h-[38px] rounded-xl text-xs font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
                   >
                     Geri Dön
                   </button>
@@ -1078,7 +1169,7 @@ export function CreateRadarInstantSheet({
                   </button>
                 </div>
 
-                {/* Scope Selector also accessible before picking if user wants to pre-select */}
+                {/* Scope Selector also accessible before picking */}
                 <div>
                   <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                     Görünürlük Kapsamı

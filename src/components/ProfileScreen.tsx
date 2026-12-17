@@ -27,6 +27,7 @@ import {
   getIntentMeta,
   type CurrentUserProfile,
   type Gender,
+  type IntentFilter,
   type IntentId,
 } from '../types/radar';
 import { formatDisplayName } from '../services/radarService';
@@ -199,6 +200,8 @@ interface ProfileScreenProps {
   mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
+  intentFilter?: IntentFilter;
+  onSelectIntentFilter?: (next: IntentFilter) => void;
   pushSyncVersion?: number;
   hasPassword?: boolean;
   onPasswordUpdated?: () => Promise<void> | void;
@@ -247,6 +250,8 @@ export function ProfileScreen({
   mutedMeetupRequesters = [],
   notificationPrefs,
   themePreference,
+  intentFilter = 'all',
+  onSelectIntentFilter,
   pushSyncVersion = 0,
   hasPassword = true,
   onPasswordUpdated,
@@ -1396,6 +1401,67 @@ export function ProfileScreen({
             <span>Profili Düzenle</span>
           </button>
         </section>
+
+        {/* Keşif / Radar Kategorisi */}
+        {onSelectIntentFilter && (
+          <section
+            aria-label="Keşif / Radar Kategorisi"
+            data-testid="profile-section-radar-category"
+          >
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
+              Keşif / Radar Kategorisi
+            </h2>
+
+            <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                Radar&apos;da hangi kategorideki kişileri görmek istediğini buradan seçebilirsin.
+              </p>
+
+              <div
+                role="tablist"
+                aria-label="Keşif / Radar Kategorisi"
+                data-testid="profile-radar-category-selector"
+                className="flex flex-wrap items-center gap-2"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={intentFilter === 'all'}
+                  data-testid="profile-radar-category-all"
+                  onClick={() => onSelectIntentFilter('all')}
+                  className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    intentFilter === 'all'
+                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
+                      : 'border bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-300 dark:bg-white/[0.04] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  Tümü
+                </button>
+                {INTENT_OPTIONS.map((option) => {
+                  const selected = intentFilter === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      data-testid={`profile-radar-category-${option.id}`}
+                      onClick={() => onSelectIntentFilter(option.id)}
+                      className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                        selected
+                          ? 'bg-neon-gradient-subtle border-cyan-500/70 dark:border-[#00E5FF]/70 text-slate-900 dark:text-[#F8FAFC]'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-300 dark:bg-white/[0.04] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      <IntentIcon intent={option.id} className="w-3.5 h-3.5 shrink-0" />
+                      <span>{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* 1. Bizi Takip Et (Top) */}
         <section aria-label="Bizi Takip Et" data-testid="profile-section-social">

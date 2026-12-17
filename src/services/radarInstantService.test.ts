@@ -16,9 +16,11 @@ import {
   deleteRadarInstant,
   extractInstantStoragePath,
   generateSafeInstantFilename,
+  getMyRadarInstantActivity,
   getRadarInstants,
   hasMarkedRadarInstantViewedInSession,
   isValidRadarInstantPublicUrl,
+  mapRawRadarInstantActivityPayload,
   mapRawRadarInstantRow,
   markRadarInstantViewed,
   normalizeAndValidateRadarInstantUrl,
@@ -498,3 +500,93 @@ test('mapRawRadarInstantRow ignores rows with base64 data URLs', () => {
     null
   );
 });
+
+test('getMyRadarInstantActivity calls get_my_radar_instant_activity RPC and normalizes viewers and reactions', async () => {
+  const rpcCalls: Array<{ fn: string; params?: Record<string, unknown> }> = [];
+  const mockClient: RadarInstantRpcClientLike = {
+    rpc: async (fn, params) => {
+      rpcCalls.push({ fn, params });
+      return {
+        data: {
+          view_count: 12,
+          reaction_count: 3,
+          viewers: [
+            {
+              user_id: OTHER_USER_ID,
+              display_name: 'Selin',
+              age: 26,
+              gender: 'female',
+              avatar_url: 'https://cdn.example.com/selin.jpg',
+              avatar_id: null,
+              photos: ['https://cdn.example.com/selin.jpg', 'data:image/png;base64,BAD'],
+              city: 'İstanbul',
+              category: 'coffee',
+              bio: 'Kahve ve tasarım',
+              status_note: 'Moda sahildeyim',
+              is_online: true,
+              viewed_at: '2026-12-17T09:30:00Z',
+              has_reacted: true,
+              reaction_note: '  Harika manzara!  ',
+              active_match_id: null,
+              has_pending_request: false,
+              has_incoming_request: true,
+            },
+          ],
+          reactions: [
+            {
+              user_id: OTHER_USER_ID,
+              display_name: 'Selin',
+              age: 26,
+              gender: 'female',
+              avatar_url: 'https://cdn.example.com/selin.jpg',
+              avatar_id: null,
+              photos: ['https://cdn.example.com/selin.jpg'],
+              city: 'İstanbul',
+              category: 'coffee',
+              bio: 'Kahve ve tasarım',
+              status_note: 'Moda sahildeyim',
+              is_online: true,
+              reacted_at: '2026-12-17T09:31:00Z',
+              note: 'Harika manzara!',
+              active_match_id: 'match_88',
+              has_pending_request: false,
+              has_incoming_request: false,
+            },
+          ],
+        },
+        error: null,
+      };
+    },
+  };
+
+  const res = await getMyRadarInstantActivity('inst_own_1', mockClient);
+  assert.equal(res.ok, true);
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(rpcCalls[0].fn, 'get_my_radar_instant_activity');
+  assert.deepEqual(rpcCalls[0].params, { p_instant_id: 'inst_own_1' });
+  assert.equal(res.data?.view_count, 12);
+  assert.equal(res.data?.reaction_count, 3);
+  assert.equal(res.data?.viewers.length, 1);
+  assert.equal(res.data?.viewers[0].display_name, 'Selin');
+  assert.deepEqual(res.data?.viewers[0].photos, ['https://cdn.example.com/selin.jpg']);
+  assert.equal(res.data?.viewers[0].reaction_note, 'Harika manzara!');
+  assert.equal(res.data?.viewers[0].has_incoming_request, true);
+  assert.equal(res.data?.reactions[0].active_match_id, 'match_88');
+  assert.equal(res.data?.reactions[0].note, 'Harika manzara!');
+
+  // Optimistic IDs skip RPC cleanly
+  const optRes = await getMyRadarInstantActivity('optimistic_123', mockClient);
+  assert.equal(optRes.ok, true);
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(optRes.data?.view_count, 0);
+
+  // Malformed payload maps safely to empty activity
+  const emptyMapped = mapRawRadarInstantActivityPayload(null);
+  assert.deepEqual(emptyMapped, {
+    view_count: 0,
+    reaction_count: 0,
+    viewers: [],
+    reactions: [],
+  });
+});
+

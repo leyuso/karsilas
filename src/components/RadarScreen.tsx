@@ -1137,7 +1137,7 @@ export function RadarScreen({
                       }}
                       aria-label={`${topDisplayName} profilini geç`}
                       title="Geç"
-                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-red-500/20 hover:bg-red-500/30 active:scale-[0.97] border border-red-500/55 shadow-none text-red-400 hover:text-red-300 whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300/85 disabled:opacity-60 disabled:cursor-wait"
+                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#1C2233] hover:bg-[#272F45] active:scale-[0.97] border border-white/25 shadow-[0_2px_10px_rgba(0,0,0,0.38)] text-[#F8FAFC] hover:text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/90 disabled:opacity-60 disabled:cursor-wait"
                     >
                       <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       <span className="text-[10px] font-bold leading-none">Geç</span>

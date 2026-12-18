@@ -3126,7 +3126,7 @@ export function ChatScreen({
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#0b0d17] overflow-hidden">
       <header
         data-testid="chats-list-header"
-        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-900/[0.06] dark:border-white/[0.06] bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0 select-none"
       >
         <h1 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">Sohbetler</h1>
 

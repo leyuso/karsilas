@@ -358,6 +358,7 @@ export default function App() {
 
   const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
+  const [profileRetapSeq, setProfileRetapSeq] = useState<number>(0);
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
   const [radarScope, setRadarScope] = useState<RadarScope>('turkey');
 
@@ -4389,7 +4390,12 @@ export default function App() {
   }, []);
 
   const handleRequestTabSwitch = (nextTab: AppTab) => {
-    if (nextTab === activeTab) return;
+    if (nextTab === activeTab) {
+      if (nextTab === 'profile') {
+        setProfileRetapSeq((prev) => prev + 1);
+      }
+      return;
+    }
     if (activeTab === 'profile' && profileEditDirtyRef.current) {
       setPendingTabSwitch(nextTab);
       return;
@@ -4810,6 +4816,7 @@ export default function App() {
                 <ProfileScreen
                   user={user}
                   accountEmail={authSession.email}
+                  retapSignal={profileRetapSeq}
                   hasPassword={hasPassword}
                   onPasswordUpdated={refreshAccountStatus}
                   blockedUsers={blockedUsersSummary}
@@ -4876,27 +4883,36 @@ export default function App() {
                   ] as const
                 ).map(({ id, label, Icon }) => {
                   const active = activeTab === id;
+                  const isProfileTab = id === 'profile';
                   const profileLabel = user.firstName?.trim() || 'Profil';
                   return (
                     <button
                       key={id}
                       type="button"
                       data-testid={`nav-tab-${id}`}
+                      aria-label={isProfileTab ? 'Profil' : undefined}
+                      title={isProfileTab ? 'Profil' : undefined}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => handleRequestTabSwitch(id)}
-                      className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 cursor-pointer ${
+                      className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center ${
+                        isProfileTab ? 'gap-0' : 'gap-0.5'
+                      } transition-all active:scale-95 cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 dark:focus-visible:ring-[#00E5FF]/80 ${
                         active
                           ? 'text-slate-950 dark:text-[#F8FAFC]'
                           : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
                       }`}
                     >
-                      <div className="relative flex items-center justify-center w-7 h-7">
-                        {id === 'profile' ? (
+                      <div
+                        className={`relative flex items-center justify-center ${
+                          isProfileTab ? 'w-8 h-8' : 'w-7 h-7'
+                        }`}
+                      >
+                        {isProfileTab ? (
                           <span
                             data-testid="nav-profile-avatar-ring"
-                            className={`w-[25px] h-[25px] rounded-full overflow-hidden flex items-center justify-center bg-slate-200 dark:bg-[#161C34] transition-all ${
+                            className={`w-[30px] h-[30px] sm:w-[32px] sm:h-[32px] aspect-square shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-slate-200 dark:bg-[#161C34] transition-all ${
                               active
-                                ? 'ring-[2px] ring-slate-900 dark:ring-white ring-offset-[1.5px] ring-offset-white dark:ring-offset-[#0b0d17]'
+                                ? 'ring-[2px] ring-slate-900 dark:ring-white ring-offset-[2px] ring-offset-white dark:ring-offset-[#0b0d17]'
                                 : 'ring-1 ring-slate-300/90 dark:ring-white/25'
                             }`}
                           >
@@ -4935,13 +4951,15 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <span
-                        className={`text-[10px] tracking-[0.01em] truncate max-w-full ${
-                          active ? 'font-bold' : 'font-medium'
-                        }`}
-                      >
-                        {label}
-                      </span>
+                      {!isProfileTab && (
+                        <span
+                          className={`text-[10px] tracking-[0.01em] truncate max-w-full ${
+                            active ? 'font-bold' : 'font-medium'
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

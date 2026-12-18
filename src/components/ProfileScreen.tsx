@@ -205,6 +205,7 @@ interface ProfileScreenProps {
   intentFilter?: IntentFilter;
   onSelectIntentFilter?: (next: IntentFilter) => void;
   pushSyncVersion?: number;
+  retapSignal?: number;
   hasPassword?: boolean;
   onPasswordUpdated?: () => Promise<void> | void;
   onChangeTheme: (next: ThemePreference) => void;
@@ -255,6 +256,7 @@ export function ProfileScreen({
   intentFilter = 'all',
   onSelectIntentFilter,
   pushSyncVersion = 0,
+  retapSignal = 0,
   hasPassword = true,
   onPasswordUpdated,
   onChangeTheme,
@@ -313,6 +315,23 @@ export function ProfileScreen({
   }, [onEditDirtyChange]);
 
   const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
+  const profileScrollRef = useRef<HTMLElement | null>(null);
+  const lastRetapSignalRef = useRef<number>(retapSignal);
+
+  // Reliably return to root Profile screen on bottom-nav Profile avatar re-tap (without remounting)
+  useEffect(() => {
+    if (retapSignal === lastRetapSignalRef.current) return;
+    lastRetapSignalRef.current = retapSignal;
+    if (editing && editDirtyRef.current) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    setActiveModal(null);
+    setSettingsOpen(false);
+    setEditing(false);
+    setDiscardConfirmOpen(false);
+    profileScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [retapSignal, editing]);
 
   useSwipeBack({
     enabled: settingsOpen && !editing && activeModal === null,
@@ -1304,6 +1323,7 @@ export function ProfileScreen({
 
       {/* Clean, Spacious Personal Profile Hub */}
       <main
+        ref={profileScrollRef}
         data-testid="profile-scroll-container"
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-5"
       >
@@ -1567,12 +1587,22 @@ export function ProfileScreen({
           <PWAInstallBanner variant="inline" />
         </section>
 
-        {/* Compact Bottom Social Icon Row + Sign-Out Button */}
+        {/* Sign-Out Button followed by Compact Social Icon Row */}
         <div className="pt-2 pb-2 space-y-3.5">
+          <button
+            type="button"
+            data-testid="profile-main-logout-btn"
+            onClick={onLogout}
+            className="w-full min-h-[48px] px-4 rounded-2xl bg-rose-50/75 hover:bg-rose-100/85 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 border border-rose-200/90 dark:border-rose-500/35 text-rose-600 dark:text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/75 active:scale-[0.99]"
+          >
+            <LogOut className="w-4 h-4 shrink-0" strokeWidth={2.1} aria-hidden="true" />
+            <span>Çıkış Yap</span>
+          </button>
+
           <div
             aria-label="Sosyal medya hesaplarımız"
             data-testid="profile-social-compact-row"
-            className="flex items-center justify-center gap-3"
+            className="flex items-center justify-center gap-3 pt-0.5"
           >
             {OFFICIAL_SOCIAL_LINKS.map((social) => (
               <a
@@ -1583,7 +1613,7 @@ export function ProfileScreen({
                 data-testid={`social-link-${social.id}`}
                 aria-label={`${social.label} (${social.handle})`}
                 title={`${social.label} · ${social.handle}`}
-                className="w-10 h-10 rounded-full bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/90 dark:border-white/[0.09] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center justify-center text-slate-800 dark:text-[#F8FAFC] transition-colors active:scale-95"
+                className="w-10 h-10 rounded-full bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/90 dark:border-white/[0.09] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center justify-center text-slate-800 dark:text-[#F8FAFC] transition-colors select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/75 dark:focus-visible:ring-[#00E5FF]/75 active:scale-95"
               >
                 {social.id === 'x' && (
                   <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -1610,16 +1640,6 @@ export function ProfileScreen({
               </a>
             ))}
           </div>
-
-          <button
-            type="button"
-            data-testid="profile-main-logout-btn"
-            onClick={onLogout}
-            className="w-full min-h-[48px] px-4 rounded-2xl bg-rose-50/75 hover:bg-rose-100/85 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 border border-rose-200/90 dark:border-rose-500/35 text-rose-600 dark:text-rose-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.99]"
-          >
-            <LogOut className="w-4 h-4 shrink-0" strokeWidth={2.1} aria-hidden="true" />
-            <span>Çıkış Yap</span>
-          </button>
 
           <footer
             data-testid="profile-app-version"

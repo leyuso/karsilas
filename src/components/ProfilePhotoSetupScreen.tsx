@@ -80,11 +80,11 @@ export function ProfilePhotoSetupScreen({
       <header className="relative z-10 px-5 pt-[calc(env(safe-area-inset-top)+16px)] pb-2 shrink-0">
         <div className="flex items-center justify-between gap-2 min-h-[36px]">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg p-[1px] bg-neon-gradient dark:shadow-neon-cyan overflow-hidden">
+            <div className="w-8 h-8 rounded-[9px] overflow-hidden flex items-center justify-center shrink-0">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
-                className="w-full h-full object-cover rounded-[7px] bg-[#070913]"
+                className="w-full h-full object-cover scale-[1.03] block"
               />
             </div>
             <span

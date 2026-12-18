@@ -6,17 +6,14 @@ import {
   FileText,
   HelpCircle,
   KeyRound,
-  Mail,
   Monitor,
   Moon,
   Palette,
-  Send,
   Sun,
   Trash2,
   UserX,
 } from 'lucide-react';
 import type { CurrentUserProfile } from '../types/radar';
-import { SUPPORT_EMAIL } from '../services/complianceService';
 import type { ThemePreference } from '../services/themeService';
 import type {
   BlockedUserSummary,
@@ -45,7 +42,6 @@ export interface ProfileSettingsViewProps {
   accountEmail: string;
   hasPassword: boolean;
   blockedUsers: BlockedUserSummary[];
-  mutedMeetupRequesters: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
   pushStatus: PushSubscriptionStatus;
@@ -63,7 +59,6 @@ export interface ProfileSettingsViewProps {
   onChangeTheme: (next: ThemePreference) => void;
   onToggleWebPush: () => Promise<void> | void;
   onUnblockUser: (profileId: string) => void;
-  onUnmuteMeetupRequester: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
@@ -78,7 +73,6 @@ export function ProfileSettingsView({
   accountEmail,
   hasPassword,
   blockedUsers,
-  mutedMeetupRequesters,
   notificationPrefs,
   themePreference,
   pushStatus,
@@ -90,7 +84,6 @@ export function ProfileSettingsView({
   onChangeTheme,
   onToggleWebPush,
   onUnblockUser,
-  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onOpenEditProfile,
   onUpdateCity,
@@ -98,24 +91,14 @@ export function ProfileSettingsView({
   onDeactivateAccount,
   onNotify,
 }: ProfileSettingsViewProps) {
-  const isSyntheticInternalEmail = accountEmail
-    .trim()
-    .toLowerCase()
-    .endsWith('@users.karsilas.internal');
-  const displayAccountEmail =
-    accountEmail.trim() && !isSyntheticInternalEmail ? accountEmail.trim() : null;
-  const totalRestrictionCount = blockedUsers.length + mutedMeetupRequesters.length;
   const unifiedNotificationStatusLabel = pushBusy
     ? 'İşleniyor...'
-    : pushStatus === 'subscribed' && notificationPrefs.enabled
-      ? 'Açık'
+    : !notificationPrefs.enabled
+      ? 'Kapalı'
       : pushStatus === 'denied'
         ? 'İzin Kapalı'
-        : notificationPrefs.enabled
-          ? 'Uygulama İçi'
-          : 'Kapalı';
-  const unifiedNotificationActive =
-    notificationPrefs.enabled && (pushStatus === 'subscribed' || pushStatus === 'unsupported');
+        : 'Açık';
+  const unifiedNotificationActive = notificationPrefs.enabled && pushStatus !== 'denied';
 
   return (
     <div
@@ -153,29 +136,6 @@ export function ProfileSettingsView({
           </h2>
 
           <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
-            {/* Surfaced Account Email */}
-            <div
-              data-testid="settings-account-email-row"
-              className="min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                  <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">
-                    E-posta
-                  </p>
-                  <p
-                    data-testid="settings-account-email-value"
-                    className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                  >
-                    {displayAccountEmail ?? 'E-posta tanımlı değil'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
             <button
               type="button"
               data-testid="profile-password-row"
@@ -193,7 +153,7 @@ export function ProfileSettingsView({
               <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
 
-            {/* Unified Blocked Users & Meetup Request Restrictions Management Row */}
+            {/* Blocked Users Only ("Engellenenler") */}
             <button
               type="button"
               data-testid="profile-blocked-users-row"
@@ -204,19 +164,14 @@ export function ProfileSettingsView({
                 <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
                   <UserX className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={2} />
                 </div>
-                <div className="min-w-0">
-                  <span className="block text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                    Engellenenler ve İstekler
-                  </span>
-                  <span className="block text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                    Engellenen kullanıcılar ve tanışma isteği kısıtlamaları
-                  </span>
-                </div>
+                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                  Engellenenler
+                </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {totalRestrictionCount > 0 && (
+                {blockedUsers.length > 0 && (
                   <span className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums">
-                    {totalRestrictionCount}
+                    {blockedUsers.length}
                   </span>
                 )}
                 <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" strokeWidth={2} />
@@ -328,7 +283,7 @@ export function ProfileSettingsView({
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate mt-0.5">
-                    Anlık bildirimler, ses ve sohbet uyarıları
+                    Bildirim tercihleri, ses ve sohbet uyarıları
                   </p>
                 </div>
               </div>
@@ -387,37 +342,6 @@ export function ProfileSettingsView({
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
-
-            <div
-              data-testid="settings-contact-email-row"
-              className="px-4 py-3.5 flex items-center justify-between gap-2"
-            >
-              <a
-                href={`mailto:${SUPPORT_EMAIL}`}
-                data-testid="contact-email-link"
-                className="flex items-center gap-3 min-w-0 flex-1 hover:opacity-90 transition-opacity"
-              >
-                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                  <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Destek E-postası</p>
-                  <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                    {SUPPORT_EMAIL}
-                  </p>
-                </div>
-              </a>
-
-              <a
-                href={`mailto:${SUPPORT_EMAIL}`}
-                data-testid="send-support-email-btn"
-                aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
-                className="min-h-[34px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <Send className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} aria-hidden="true" />
-                <span>Mail Gönder</span>
-              </a>
-            </div>
           </div>
         </section>
       </main>
@@ -430,7 +354,6 @@ export function ProfileSettingsView({
             displayName={displayName}
             accountEmail={accountEmail}
             blockedUsers={blockedUsers}
-            mutedMeetupRequesters={mutedMeetupRequesters}
             notificationPrefs={notificationPrefs}
             pushStatus={pushStatus}
             pushBusy={pushBusy}
@@ -438,7 +361,6 @@ export function ProfileSettingsView({
             onToggleWebPush={onToggleWebPush}
             onClose={() => onSetActiveModal(null)}
             onUnblockUser={onUnblockUser}
-            onUnmuteMeetupRequester={onUnmuteMeetupRequester}
             onUpdateNotificationPrefs={onUpdateNotificationPrefs}
             onOpenEditProfile={onOpenEditProfile}
             onUpdateCity={onUpdateCity}

@@ -41,16 +41,14 @@ export function FrozenAccountScreen({
       className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-[#F5F7FA] dark:bg-[#070913] text-slate-900 dark:text-[#F8FAFC] px-5 py-10"
     >
       <div className="w-full max-w-[390px] rounded-[28px] bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 p-7 flex flex-col items-center text-center shadow-none">
-        <div className="mb-4 w-[62px] h-[62px] rounded-[20px] p-[2px] bg-neon-gradient flex items-center justify-center shrink-0">
-          <div className="w-full h-full rounded-[18px] overflow-hidden bg-[#0b0d17] flex items-center justify-center">
-            <img
-              src="/logo.png"
-              alt="Karşılaş"
-              width={62}
-              height={62}
-              className="w-full h-full object-cover block"
-            />
-          </div>
+        <div className="mb-3.5 w-[72px] h-[72px] rounded-[18px] overflow-hidden flex items-center justify-center shrink-0">
+          <img
+            src="/logo.png"
+            alt="Karşılaş"
+            width={72}
+            height={72}
+            className="w-full h-full object-cover scale-[1.03] block"
+          />
         </div>
 
         <div className="w-13 h-13 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center mb-4">

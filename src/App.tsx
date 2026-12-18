@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bell, MessageCircle, Radio, User, X } from 'lucide-react';
+import { AlertTriangle, Bell, MessageCircle, Radio, X } from 'lucide-react';
 import {
   INTENT_OPTIONS,
   type AccountGateState,
@@ -183,6 +183,7 @@ import { CHAT_SAFETY_ACK_STORAGE_KEY, ChatScreen } from './components/ChatScreen
 import { NotificationsScreen } from './components/NotificationsScreen';
 import { TopNotificationBanner } from './components/TopNotificationBanner';
 import { ProfileScreen } from './components/ProfileScreen';
+import { UserAvatar } from './components/UserAvatar';
 import {
   NOTIF_STORAGE_KEY,
   loadNotificationPrefs,
@@ -4632,11 +4633,11 @@ export default function App() {
 
         {authLoading ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3.5 bg-[#F5F7FA] dark:bg-[#070913]">
-            <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+            <div className="w-[92px] h-[92px] rounded-[23px] shadow-neon-dual overflow-hidden flex items-center justify-center">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
-                className="w-full h-full object-cover rounded-[21px]"
+                className="w-full h-full object-cover scale-[1.03] block"
               />
             </div>
             <p className="text-xs text-slate-500 dark:text-[#94A3B8]">Oturum kontrol ediliyor...</p>
@@ -4738,6 +4739,12 @@ export default function App() {
                   activeMatchId={activeMatchId}
                   expiredPurgedMatchName={expiredPurgedMatchName}
                   currentUserId={user.id}
+                  currentUserAvatarSrc={
+                    user.photos[0]?.src ?? findPresetAvatar(user.selectedAvatarId)?.src ?? null
+                  }
+                  currentUserAvatarId={user.selectedAvatarId}
+                  currentUserGender={user.gender}
+                  currentUserDisplayName={user.firstName}
                   now={now}
                   onlineUserIds={onlineUserIds}
                   isPartnerTyping={Boolean(activeMatchId && partnerTypingByMatch[activeMatchId])}
@@ -4850,22 +4857,23 @@ export default function App() {
               )}
             </div>
 
-            {/* Pinned 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room */}
+            {/* Instagram-inspired 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room */}
             {!isChatRoomOpen && (
               <nav
                 aria-label="Ana gezinme"
                 data-testid="bottom-nav"
-                className="fixed bottom-0 left-0 right-0 sm:static w-full border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0d17] px-2 pt-2 pb-[max(10px,calc(env(safe-area-inset-bottom)-10px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
+                className="ig-bottom-nav fixed bottom-0 left-0 right-0 sm:static w-full px-2 pt-1.5 pb-[max(9px,calc(env(safe-area-inset-bottom)-8px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
               >
                 {(
                   [
                     { id: 'radar', label: 'Radar', Icon: Radio },
                     { id: 'chat', label: 'Sohbet', Icon: MessageCircle },
                     { id: 'notifications', label: 'Bildirimler', Icon: Bell },
-                    { id: 'profile', label: 'Profil', Icon: User },
+                    { id: 'profile', label: 'Profil', Icon: null },
                   ] as const
                 ).map(({ id, label, Icon }) => {
                   const active = activeTab === id;
+                  const profileLabel = user.firstName?.trim() || 'Profil';
                   return (
                     <button
                       key={id}
@@ -4873,18 +4881,44 @@ export default function App() {
                       data-testid={`nav-tab-${id}`}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => handleRequestTabSwitch(id)}
-                      className={`relative min-h-[44px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                      className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 cursor-pointer ${
                         active
-                          ? 'text-cyan-600 dark:text-[#00E5FF]'
+                          ? 'text-slate-950 dark:text-[#F8FAFC]'
                           : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
                       }`}
                     >
-                      <div className="relative">
-                        <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                      <div className="relative flex items-center justify-center w-7 h-7">
+                        {id === 'profile' ? (
+                          <span
+                            data-testid="nav-profile-avatar-ring"
+                            className={`w-[25px] h-[25px] rounded-full overflow-hidden flex items-center justify-center bg-slate-200 dark:bg-[#161C34] transition-all ${
+                              active
+                                ? 'ring-[2px] ring-slate-900 dark:ring-white ring-offset-[1.5px] ring-offset-white dark:ring-offset-[#0b0d17]'
+                                : 'ring-1 ring-slate-300/90 dark:ring-white/25'
+                            }`}
+                          >
+                            <UserAvatar
+                              photos={user.photos}
+                              avatarId={user.selectedAvatarId}
+                              gender={user.gender}
+                              alt={profileLabel}
+                              data-testid="nav-profile-avatar"
+                              className="w-full h-full object-cover"
+                            />
+                          </span>
+                        ) : (
+                          Icon && (
+                            <Icon
+                              className="w-[22px] h-[22px]"
+                              strokeWidth={active ? 2.45 : 1.85}
+                            />
+                          )
+                        )}
+
                         {id === 'chat' && totalUnreadCount > 0 && (
                           <span
                             data-testid="nav-badge-chat"
-                            className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
+                            className="absolute -top-0.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0b0d17]"
                           >
                             {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                           </span>
@@ -4892,13 +4926,19 @@ export default function App() {
                         {id === 'notifications' && unreadNotificationsCount > 0 && (
                           <span
                             data-testid="nav-badge-notifications"
-                            className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-none"
+                            className="absolute -top-0.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0b0d17]"
                           >
                             {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                           </span>
                         )}
                       </div>
-                      <span className="text-[10.5px] font-semibold truncate max-w-full">{label}</span>
+                      <span
+                        className={`text-[10px] tracking-[0.01em] truncate max-w-full ${
+                          active ? 'font-bold' : 'font-medium'
+                        }`}
+                      >
+                        {label}
+                      </span>
                     </button>
                   );
                 })}

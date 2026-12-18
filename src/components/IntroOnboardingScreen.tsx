@@ -151,18 +151,18 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
         </header>
 
         {/* Center Brand Hero + Smooth 3-Slide Carousel */}
-        <div className="my-auto py-4 flex flex-col items-center w-full min-w-0">
+        <div className="my-auto py-2 flex flex-col items-center w-full min-w-0">
           {/* Enlarged Sharp Brand Logo */}
-          <div className="flex flex-col items-center text-center mb-7">
-            <div className="w-24 h-24 rounded-[28px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+          <div className="flex flex-col items-center text-center mb-5">
+            <div className="w-[108px] h-[108px] rounded-[27px] shadow-neon-dual overflow-hidden flex items-center justify-center">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
                 data-testid="intro-brand-logo"
-                className="w-full h-full object-cover rounded-[25px] bg-[#070913]"
+                className="w-full h-full object-cover scale-[1.03] block"
               />
             </div>
-            <span className="mt-3.5 font-brand-wordmark text-[28px] font-bold tracking-normal leading-tight text-[#F8FAFC]">
+            <span className="mt-2.5 font-brand-wordmark text-[28px] font-bold tracking-normal leading-tight text-[#F8FAFC]">
               Karşılaş
             </span>
           </div>

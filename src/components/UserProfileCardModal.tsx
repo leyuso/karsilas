@@ -31,6 +31,7 @@ import {
 } from '../utils/radarCardHelpers';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 import { IntentIcon } from './IntentIcon';
+import { PhotoAuthorBadge } from './PhotoAuthorBadge';
 import { UserAvatar } from './UserAvatar';
 
 export interface ProfileCardMeetupResult {
@@ -485,6 +486,17 @@ export function UserProfileCardModal({
                 objectPosition="center 20%"
                 decoding="async"
                 className="w-full h-full object-cover"
+              />
+
+              {/* Small bottom-right author avatar badge on shared profile photo */}
+              <PhotoAuthorBadge
+                src={photos[0] ?? profile.fallbackAvatarSrc}
+                photos={photos}
+                gender={profile.gender}
+                fallbackSrc={profile.fallbackAvatarSrc}
+                authorName={profile.displayName}
+                size="md"
+                positionClass="bottom-3 right-3"
               />
 
               {/* Subtle top progress bars when multiple photos exist */}

@@ -50,11 +50,11 @@ export function PWAInstallBanner({ hasBottomNav = false }: PWAInstallBannerProps
 
         <div className="flex items-start gap-3">
           {/* App Icon Thumbnail */}
-          <div className="w-11 h-11 rounded-[14px] p-[1.5px] bg-neon-gradient shadow-none dark:shadow-neon-cyan shrink-0 overflow-hidden mt-0.5">
+          <div className="w-12 h-12 rounded-[13px] shadow-none dark:shadow-neon-cyan shrink-0 overflow-hidden mt-0.5 flex items-center justify-center">
             <img
               src="/logo.png"
               alt="Karşılaş"
-              className="w-full h-full object-cover rounded-[12.5px] bg-white dark:bg-[#070913]"
+              className="w-full h-full object-cover scale-[1.03] block"
             />
           </div>
 

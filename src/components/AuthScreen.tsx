@@ -29,7 +29,7 @@ import {
   validateFullName,
   type AuthSession,
 } from '../services/authService';
-import { SUPPORT_EMAIL } from '../services/complianceService';
+import { LEGAL_HUB_URLS, SUPPORT_EMAIL } from '../services/complianceService';
 import { copyTextToClipboard, isInAppBrowserUserAgent } from '../utils/inAppBrowser';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
@@ -256,6 +256,7 @@ export function AuthScreen({
   const [showSignupPw, setShowSignupPw] = useState(false);
   const [kvkkAccepted, setKvkkAccepted] = useState(false);
   const [kvkkModalOpen, setKvkkModalOpen] = useState(false);
+  const [copiedLegalLink, setCopiedLegalLink] = useState(false);
   const [signupInfo, setSignupInfo] = useState<string | null>(null);
 
   // Cloudflare Turnstile state
@@ -664,29 +665,29 @@ export function AuthScreen({
 
       <div
         data-testid="auth-safe-container"
-        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+28px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+14px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
       >
         <div className="my-auto w-full min-w-0 flex flex-col">
           {/* Centered Enlarged Logo & Clean Title */}
           <div className="flex flex-col items-center text-center">
-            <div className="w-[92px] h-[92px] rounded-[28px] p-[2.5px] bg-neon-gradient dark:shadow-neon-dual overflow-hidden">
+            <div className="w-[104px] h-[104px] rounded-[26px] dark:shadow-neon-dual overflow-hidden flex items-center justify-center">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
                 data-testid="auth-brand-logo"
-                className="w-full h-full object-cover rounded-[25px] bg-[#070913]"
+                className="w-full h-full object-cover scale-[1.03] block"
               />
             </div>
 
             <h1
               data-testid="auth-heading"
-              className="mt-3.5 font-brand-wordmark text-[28px] font-bold tracking-normal leading-tight text-slate-900 dark:text-[#F8FAFC]"
+              className="mt-2.5 font-brand-wordmark text-[28px] font-bold tracking-normal leading-tight text-slate-900 dark:text-[#F8FAFC]"
             >
               Karşılaş
             </h1>
             <p
               data-testid="auth-slogan"
-              className="mt-1.5 px-2 text-xs sm:text-sm text-slate-600 dark:text-[#94A3B8] leading-snug text-center whitespace-nowrap"
+              className="mt-1 px-2 text-xs sm:text-sm text-slate-600 dark:text-[#94A3B8] leading-snug text-center whitespace-nowrap"
             >
               Aynı ortamda anlık karşılaş ve sosyalleş.
             </p>
@@ -1120,7 +1121,7 @@ export function AuthScreen({
                   )}
                 </div>
 
-                {/* 6. KVKK ve 18+ Onayı */}
+                {/* 6. KVKK ve 18+ Onayı (Tapping checkbox or link opens in-app scrollable modal) */}
                 <label
                   htmlFor="signup-kvkk-checkbox"
                   className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
@@ -1131,7 +1132,12 @@ export function AuthScreen({
                     type="checkbox"
                     checked={kvkkAccepted}
                     onChange={(e) => {
-                      setKvkkAccepted(e.target.checked);
+                      if (e.target.checked) {
+                        setCopiedLegalLink(false);
+                        setKvkkModalOpen(true);
+                        return;
+                      }
+                      setKvkkAccepted(false);
                       setError(null);
                     }}
                     className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
@@ -1143,6 +1149,7 @@ export function AuthScreen({
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
+                        setCopiedLegalLink(false);
                         setKvkkModalOpen(true);
                       }}
                       className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
@@ -1535,6 +1542,45 @@ export function AuthScreen({
                   <strong className="text-slate-900 dark:text-[#F8FAFC]">{SUPPORT_EMAIL}</strong>{' '}
                   adresinden her zaman kullanabilirsin.
                 </p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                  6. Resmi Yasal Metin ve Hukuk Merkezi
+                </h3>
+                <p>
+                  KVKK Aydınlatma Metni, Kullanım Koşulları ve Gizlilik Politikası metinlerinin
+                  güncel tam sürümüne Karşılaş hukuk adresinden ulaşabilirsin:
+                </p>
+                <div className="rounded-xl bg-white dark:bg-[#070913] border border-slate-200/80 dark:border-white/10 px-3 py-2 flex items-center justify-between gap-2">
+                  <span
+                    data-testid="signup-kvkk-legal-link"
+                    className="text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF] truncate select-all"
+                  >
+                    {LEGAL_HUB_URLS.kvkk}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="signup-kvkk-copy-legal-btn"
+                    onClick={async () => {
+                      await copyTextToClipboard(LEGAL_HUB_URLS.kvkk);
+                      setCopiedLegalLink(true);
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-700 dark:text-[#F8FAFC] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    {copiedLegalLink ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-500" strokeWidth={2.4} />
+                        <span>Kopyalandı</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" strokeWidth={2.1} />
+                        <span>Kopyala</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 

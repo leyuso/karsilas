@@ -3,7 +3,6 @@ import {
   AlertCircle,
   AlertTriangle,
   Bell,
-  BellOff,
   BellRing,
   Building2,
   CheckCircle2,
@@ -64,7 +63,6 @@ export {
 };
 
 type LegalHubTab = 'policy5651' | 'imprint';
-type RestrictionsTab = 'blocked' | 'muted_requests';
 
 interface ProfileSettingsModalsProps {
   activeModal: ProfileSettingsModalId;
@@ -72,7 +70,6 @@ interface ProfileSettingsModalsProps {
   displayName: string;
   accountEmail: string;
   blockedUsers: BlockedUserSummary[];
-  mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   pushStatus?: PushSubscriptionStatus;
   pushBusy?: boolean;
@@ -86,7 +83,6 @@ interface ProfileSettingsModalsProps {
   onToggleWebPush?: () => Promise<void> | void;
   onClose: () => void;
   onUnblockUser: (profileId: string) => void;
-  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
@@ -102,7 +98,6 @@ export function ProfileSettingsModals({
   displayName: _displayName,
   accountEmail,
   blockedUsers,
-  mutedMeetupRequesters = [],
   notificationPrefs,
   pushStatus = 'unsupported',
   pushBusy = false,
@@ -110,7 +105,6 @@ export function ProfileSettingsModals({
   onToggleWebPush,
   onClose,
   onUnblockUser,
-  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onOpenEditProfile: _onOpenEditProfile,
   hasPassword = true,
@@ -132,8 +126,6 @@ export function ProfileSettingsModals({
 
   // 2-tab legal hub (KVKK stays exclusively on Sign Up)
   const [legalTab, setLegalTab] = useState<LegalHubTab>('policy5651');
-  // Unified Blocked Users & Meetup Requests tab
-  const [restrictionsTab, setRestrictionsTab] = useState<RestrictionsTab>('blocked');
 
   const isSyntheticInternalEmail = accountEmail.trim().toLowerCase().endsWith('@users.karsilas.internal');
   const displayableEmail = isSyntheticInternalEmail ? '' : accountEmail;
@@ -155,12 +147,6 @@ export function ProfileSettingsModals({
     }
     if (activeModal === 'privacy') {
       setLegalTab('policy5651');
-    }
-    if (activeModal === 'blocked') {
-      setRestrictionsTab('blocked');
-    }
-    if (activeModal === 'muted_requests') {
-      setRestrictionsTab('muted_requests');
     }
   }, [activeModal, displayableEmail]);
 
@@ -240,8 +226,7 @@ export function ProfileSettingsModals({
   };
 
   const modalTitle: Record<Exclude<ProfileSettingsModalId, null>, string> = {
-    blocked: 'Engellenenler ve İstekler',
-    muted_requests: 'Engellenenler ve İstekler',
+    blocked: 'Engellenenler',
     password: hasPassword ? 'Şifre Değiştir' : 'Şifre Oluştur',
     notifications: 'Bildirim Ayarları',
     help: 'Tavsiye / Öneri ve Destek',
@@ -278,118 +263,27 @@ export function ProfileSettingsModals({
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-          {(activeModal === 'blocked' || activeModal === 'muted_requests') && (
-            <div className="space-y-3.5" data-testid="unified-restrictions-view">
-              {/* Organized 2-tab selector: Engellenenler | Tanışma İstekleri */}
-              <div
-                role="tablist"
-                aria-label="Engellenenler ve istek yönetimi"
-                className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={restrictionsTab === 'blocked'}
-                  data-testid="restrictions-tab-blocked"
-                  onClick={() => setRestrictionsTab('blocked')}
-                  className={`min-h-[34px] px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none ${
-                    restrictionsTab === 'blocked'
-                      ? 'bg-neon-gradient text-white'
-                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
-                  }`}
-                >
-                  Engellenenler ({blockedUsers.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={restrictionsTab === 'muted_requests'}
-                  data-testid="restrictions-tab-muted-requests"
-                  onClick={() => setRestrictionsTab('muted_requests')}
-                  className={`min-h-[34px] px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none ${
-                    restrictionsTab === 'muted_requests'
-                      ? 'bg-neon-gradient text-white'
-                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
-                  }`}
-                >
-                  Tanışma İstekleri ({mutedMeetupRequesters.length})
-                </button>
-              </div>
-
-              {restrictionsTab === 'blocked' ? (
-                blockedUsers.length === 0 ? (
-                  <div className="py-8 text-center space-y-2.5">
-                    <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center justify-center">
-                      <UserX className="w-5 h-5 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
-                    </div>
-                    <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                      Engellenen kullanıcı yok
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
-                      Sohbette bildirdiğin veya engellediğin kişiler burada görünür ve radarda bir
-                      daha karşına çıkmaz.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
-                    {blockedUsers.map((person) => (
-                      <div
-                        key={person.id}
-                        data-testid={`blocked-user-row-${person.id}`}
-                        className="px-3.5 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]">
-                            <UserAvatar
-                              src={person.avatarUrl}
-                              alt={person.displayName}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <p
-                              data-testid="blocked-user-display-name"
-                              className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                            >
-                              {person.displayName}
-                            </p>
-                            {person.areaLabel && (
-                              <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                                {person.areaLabel}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onUnblockUser(person.id)}
-                          className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
-                        >
-                          Engeli Kaldır
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )
-              ) : mutedMeetupRequesters.length === 0 ? (
+          {activeModal === 'blocked' && (
+            <div className="space-y-3" data-testid="blocked-users-view">
+              {blockedUsers.length === 0 ? (
                 <div className="py-8 text-center space-y-2.5">
-                  <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/25 flex items-center justify-center">
-                    <BellOff className="w-5 h-5 text-amber-600 dark:text-amber-300" strokeWidth={2} />
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center justify-center">
+                    <UserX className="w-5 h-5 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
                   </div>
                   <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                    Tanışma isteği kısıtlanan kişi yok
+                    Engellenen kullanıcı yok
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[268px] mx-auto leading-relaxed">
-                    Radardan veya bildirimlerden tanışma isteklerini engellediğin kişiler burada
-                    listelenir. İstediğin zaman engeli kaldırabilirsin.
+                  <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
+                    Sohbette bildirdiğin veya engellediğin kişiler burada görünür ve radarda bir
+                    daha karşına çıkmaz.
                   </p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
-                  {mutedMeetupRequesters.map((person) => (
+                  {blockedUsers.map((person) => (
                     <div
                       key={person.id}
-                      data-testid={`muted-requester-row-${person.id}`}
+                      data-testid={`blocked-user-row-${person.id}`}
                       className="px-3.5 py-3 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -402,20 +296,21 @@ export function ProfileSettingsModals({
                         </div>
                         <div className="min-w-0">
                           <p
-                            data-testid="muted-requester-display-name"
+                            data-testid="blocked-user-display-name"
                             className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
                           >
                             {person.displayName}
                           </p>
-                          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                            Tanışma isteği gönderemez
-                          </p>
+                          {person.areaLabel && (
+                            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                              {person.areaLabel}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <button
                         type="button"
-                        data-testid={`unmute-requester-btn-${person.id}`}
-                        onClick={() => void onUnmuteMeetupRequester?.(person.id)}
+                        onClick={() => onUnblockUser(person.id)}
                         className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
                       >
                         Engeli Kaldır
@@ -566,92 +461,96 @@ export function ProfileSettingsModals({
 
           {activeModal === 'notifications' && (
             <div className="space-y-3" data-testid="notifications-settings-list">
-              {/* Unified Push + App Notification Control */}
-              {pushMeta && onToggleWebPush && (
-                <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                        <BellRing className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                            Anlık Bildirimler (Push)
-                          </span>
-                          <span
-                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                              pushStatus === 'subscribed'
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-[#10B981]/14 dark:border-[#10B981]/35 dark:text-[#34D399]'
-                                : pushStatus === 'denied'
-                                  ? 'bg-amber-50 border-amber-200 text-amber-700 dark:bg-[#F59E0B]/14 dark:border-[#F59E0B]/35 dark:text-[#FBBF24]'
-                                  : 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-white/[0.06] dark:border-white/10 dark:text-[#94A3B8]'
-                            }`}
-                          >
-                            {pushBusy ? 'İşleniyor...' : pushMeta.label}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug mt-0.5">
-                          {pushMeta.description}
-                        </p>
-                      </div>
+              {/* Single Unified Master Switch (App + Push Notifications) */}
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                      <BellRing className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
                     </div>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      data-testid="web-push-toggle"
-                      aria-checked={pushMeta.checked}
-                      aria-label="Anlık Bildirimler (Push)"
-                      disabled={!pushMeta.canToggle || pushBusy}
-                      onClick={() => {
-                        if (!pushMeta.checked && !notificationPrefs.enabled) {
-                          onUpdateNotificationPrefs({ ...notificationPrefs, enabled: true });
-                        }
-                        void onToggleWebPush();
-                      }}
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none border-0 overflow-hidden ${
-                        !pushMeta.canToggle || pushBusy
-                          ? 'bg-slate-200 dark:bg-white/10 opacity-55 cursor-not-allowed'
-                          : pushMeta.checked
-                            ? 'bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border cursor-pointer'
-                            : 'bg-slate-300 dark:bg-white/15 cursor-pointer'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white border border-slate-200/80 dark:border-transparent shadow-none transition-transform ${
-                          pushMeta.checked ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {pushMeta.hint && (
-                    <div
-                      data-testid="web-push-hint"
-                      className="rounded-xl bg-amber-50/90 dark:bg-[#F59E0B]/10 border border-amber-200/80 dark:border-[#F59E0B]/30 px-3 py-2 flex items-start gap-2"
-                    >
-                      <AlertCircle
-                        className="w-3.5 h-3.5 text-amber-600 dark:text-[#FBBF24] shrink-0 mt-0.5"
-                        strokeWidth={2.1}
-                      />
-                      <p className="text-[11px] text-amber-900 dark:text-[#FDE68A] leading-snug">
-                        {pushMeta.hint}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                          Bildirimler
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                            notificationPrefs.enabled && pushStatus !== 'denied'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-[#10B981]/14 dark:border-[#10B981]/35 dark:text-[#34D399]'
+                              : pushStatus === 'denied'
+                                ? 'bg-amber-50 border-amber-200 text-amber-700 dark:bg-[#F59E0B]/14 dark:border-[#F59E0B]/35 dark:text-[#FBBF24]'
+                                : 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-white/[0.06] dark:border-white/10 dark:text-[#94A3B8]'
+                          }`}
+                        >
+                          {pushBusy
+                            ? 'İşleniyor...'
+                            : !notificationPrefs.enabled
+                              ? 'Kapalı'
+                              : pushStatus === 'denied'
+                                ? 'İzin Kapalı'
+                                : 'Açık'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug mt-0.5">
+                        {pushMeta?.description ??
+                          'Yeni istek, eşleşme ve mesaj bildirimlerini tek yerden yönet.'}
                       </p>
                     </div>
-                  )}
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    data-testid="web-push-toggle"
+                    aria-checked={notificationPrefs.enabled}
+                    aria-label="Bildirimler"
+                    disabled={pushBusy}
+                    onClick={() => {
+                      const turningOn = !notificationPrefs.enabled;
+                      onUpdateNotificationPrefs({ ...notificationPrefs, enabled: turningOn });
+                      if (
+                        pushMeta?.canToggle &&
+                        onToggleWebPush &&
+                        turningOn !== pushMeta.checked
+                      ) {
+                        void onToggleWebPush();
+                      }
+                    }}
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none border-0 overflow-hidden ${
+                      pushBusy
+                        ? 'bg-slate-200 dark:bg-white/10 opacity-55 cursor-not-allowed'
+                        : notificationPrefs.enabled
+                          ? 'bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border cursor-pointer'
+                          : 'bg-slate-300 dark:bg-white/15 cursor-pointer'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white border border-slate-200/80 dark:border-transparent shadow-none transition-transform ${
+                        notificationPrefs.enabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
                 </div>
-              )}
+
+                {pushMeta?.hint && (
+                  <div
+                    data-testid="web-push-hint"
+                    className="rounded-xl bg-amber-50/90 dark:bg-[#F59E0B]/10 border border-amber-200/80 dark:border-[#F59E0B]/30 px-3 py-2 flex items-start gap-2"
+                  >
+                    <AlertCircle
+                      className="w-3.5 h-3.5 text-amber-600 dark:text-[#FBBF24] shrink-0 mt-0.5"
+                      strokeWidth={2.1}
+                    />
+                    <p className="text-[11px] text-amber-900 dark:text-[#FDE68A] leading-snug">
+                      {pushMeta.hint}
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.06]">
                 {(
                   [
-                    {
-                      key: 'enabled',
-                      title: 'Uygulama İçi Bildirimler',
-                      desc: 'Uygulama açıkken üst bildirim şeritlerini göster.',
-                      Icon: Bell,
-                    },
                     {
                       key: 'soundEnabled',
                       title: 'Bildirim Sesi',
@@ -679,8 +578,7 @@ export function ProfileSettingsModals({
                   ] as const
                 ).map((item) => {
                   const enabled = notificationPrefs[item.key];
-                  const isSubSettingDisabled =
-                    item.key !== 'enabled' && !notificationPrefs.enabled;
+                  const isSubSettingDisabled = !notificationPrefs.enabled;
                   const RowIcon = item.Icon;
                   return (
                     <div

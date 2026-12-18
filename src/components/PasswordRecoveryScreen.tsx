@@ -67,22 +67,22 @@ export function PasswordRecoveryScreen({
 
       <div
         data-testid="recovery-safe-container"
-        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+28px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
       >
         <div className="my-auto w-full min-w-0 flex flex-col">
           {/* Enlarged Sharp Brand Logo */}
           <div className="flex flex-col items-center text-center">
-            <div className="w-20 h-20 rounded-[24px] p-[2.5px] bg-neon-gradient dark:shadow-neon-dual overflow-hidden">
+            <div className="w-[92px] h-[92px] rounded-[23px] dark:shadow-neon-dual overflow-hidden flex items-center justify-center">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
-                className="w-full h-full object-cover rounded-[21px] bg-[#070913]"
+                className="w-full h-full object-cover scale-[1.03] block"
               />
             </div>
 
             <h1
               data-testid="recovery-heading"
-              className="mt-3.5 text-[23px] font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
+              className="mt-2.5 text-[23px] font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
             >
               Yeni Şifre Belirle
             </h1>

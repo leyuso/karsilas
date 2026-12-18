@@ -1,7 +1,6 @@
 export type ProfileSettingsModalId =
   | null
   | 'blocked'
-  | 'muted_requests'
   | 'password'
   | 'notifications'
   | 'help'

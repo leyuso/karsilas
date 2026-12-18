@@ -18,6 +18,7 @@ import {
   Mail,
   MapPin,
   Pencil,
+  Send,
   Settings,
   Share2,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import { APP_VERSION } from '../constants/appVersion';
 import {
   ABSTRACT_AVATARS,
   OFFICIAL_SOCIAL_LINKS,
+  SUPPORT_EMAIL,
   checkProfanityOrAbuse,
   findPresetAvatar,
   getDefaultAvatarForGender,
@@ -246,7 +248,7 @@ export function ProfileScreen({
   user,
   accountEmail,
   blockedUsers,
-  mutedMeetupRequesters = [],
+  mutedMeetupRequesters: _mutedMeetupRequesters = [],
   notificationPrefs,
   themePreference,
   intentFilter = 'all',
@@ -260,13 +262,15 @@ export function ProfileScreen({
   onHydrateProfile,
   onEditDirtyChange,
   onUnblockUser,
-  onUnmuteMeetupRequester,
+  onUnmuteMeetupRequester: _onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onDeactivateAccount,
   onNotify,
   onBackToRadar: _onBackToRadar,
   onLogout,
 }: ProfileScreenProps) {
+  void _mutedMeetupRequesters;
+  void _onUnmuteMeetupRequester;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editNickname, setEditNickname] = useState(user.firstName);
@@ -1252,7 +1256,6 @@ export function ProfileScreen({
           accountEmail={accountEmail}
           hasPassword={hasPassword}
           blockedUsers={blockedUsers}
-          mutedMeetupRequesters={mutedMeetupRequesters}
           notificationPrefs={notificationPrefs}
           themePreference={themePreference}
           pushStatus={pushStatus}
@@ -1264,7 +1267,6 @@ export function ProfileScreen({
           onChangeTheme={onChangeTheme}
           onToggleWebPush={handleToggleWebPush}
           onUnblockUser={onUnblockUser}
-          onUnmuteMeetupRequester={(id) => onUnmuteMeetupRequester?.(id)}
           onUpdateNotificationPrefs={onUpdateNotificationPrefs}
           onOpenEditProfile={openEdit}
           onUpdateCity={onUpdateCity}
@@ -1462,7 +1464,49 @@ export function ProfileScreen({
           </section>
         )}
 
-        {/* 3. Uygulamayı Tavsiye Et */}
+        {/* 3. Destek E-postası (Directly above Uygulamayı Tavsiye Et) */}
+        <section aria-label="Destek E-postası" data-testid="profile-section-support-email">
+          <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-2 px-1">
+            Destek E-postası
+          </h2>
+
+          <div
+            data-testid="profile-support-email-card"
+            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2"
+          >
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              data-testid="contact-email-link"
+              className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity"
+            >
+              <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Yardım ve İletişim</p>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
+                  {SUPPORT_EMAIL}
+                </p>
+              </div>
+            </a>
+
+            <a
+              href={`mailto:${SUPPORT_EMAIL}`}
+              data-testid="send-support-email-btn"
+              aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
+              className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Send
+                className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                strokeWidth={2.1}
+                aria-hidden="true"
+              />
+              <span>Mail Gönder</span>
+            </a>
+          </div>
+        </section>
+
+        {/* 4. Uygulamayı Tavsiye Et */}
         <section aria-label="Uygulamayı Tavsiye Et" data-testid="profile-section-recommend">
           <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-2 px-1">
             Uygulamayı Tavsiye Et
@@ -1590,7 +1634,6 @@ export function ProfileScreen({
             displayName={displayName}
             accountEmail={accountEmail}
             blockedUsers={blockedUsers}
-            mutedMeetupRequesters={mutedMeetupRequesters}
             notificationPrefs={notificationPrefs}
             pushStatus={pushStatus}
             pushBusy={pushBusy}
@@ -1598,7 +1641,6 @@ export function ProfileScreen({
             onToggleWebPush={handleToggleWebPush}
             onClose={() => setActiveModal(null)}
             onUnblockUser={onUnblockUser}
-            onUnmuteMeetupRequester={onUnmuteMeetupRequester}
             onUpdateNotificationPrefs={onUpdateNotificationPrefs}
             onOpenEditProfile={openEdit}
             onUpdateCity={onUpdateCity}

@@ -667,7 +667,7 @@ export function RadarScreen({
       {/* Top Bar: Crisp solid surface with 1px hairline border — zero shadows, glow, or backdrop-blur */}
       <header
         data-testid="radar-top-header"
-        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
+        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+8px)] pb-2 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
       >
         <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
           {/* Left: Manual GPS Refresh Pill */}
@@ -704,19 +704,17 @@ export function RadarScreen({
 
           {/* Center: Prominent Centered Brand Logo */}
           <div className="justify-self-center flex items-center justify-center">
-            <div className="w-[54px] h-[54px] rounded-[18px] p-[2px] bg-neon-gradient dark:shadow-[0_0_16px_rgba(0,229,255,0.22)] flex items-center justify-center shrink-0">
-              <div className="w-full h-full rounded-[16px] overflow-hidden bg-[#0b0d17] flex items-center justify-center">
-                <img
-                  src="/logo.png"
-                  alt="Karşılaş"
-                  width={54}
-                  height={54}
-                  loading="eager"
-                  decoding="sync"
-                  data-testid="radar-center-logo"
-                  className="w-full h-full object-cover shadow-none opacity-100 block"
-                />
-              </div>
+            <div className="w-[58px] h-[58px] rounded-[15px] dark:shadow-[0_0_16px_rgba(0,229,255,0.22)] overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/logo.png"
+                alt="Karşılaş"
+                width={58}
+                height={58}
+                loading="eager"
+                decoding="sync"
+                data-testid="radar-center-logo"
+                className="w-full h-full object-cover scale-[1.03] shadow-none opacity-100 block"
+              />
             </div>
           </div>
 

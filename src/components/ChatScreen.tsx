@@ -39,7 +39,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ChatMessage, ChatThemeKey, MatchThread, NearbyProfileRecord } from '../types/radar';
+import type {
+  ChatMessage,
+  ChatThemeKey,
+  Gender,
+  MatchThread,
+  NearbyProfileRecord,
+} from '../types/radar';
 import { formatChatCountdown } from '../services/radarService';
 import { SCAM_SAFETY_WARNING_TEXT } from '../services/trustSafetyService';
 import { checkProfanityOrAbuse } from '../services/complianceService';
@@ -51,7 +57,10 @@ import {
   type ChatReportReasonId,
   type SafetyReminderIconKey,
 } from '../services/chatSafetyService';
-import { formatChatListLastMessagePreview } from '../services/chatPhotoService';
+import {
+  formatChatListLastMessagePreview,
+  sanitizeChatImageUrl,
+} from '../services/chatPhotoService';
 import {
   isPartnerOnline,
   resolveMessageReceiptStatus,
@@ -68,6 +77,7 @@ import {
   type ChatViewportLayoutState,
 } from '../utils/chatViewport';
 import { UserAvatar } from './UserAvatar';
+import { PhotoAuthorBadge } from './PhotoAuthorBadge';
 import { SwipeableMessageRow } from './SwipeableMessageRow';
 import { CircularChatTimer } from './CircularChatTimer';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
@@ -338,6 +348,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   highlighted,
   quotedMessage,
   quotedAuthorLabel,
+  authorAvatar,
   onOpenActions,
   onReplyMessage,
   onOpenReport,
@@ -352,6 +363,12 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   highlighted: boolean;
   quotedMessage?: ChatMessage | null;
   quotedAuthorLabel?: string;
+  authorAvatar?: {
+    src?: string | null;
+    avatarId?: string | null;
+    gender?: Gender | string | null;
+    name?: string | null;
+  };
   onOpenActions: (msg: ChatMessage) => void;
   onReplyMessage: (msg: ChatMessage) => void;
   onOpenReport: () => void;
@@ -363,6 +380,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   const isPinned = Boolean(msg.isPinned) && !isDeleted;
   const isEdited = Boolean(msg.editedAt) && !isDeleted;
   const hasReplyQuote = Boolean(msg.replyToId) && !isDeleted;
+  const safeImageUrl = !isDeleted ? sanitizeChatImageUrl(msg.imageUrl) : null;
+  const hasImage = Boolean(safeImageUrl);
   const hasText = !isDeleted && Boolean(msg.text && msg.text.trim().length > 0);
 
   const spacingClass = isFirstInGroup ? 'mt-2' : 'mt-1';
@@ -385,7 +404,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
     minute: '2-digit',
   });
 
-  const isCompactTextBubble = hasText && !isEmojiOnly && !isEdited && !isPinned && !hasReplyQuote;
+  const isCompactTextBubble =
+    hasText && !hasImage && !isEmojiOnly && !isEdited && !isPinned && !hasReplyQuote;
 
   const longPressTimerRef = useRef<number | null>(null);
   const cancelLongPress = useCallback(() => {
@@ -529,6 +549,29 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
                       : 'Alıntılanan mesaj'}
                   </p>
                 </button>
+              )}
+
+              {hasImage && safeImageUrl && (
+                <div
+                  data-testid={`chat-shared-photo-${msg.id}`}
+                  className="relative mb-1.5 rounded-xl overflow-hidden bg-slate-900/10 dark:bg-black/25 max-w-[240px]"
+                >
+                  <img
+                    src={safeImageUrl}
+                    alt="Paylaşılan fotoğraf"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full max-h-[260px] object-cover block"
+                  />
+                  <PhotoAuthorBadge
+                    src={authorAvatar?.src}
+                    avatarId={authorAvatar?.avatarId}
+                    gender={authorAvatar?.gender}
+                    authorName={authorAvatar?.name}
+                    size="sm"
+                    positionClass="bottom-1.5 right-1.5"
+                  />
+                </div>
               )}
 
               {hasText && (
@@ -826,6 +869,10 @@ interface ChatScreenProps {
   activeMatchId: string | null;
   expiredPurgedMatchName: string | null;
   currentUserId: string;
+  currentUserAvatarSrc?: string | null;
+  currentUserAvatarId?: string | null;
+  currentUserGender?: Gender | string | null;
+  currentUserDisplayName?: string | null;
   now: number;
   onlineUserIds?: ReadonlySet<string>;
   isPartnerTyping?: boolean;
@@ -874,6 +921,10 @@ export function ChatScreen({
   activeMatchId,
   expiredPurgedMatchName,
   currentUserId,
+  currentUserAvatarSrc,
+  currentUserAvatarId,
+  currentUserGender,
+  currentUserDisplayName,
   now,
   onlineUserIds,
   isPartnerTyping = false,
@@ -1681,10 +1732,10 @@ export function ChatScreen({
           }}
         />
 
-        {/* Solid Opaque Chat Header (zero blur/translucency on iOS & Android) */}
+        {/* Subtle iOS WhatsApp-inspired Glossy Translucent Chat Header */}
         <header
           data-testid="active-chat-header"
-          className="ios-safe-top-header relative z-40 px-3 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] flex items-center justify-between gap-2 shrink-0 shadow-none"
+          className="chat-ios-glass-header ios-safe-top-header relative z-40 px-3 pt-[calc(env(safe-area-inset-top)+10px)] pb-2.5 flex items-center justify-between gap-2 shrink-0"
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
@@ -1694,7 +1745,7 @@ export function ChatScreen({
                 onSelectMatch(null);
               }}
               aria-label="Sohbet listesine dön"
-              className="w-9 h-9 rounded-full bg-slate-100/90 hover:bg-slate-200/90 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] border border-slate-200 dark:border-white/10 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0"
             >
               <ChevronLeft className="w-5 h-5 -ml-0.5" strokeWidth={2.3} />
             </button>
@@ -1706,10 +1757,10 @@ export function ChatScreen({
               onClick={() =>
                 openPeerProfileModal(activeMatch, activeDisplayName, activePartnerOnline)
               }
-              className="flex items-center gap-2 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 -ml-1 hover:bg-slate-100/80 dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="flex items-center gap-2 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 -ml-1 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
               <div className="relative shrink-0">
-                <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200 dark:border-white/15">
+                <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200/90 dark:border-white/15 ring-1 ring-white/80 dark:ring-white/10">
                   <UserAvatar
                     src={activeMatch.avatarSrc}
                     avatarId={activeMatch.peerAvatarId}
@@ -2153,6 +2204,19 @@ export function ChatScreen({
                       ? 'Sen'
                       : activeDisplayName
                     : undefined;
+                  const authorAvatar = isMine
+                    ? {
+                        src: currentUserAvatarSrc,
+                        avatarId: currentUserAvatarId,
+                        gender: currentUserGender,
+                        name: currentUserDisplayName ?? 'Sen',
+                      }
+                    : {
+                        src: activeMatch.avatarSrc,
+                        avatarId: activeMatch.peerAvatarId,
+                        gender: activeMatch.peerGender,
+                        name: activeDisplayName,
+                      };
                   return (
                     <ChatMessageBubble
                       key={item.message.id}
@@ -2164,6 +2228,7 @@ export function ChatScreen({
                       highlighted={highlightedMessageId === item.message.id}
                       quotedMessage={quotedMsg}
                       quotedAuthorLabel={quotedAuthorLabel}
+                      authorAvatar={authorAvatar}
                       onOpenActions={handleOpenMessageActions}
                       onReplyMessage={handleStartReplyMessage}
                       onOpenReport={handleOpenReportModal}
@@ -2220,10 +2285,10 @@ export function ChatScreen({
           )}
         </div>
 
-        {/* One-Handed Floating Pill Composer OR Locked Expiry Banner */}
+        {/* One-Handed iOS WhatsApp-inspired Glossy Composer Bar OR Locked Expiry Banner */}
         <footer
           data-testid="active-chat-footer"
-          className={`relative z-30 px-3 pt-2 bg-gradient-to-t ${activeThemePreset.footerFadeClass} shrink-0 space-y-2 ${
+          className={`chat-ios-glass-composer relative z-30 px-3 pt-2 shrink-0 space-y-2 ${
             chatViewport.isKeyboardOpen
               ? 'pb-0'
               : 'pb-[max(10px,env(safe-area-inset-bottom))]'
@@ -2374,10 +2439,10 @@ export function ChatScreen({
                 </p>
               )}
 
-              {/* Floating Pill Composer */}
+              {/* Floating iOS Glossy Pill Composer */}
               <form
                 onSubmit={(e) => void handleSubmit(e)}
-                className={`flex items-end gap-1.5 rounded-[26px] bg-white dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 p-1.5 pl-3.5 ${
+                className={`chat-ios-glass-pill flex items-end gap-1.5 rounded-[26px] p-1.5 pl-3.5 ${
                   chatViewport.isKeyboardOpen ? 'mb-1.5' : ''
                 }`}
               >

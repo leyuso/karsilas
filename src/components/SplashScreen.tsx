@@ -66,13 +66,13 @@ export function SplashScreen({ onFinish }: SplashScreenProps) {
           className="pointer-events-none absolute -inset-10 rounded-full bg-[radial-gradient(circle,rgba(0,229,255,0.28)_0%,rgba(139,92,246,0.22)_46%,transparent_72%)] blur-2xl"
         />
 
-        {/* Centered Karşılaş App Logo (88px) */}
-        <div className="relative w-[88px] h-[88px] rounded-[26px] p-[2.5px] bg-neon-gradient shadow-neon-dual overflow-hidden">
+        {/* Centered Karşılaş App Logo (104px, edge-to-edge) */}
+        <div className="relative w-[104px] h-[104px] rounded-[26px] shadow-neon-dual overflow-hidden flex items-center justify-center">
           <img
             src="/logo.png"
             alt="Karşılaş"
             data-testid="launch-splash-logo"
-            className="w-full h-full object-cover rounded-[23.5px] bg-[#070913]"
+            className="w-full h-full object-cover scale-[1.03] block"
           />
         </div>
       </div>

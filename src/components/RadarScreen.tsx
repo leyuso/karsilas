@@ -11,7 +11,8 @@ import {
 import { createPortal } from 'react-dom';
 import {
   BellOff,
-  Briefcase,
+  ChevronLeft,
+  ChevronRight,
   Flag,
   Hand,
   History,
@@ -44,6 +45,7 @@ import { type NearbyCountPermissionState } from '../services/radarDiscoveryServi
 import {
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
+  stepGalleryPhotoIndex,
   type RadarGenderBadgeMeta,
 } from '../utils/radarCardHelpers';
 import { IntentIcon } from './IntentIcon';
@@ -373,10 +375,14 @@ export function RadarScreen({
     };
   }, []);
 
+  const safePhotoIndex =
+    topPhotos.length > 0 ? Math.min(activePhotoIndex, topPhotos.length - 1) : 0;
   const nextCardCoverUrl = secondPhotos[0]?.src ? resolveAvatarUrl(secondPhotos[0].src) : null;
+  const nextGalleryIdx =
+    topPhotos.length > 1 ? stepGalleryPhotoIndex(safePhotoIndex, topPhotos.length, 'next') : 0;
   const nextTopGalleryUrl =
-    topPhotos.length > 1 && topPhotos[activePhotoIndex + 1]?.src
-      ? resolveAvatarUrl(topPhotos[activePhotoIndex + 1].src)
+    topPhotos.length > 1 && topPhotos[nextGalleryIdx]?.src
+      ? resolveAvatarUrl(topPhotos[nextGalleryIdx].src)
       : null;
 
   useEffect(() => {
@@ -519,9 +525,9 @@ export function RadarScreen({
         const rect = e.currentTarget.getBoundingClientRect();
         const relativeX = e.clientX - rect.left;
         if (relativeX < rect.width * 0.35) {
-          setActivePhotoIndex((prev) => Math.max(0, prev - 1));
+          setActivePhotoIndex((prev) => stepGalleryPhotoIndex(prev, topPhotos.length, 'prev'));
         } else if (relativeX > rect.width * 0.65) {
-          setActivePhotoIndex((prev) => Math.min(topPhotos.length - 1, prev + 1));
+          setActivePhotoIndex((prev) => stepGalleryPhotoIndex(prev, topPhotos.length, 'next'));
         }
       }
       return;
@@ -1084,31 +1090,83 @@ export function RadarScreen({
                 }}
               >
                 <RadarCardMedia
-                  src={topPhotos[activePhotoIndex]?.src ?? topPhotos[0]?.src}
+                  src={topPhotos[safePhotoIndex]?.src ?? topPhotos[0]?.src}
                   photos={topPhotos}
                   avatarId={topCard.avatarId}
                   gender={topCard.gender}
-                  alt={topPhotos[activePhotoIndex]?.alt ?? topDisplayName}
+                  alt={topPhotos[safePhotoIndex]?.alt ?? topDisplayName}
                   objectPosition={
-                    topPhotos[activePhotoIndex]?.objectPosition ?? 'center 20%'
+                    topPhotos[safePhotoIndex]?.objectPosition ?? 'center 20%'
                   }
                   loading="eager"
                   decoding="async"
                   fetchPriority="high"
                 />
 
-                {/* Photo progress bars if multiple photos */}
+                {/* Photo progress bars & translucent edge arrows when user has multiple photos */}
                 {topPhotos.length > 1 && (
-                  <div className="absolute top-2.5 inset-x-4 z-10 flex gap-1.5 pointer-events-none">
-                    {topPhotos.map((photo, idx) => (
-                      <span
-                        key={photo.id}
-                        className={`h-1 flex-1 rounded-full transition-colors ${
-                          idx === activePhotoIndex ? 'bg-white' : 'bg-white/30'
-                        }`}
+                  <>
+                    <div
+                      data-testid="radar-photo-progress"
+                      className="absolute top-2.5 inset-x-4 z-10 flex gap-1.5 pointer-events-none"
+                    >
+                      {topPhotos.map((photo, idx) => (
+                        <span
+                          key={photo.id}
+                          data-active={idx === safePhotoIndex ? 'true' : 'false'}
+                          className={`h-1 flex-1 rounded-full transition-colors ${
+                            idx === safePhotoIndex ? 'bg-white' : 'bg-white/30'
+                          }`}
+                        />
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="radar-photo-prev-btn"
+                      aria-label="Önceki fotoğraf"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setActivePhotoIndex((prev) =>
+                          stepGalleryPhotoIndex(prev, topPhotos.length, 'prev')
+                        );
+                      }}
+                      className="absolute left-2.5 top-[42%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
+                    >
+                      <ChevronLeft
+                        className="w-5 h-5 pointer-events-none"
+                        strokeWidth={2.4}
+                        aria-hidden="true"
                       />
-                    ))}
-                  </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="radar-photo-next-btn"
+                      aria-label="Sonraki fotoğraf"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setActivePhotoIndex((prev) =>
+                          stepGalleryPhotoIndex(prev, topPhotos.length, 'next')
+                        );
+                      }}
+                      className="absolute right-2.5 top-[42%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
+                    >
+                      <ChevronRight
+                        className="w-5 h-5 pointer-events-none"
+                        strokeWidth={2.4}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </>
                 )}
 
                 {/* Top-Left Prominent 3-Dot Profile Safety Menu */}
@@ -1195,21 +1253,10 @@ export function RadarScreen({
                   className="pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-[#070913]/94 via-[#070913]/62 to-transparent"
                 />
 
-                {/* Bottom Identity, Tags, Instant Note ("Anlık"), Prior Connection & Action Bar */}
+                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Instant Note -> (3) Intent & Prior Interaction -> Action Row */}
                 <div className="absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
                   <div className="min-w-0 space-y-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
-                    {topCard.hasChattedBefore && (
-                      <div
-                        data-testid="radar-past-chat-badge"
-                        className="inline-flex items-start gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/22 border border-amber-300/50 text-[11px] font-semibold text-amber-100 leading-snug max-w-full"
-                      >
-                        <History className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" strokeWidth={2.2} aria-hidden="true" />
-                        <span className="break-words">
-                          {topCard.previousChatNotice || 'Bu kişiyle daha önce eşleştin ve konuştun'}
-                        </span>
-                      </div>
-                    )}
-
+                    {/* 1. Full Name, Age & Gender Icon */}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                       <h2
                         data-testid="radar-card-name"
@@ -1223,58 +1270,7 @@ export function RadarScreen({
                       {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
                     </div>
 
-                    {topCard.occupation && (
-                      <div
-                        data-testid="radar-card-profession"
-                        className="flex items-start gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-slate-100/95 leading-snug min-w-0"
-                      >
-                        <Briefcase
-                          className="w-3.5 h-3.5 text-[#00E5FF] shrink-0 mt-0.5"
-                          strokeWidth={2.2}
-                          aria-hidden="true"
-                        />
-                        <span className="break-words">{topCard.occupation}</span>
-                      </div>
-                    )}
-
-                    <div
-                      data-testid="radar-card-meta"
-                      className="flex flex-wrap items-center gap-1.5"
-                    >
-                      {topCard.hasExplicitCategory !== false && (
-                        <span
-                          data-testid="radar-card-category"
-                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[11px] font-semibold text-[#F8FAFC]"
-                        >
-                          <IntentIcon
-                            intent={topCard.intent}
-                            className="w-3 h-3 text-[#00E5FF] shrink-0"
-                          />
-                          <span>{getIntentMeta(topCard.intent).label}</span>
-                        </span>
-                      )}
-
-                      <span
-                        data-testid="radar-card-online-status"
-                        data-online-state={topCard.isOnline === true ? 'active' : 'offline'}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${
-                          topCard.isOnline === true
-                            ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
-                            : 'bg-[#0D1326]/90 border-rose-400/30 text-slate-200'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            topCard.isOnline === true
-                              ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
-                              : 'bg-rose-400/85'
-                          }`}
-                        />
-                        <span>{topCard.isOnline === true ? 'Şu an çevrimiçi' : 'Şu an çevrimdışı'}</span>
-                      </span>
-                    </div>
-
+                    {/* 2. Custom Instant Note Text (no "ANLIK" heading; omitted cleanly when empty) */}
                     {topCard.liveNote?.trim() ? (
                       <p
                         data-testid="radar-card-bio"
@@ -1283,6 +1279,43 @@ export function RadarScreen({
                         {topCard.liveNote.trim()}
                       </p>
                     ) : null}
+
+                    {/* 3. Bottom Row: Category ("Kahve ve Sohbet") on left + Prior-Interaction indicator inline next to it */}
+                    {(topCard.hasExplicitCategory !== false || topCard.hasChattedBefore) && (
+                      <div
+                        data-testid="radar-card-meta"
+                        className="flex flex-nowrap items-center gap-1.5 min-w-0 w-full"
+                      >
+                        {topCard.hasExplicitCategory !== false && (
+                          <span
+                            data-testid="radar-card-category"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[10.5px] font-semibold text-[#F8FAFC] whitespace-nowrap shrink-0"
+                          >
+                            <IntentIcon
+                              intent={topCard.intent}
+                              className="w-3 h-3 text-[#00E5FF] shrink-0"
+                            />
+                            <span>{getIntentMeta(topCard.intent).label}</span>
+                          </span>
+                        )}
+
+                        {topCard.hasChattedBefore && (
+                          <span
+                            data-testid="radar-past-chat-badge"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl bg-amber-500/22 border border-amber-300/50 text-[10px] font-semibold text-amber-100 leading-[1.2] min-w-0"
+                          >
+                            <History
+                              className="w-3 h-3 text-amber-300 shrink-0"
+                              strokeWidth={2.2}
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 break-words">
+                              {topCard.previousChatNotice || 'Bu kişiyle daha önce eşleştin ve konuştun'}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Balanced 3-Button Action Row: Geri Al (Left) — Tanışmak İstiyorum (Center) — Geç (Right) */}

@@ -120,3 +120,21 @@ export function resolveRadarGenderBadgeMeta(
   }
   return { variant: 'pride', ariaLabel: 'Belirtmek istemiyorum' };
 }
+
+/**
+ * Pure cyclic gallery stepper for Discovery profile cards (supports 1st, 2nd, 3rd+ photos).
+ * Wraps cleanly in both directions and returns 0 when fewer than 2 photos exist.
+ */
+export function stepGalleryPhotoIndex(
+  currentIndex: number,
+  totalPhotos: number,
+  direction: 'prev' | 'next'
+): number {
+  if (!Number.isFinite(totalPhotos) || totalPhotos <= 1) return 0;
+  const count = Math.floor(totalPhotos);
+  const normalized = Number.isFinite(currentIndex)
+    ? ((Math.floor(currentIndex) % count) + count) % count
+    : 0;
+  return direction === 'next' ? (normalized + 1) % count : (normalized - 1 + count) % count;
+}
+

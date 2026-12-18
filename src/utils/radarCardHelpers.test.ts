@@ -4,6 +4,7 @@ import {
   resolveRadarCardCityLabel,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
+  stepGalleryPhotoIndex,
 } from './radarCardHelpers';
 
 describe('radarCardHelpers — City pill, Scope location badge & Gender icon resolution', () => {
@@ -114,5 +115,19 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
     assert.equal(resolveRadarGenderBadgeMeta('   '), null);
     assert.equal(resolveRadarGenderBadgeMeta(null), null);
     assert.equal(resolveRadarGenderBadgeMeta(undefined), null);
+  });
+
+  it('cycles multi-photo gallery indices cleanly forward and backward across 1st, 2nd, and 3rd photos', () => {
+    assert.equal(stepGalleryPhotoIndex(0, 3, 'next'), 1);
+    assert.equal(stepGalleryPhotoIndex(1, 3, 'next'), 2);
+    assert.equal(stepGalleryPhotoIndex(2, 3, 'next'), 0);
+
+    assert.equal(stepGalleryPhotoIndex(0, 3, 'prev'), 2);
+    assert.equal(stepGalleryPhotoIndex(2, 3, 'prev'), 1);
+    assert.equal(stepGalleryPhotoIndex(1, 3, 'prev'), 0);
+
+    assert.equal(stepGalleryPhotoIndex(0, 1, 'next'), 0);
+    assert.equal(stepGalleryPhotoIndex(0, 1, 'prev'), 0);
+    assert.equal(stepGalleryPhotoIndex(0, 0, 'next'), 0);
   });
 });

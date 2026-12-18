@@ -757,7 +757,7 @@ export function mapNearbyUsersRpcRows(
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
     const visualCandidates = activePreset
-      ? [activePreset.src]
+      ? [activePreset.src, ...rpcUrls, ...enrichedUrls]
       : [row.cover_photo, row.avatar_url, ...rpcUrls, enriched?.avatar_url, ...enrichedUrls];
 
     for (const candidate of visualCandidates) {

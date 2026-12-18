@@ -1,4 +1,5 @@
 import {
+  Fragment,
   Suspense,
   lazy,
   memo,
@@ -7,6 +8,7 @@ import {
   type TouchEvent as ReactTouchEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -68,7 +70,11 @@ import {
 } from '../services/chatRealtimeService';
 import {
   evaluateChatTimerState,
+  formatChatUnreadBadgeCount,
   groupChatMessages,
+  isChatScrollNearBottom,
+  resolveChatListUnreadCount,
+  resolveThreadAutoScrollAction,
   type GroupedMessageMeta,
 } from '../services/chatV2Service';
 import {
@@ -655,6 +661,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
 interface SwipeableChatListItemProps {
   match: MatchThread;
   peerDisplayName: string;
+  unreadCount: number;
   isWaitingStart: boolean;
   remainingMs: number;
   urgentListTimer: boolean;
@@ -671,6 +678,7 @@ const SWIPE_DELETE_REVEAL_PX = 88;
 const SwipeableChatListItem = memo(function SwipeableChatListItem({
   match,
   peerDisplayName,
+  unreadCount,
   isWaitingStart,
   remainingMs,
   urgentListTimer,
@@ -718,20 +726,30 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
     setOffsetX((prev) => (prev < -SWIPE_DELETE_REVEAL_PX / 2 ? -SWIPE_DELETE_REVEAL_PX : 0));
   };
 
+  const hasUnread = unreadCount > 0;
+  const unreadBadgeText = formatChatUnreadBadgeCount(unreadCount);
+  const swipeRevealVisible = isDragging || offsetX < 0;
+
   return (
     <div
       data-swipe-ignore="true"
-      className="relative rounded-2xl overflow-hidden bg-[#EF4444]"
+      className={`relative overflow-hidden ${
+        swipeRevealVisible ? 'bg-[#EF4444]' : 'bg-white dark:bg-[#101426]'
+      }`}
     >
       {/* Revealed Delete Action behind card */}
       <button
         type="button"
         data-testid={`chat-list-swipe-delete-${match.id}`}
+        aria-hidden={!swipeRevealVisible}
+        tabIndex={swipeRevealVisible ? 0 : -1}
         onClick={() => {
           setOffsetX(0);
           onRequestDelete(match);
         }}
-        className="absolute inset-y-0 right-0 w-[88px] bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer"
+        className={`absolute inset-y-0 right-0 w-[88px] bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer transition-opacity ${
+          swipeRevealVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
       >
         <Trash2 className="w-4 h-4" strokeWidth={2.2} />
         <span>Sohbeti Sil</span>
@@ -747,7 +765,11 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           transform: `translate3d(${offsetX}px, 0, 0)`,
           transition: isDragging ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="relative z-10 w-full rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151A30] border border-slate-200/80 dark:border-white/[0.08] p-3 flex items-center gap-3"
+        className={`relative z-10 w-full px-3.5 py-3 flex items-center gap-3 transition-colors ${
+          hasUnread
+            ? 'bg-[#FFF5FA] hover:bg-[#FDECF5] dark:bg-[#141A32] dark:hover:bg-[#19213E]'
+            : 'bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151A30]'
+        }`}
       >
         <button
           type="button"
@@ -800,9 +822,8 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             }
             onSelectMatch(match.id);
           }}
-          className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+          className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
         >
-
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <span
@@ -825,23 +846,32 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                 {isWaitingStart ? 'Başlamadı · 10 dk' : formatChatCountdown(remainingMs)}
               </span>
             </div>
-            <p
-              data-testid={`chat-list-preview-${match.id}`}
-              className="text-xs text-slate-500 dark:text-[#94A3B8] truncate mt-0.5"
-            >
-              {suspended
-                ? 'Güvenlik incelemesi nedeniyle kilitli'
-                : lastMsg
-                  ? formatChatListLastMessagePreview(lastMsg)
-                  : 'Karşılıklı onay ✨ İlk mesajı gönder.'}
-            </p>
+            <div className="flex items-center justify-between gap-2 mt-0.5 min-h-[20px]">
+              <p
+                data-testid={`chat-list-preview-${match.id}`}
+                className={`text-xs truncate flex-1 min-w-0 ${
+                  hasUnread
+                    ? 'font-semibold text-slate-900 dark:text-[#F1F5F9]'
+                    : 'text-slate-500 dark:text-[#94A3B8]'
+                }`}
+              >
+                {suspended
+                  ? 'Güvenlik incelemesi nedeniyle kilitli'
+                  : lastMsg
+                    ? formatChatListLastMessagePreview(lastMsg)
+                    : 'Karşılıklı onay ✨ İlk mesajı gönder.'}
+              </p>
+              {hasUnread && (
+                <span
+                  data-testid={`chat-list-unread-badge-${match.id}`}
+                  aria-label={`${unreadCount} okunmamış mesaj`}
+                  className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#EC4899] text-white text-[10.5px] font-bold leading-none inline-flex items-center justify-center shrink-0 tabular-nums shadow-[0_0_10px_rgba(236,72,153,0.35)]"
+                >
+                  {unreadBadgeText}
+                </span>
+              )}
+            </div>
           </div>
-
-          {match.unreadCount > 0 && (
-            <span className="w-5 h-5 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums">
-              {match.unreadCount}
-            </span>
-          )}
         </button>
 
         {/* Accessible direct delete button for desktop / non-swipe users */}
@@ -1160,39 +1190,145 @@ export function ChatScreen({
     el.style.height = `${Math.min(128, Math.max(40, el.scrollHeight))}px`;
   }, [draft, activeMatchId]);
 
+  const initialScrolledMatchIdRef = useRef<string | null>(null);
+  const userScrolledUpRef = useRef<boolean>(false);
+  const programmaticScrollUntilRef = useRef<number>(0);
+  const initialScrollRafRef = useRef<number | null>(null);
+  const prevThreadScrollMetaRef = useRef<{
+    matchId: string | null;
+    messageCount: number;
+    lastMessageId: string | null;
+    isPartnerTyping: boolean;
+  }>({
+    matchId: null,
+    messageCount: 0,
+    lastMessageId: null,
+    isPartnerTyping: false,
+  });
+
+  const cancelPendingInitialScrollRaf = useCallback(() => {
+    if (initialScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(initialScrollRafRef.current);
+      initialScrollRafRef.current = null;
+    }
+  }, []);
+
   const scrollToBottom = useCallback((smooth = true) => {
     const container = scrollRef.current;
     if (!container) return;
-    try {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: smooth ? 'smooth' : 'auto',
-      });
-    } catch {
+    userScrolledUpRef.current = false;
+    programmaticScrollUntilRef.current = Date.now() + (smooth ? 320 : 120);
+    if (!smooth) {
       container.scrollTop = container.scrollHeight;
+    } else {
+      try {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: 'smooth',
+        });
+      } catch {
+        container.scrollTop = container.scrollHeight;
+      }
     }
     setIsNearBottom(true);
   }, []);
 
-  // Scroll to bottom on thread switch (instant) and on new messages when near bottom (smooth)
-  useEffect(() => {
-    if (!activeMatchId) return;
-    scrollToBottom(false);
-  }, [activeMatchId, scrollToBottom]);
+  const activeMessageCount = activeMatch?.messages.length ?? 0;
+  const activeLastMessageId =
+    activeMessageCount > 0 ? activeMatch!.messages[activeMessageCount - 1].id : null;
 
-  useEffect(() => {
-    if (!activeMatchId) return;
-    if (isNearBottom) {
+  // Scroll to the latest message immediately on thread open (including async message hydration),
+  // while strictly preserving manual scroll-up afterward.
+  useLayoutEffect(() => {
+    cancelPendingInitialScrollRaf();
+
+    if (!activeMatchId) {
+      initialScrolledMatchIdRef.current = null;
+      userScrolledUpRef.current = false;
+      prevThreadScrollMetaRef.current = {
+        matchId: null,
+        messageCount: 0,
+        lastMessageId: null,
+        isPartnerTyping: false,
+      };
+      return;
+    }
+
+    const prevMeta = prevThreadScrollMetaRef.current;
+    const isThreadSwitch = prevMeta.matchId !== activeMatchId;
+    if (isThreadSwitch) {
+      initialScrolledMatchIdRef.current = null;
+      userScrolledUpRef.current = false;
+      setIsNearBottom(true);
+    }
+
+    const action = resolveThreadAutoScrollAction({
+      activeMatchId,
+      initialScrolledMatchId: initialScrolledMatchIdRef.current,
+      messageCount: activeMessageCount,
+      lastMessageId: activeLastMessageId,
+      prevMessageCount: isThreadSwitch ? 0 : prevMeta.messageCount,
+      prevLastMessageId: isThreadSwitch ? null : prevMeta.lastMessageId,
+      isPartnerTyping,
+      prevPartnerTyping: isThreadSwitch ? false : prevMeta.isPartnerTyping,
+      userScrolledUp: userScrolledUpRef.current,
+      isNearBottom,
+    });
+
+    prevThreadScrollMetaRef.current = {
+      matchId: activeMatchId,
+      messageCount: activeMessageCount,
+      lastMessageId: activeLastMessageId,
+      isPartnerTyping,
+    };
+
+    if (action === 'instant') {
+      const container = scrollRef.current;
+      if (container) {
+        scrollToBottom(false);
+        const viewportSettled =
+          typeof window === 'undefined' || window.innerWidth >= 640 || chatViewport.isMobileFixed;
+        if (activeMessageCount > 0 && viewportSettled) {
+          initialScrolledMatchIdRef.current = activeMatchId;
+        }
+        // Double-RAF settle ensures late layout / font / banner height settles at the bottom
+        // unless the user initiates a manual scroll gesture first.
+        initialScrollRafRef.current = window.requestAnimationFrame(() => {
+          if (userScrolledUpRef.current) return;
+          scrollToBottom(false);
+          initialScrollRafRef.current = window.requestAnimationFrame(() => {
+            initialScrollRafRef.current = null;
+            if (userScrolledUpRef.current) return;
+            scrollToBottom(false);
+          });
+        });
+      }
+    } else if (action === 'smooth') {
       scrollToBottom(true);
     }
-  }, [activeMatch?.messages.length, isPartnerTyping, activeMatchId, isNearBottom, scrollToBottom]);
+
+    return () => {
+      cancelPendingInitialScrollRaf();
+    };
+  }, [
+    activeMatchId,
+    activeMessageCount,
+    activeLastMessageId,
+    isPartnerTyping,
+    isNearBottom,
+    safetyAcknowledged,
+    chatViewport.isMobileFixed,
+    chatViewport.heightPx,
+    scrollToBottom,
+    cancelPendingInitialScrollRaf,
+  ]);
 
   // Auto-scroll to newest message whenever the virtual keyboard opens or resizes the viewport
   useEffect(() => {
     if (!activeMatchId) return;
     const openedNow = chatViewport.isKeyboardOpen && !prevKeyboardOpenRef.current;
     prevKeyboardOpenRef.current = chatViewport.isKeyboardOpen;
-    if (openedNow || (chatViewport.isKeyboardOpen && isNearBottom)) {
+    if (openedNow || (chatViewport.isKeyboardOpen && isNearBottom && !userScrolledUpRef.current)) {
       const rafId = window.requestAnimationFrame(() => {
         scrollToBottom(false);
       });
@@ -1200,11 +1336,25 @@ export function ChatScreen({
     }
   }, [activeMatchId, chatViewport.isKeyboardOpen, chatViewport.heightPx, isNearBottom, scrollToBottom]);
 
+  const handleUserScrollGesture = useCallback(() => {
+    cancelPendingInitialScrollRaf();
+    programmaticScrollUntilRef.current = 0;
+  }, [cancelPendingInitialScrollRaf]);
+
   const handleScrollCanvas = () => {
     const el = scrollRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setIsNearBottom(distanceFromBottom < 84);
+    const nearBottom = isChatScrollNearBottom(el);
+    if (Date.now() < programmaticScrollUntilRef.current && nearBottom) {
+      userScrolledUpRef.current = false;
+      setIsNearBottom(true);
+      return;
+    }
+    userScrolledUpRef.current = !nearBottom;
+    if (!nearBottom) {
+      cancelPendingInitialScrollRaf();
+    }
+    setIsNearBottom(nearBottom);
   };
 
   useEffect(() => {
@@ -1720,7 +1870,7 @@ export function ChatScreen({
         data-chat-theme={activeThemePreset.key}
         data-keyboard-open={chatViewport.isKeyboardOpen ? 'true' : 'false'}
         style={mobileFixedStyle}
-        className={`fixed left-0 right-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 flex flex-col ${activeThemePreset.canvasBgClass} overflow-hidden z-50 sm:z-auto transition-colors duration-200`}
+        className={`fixed inset-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 flex flex-col ${activeThemePreset.canvasBgClass} overflow-hidden z-50 sm:z-auto transition-colors duration-200`}
       >
         {/* Subtle Repeating Vector Wallpaper */}
         <div
@@ -2118,7 +2268,10 @@ export function ChatScreen({
         <div className="relative z-10 flex-1 min-h-0 flex flex-col">
           <div
             ref={scrollRef}
+            data-testid="chat-messages-scroll-container"
             onScroll={handleScrollCanvas}
+            onWheel={handleUserScrollGesture}
+            onTouchStart={handleUserScrollGesture}
             className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3"
           >
             {/* Dismissible Top Legal Safety Reminder Card */}
@@ -3189,14 +3342,18 @@ export function ChatScreen({
             </div>
           </div>
         ) : (
-          <div className="space-y-2">
-            {matches.map((match) => {
+          <div
+            data-testid="chat-list-container"
+            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] overflow-hidden"
+          >
+            {matches.map((match, index) => {
               const isWaitingStart = !match.timerStartedAt;
               const remainingMs = isWaitingStart
                 ? 10 * 60 * 1000
                 : Math.max(0, match.expiresAt - now);
               const urgentListTimer = !isWaitingStart && isWithinLastFiveMinutes(remainingMs);
               const lastMsg = match.messages[match.messages.length - 1];
+              const unreadCount = resolveChatListUnreadCount(match, currentUserId);
               const peer = profileById.get(match.profileId);
               const peerDisplayName = resolveMatchPeerDisplayName(match.displayName, peer);
               const suspended = peer?.status === 'suspended';
@@ -3209,20 +3366,32 @@ export function ChatScreen({
               });
 
               return (
-                <SwipeableChatListItem
-                  key={match.id}
-                  match={match}
-                  peerDisplayName={peerDisplayName}
-                  isWaitingStart={isWaitingStart}
-                  remainingMs={remainingMs}
-                  urgentListTimer={urgentListTimer}
-                  suspended={suspended}
-                  partnerOnline={partnerOnline}
-                  lastMsg={lastMsg}
-                  onSelectMatch={onSelectMatch}
-                  onInspectProfile={openPeerProfileModal}
-                  onRequestDelete={handleRequestListDelete}
-                />
+                <Fragment key={match.id}>
+                  <SwipeableChatListItem
+                    match={match}
+                    peerDisplayName={peerDisplayName}
+                    unreadCount={unreadCount}
+                    isWaitingStart={isWaitingStart}
+                    remainingMs={remainingMs}
+                    urgentListTimer={urgentListTimer}
+                    suspended={suspended}
+                    partnerOnline={partnerOnline}
+                    lastMsg={lastMsg}
+                    onSelectMatch={onSelectMatch}
+                    onInspectProfile={openPeerProfileModal}
+                    onRequestDelete={handleRequestListDelete}
+                  />
+                  {index < matches.length - 1 && (
+                    <div
+                      role="separator"
+                      aria-orientation="horizontal"
+                      data-testid={`chat-list-divider-${match.id}`}
+                      className="bg-white dark:bg-[#101426]"
+                    >
+                      <div className="ml-[74px] mr-3.5 h-px bg-slate-200/90 dark:bg-white/[0.09]" />
+                    </div>
+                  )}
+                </Fragment>
               );
             })}
           </div>

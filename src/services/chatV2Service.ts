@@ -160,3 +160,94 @@ export function evaluateChatTimerState(
     extensionState,
   };
 }
+
+export const CHAT_NEAR_BOTTOM_THRESHOLD_PX = 84;
+
+/**
+ * Resolves the effective unread incoming message count for a chat list row.
+ * Uses the higher of the explicit `match.unreadCount` and the count of non-deleted
+ * incoming messages in `match.messages` not yet marked read, so unread badges stay
+ * accurate across initial loads, refreshes, and realtime arrivals without extra queries.
+ */
+export function resolveChatListUnreadCount(
+  match: Pick<MatchThread, 'unreadCount' | 'messages'>,
+  currentUserId: string
+): number {
+  const explicit = Number.isFinite(match.unreadCount)
+    ? Math.max(0, Math.floor(match.unreadCount))
+    : 0;
+  const derivedFromMessages = match.messages.reduce((count, msg) => {
+    if (msg.senderId === currentUserId) return count;
+    if (msg.isDeleted) return count;
+    if (msg.isRead || Boolean(msg.readAt)) return count;
+    return count + 1;
+  }, 0);
+  return Math.max(explicit, derivedFromMessages);
+}
+
+/**
+ * Formats an unread badge count compactly for chat list pills (`1`–`99`, or `99+`).
+ */
+export function formatChatUnreadBadgeCount(unreadCount: number): string {
+  const safe = Number.isFinite(unreadCount) ? Math.max(0, Math.floor(unreadCount)) : 0;
+  if (safe <= 0) return '';
+  if (safe > 99) return '99+';
+  return String(safe);
+}
+
+/**
+ * Determines whether a scrollable message container is positioned near its bottom edge.
+ */
+export function isChatScrollNearBottom(
+  metrics: { scrollHeight: number; scrollTop: number; clientHeight: number },
+  thresholdPx: number = CHAT_NEAR_BOTTOM_THRESHOLD_PX
+): boolean {
+  const distanceFromBottom = metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight;
+  if (!Number.isFinite(distanceFromBottom)) return true;
+  return distanceFromBottom < thresholdPx;
+}
+
+export type ThreadAutoScrollAction = 'none' | 'instant' | 'smooth';
+
+export interface ThreadAutoScrollDecisionInput {
+  activeMatchId: string | null;
+  initialScrolledMatchId: string | null;
+  messageCount: number;
+  lastMessageId: string | null;
+  prevMessageCount: number;
+  prevLastMessageId: string | null;
+  isPartnerTyping: boolean;
+  prevPartnerTyping: boolean;
+  userScrolledUp: boolean;
+  isNearBottom: boolean;
+}
+
+/**
+ * Decides whether the open chat thread should scroll immediately (`instant`),
+ * smoothly (`smooth`), or leave the user's scroll position untouched (`none`).
+ * Ensures newly opened threads (including async-hydrated messages) land at the
+ * latest message while strictly preserving manual scroll-up afterward.
+ */
+export function resolveThreadAutoScrollAction(
+  input: ThreadAutoScrollDecisionInput
+): ThreadAutoScrollAction {
+  if (!input.activeMatchId) return 'none';
+
+  // Thread not yet snapped to bottom with messages (either just opened or hydrating)
+  if (input.initialScrolledMatchId !== input.activeMatchId) {
+    return input.userScrolledUp ? 'none' : 'instant';
+  }
+
+  // After initial open, strictly respect manual scroll-up
+  if (input.userScrolledUp || !input.isNearBottom) {
+    return 'none';
+  }
+
+  const hasNewMessages =
+    input.messageCount > input.prevMessageCount ||
+    (input.lastMessageId !== null && input.lastMessageId !== input.prevLastMessageId);
+  const typingStarted = input.isPartnerTyping && !input.prevPartnerTyping;
+
+  return hasNewMessages || typingStarted ? 'smooth' : 'none';
+}
+

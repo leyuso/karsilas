@@ -1,6 +1,7 @@
 import { Bell, Clock, HeartHandshake, MessageCircle, Sparkles, X } from 'lucide-react';
 import type { TopBannerNotification } from '../types/radar';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
+import { formatSoftMatchNotificationCopy } from '../services/notificationService';
 import { UserAvatar } from './UserAvatar';
 
 interface TopNotificationBannerProps {
@@ -17,6 +18,10 @@ export function TopNotificationBanner({
   if (!banner) return null;
 
   const resolvedAvatar = resolveAvatarUrl(banner.avatarUrl);
+  const displayTitle =
+    banner.type === 'match' ? formatSoftMatchNotificationCopy(banner.title) : banner.title;
+  const displayBody =
+    banner.type === 'match' ? formatSoftMatchNotificationCopy(banner.body) : banner.body;
 
   const accentBorder =
     banner.type === 'countdown_warning'
@@ -95,9 +100,9 @@ export function TopNotificationBanner({
         >
           {renderIcon()}
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] truncate">{banner.title}</p>
+            <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] truncate">{displayTitle}</p>
             <p className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug line-clamp-2 mt-0.5">
-              {banner.body}
+              {displayBody}
             </p>
           </div>
         </button>

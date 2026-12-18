@@ -8,6 +8,7 @@
     box-sizing: border-box;
     scrollbar-width: none;
     -ms-overflow-style: none;
+    -webkit-tap-highlight-color: transparent;
   }
 
   *::-webkit-scrollbar {
@@ -56,11 +57,55 @@
     color: var(--text-primary);
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   #root {
     display: flex;
     flex-direction: column;
+  }
+
+  /* Keep editable inputs & textareas selectable for normal typing and cursor navigation */
+  input,
+  textarea,
+  [contenteditable='true'] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  /* Suppress blue tap/focus borders & native save/copy callouts on photos and media */
+  img,
+  picture,
+  video,
+  figure,
+  svg {
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  img:focus,
+  img:focus-visible,
+  picture:focus,
+  picture:focus-visible,
+  video:focus,
+  video:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+
+  /* Preserve accessible keyboard navigation without mouse/touch tap focus rings */
+  button:focus:not(:focus-visible),
+  a:focus:not(:focus-visible),
+  [role='button']:focus:not(:focus-visible),
+  [tabindex]:focus:not(:focus-visible) {
+    outline: none;
   }
 
   input[type='date'] {
@@ -284,17 +329,24 @@
 
 @keyframes card-enter-up {
   from {
-    opacity: 0.72;
-    transform: scale(0.95) translateY(10px);
+    opacity: 0.82;
+    transform: scale(0.965) translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scale(1) translate3d(0, 0, 0);
   }
 }
 
 .animate-card-enter {
-  animation: card-enter-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+  animation: card-enter-up 0.32s cubic-bezier(0.19, 1, 0.22, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-enter {
+    animation: none;
+  }
 }
 
 /* Safe area padding helpers for notched / Dynamic Island iOS PWA screens */

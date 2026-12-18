@@ -485,7 +485,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             </div>
           ) : isCompactTextBubble ? (
             <>
-              <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words select-text">
+              <p className="text-[13.5px] leading-snug whitespace-pre-wrap break-words select-none">
                 <MessageTextWithSafeLinks
                   text={msg.text ?? ''}
                   isMine={isMine}
@@ -578,8 +578,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
                 <p
                   className={
                     isEmojiOnly
-                      ? 'text-2xl leading-snug tracking-wide select-text'
-                      : 'text-[13.5px] leading-snug whitespace-pre-wrap break-words select-text'
+                      ? 'text-2xl leading-snug tracking-wide select-none'
+                      : 'text-[13.5px] leading-snug whitespace-pre-wrap break-words select-none'
                   }
                 >
                   <MessageTextWithSafeLinks
@@ -814,7 +814,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               <span
                 data-testid={`chat-list-timer-${match.id}`}
                 data-waiting={isWaitingStart ? 'true' : 'false'}
-                className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                className={`text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
                   isWaitingStart
                     ? 'text-slate-500 dark:text-[#94A3B8]'
                     : urgentListTimer
@@ -833,7 +833,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                 ? 'Güvenlik incelemesi nedeniyle kilitli'
                 : lastMsg
                   ? formatChatListLastMessagePreview(lastMsg)
-                  : 'Karşılıklı onay! İlk mesajı gönder.'}
+                  : 'Karşılıklı onay ✨ İlk mesajı gönder.'}
             </p>
           </div>
 
@@ -1818,7 +1818,7 @@ export function ChatScreen({
                 data-phase={timerState.phase}
                 data-tone="waiting"
                 data-urgent="false"
-                className="h-9 px-2 sm:px-2.5 rounded-full inline-flex items-center gap-1 sm:gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-cyan-200/80 dark:border-[#00E5FF]/30 text-[10.5px] sm:text-[11px] font-bold tabular-nums tracking-tight text-slate-700 dark:text-sky-200 whitespace-nowrap select-none"
+                className="h-9 px-2.5 sm:px-3 rounded-full inline-flex items-center gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-cyan-200/80 dark:border-[#00E5FF]/30 text-[10.5px] sm:text-[11px] leading-none font-bold tabular-nums tracking-[-0.01em] text-slate-700 dark:text-sky-200 whitespace-nowrap select-none"
               >
                 <Clock
                   className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"

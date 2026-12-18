@@ -2792,8 +2792,8 @@ export default function App() {
           setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
           if (notifPrefsRef.current.newMatches) {
             triggerBrowserNotification(
-              'Yeni Eşleşme',
-              'Yeni bir karşılıklı onay aldın! 10 dk sohbet açıldı.',
+              'Yeni Eşleşme ✨',
+              'Yeni bir karşılıklı onay aldın ✨ 10 dk sohbet açıldı.',
               `match-${row.id || Date.now()}`
             );
           }
@@ -3563,8 +3563,8 @@ export default function App() {
         userId: requesterId,
         actorId: user.id,
         type: 'match',
-        title: 'Eşleştiniz!',
-        body: `${myName} tanışma isteğini kabul etti! 10 dakikalık sohbet başladı.`,
+        title: 'Eşleştiniz ✨',
+        body: `${myName} tanışma isteğini kabul etti ✨ 10 dakikalık sohbet başladı.`,
         status: 'info',
         referenceId: matchRes.matchId ?? null,
       });
@@ -3581,7 +3581,7 @@ export default function App() {
         if (targetMatch) {
           setActiveTab('chat');
           setActiveMatchId(targetMatch.id);
-          showToast(`${targetMatch.displayName} ile 10 dakikalık sohbet başladı!`);
+          showToast(`${targetMatch.displayName} ile eşleştin ✨ 10 dakikalık sohbet başladı.`);
           return;
         }
       }
@@ -3590,7 +3590,7 @@ export default function App() {
       if (matchRes.matchId) {
         setActiveMatchId(matchRes.matchId);
       }
-      showToast('Tanışma isteği kabul edildi! Sohbet açıldı.');
+      showToast('Tanışma isteği kabul edildi ✨ Sohbet açıldı.');
     } finally {
       acceptingNotifIdsRef.current.delete(notification.id);
     }

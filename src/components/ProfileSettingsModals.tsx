@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Bell,
+  BellOff,
   BellRing,
   Building2,
   CheckCircle2,
@@ -70,6 +71,7 @@ interface ProfileSettingsModalsProps {
   displayName: string;
   accountEmail: string;
   blockedUsers: BlockedUserSummary[];
+  mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   pushStatus?: PushSubscriptionStatus;
   pushBusy?: boolean;
@@ -83,6 +85,7 @@ interface ProfileSettingsModalsProps {
   onToggleWebPush?: () => Promise<void> | void;
   onClose: () => void;
   onUnblockUser: (profileId: string) => void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
@@ -98,6 +101,7 @@ export function ProfileSettingsModals({
   displayName: _displayName,
   accountEmail,
   blockedUsers,
+  mutedMeetupRequesters = [],
   notificationPrefs,
   pushStatus = 'unsupported',
   pushBusy = false,
@@ -105,6 +109,7 @@ export function ProfileSettingsModals({
   onToggleWebPush,
   onClose,
   onUnblockUser,
+  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onOpenEditProfile: _onOpenEditProfile,
   hasPassword = true,
@@ -264,61 +269,149 @@ export function ProfileSettingsModals({
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
           {activeModal === 'blocked' && (
-            <div className="space-y-3" data-testid="blocked-users-view">
-              {blockedUsers.length === 0 ? (
-                <div className="py-8 text-center space-y-2.5">
-                  <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center justify-center">
-                    <UserX className="w-5 h-5 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
+            <div className="space-y-5" data-testid="blocked-users-view">
+              {/* Section 1: Fully Blocked Users */}
+              <section aria-label="Engellenen Kullanıcılar" className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <UserX
+                      className="w-3.5 h-3.5 text-slate-500 dark:text-[#94A3B8] shrink-0"
+                      strokeWidth={2.2}
+                    />
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] truncate">
+                      Engellenen Kullanıcılar
+                    </h3>
                   </div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                    Engellenen kullanıcı yok
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
-                    Sohbette bildirdiğin veya engellediğin kişiler burada görünür ve radarda bir
-                    daha karşına çıkmaz.
-                  </p>
+                  <span className="text-[11px] font-semibold text-slate-400 dark:text-[#64748B] tabular-nums shrink-0">
+                    {blockedUsers.length}
+                  </span>
                 </div>
-              ) : (
-                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
-                  {blockedUsers.map((person) => (
-                    <div
-                      key={person.id}
-                      data-testid={`blocked-user-row-${person.id}`}
-                      className="px-3.5 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]">
-                          <UserAvatar
-                            src={person.avatarUrl}
-                            alt={person.displayName}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p
-                            data-testid="blocked-user-display-name"
-                            className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
-                          >
-                            {person.displayName}
-                          </p>
-                          {person.areaLabel && (
-                            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                              {person.areaLabel}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onUnblockUser(person.id)}
-                        className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+
+                {blockedUsers.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-50/90 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-4 py-5 text-center space-y-1.5">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                      Engellenen kullanıcı yok
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 dark:text-[#94A3B8] leading-relaxed">
+                      Engellediğin kişiler burada görünür ve radarda bir daha karşına çıkmaz.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
+                    {blockedUsers.map((person) => (
+                      <div
+                        key={person.id}
+                        data-testid={`blocked-user-row-${person.id}`}
+                        className="px-3.5 py-3 flex items-center justify-between gap-3"
                       >
-                        Engeli Kaldır
-                      </button>
-                    </div>
-                  ))}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]">
+                            <UserAvatar
+                              src={person.avatarUrl}
+                              alt={person.displayName}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p
+                              data-testid="blocked-user-display-name"
+                              className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
+                            >
+                              {person.displayName}
+                            </p>
+                            {person.areaLabel && (
+                              <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                                {person.areaLabel}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onUnblockUser(person.id)}
+                          className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                        >
+                          Engeli Kaldır
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Section 2: Meetup Request Restrictions ("İsteği Engellenen") */}
+              <section
+                aria-label="İsteği Engellenenler"
+                data-testid="blocked-meetup-requests-section"
+                className="space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <BellOff
+                      className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0"
+                      strokeWidth={2.2}
+                    />
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] truncate">
+                      İsteği Engellenen
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-400 dark:text-[#64748B] tabular-nums shrink-0">
+                    {mutedMeetupRequesters.length}
+                  </span>
                 </div>
-              )}
+
+                {mutedMeetupRequesters.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-50/90 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-4 py-5 text-center space-y-1.5">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                      İsteği engellenen kişi yok
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 dark:text-[#94A3B8] leading-relaxed">
+                      Sana tanışma isteği göndermesini kısıtladığın kişiler burada listelenir.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
+                    {mutedMeetupRequesters.map((person) => (
+                      <div
+                        key={person.id}
+                        data-testid={`muted-requester-row-${person.id}`}
+                        className="px-3.5 py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 dark:border-white/12 shrink-0 bg-slate-200 dark:bg-[#161C34]">
+                            <UserAvatar
+                              src={person.avatarUrl}
+                              alt={person.displayName}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p
+                              data-testid="muted-requester-display-name"
+                              className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
+                            >
+                              {person.displayName}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
+                              {person.areaLabel || 'Tanışma istekleri kısıtlı'}
+                            </p>
+                          </div>
+                        </div>
+                        {onUnmuteMeetupRequester && (
+                          <button
+                            type="button"
+                            data-testid={`unmute-requester-btn-${person.id}`}
+                            onClick={() => void onUnmuteMeetupRequester(person.id)}
+                            className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                          >
+                            Kısıtlamayı Kaldır
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           )}
 

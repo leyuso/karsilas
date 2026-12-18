@@ -1045,8 +1045,11 @@ export function RadarScreen({
                   className="pointer-events-none absolute inset-0 rounded-[28px] overflow-hidden bg-slate-200 dark:bg-[#101426] border border-slate-200/90 dark:border-white/[0.07]"
                   style={{
                     transform: `translate3d(0, ${secondCardTranslateY}px, 0) scale(${secondCardScale})`,
-                    transition: isDragging ? 'none' : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    transition: isDragging
+                      ? 'none'
+                      : 'transform 300ms cubic-bezier(0.19, 1, 0.22, 1), opacity 260ms ease',
                     opacity: 0.72 + dragProgress * 0.28,
+                    willChange: isDragging ? 'transform, opacity' : undefined,
                   }}
                 >
                   <RadarCardMedia
@@ -1073,13 +1076,14 @@ export function RadarScreen({
                 onPointerMove={handleCardPointerMove}
                 onPointerUp={handleCardPointerEnd}
                 onPointerCancel={handleCardPointerEnd}
-                className="relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] select-none touch-none cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-[#00E5FF]/50 animate-card-enter"
+                className="relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
                 style={{
                   transform: `translate3d(${effectiveTranslateX}px, 0, 0) rotate(${effectiveRotateDeg}deg)`,
                   opacity: exitDirection === 'right' ? 0 : cardPhysics.opacity,
                   transition: isDragging
                     ? 'none'
-                    : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease',
+                    : 'transform 300ms cubic-bezier(0.19, 1, 0.22, 1), opacity 240ms ease',
+                  willChange: isDragging ? 'transform, opacity' : undefined,
                 }}
               >
                 <RadarCardMedia

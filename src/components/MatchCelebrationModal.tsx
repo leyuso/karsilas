@@ -33,7 +33,7 @@ export function MatchCelebrationModal({
 
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neon-gradient-subtle border border-cyan-300 dark:border-[#00E5FF]/40 text-xs font-bold text-cyan-700 dark:text-[#00E5FF]">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Karşılıklı Onay!</span>
+          <span>Karşılıklı Onay ✨</span>
         </div>
 
         <div className="mx-auto w-24 h-24 rounded-full p-[2px] bg-neon-gradient shadow-none dark:shadow-neon-dual">
@@ -49,7 +49,7 @@ export function MatchCelebrationModal({
 
         <div>
           <h2 id="match-celebration-title" className="text-xl font-extrabold text-slate-900 dark:text-[#F8FAFC]">
-            {match.displayName} ile eşleştin
+            {match.displayName} ile eşleştin ✨
           </h2>
           <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5 leading-relaxed">
             10 dakikalık anlık sohbet açıldı. İstersen hemen merhaba de, gerisi gerçek hayatta.

@@ -16,6 +16,7 @@ import {
 import type { AppNotification } from '../types/radar';
 import {
   formatRelativeTurkishTime,
+  formatSoftMatchNotificationCopy,
   isInAppNotificationVisible,
 } from '../services/notificationService';
 import { useSwipeBack } from '../hooks/useSwipeBack';
@@ -293,11 +294,19 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
                     }}
                     className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] hover:text-cyan-600 dark:hover:text-[#00E5FF] transition-colors truncate block max-w-full text-left cursor-pointer focus:outline-none focus-visible:underline"
                   >
-                    {item.type === 'meetup_request' ? actorTitle : item.title}
+                    {item.type === 'meetup_request'
+                      ? actorTitle
+                      : item.type === 'match'
+                        ? formatSoftMatchNotificationCopy(item.title)
+                        : item.title}
                   </button>
                 ) : (
                   <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
-                    {item.type === 'meetup_request' ? actorTitle : item.title}
+                    {item.type === 'meetup_request'
+                      ? actorTitle
+                      : item.type === 'match'
+                        ? formatSoftMatchNotificationCopy(item.title)
+                        : item.title}
                   </p>
                 )}
                 {item.type === 'meetup_request' && item.actorProfession && (
@@ -324,7 +333,9 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
             <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed mt-1">
               {item.type === 'meetup_request'
                 ? item.body || 'seninle tanışmak istedi.'
-                : item.body}
+                : item.type === 'match'
+                  ? formatSoftMatchNotificationCopy(item.body)
+                  : item.body}
             </p>
 
             {item.type === 'meetup_request' && item.status === 'accepted' && (

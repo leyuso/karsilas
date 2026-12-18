@@ -115,31 +115,31 @@ export const CircularChatTimer = memo(function CircularChatTimer({
       ? 'Sohbet süresi doldu'
       : `Kalan sohbet süresi: ${formattedTime}`;
 
-  const containerClass = `w-9 h-9 rounded-full flex items-center justify-center relative shrink-0 bg-slate-100/90 dark:bg-white/[0.06] select-none ${
+  const containerClass = `w-10 h-10 p-1 rounded-full flex items-center justify-center relative shrink-0 bg-slate-100/90 dark:bg-white/[0.06] select-none overflow-hidden ${
     tone === 'critical' ? 'animate-pulse' : ''
   } ${onClick ? 'cursor-pointer hover:brightness-110 transition-all' : ''}`;
 
   const content = (
     <>
       <svg
-        viewBox="0 0 40 40"
+        viewBox="0 0 42 42"
         aria-hidden="true"
         className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
       >
         <circle
-          cx="20"
-          cy="20"
+          cx="21"
+          cy="21"
           r={CIRCULAR_TIMER_RADIUS}
           fill="none"
-          strokeWidth="2.5"
+          strokeWidth="2.4"
           className="stroke-slate-900/10 dark:stroke-white/15"
         />
         <circle
-          cx="20"
-          cy="20"
+          cx="21"
+          cy="21"
           r={CIRCULAR_TIMER_RADIUS}
           fill="none"
-          strokeWidth="2.5"
+          strokeWidth="2.4"
           strokeLinecap="round"
           stroke={ringStrokeColor}
           strokeOpacity={progress > 0 ? 1 : 0}
@@ -149,7 +149,7 @@ export const CircularChatTimer = memo(function CircularChatTimer({
         />
       </svg>
       <span
-        className={`relative z-10 text-[10.5px] font-bold tabular-nums tracking-tight leading-none ${textColorClass}`}
+        className={`relative z-10 px-0.5 text-[9.5px] font-bold tabular-nums tracking-[-0.03em] leading-none whitespace-nowrap ${textColorClass}`}
       >
         {formattedTime}
       </span>

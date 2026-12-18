@@ -5,6 +5,7 @@ import {
   dedupeAndPrependNotification,
   filterNotificationsExcludingBlocked,
   formatRelativeTurkishTime,
+  formatSoftMatchNotificationCopy,
   getCountdownWarningThreshold,
   isInAppNotificationVisible,
   mapNotificationRowWithProfile,
@@ -248,5 +249,30 @@ describe('notificationService — real-time notifications, Turkish timestamps & 
     assert.equal(summary[0].areaLabel, 'Kadıköy');
     assert.equal(summary[1].displayName, 'Engellenen Kullanıcı');
   });
+
+  it('softens harsh match notification exclamation copy into sparkle emoji', () => {
+    assert.equal(formatSoftMatchNotificationCopy('Selin ile eşleştin!'), 'Selin ile eşleştin ✨');
+    assert.equal(formatSoftMatchNotificationCopy('Eşleştiniz!'), 'Eşleştiniz ✨');
+    assert.equal(
+      formatSoftMatchNotificationCopy('Mert ile eşleştin! 10 dakikalık sohbet başladı.'),
+      'Mert ile eşleştin ✨ 10 dakikalık sohbet başladı.'
+    );
+
+    const mappedMatch = mapNotificationRowWithProfile({
+      id: 'notif-match-1',
+      user_id: 'u-me',
+      actor_id: 'u-selin',
+      type: 'match',
+      title: 'Eşleştiniz!',
+      body: 'Selin ile eşleştin!',
+      status: 'info',
+      is_read: false,
+      created_at: '2026-06-01T12:00:00.000Z',
+    });
+
+    assert.equal(mappedMatch.title, 'Eşleştiniz ✨');
+    assert.equal(mappedMatch.body, 'Selin ile eşleştin ✨');
+  });
 });
+
 

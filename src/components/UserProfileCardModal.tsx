@@ -778,7 +778,7 @@ export function UserProfileCardModal({
                 className="space-y-2.5 text-center"
               >
                 <p className="text-xs font-bold text-[#10B981]">
-                  Karşılıklı eşleşme! {meetupMatch.partnerName} ile sohbete başlayabilirsin.
+                  Karşılıklı eşleşme ✨ {meetupMatch.partnerName} ile sohbete başlayabilirsin.
                 </p>
                 <button
                   type="button"

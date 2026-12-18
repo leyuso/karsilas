@@ -42,6 +42,7 @@ export interface ProfileSettingsViewProps {
   accountEmail: string;
   hasPassword: boolean;
   blockedUsers: BlockedUserSummary[];
+  mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
   themePreference: ThemePreference;
   pushStatus: PushSubscriptionStatus;
@@ -59,6 +60,7 @@ export interface ProfileSettingsViewProps {
   onChangeTheme: (next: ThemePreference) => void;
   onToggleWebPush: () => Promise<void> | void;
   onUnblockUser: (profileId: string) => void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
@@ -73,6 +75,7 @@ export function ProfileSettingsView({
   accountEmail,
   hasPassword,
   blockedUsers,
+  mutedMeetupRequesters = [],
   notificationPrefs,
   themePreference,
   pushStatus,
@@ -84,6 +87,7 @@ export function ProfileSettingsView({
   onChangeTheme,
   onToggleWebPush,
   onUnblockUser,
+  onUnmuteMeetupRequester,
   onUpdateNotificationPrefs,
   onOpenEditProfile,
   onUpdateCity,
@@ -91,6 +95,7 @@ export function ProfileSettingsView({
   onDeactivateAccount,
   onNotify,
 }: ProfileSettingsViewProps) {
+  const totalBlockedAndRestrictedCount = blockedUsers.length + mutedMeetupRequesters.length;
   const unifiedNotificationStatusLabel = pushBusy
     ? 'İşleniyor...'
     : !notificationPrefs.enabled
@@ -153,7 +158,7 @@ export function ProfileSettingsView({
               <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
 
-            {/* Blocked Users Only ("Engellenenler") */}
+            {/* Blocked Users & Meetup Request Restrictions ("Engellenenler") */}
             <button
               type="button"
               data-testid="profile-blocked-users-row"
@@ -164,14 +169,22 @@ export function ProfileSettingsView({
                 <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
                   <UserX className="w-4 h-4 text-slate-600 dark:text-slate-300" strokeWidth={2} />
                 </div>
-                <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                  Engellenenler
-                </span>
+                <div className="min-w-0">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] truncate block">
+                    Engellenenler
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate block">
+                    Engellenen kişiler ve isteği engellenenler
+                  </span>
+                </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {blockedUsers.length > 0 && (
-                  <span className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums">
-                    {blockedUsers.length}
+                {totalBlockedAndRestrictedCount > 0 && (
+                  <span
+                    data-testid="profile-blocked-total-count"
+                    className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums"
+                  >
+                    {totalBlockedAndRestrictedCount}
                   </span>
                 )}
                 <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" strokeWidth={2} />
@@ -354,6 +367,7 @@ export function ProfileSettingsView({
             displayName={displayName}
             accountEmail={accountEmail}
             blockedUsers={blockedUsers}
+            mutedMeetupRequesters={mutedMeetupRequesters}
             notificationPrefs={notificationPrefs}
             pushStatus={pushStatus}
             pushBusy={pushBusy}
@@ -361,6 +375,7 @@ export function ProfileSettingsView({
             onToggleWebPush={onToggleWebPush}
             onClose={() => onSetActiveModal(null)}
             onUnblockUser={onUnblockUser}
+            onUnmuteMeetupRequester={onUnmuteMeetupRequester}
             onUpdateNotificationPrefs={onUpdateNotificationPrefs}
             onOpenEditProfile={onOpenEditProfile}
             onUpdateCity={onUpdateCity}

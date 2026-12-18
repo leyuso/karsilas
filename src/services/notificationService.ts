@@ -63,6 +63,20 @@ export function truncateNotificationBody(text: string, maxLength = 80): string {
   return `${clean.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }
 
+/**
+ * Softens harsh exclamation phrasing on match notification titles and bodies
+ * (e.g. "... ile eşleştin!" -> "... ile eşleştin ✨").
+ */
+export function formatSoftMatchNotificationCopy(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/(ile\s+eşleştin)\s*!+/gi, '$1 ✨')
+    .replace(/(eşleştiniz)\s*!+/gi, '$1 ✨')
+    .replace(/(karşılıklı\s+(?:onay|eşleşme))\s*!+/gi, '$1 ✨')
+    .replace(/(yeni\s+bir\s+karşılıklı\s+onay\s+aldın)\s*!+/gi, '$1 ✨')
+    .replace(/(tanışma\s+isteğini\s+kabul\s+etti)\s*!+/gi, '$1 ✨');
+}
+
 export function formatRelativeTurkishTime(
   isoOrMs: string | number,
   nowMs: number = Date.now()
@@ -168,13 +182,17 @@ export function mapNotificationRowWithProfile(
     resolveAvatarUrl(cleanPhotos[0] ?? actorProfile?.avatar_url) ??
     (actorProfile ? getDefaultAvatarForGender(actorGender).src : null);
 
+  const normalizedType = normalizeNotificationType(row.type);
+  const rawTitle = (row.title ?? '').trim() || 'Bildirim';
+  const rawBody = (row.body ?? '').trim();
+
   return {
     id: String(row.id),
     userId: String(row.user_id),
     actorId: row.actor_id ? String(row.actor_id) : null,
-    type: normalizeNotificationType(row.type),
-    title: (row.title ?? '').trim() || 'Bildirim',
-    body: (row.body ?? '').trim(),
+    type: normalizedType,
+    title: normalizedType === 'match' ? formatSoftMatchNotificationCopy(rawTitle) : rawTitle,
+    body: normalizedType === 'match' ? formatSoftMatchNotificationCopy(rawBody) : rawBody,
     status: normalizeNotificationStatus(row.status),
     referenceId: row.reference_id ? String(row.reference_id) : null,
     isRead: Boolean(row.is_read),

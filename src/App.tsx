@@ -145,6 +145,7 @@ import {
   shouldScheduleChannelRetry,
 } from './utils/realtimeRecoveryLogic';
 import {
+  CHAT_SILENT_POLL_INTERVAL_MS,
   GLOBAL_PRESENCE_CHANNEL_NAME,
   PRESENCE_DB_HEARTBEAT_INTERVAL_MS,
   TYPING_BROADCAST_THROTTLE_MS,
@@ -154,8 +155,10 @@ import {
   markIncomingMessagesReadLocally,
   mergeChatMessages,
   mergeMatchesPreservingMessages,
+  mergeMatchesPreservingMessagesIfChanged,
   mergeRealtimeMessageRow,
   reconcileOptimisticMessage,
+  shouldRunSilentChatRefresh,
 } from './services/chatRealtimeService';
 import {
   CHAT_REPORT_REASONS,
@@ -2097,6 +2100,13 @@ export default function App() {
     };
   }, [isAuthenticated, authSession?.userId, refreshNearbyProfiles, clearRealtimeRetryTimer]);
 
+  const isFetchingMatchesRef = useRef<boolean>(false);
+  const activeAuthUidRef = useRef<string | null>(null);
+  activeAuthUidRef.current = isAuthenticated
+    ? toSupabaseUuid(user.id || authSession?.userId || '')
+    : null;
+  const handleRefreshMatchesListRef = useRef<() => Promise<void>>(async () => {});
+
   const markMatchIncomingMessagesRead = useCallback(
     (matchId: string) => {
       const uid = toSupabaseUuid(authSession?.userId || userRef.current.id || '');
@@ -2115,7 +2125,15 @@ export default function App() {
             : m
         )
       );
-      void markIncomingMessagesReadInSupabase(matchId, uid);
+      void markIncomingMessagesReadInSupabase(matchId, uid).finally(() => {
+        if (
+          typeof document !== 'undefined' &&
+          !document.hidden &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          void handleRefreshMatchesListRef.current();
+        }
+      });
     },
     [authSession?.userId]
   );
@@ -3341,16 +3359,97 @@ export default function App() {
   };
 
   const handleRefreshMatchesList = useCallback(async () => {
-    if (!isAuthenticated) return;
     const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
-    if (!uid) return;
-    lastMatchesFetchedAtRef.current = Date.now();
-    const freshMatches = await fetchActiveMatchesFromSupabase(uid);
-    if (freshMatches) {
+    if (
+      !shouldRunSilentChatRefresh({
+        isAuthenticated,
+        userId: uid,
+        isHidden: false,
+        isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+        isFetching: isFetchingMatchesRef.current,
+      })
+    ) {
+      return;
+    }
+
+    isFetchingMatchesRef.current = true;
+    try {
       lastMatchesFetchedAtRef.current = Date.now();
-      setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
+      const freshMatches = await fetchActiveMatchesFromSupabase(uid!);
+      if (freshMatches && activeAuthUidRef.current === uid) {
+        lastMatchesFetchedAtRef.current = Date.now();
+        const openId =
+          activeTabRef.current === 'chat' &&
+          typeof document !== 'undefined' &&
+          !document.hidden
+            ? activeMatchIdRef.current
+            : null;
+        const prevMatches = matchesRef.current;
+        const nextMatches = mergeMatchesPreservingMessagesIfChanged(prevMatches, freshMatches);
+        setMatches((prev) => mergeMatchesPreservingMessagesIfChanged(prev, freshMatches));
+        if (nextMatches !== prevMatches && openId) {
+          const openMatch = nextMatches.find((m) => m.id === openId);
+          if (openMatch && resolveChatListUnreadCount(openMatch, uid!) > 0) {
+            markMatchIncomingMessagesReadRef.current(openId);
+          }
+        }
+      }
+    } finally {
+      isFetchingMatchesRef.current = false;
     }
   }, [authSession?.userId, isAuthenticated]);
+
+  handleRefreshMatchesListRef.current = handleRefreshMatchesList;
+
+  // Silent 1s background refresh for chat list & bottom-nav "Sohbet" unread badge:
+  // - Reuses the exact existing pull-to-refresh query (`handleRefreshMatchesList`)
+  // - Pauses while document is hidden or offline, never overlaps in-flight fetches
+  // - Equality-guarded state updates prevent unnecessary re-renders, scroll jumps, or focus loss
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const triggerSilentChatRefresh = () => {
+      const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+      if (
+        !shouldRunSilentChatRefresh({
+          isAuthenticated: true,
+          userId: uid,
+          isHidden: document.hidden,
+          isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+          isFetching: isFetchingMatchesRef.current,
+        })
+      ) {
+        return;
+      }
+      void handleRefreshMatchesListRef.current();
+    };
+
+    const intervalId = window.setInterval(triggerSilentChatRefresh, CHAT_SILENT_POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        triggerSilentChatRefresh();
+      }
+    };
+    const handleWindowFocus = () => {
+      triggerSilentChatRefresh();
+    };
+    const handleOnline = () => {
+      triggerSilentChatRefresh();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [isAuthenticated, authSession?.userId]);
 
   const handleRefreshNotificationsList = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -4773,6 +4872,7 @@ export default function App() {
                       setMatches((prev) =>
                         prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
                       );
+                      void handleRefreshMatchesListRef.current();
                     } else {
                       setMatches((prev) => purgeExpiredMatches(prev, Date.now()).activeMatches);
                     }

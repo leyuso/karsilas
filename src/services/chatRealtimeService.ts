@@ -305,3 +305,127 @@ export function hasUnreadIncomingMessages(
     (msg) => msg.senderId !== currentUserId && !msg.isRead && !msg.readAt
   );
 }
+
+export const CHAT_SILENT_POLL_INTERVAL_MS = 1000;
+
+export interface SilentChatRefreshGateInput {
+  isAuthenticated: boolean;
+  userId: string | null | undefined;
+  isHidden: boolean;
+  isOnline: boolean;
+  isFetching: boolean;
+}
+
+/**
+ * Pure guard for the 1s silent chat/unread background refresh.
+ * Ensures polling pauses while hidden/offline/logged-out and never overlaps in-flight requests.
+ */
+export function shouldRunSilentChatRefresh(input: SilentChatRefreshGateInput): boolean {
+  return (
+    input.isAuthenticated &&
+    Boolean(input.userId) &&
+    !input.isHidden &&
+    input.isOnline &&
+    !input.isFetching
+  );
+}
+
+function areSingleMessagesEquivalent(a: ChatMessage, b: ChatMessage): boolean {
+  if (a === b) return true;
+  return (
+    a.id === b.id &&
+    a.senderId === b.senderId &&
+    a.text === b.text &&
+    (a.imageUrl ?? null) === (b.imageUrl ?? null) &&
+    a.createdAt === b.createdAt &&
+    (a.deliveredAt ?? null) === (b.deliveredAt ?? null) &&
+    Boolean(a.isRead) === Boolean(b.isRead) &&
+    (a.readAt ?? null) === (b.readAt ?? null) &&
+    (a.editedAt ?? null) === (b.editedAt ?? null) &&
+    Boolean(a.isDeleted) === Boolean(b.isDeleted) &&
+    Boolean(a.isPinned) === Boolean(b.isPinned) &&
+    (a.replyToId ?? null) === (b.replyToId ?? null) &&
+    Boolean(a.anomalyTriggered) === Boolean(b.anomalyTriggered) &&
+    Boolean(a.scamWarningTriggered) === Boolean(b.scamWarningTriggered)
+  );
+}
+
+function areMessageArraysEquivalent(
+  a: readonly ChatMessage[],
+  b: readonly ChatMessage[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!areSingleMessagesEquivalent(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+type ComparableMatchRow = {
+  id: string;
+  messages: ChatMessage[];
+  unreadCount?: number;
+  status?: string | null;
+  timerStartedAt?: number | null;
+  expiresAt?: number;
+  extendedOnce?: boolean;
+  extensionRequestedBy?: string | null;
+  chatTheme?: string;
+  displayName?: string;
+  avatarSrc?: string;
+  partnerIsOnline?: boolean;
+  partnerLastSeenAt?: string | null;
+  anomalyWarningActive?: boolean;
+};
+
+function areMatchRowsEquivalent<T extends ComparableMatchRow>(a: T, b: T): boolean {
+  if (a === b) return true;
+  return (
+    a.id === b.id &&
+    (a.unreadCount ?? 0) === (b.unreadCount ?? 0) &&
+    (a.status ?? 'active') === (b.status ?? 'active') &&
+    (a.timerStartedAt ?? null) === (b.timerStartedAt ?? null) &&
+    (a.expiresAt ?? 0) === (b.expiresAt ?? 0) &&
+    Boolean(a.extendedOnce) === Boolean(b.extendedOnce) &&
+    (a.extensionRequestedBy ?? null) === (b.extensionRequestedBy ?? null) &&
+    (a.chatTheme ?? 'default') === (b.chatTheme ?? 'default') &&
+    (a.displayName ?? '') === (b.displayName ?? '') &&
+    (a.avatarSrc ?? '') === (b.avatarSrc ?? '') &&
+    a.partnerIsOnline === b.partnerIsOnline &&
+    (a.partnerLastSeenAt ?? null) === (b.partnerLastSeenAt ?? null) &&
+    Boolean(a.anomalyWarningActive) === Boolean(b.anomalyWarningActive) &&
+    areMessageArraysEquivalent(a.messages, b.messages)
+  );
+}
+
+/**
+ * Lossless merge of refreshed Supabase matches that preserves referential stability:
+ * - Reuses existing match references when an individual row has not changed.
+ * - Returns the exact `prevMatches` array reference when nothing changed at all,
+ *   preventing unnecessary React re-renders, scroll jumps, or focus disruption
+ *   during 1s silent background refreshes.
+ */
+export function mergeMatchesPreservingMessagesIfChanged<T extends ComparableMatchRow>(
+  prevMatches: readonly T[],
+  freshMatches: readonly T[]
+): T[] {
+  const prevById = new Map(prevMatches.map((m) => [m.id, m]));
+  const merged = mergeMatchesPreservingMessages(prevMatches, freshMatches);
+
+  let anyChanged = prevMatches.length !== merged.length;
+  const stabilized = merged.map((candidate, index) => {
+    const prev = prevById.get(candidate.id);
+    if (prev && areMatchRowsEquivalent(prev, candidate)) {
+      if (prevMatches[index] !== prev) {
+        anyChanged = true;
+      }
+      return prev;
+    }
+    anyChanged = true;
+    return candidate;
+  });
+
+  return anyChanged ? stabilized : (prevMatches as T[]);
+}
+

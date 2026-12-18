@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ChatMessage } from '../types/radar';
 import {
+  CHAT_SILENT_POLL_INTERVAL_MS,
   mergeChatMessages,
   mergeMatchesPreservingMessages,
+  mergeMatchesPreservingMessagesIfChanged,
   mergeRealtimeMessageRow,
   reconcileOptimisticMessage,
+  shouldRunSilentChatRefresh,
 } from './chatRealtimeService';
 
 function msg(overrides: Partial<ChatMessage> & { id: string; createdAt: number }): ChatMessage {
@@ -213,4 +216,115 @@ test('mergeRealtimeMessageRow merges edited text, pinned toggle, and soft-delete
   assert.equal(afterDelete[0].text, '');
   assert.equal(afterDelete[0].isPinned, false);
 });
+
+test('shouldRunSilentChatRefresh enforces auth, visibility, online, and in-flight lock', () => {
+  assert.equal(CHAT_SILENT_POLL_INTERVAL_MS, 1000);
+  assert.equal(
+    shouldRunSilentChatRefresh({
+      isAuthenticated: true,
+      userId: 'u-1',
+      isHidden: false,
+      isOnline: true,
+      isFetching: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldRunSilentChatRefresh({
+      isAuthenticated: true,
+      userId: 'u-1',
+      isHidden: true,
+      isOnline: true,
+      isFetching: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunSilentChatRefresh({
+      isAuthenticated: true,
+      userId: 'u-1',
+      isHidden: false,
+      isOnline: false,
+      isFetching: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunSilentChatRefresh({
+      isAuthenticated: true,
+      userId: 'u-1',
+      isHidden: false,
+      isOnline: true,
+      isFetching: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunSilentChatRefresh({
+      isAuthenticated: false,
+      userId: 'u-1',
+      isHidden: false,
+      isOnline: true,
+      isFetching: false,
+    }),
+    false
+  );
+});
+
+test('mergeMatchesPreservingMessagesIfChanged returns identical reference when nothing changed and updates when unread/messages change', () => {
+  const prev = [
+    {
+      id: 'match-1',
+      displayName: 'Deneme',
+      unreadCount: 0,
+      status: 'active',
+      timerStartedAt: 1000,
+      expiresAt: 601_000,
+      partnerIsOnline: true,
+      messages: [msg({ id: 'm1', senderId: 'peer', text: 'Selam', createdAt: 1000, isRead: true, readAt: '2026-12-18T10:00:00Z' })],
+    },
+    {
+      id: 'match-2',
+      displayName: 'Emre',
+      unreadCount: 0,
+      status: 'active',
+      timerStartedAt: 2000,
+      expiresAt: 602_000,
+      partnerIsOnline: false,
+      messages: [msg({ id: 'm2', senderId: 'peer-2', text: 'Naber', createdAt: 2000, isRead: false })],
+    },
+  ];
+
+  // Identical payload (even with stale unread flag on already-read local message) -> returns exact same array reference
+  const unchangedFresh = [
+    {
+      ...prev[0],
+      messages: [msg({ id: 'm1', senderId: 'peer', text: 'Selam', createdAt: 1000, isRead: false, readAt: null })],
+    },
+    {
+      ...prev[1],
+      messages: [msg({ id: 'm2', senderId: 'peer-2', text: 'Naber', createdAt: 2000, isRead: false })],
+    },
+  ];
+  const afterUnchanged = mergeMatchesPreservingMessagesIfChanged(prev, unchangedFresh);
+  assert.equal(afterUnchanged, prev);
+
+  // New incoming message arrives on match-2 -> returns new array while reusing unchanged match-1 reference
+  const withNewIncoming = [
+    unchangedFresh[0],
+    {
+      ...prev[1],
+      messages: [
+        ...prev[1].messages,
+        msg({ id: 'm3', senderId: 'peer-2', text: 'Yeni mesaj!', createdAt: 3000, isRead: false }),
+      ],
+    },
+  ];
+  const afterIncoming = mergeMatchesPreservingMessagesIfChanged(prev, withNewIncoming);
+  assert.notEqual(afterIncoming, prev);
+  assert.equal(afterIncoming[0], prev[0]);
+  assert.notEqual(afterIncoming[1], prev[1]);
+  assert.equal(afterIncoming[1].messages.length, 2);
+});
+
 

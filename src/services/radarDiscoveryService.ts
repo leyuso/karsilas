@@ -154,6 +154,8 @@ export function normalizeRadarScope(raw?: unknown): RadarScope {
       clean === '5km' ||
       clean === 'nearby' ||
       clean === 'area' ||
+      clean === 'yakın çevre' ||
+      clean === 'yakin cevre' ||
       clean === 'yakın çevrende' ||
       clean === 'yakin cevrende' ||
       clean === 'yakın çevrede' ||

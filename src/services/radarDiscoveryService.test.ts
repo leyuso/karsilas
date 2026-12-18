@@ -487,8 +487,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       RADAR_SCOPE_OPTIONS.map((o) => ({ id: o.id, label: o.label })),
       [
         { id: 'turkey', label: 'Türkiye Geneli' },
-        { id: 'near_5km', label: 'Yakın Çevrende' },
-        { id: 'near_500m', label: 'Çok Yakınında' },
+        { id: 'near_5km', label: 'Yakın Çevre' },
+        { id: 'near_500m', label: 'Çok Yakında' },
       ]
     );
 
@@ -496,6 +496,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(normalizeRadarScope('Çok Yakınında'), 'near_500m');
     assert.equal(normalizeRadarScope('Çok Yakında'), 'near_500m');
     assert.equal(normalizeRadarScope('near_5km'), 'near_5km');
+    assert.equal(normalizeRadarScope('Yakın Çevre'), 'near_5km');
     assert.equal(normalizeRadarScope('Yakın Çevrende'), 'near_5km');
     assert.equal(normalizeRadarScope('Yakın Çevrede'), 'near_5km');
     assert.equal(normalizeRadarScope('turkey'), 'turkey');

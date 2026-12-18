@@ -119,8 +119,8 @@ export interface ParsedMeetupRequestPayload {
 }
 
 /**
- * Parses structured JSON / row responses returned by `send_meetup_request`,
- * `swipe_user`, or `react_to_radar_instant`.
+ * Parses structured JSON / row responses returned by `send_meetup_request`
+ * or `swipe_user`.
  */
 export function parseMeetupRequestRpcPayload(data: unknown): ParsedMeetupRequestPayload {
   const row = Array.isArray(data) ? data[0] : data;

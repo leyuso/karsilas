@@ -19,8 +19,7 @@ import {
   UserX,
 } from 'lucide-react';
 import type { CurrentUserProfile } from '../types/radar';
-import { APP_VERSION } from '../constants/appVersion';
-import { OFFICIAL_SOCIAL_LINKS, SUPPORT_EMAIL } from '../services/complianceService';
+import { SUPPORT_EMAIL } from '../services/complianceService';
 import type { ThemePreference } from '../services/themeService';
 import type {
   BlockedUserSummary,
@@ -378,10 +377,10 @@ export function ProfileSettingsView({
           </div>
         </section>
 
-        {/* SECTION 4: Destek & Sosyal Medya */}
-        <section aria-label="Destek ve Sosyal Medya" data-testid="profile-section-privacy">
+        {/* SECTION 4: Destek */}
+        <section aria-label="Destek" data-testid="profile-section-privacy">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
-            Destek &amp; Sosyal Medya
+            Destek
           </h2>
 
           <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.08] overflow-hidden">
@@ -419,10 +418,10 @@ export function ProfileSettingsView({
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                    Yardım ve Destek
+                    Tavsiye / Öneri ve Destek
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                    Sorun bildir, geri bildirim gönder veya güvenlik talebi oluştur
+                    Geri bildirim, öneri, sorun bildirimi veya güvenlik talebi
                   </p>
                 </div>
               </div>
@@ -459,63 +458,8 @@ export function ProfileSettingsView({
                 <span>Mail Gönder</span>
               </a>
             </div>
-
-            <div data-testid="settings-social-links" className="px-4 py-3.5 space-y-2.5">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">
-                Bizi Takip Et
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {OFFICIAL_SOCIAL_LINKS.map((social) => (
-                  <a
-                    key={social.id}
-                    href={social.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid={`settings-social-link-${social.id}`}
-                    className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-white/[0.04] dark:hover:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] flex items-center gap-2 transition-colors"
-                  >
-                    <span className="w-6 h-6 rounded-lg bg-white dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10 flex items-center justify-center shrink-0 text-slate-900 dark:text-[#F8FAFC]">
-                      {social.id === 'x' && (
-                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                        </svg>
-                      )}
-                      {social.id === 'instagram' && (
-                        <svg className="w-3.5 h-3.5 text-[#EC4899]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-                          <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                          <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-                        </svg>
-                      )}
-                      {social.id === 'youtube' && (
-                        <svg className="w-3.5 h-3.5 text-[#EF4444]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.5 3.56 12 3.56 12 3.56s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.6V8.4l6.27 3.6-6.27 3.6Z" />
-                        </svg>
-                      )}
-                      {social.id === 'tiktok' && (
-                        <svg className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
-                        </svg>
-                      )}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[11.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">{social.label}</p>
-                      <p className="text-[10px] text-slate-500 dark:text-[#94A3B8] truncate">{social.handle}</p>
-                    </div>
-                  </a>
-                ))}
-              </div>
-            </div>
           </div>
         </section>
-
-        {/* Subtle Muted Version Footer */}
-        <footer
-          data-testid="profile-app-version"
-          className="pt-2 pb-4 text-center text-[11px] font-medium text-slate-400 dark:text-[#64748B] select-none"
-        >
-          Karşılaş • Sürüm {APP_VERSION}
-        </footer>
       </main>
 
       {activeModal !== null && (

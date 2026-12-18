@@ -84,10 +84,6 @@ import {
   removeProfileFromUndoStack,
 } from './utils/radarUndoStack';
 import {
-  PWA_RESUME_STALE_REFRESH_MS,
-  shouldRefreshOnResume,
-} from './utils/radarInstantUi';
-import {
   blockAndReportUserInSupabase,
   blockMeetupRequestsFromUserRpc,
   blockUserInSupabase,
@@ -141,8 +137,10 @@ import {
   shouldSendOnlinePresenceHeartbeat,
 } from './utils/presenceLifecycleLogic';
 import {
+  PWA_RESUME_STALE_REFRESH_MS,
   RESUME_RESYNC_THROTTLE_MS,
   hasUnreadPartnerMessages,
+  shouldRefreshOnResume,
   shouldRunWakeResync,
   shouldScheduleChannelRetry,
 } from './utils/realtimeRecoveryLogic';
@@ -227,7 +225,6 @@ import {
   type RawNotificationRow,
 } from './services/notificationService';
 import { useTheme } from './hooks/useTheme';
-import { useRadarInstants } from './hooks/useRadarInstants';
 import {
   parseThemePreference,
   type ThemePreference,
@@ -418,8 +415,6 @@ export default function App() {
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastTone, setToastTone] = useState<'default' | 'warning'>('default');
-  const [instantModalResetSignal, setInstantModalResetSignal] = useState<number>(0);
-  const [openCreateInstantSignal, setOpenCreateInstantSignal] = useState<number>(0);
   const [proximityToast, setProximityToast] = useState<{
     id: string;
     profileName: string;
@@ -600,14 +595,12 @@ export default function App() {
         normalizedTab === 'notifications' ||
         normalizedTab === 'profile'
       ) {
-        setInstantModalResetSignal((prev) => prev + 1);
         setActiveTab(normalizedTab);
         if (normalizedTab !== 'chat') {
           setActiveMatchId(null);
         }
       }
       if (matchParam) {
-        setInstantModalResetSignal((prev) => prev + 1);
         setActiveTab('chat');
         setActiveMatchId(matchParam);
       }
@@ -2510,7 +2503,6 @@ export default function App() {
       if (!data?.type) return;
 
       if (data.type === 'KARSILAS_NAVIGATE' && typeof data.url === 'string') {
-        setInstantModalResetSignal((prev) => prev + 1);
         applyAppDeepLink(data.url);
         return;
       }
@@ -3153,91 +3145,14 @@ export default function App() {
     [skippedHistory, passedIds, protectedUndoUserIds]
   );
 
-  const {
-    instants: radarInstants,
-    loading: radarInstantsLoading,
-    locallyViewedIds: radarInstantsLocallyViewedIds,
-    refreshInstants: refreshRadarInstants,
-    markViewed: handleMarkRadarInstantViewed,
-    reactToInstant: handleReactToRadarInstant,
-    removeInstant: handleDeleteRadarInstant,
-    publishInstant: handlePublishRadarInstant,
-  } = useRadarInstants({
-    enabled:
-      isAuthenticated && accountGateState === 'ACTIVE' && Boolean(user.onboardingCompleted),
-    isVisible,
-    currentUser: user,
-    radarScope,
-    liveCoords,
-    blockedUserIds: allBlockedUserIds,
-  });
-
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
-      setInstantModalResetSignal((prev) => prev + 1);
       applyAppDeepLink(window.location.href);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, [applyAppDeepLink]);
-
-  const handleOpenInstantMatchChat = useCallback(
-    async (matchId: string | null, partnerName: string) => {
-      setInstantModalResetSignal((prev) => prev + 1);
-      const currentUid = userRef.current.id;
-      if (currentUid) {
-        try {
-          const freshMatches = await fetchActiveMatchesFromSupabase(currentUid);
-          if (freshMatches) {
-            setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
-            const targetMatch = matchId
-              ? freshMatches.find((m) => m.id === matchId) ?? null
-              : null;
-            if (targetMatch) {
-              setActiveTab('chat');
-              setActiveMatchId(targetMatch.id);
-              showToast(`${targetMatch.displayName} ile 10 dakikalık sohbet başladı!`);
-              return;
-            }
-          }
-        } catch {
-          // fall through to direct matchId navigation
-        }
-      }
-
-      setActiveTab('chat');
-      if (matchId) {
-        setActiveMatchId(matchId);
-      }
-      showToast(`${partnerName || 'Eşleşmen'} ile sohbet açıldı!`);
-    },
-    [showToast]
-  );
-
-  // Sends meetup request via `send_meetup_request` RPC (DB triggers handle push; NEVER call `/api/send-push`)
-  const handleSendInstantAuthorMeetupRequest = useCallback(
-    async (targetUserId: string) => {
-      const res = await sendMeetupRequestRpc(targetUserId);
-      if (res.ok) {
-        setWavedIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
-        if (!res.matched && !res.alreadySent) {
-          showToast('Tanışma isteği gönderildi!');
-        }
-      } else {
-        showToast(
-          res.error ||
-            (res.rejectedByTarget
-              ? DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE
-              : 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
-          4800,
-          'warning'
-        );
-      }
-      return res;
-    },
-    [showToast]
-  );
 
   // Handlers
   const handleAuthenticated = async (session: AuthSession) => {
@@ -4813,26 +4728,6 @@ export default function App() {
                     handleSelectIntentFilter('all');
                     setProximityToast(null);
                   }}
-                  currentUser={user}
-                  sentMeetupUserIds={wavedIds}
-                  instants={radarInstants}
-                  instantsLoading={radarInstantsLoading}
-                  instantsLocallyViewedIds={radarInstantsLocallyViewedIds}
-                  instantModalResetSignal={instantModalResetSignal}
-                  openCreateInstantSignal={openCreateInstantSignal}
-                  onConsumeOpenCreateInstantSignal={() => setOpenCreateInstantSignal(0)}
-                  onMarkInstantViewed={handleMarkRadarInstantViewed}
-                  onReactToInstant={handleReactToRadarInstant}
-                  onSendInstantAuthorMeetupRequest={handleSendInstantAuthorMeetupRequest}
-                  onDeleteInstant={handleDeleteRadarInstant}
-                  onPublishInstant={handlePublishRadarInstant}
-                  onRefreshInstants={() =>
-                    refreshRadarInstants({ force: true, scopeOverride: radarScope })
-                  }
-                  onOpenInstantMatchChat={(matchId, partnerName) =>
-                    void handleOpenInstantMatchChat(matchId, partnerName)
-                  }
-                  onShowToast={showToast}
                 />
               )}
 
@@ -4879,21 +4774,6 @@ export default function App() {
                   onBlockUser={handleBlockChatUser}
                   onNotify={showToast}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
-                  hasActiveOwnInstant={radarInstants.some((item) => item.isMine)}
-                  onOpenCreateInstant={() => {
-                    handleRequestTabSwitch('radar');
-                    if (!isVisible) {
-                      showToast(
-                        'Görünürlüğün kapalı. Yakındakileri ve anlıkları görmek için görünürlüğünü aç.'
-                      );
-                      return;
-                    }
-                    if (radarScope !== 'turkey' && locationPermissionDenied) {
-                      showToast('Anlık paylaşmak için önce konum iznini açmalısın.');
-                      return;
-                    }
-                    setOpenCreateInstantSignal((prev) => prev + 1);
-                  }}
                   onRefreshMatches={handleRefreshMatchesList}
                 />
               )}
@@ -4911,21 +4791,6 @@ export default function App() {
                   onMarkAllRead={handleMarkAllNotificationsRead}
                   onClearAllNotifications={handleClearAllNotifications}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
-                  hasActiveOwnInstant={radarInstants.some((item) => item.isMine)}
-                  onOpenCreateInstant={() => {
-                    handleRequestTabSwitch('radar');
-                    if (!isVisible) {
-                      showToast(
-                        'Görünürlüğün kapalı. Yakındakileri ve anlıkları görmek için görünürlüğünü aç.'
-                      );
-                      return;
-                    }
-                    if (radarScope !== 'turkey' && locationPermissionDenied) {
-                      showToast('Anlık paylaşmak için önce konum iznini açmalısın.');
-                      return;
-                    }
-                    setOpenCreateInstantSignal((prev) => prev + 1);
-                  }}
                   onSwipeBack={() => handleRequestTabSwitch('radar')}
                   onRefreshNotifications={handleRefreshNotificationsList}
                 />

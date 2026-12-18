@@ -29,6 +29,7 @@ import {
   type IntentId,
 } from '../types/radar';
 import { formatDisplayName } from '../services/radarService';
+import { APP_VERSION } from '../constants/appVersion';
 import {
   ABSTRACT_AVATARS,
   OFFICIAL_SOCIAL_LINKS,
@@ -1407,7 +1408,7 @@ export function ProfileScreen({
                 role="tablist"
                 aria-label="Radar'da Görmek İstediğin Kişiler"
                 data-testid="profile-radar-category-selector"
-                className="flex flex-wrap items-center gap-2"
+                className="flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar touch-pan-x pb-0.5"
               >
                 <button
                   type="button"
@@ -1415,7 +1416,7 @@ export function ProfileScreen({
                   aria-selected={intentFilter === 'all'}
                   data-testid="profile-radar-category-all"
                   onClick={() => onSelectIntentFilter('all')}
-                  className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     intentFilter === 'all'
                       ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
                       : 'border bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-300 dark:bg-white/[0.04] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
@@ -1433,7 +1434,7 @@ export function ProfileScreen({
                       aria-selected={selected}
                       data-testid={`profile-radar-category-${option.id}`}
                       onClick={() => onSelectIntentFilter(option.id)}
-                      className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                      className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
                         selected
                           ? 'bg-neon-gradient-subtle border-cyan-500/70 dark:border-[#00E5FF]/70 text-slate-900 dark:text-[#F8FAFC]'
                           : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-300 dark:bg-white/[0.04] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
@@ -1559,6 +1560,13 @@ export function ProfileScreen({
             <LogOut className="w-4 h-4 shrink-0" strokeWidth={2.1} aria-hidden="true" />
             <span>Çıkış Yap</span>
           </button>
+
+          <footer
+            data-testid="profile-app-version"
+            className="pt-1 pb-2 text-center text-[11px] font-medium text-slate-400 dark:text-[#64748B] select-none"
+          >
+            v{APP_VERSION}
+          </footer>
         </div>
       </main>
 

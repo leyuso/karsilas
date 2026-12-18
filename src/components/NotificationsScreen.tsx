@@ -9,7 +9,6 @@ import {
   Loader2,
   MessageCircle,
   MoreVertical,
-  Plus,
   Sparkles,
   Trash2,
   X,
@@ -41,8 +40,6 @@ interface NotificationsScreenProps {
   onMarkAllRead: () => void;
   onClearAllNotifications: () => void;
   onGoToRadar?: () => void;
-  hasActiveOwnInstant?: boolean;
-  onOpenCreateInstant?: () => void;
   onSwipeBack?: () => void;
   onRefreshNotifications?: () => Promise<void> | void;
 }
@@ -409,8 +406,6 @@ export function NotificationsScreen({
   onSwipeBack,
   onRefreshNotifications,
   onGoToRadar,
-  hasActiveOwnInstant = false,
-  onOpenCreateInstant,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -631,40 +626,17 @@ export function NotificationsScreen({
               Yeni tanışma istekleri ve karşılıklı eşleşmeler burada anlık olarak görünür.
             </p>
 
-            {(onGoToRadar || (!hasActiveOwnInstant && onOpenCreateInstant)) && (
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                {onGoToRadar && (
-                  <button
-                    type="button"
-                    data-testid="notifications-return-radar-btn"
-                    onClick={onGoToRadar}
-                    className="min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white text-xs font-bold shadow-none cursor-pointer transition-all"
-                  >
-                    Radara Dön
-                  </button>
-                )}
-
-                {!hasActiveOwnInstant && onOpenCreateInstant && (
-                  <button
-                    type="button"
-                    data-testid="notifications-empty-share-instant-btn"
-                    onClick={onOpenCreateInstant}
-                    className="min-h-[44px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200 dark:border-white/15 text-slate-800 dark:text-[#F8FAFC] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.4} aria-hidden="true" />
-                    <span>Anlık Paylaş</span>
-                  </button>
-                )}
+            {onGoToRadar && (
+              <div className="mt-5 flex items-center justify-center">
+                <button
+                  type="button"
+                  data-testid="notifications-return-radar-btn"
+                  onClick={onGoToRadar}
+                  className="min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white text-xs font-bold shadow-none cursor-pointer transition-all"
+                >
+                  Radara Dön
+                </button>
               </div>
-            )}
-
-            {!hasActiveOwnInstant && onOpenCreateInstant && (
-              <p
-                data-testid="notifications-empty-instant-hint"
-                className="mt-3 text-[11.5px] font-medium text-slate-500 dark:text-[#94A3B8]"
-              >
-                Anlık paylaşanlar daha hızlı eşleşiyor.
-              </p>
             )}
           </div>
         ) : (

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  PWA_RESUME_STALE_REFRESH_MS,
   REALTIME_BACKOFF_DELAYS_MS,
   REALTIME_MAX_RETRIES,
   RESUME_RESYNC_THROTTLE_MS,
   getNextRealtimeRetryDelayMs,
   hasUnreadPartnerMessages,
   isRealtimeChannelFailureStatus,
+  shouldRefreshOnResume,
   shouldRunWakeResync,
   shouldScheduleChannelRetry,
 } from './realtimeRecoveryLogic';
@@ -144,5 +146,14 @@ describe('realtimeRecoveryLogic', () => {
       ),
       true
     );
+  });
+
+  it('refreshes stale match data on PWA resume only after 60s threshold', () => {
+    const baseNow = 1_700_000_120_000;
+    assert.equal(PWA_RESUME_STALE_REFRESH_MS, 60_000);
+    assert.equal(shouldRefreshOnResume(baseNow - 30_000, baseNow), false);
+    assert.equal(shouldRefreshOnResume(baseNow - 60_000, baseNow), false);
+    assert.equal(shouldRefreshOnResume(baseNow - 60_001, baseNow), true);
+    assert.equal(shouldRefreshOnResume(0, baseNow), true);
   });
 });

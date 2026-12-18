@@ -9,8 +9,23 @@ import type { ChatMessage } from '../types/radar';
  */
 
 export const RESUME_RESYNC_THROTTLE_MS = 5_000;
+export const PWA_RESUME_STALE_REFRESH_MS = 60_000;
 export const REALTIME_BACKOFF_DELAYS_MS = [2_000, 5_000, 15_000] as const;
 export const REALTIME_MAX_RETRIES = REALTIME_BACKOFF_DELAYS_MS.length;
+
+/**
+ * Returns true if the last data fetch is older than `staleThresholdMs` (default 60s),
+ * preventing excessive network calls when switching tabs rapidly while ensuring fresh
+ * state after returning from background.
+ */
+export function shouldRefreshOnResume(
+  lastFetchedAtMs: number,
+  nowMs: number = Date.now(),
+  staleThresholdMs: number = PWA_RESUME_STALE_REFRESH_MS
+): boolean {
+  if (!Number.isFinite(lastFetchedAtMs) || lastFetchedAtMs <= 0) return true;
+  return nowMs - lastFetchedAtMs > staleThresholdMs;
+}
 
 export function shouldRunWakeResync(params: {
   lastResyncAtMs: number | null | undefined;

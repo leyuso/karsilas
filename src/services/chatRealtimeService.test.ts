@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ChatMessage } from '../types/radar';
 import {
-  CHAT_SILENT_POLL_INTERVAL_MS,
+  CHAT_REALTIME_FALLBACK_POLL_MS,
+  applyRealtimeMessageToMatchesIfChanged,
+  isChatRealtimeSubscribedStatus,
   mergeChatMessages,
   mergeMatchesPreservingMessages,
   mergeMatchesPreservingMessagesIfChanged,
   mergeRealtimeMessageRow,
   reconcileOptimisticMessage,
+  shouldRunChatPollingFallback,
   shouldRunSilentChatRefresh,
 } from './chatRealtimeService';
 
@@ -217,45 +220,70 @@ test('mergeRealtimeMessageRow merges edited text, pinned toggle, and soft-delete
   assert.equal(afterDelete[0].isPinned, false);
 });
 
-test('shouldRunSilentChatRefresh enforces auth, visibility, online, and in-flight lock', () => {
-  assert.equal(CHAT_SILENT_POLL_INTERVAL_MS, 1000);
+test('shouldRunChatPollingFallback enforces 15000ms cadence and runs only when visible, online, and realtime disconnected', () => {
+  assert.equal(CHAT_REALTIME_FALLBACK_POLL_MS, 15_000);
+  assert.equal(isChatRealtimeSubscribedStatus('SUBSCRIBED'), true);
+  assert.equal(isChatRealtimeSubscribedStatus('CHANNEL_ERROR'), false);
+  assert.equal(isChatRealtimeSubscribedStatus('TIMED_OUT'), false);
+  assert.equal(isChatRealtimeSubscribedStatus('CLOSED'), false);
+
+  // Connected Realtime -> fallback polling MUST stay off
   assert.equal(
-    shouldRunSilentChatRefresh({
+    shouldRunChatPollingFallback({
       isAuthenticated: true,
       userId: 'u-1',
       isHidden: false,
       isOnline: true,
       isFetching: false,
+      isRealtimeConnected: true,
+    }),
+    false
+  );
+
+  // Disconnected Realtime + visible + online + idle -> fallback polling runs
+  assert.equal(
+    shouldRunChatPollingFallback({
+      isAuthenticated: true,
+      userId: 'u-1',
+      isHidden: false,
+      isOnline: true,
+      isFetching: false,
+      isRealtimeConnected: false,
     }),
     true
   );
+
+  // Hidden / offline / in-flight / unauthenticated -> never runs even when disconnected
   assert.equal(
-    shouldRunSilentChatRefresh({
+    shouldRunChatPollingFallback({
       isAuthenticated: true,
       userId: 'u-1',
       isHidden: true,
       isOnline: true,
       isFetching: false,
+      isRealtimeConnected: false,
     }),
     false
   );
   assert.equal(
-    shouldRunSilentChatRefresh({
+    shouldRunChatPollingFallback({
       isAuthenticated: true,
       userId: 'u-1',
       isHidden: false,
       isOnline: false,
       isFetching: false,
+      isRealtimeConnected: false,
     }),
     false
   );
   assert.equal(
-    shouldRunSilentChatRefresh({
+    shouldRunChatPollingFallback({
       isAuthenticated: true,
       userId: 'u-1',
       isHidden: false,
       isOnline: true,
       isFetching: true,
+      isRealtimeConnected: false,
     }),
     false
   );
@@ -269,6 +297,65 @@ test('shouldRunSilentChatRefresh enforces auth, visibility, online, and in-fligh
     }),
     false
   );
+});
+
+test('applyRealtimeMessageToMatchesIfChanged updates unread state via Realtime while preserving referential stability on duplicates', () => {
+  const prev = [
+    {
+      id: 'match-1',
+      displayName: 'Deneme',
+      unreadCount: 0,
+      messages: [msg({ id: 'm1', senderId: 'peer-1', text: 'Selam', createdAt: 1000, isRead: true, readAt: '2026-12-18T10:00:00Z' })],
+    },
+    {
+      id: 'match-2',
+      displayName: 'Emre',
+      unreadCount: 0,
+      messages: [msg({ id: 'm2', senderId: 'peer-2', text: 'Naber', createdAt: 2000, isRead: false })],
+    },
+  ];
+
+  // Duplicate Realtime event -> exact same array reference, changed=false
+  const dupRes = applyRealtimeMessageToMatchesIfChanged(
+    prev,
+    'match-2',
+    msg({ id: 'm2', senderId: 'peer-2', text: 'Naber', createdAt: 2000, isRead: false })
+  );
+  assert.equal(dupRes.matched, true);
+  assert.equal(dupRes.changed, false);
+  assert.equal(dupRes.matches, prev);
+
+  // New incoming unread message on match-2 -> updates only match-2, preserves match-1 reference
+  const insertRes = applyRealtimeMessageToMatchesIfChanged(
+    prev,
+    'match-2',
+    msg({ id: 'm3', senderId: 'peer-2', text: 'Kahve?', createdAt: 3000, isRead: false })
+  );
+  assert.equal(insertRes.matched, true);
+  assert.equal(insertRes.changed, true);
+  assert.notEqual(insertRes.matches, prev);
+  assert.equal(insertRes.matches[0], prev[0]);
+  assert.equal(insertRes.matches[1].messages.length, 2);
+
+  // Realtime UPDATE marking m3 read from another device -> updates read flag cleanly
+  const readRes = applyRealtimeMessageToMatchesIfChanged(
+    insertRes.matches,
+    'match-2',
+    msg({ id: 'm3', senderId: 'peer-2', text: 'Kahve?', createdAt: 3000, isRead: true, readAt: '2026-12-18T10:05:00Z' })
+  );
+  assert.equal(readRes.matched, true);
+  assert.equal(readRes.changed, true);
+  assert.equal(readRes.matches[1].messages[1].isRead, true);
+
+  // Unknown matchId -> matched=false, exact same array reference
+  const unknownRes = applyRealtimeMessageToMatchesIfChanged(
+    prev,
+    'match-unknown',
+    msg({ id: 'm9', senderId: 'peer-9', text: 'Merhaba', createdAt: 9000, isRead: false })
+  );
+  assert.equal(unknownRes.matched, false);
+  assert.equal(unknownRes.changed, false);
+  assert.equal(unknownRes.matches, prev);
 });
 
 test('mergeMatchesPreservingMessagesIfChanged returns identical reference when nothing changed and updates when unread/messages change', () => {

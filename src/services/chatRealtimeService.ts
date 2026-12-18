@@ -306,7 +306,7 @@ export function hasUnreadIncomingMessages(
   );
 }
 
-export const CHAT_SILENT_POLL_INTERVAL_MS = 1000;
+export const CHAT_REALTIME_FALLBACK_POLL_MS = 15_000;
 
 export interface SilentChatRefreshGateInput {
   isAuthenticated: boolean;
@@ -316,9 +316,13 @@ export interface SilentChatRefreshGateInput {
   isFetching: boolean;
 }
 
+export interface ChatPollingFallbackGateInput extends SilentChatRefreshGateInput {
+  isRealtimeConnected: boolean;
+}
+
 /**
- * Pure guard for the 1s silent chat/unread background refresh.
- * Ensures polling pauses while hidden/offline/logged-out and never overlaps in-flight requests.
+ * Pure guard for immediate silent chat/unread refreshes (visibilitychange, focus, read/open).
+ * Ensures refreshes skip while hidden/offline/logged-out and never overlap in-flight requests.
  */
 export function shouldRunSilentChatRefresh(input: SilentChatRefreshGateInput): boolean {
   return (
@@ -328,6 +332,22 @@ export function shouldRunSilentChatRefresh(input: SilentChatRefreshGateInput): b
     input.isOnline &&
     !input.isFetching
   );
+}
+
+/**
+ * Returns true strictly when a Supabase Realtime channel status indicates an active subscription.
+ */
+export function isChatRealtimeSubscribedStatus(status: string): boolean {
+  return status === 'SUBSCRIBED';
+}
+
+/**
+ * Pure guard for the 15000ms polling fallback.
+ * Runs ONLY when authenticated, online, page visible, not already fetching,
+ * AND Supabase Realtime is currently disconnected.
+ */
+export function shouldRunChatPollingFallback(input: ChatPollingFallbackGateInput): boolean {
+  return !input.isRealtimeConnected && shouldRunSilentChatRefresh(input);
 }
 
 function areSingleMessagesEquivalent(a: ChatMessage, b: ChatMessage): boolean {
@@ -403,8 +423,7 @@ function areMatchRowsEquivalent<T extends ComparableMatchRow>(a: T, b: T): boole
  * Lossless merge of refreshed Supabase matches that preserves referential stability:
  * - Reuses existing match references when an individual row has not changed.
  * - Returns the exact `prevMatches` array reference when nothing changed at all,
- *   preventing unnecessary React re-renders, scroll jumps, or focus disruption
- *   during 1s silent background refreshes.
+ *   preventing unnecessary React re-renders, scroll jumps, or focus disruption.
  */
 export function mergeMatchesPreservingMessagesIfChanged<T extends ComparableMatchRow>(
   prevMatches: readonly T[],
@@ -428,4 +447,35 @@ export function mergeMatchesPreservingMessagesIfChanged<T extends ComparableMatc
 
   return anyChanged ? stabilized : (prevMatches as T[]);
 }
+
+/**
+ * Applies a Realtime `public.messages` INSERT/UPDATE row to the matching thread in `prevMatches`.
+ * - Preserves exact array and row references when the event is a no-op/duplicate.
+ * - Reports whether the target `matchId` existed locally so callers can fall back to a
+ *   silent match-list fetch if a message arrived before a newly created match row.
+ */
+export function applyRealtimeMessageToMatchesIfChanged<T extends ComparableMatchRow>(
+  prevMatches: readonly T[],
+  matchId: string,
+  incoming: ChatMessage
+): { matches: T[]; matched: boolean; changed: boolean } {
+  const targetIndex = prevMatches.findIndex((m) => m.id === matchId);
+  if (targetIndex === -1) {
+    return { matches: prevMatches as T[], matched: false, changed: false };
+  }
+
+  const target = prevMatches[targetIndex];
+  const nextMessages = mergeRealtimeMessageRow(target.messages, incoming);
+  if (areMessageArraysEquivalent(target.messages, nextMessages)) {
+    return { matches: prevMatches as T[], matched: true, changed: false };
+  }
+
+  const nextMatches = [...prevMatches];
+  nextMatches[targetIndex] = {
+    ...target,
+    messages: nextMessages,
+  };
+  return { matches: nextMatches, matched: true, changed: true };
+}
+
 

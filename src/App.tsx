@@ -145,19 +145,22 @@ import {
   shouldScheduleChannelRetry,
 } from './utils/realtimeRecoveryLogic';
 import {
-  CHAT_SILENT_POLL_INTERVAL_MS,
+  CHAT_REALTIME_FALLBACK_POLL_MS,
   GLOBAL_PRESENCE_CHANNEL_NAME,
   PRESENCE_DB_HEARTBEAT_INTERVAL_MS,
   TYPING_BROADCAST_THROTTLE_MS,
   TYPING_INACTIVITY_STOP_MS,
   TYPING_PARTNER_STALE_MS,
+  applyRealtimeMessageToMatchesIfChanged,
   extractOnlineUserIdsFromPresenceState,
+  isChatRealtimeSubscribedStatus,
   markIncomingMessagesReadLocally,
   mergeChatMessages,
   mergeMatchesPreservingMessages,
   mergeMatchesPreservingMessagesIfChanged,
   mergeRealtimeMessageRow,
   reconcileOptimisticMessage,
+  shouldRunChatPollingFallback,
   shouldRunSilentChatRefresh,
 } from './services/chatRealtimeService';
 import {
@@ -435,6 +438,9 @@ export default function App() {
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
   const [partnerTypingByMatch, setPartnerTypingByMatch] = useState<Record<string, boolean>>({});
   const [realtimeReconnectKey, setRealtimeReconnectKey] = useState<number>(0);
+  const [isChatRealtimeConnected, setIsChatRealtimeConnected] = useState<boolean>(false);
+  const isChatRealtimeConnectedRef = useRef<boolean>(false);
+  const hasChatRealtimeSubscribedOnceRef = useRef<boolean>(false);
   const realtimeRetryCountRef = useRef<number>(0);
   const realtimeRetryTimerRef = useRef<number | null>(null);
   const profileEditDirtyRef = useRef<boolean>(false);
@@ -2704,7 +2710,12 @@ export default function App() {
 
   // 5. Supabase Realtime Subscriptions (`radar-profiles-live` + `matches` + `messages` + `notifications`)
   useEffect(() => {
-    if (!isAuthenticated || !authSession?.userId) return;
+    if (!isAuthenticated || !authSession?.userId) {
+      hasChatRealtimeSubscribedOnceRef.current = false;
+      isChatRealtimeConnectedRef.current = false;
+      setIsChatRealtimeConnected(false);
+      return;
+    }
     const currentUid = toSupabaseUuid(authSession.userId);
     if (!currentUid) return;
 
@@ -2997,14 +3008,116 @@ export default function App() {
       }
     );
 
+    // Global Real-Time Messages subscription (`public.messages` INSERT/UPDATE across all matches)
+    // Primary driver for bottom-nav "Sohbet" & per-thread unread counts without polling.
+    const handleGlobalRealtimeMessageEvent = (
+      payload: { new?: Record<string, unknown> },
+      eventType: 'INSERT' | 'UPDATE'
+    ) => {
+      const row = payload.new as
+        | {
+            id?: string;
+            match_id?: string;
+            sender_id?: string;
+            body?: string | null;
+            image_url?: string | null;
+            reply_to_id?: string | null;
+            created_at?: string;
+            delivered_at?: string | null;
+            is_read?: boolean | null;
+            read_at?: string | null;
+            edited_at?: string | null;
+            is_deleted?: boolean | null;
+            is_pinned?: boolean | null;
+          }
+        | undefined;
+      if (!row?.id || !row.match_id) return;
+
+      const isDeleted = Boolean(row.is_deleted);
+      const body = isDeleted ? '' : String(row.body ?? '');
+      const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
+      const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
+      const scamScan =
+        !isDeleted && body ? detectScamOrOffPlatformContent(body) : { detected: false };
+
+      const incoming: ChatMessage = {
+        id: String(row.id),
+        senderId: String(row.sender_id ?? ''),
+        text: body,
+        imageUrl: null,
+        replyToId: row.reply_to_id ? String(row.reply_to_id) : null,
+        createdAt: safeCreatedAt,
+        deliveredAt:
+          row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
+        isRead: Boolean(row.is_read || row.read_at),
+        readAt: row.read_at ?? null,
+        editedAt: row.edited_at ?? null,
+        isDeleted,
+        isPinned: isDeleted ? false : Boolean(row.is_pinned),
+        scamWarningTriggered: scamScan.detected,
+      };
+
+      const localMatchExists = matchesRef.current.some((m) => m.id === row.match_id);
+      if (!localMatchExists) {
+        if (eventType === 'INSERT') {
+          void handleRefreshMatchesListRef.current();
+        }
+        return;
+      }
+
+      setMatches((prev) => {
+        const applied = applyRealtimeMessageToMatchesIfChanged(prev, row.match_id!, incoming);
+        return applied.matches;
+      });
+
+      if (
+        eventType === 'INSERT' &&
+        row.sender_id &&
+        row.sender_id !== currentUid &&
+        activeTabRef.current === 'chat' &&
+        activeMatchIdRef.current === row.match_id &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible')
+      ) {
+        markMatchIncomingMessagesReadRef.current(row.match_id);
+      }
+    };
+
+    channel.on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'messages' },
+      (payload) => handleGlobalRealtimeMessageEvent(payload, 'INSERT')
+    );
+
+    channel.on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'messages' },
+      (payload) => handleGlobalRealtimeMessageEvent(payload, 'UPDATE')
+    );
+
     channel.subscribe((status) => {
+      if (cancelled) return;
+      const connected = isChatRealtimeSubscribedStatus(status);
+      const wasConnected = isChatRealtimeConnectedRef.current;
+      isChatRealtimeConnectedRef.current = connected;
+      setIsChatRealtimeConnected(connected);
+
+      if (connected) {
+        if (!wasConnected && hasChatRealtimeSubscribedOnceRef.current) {
+          void handleRefreshMatchesListRef.current();
+        }
+        hasChatRealtimeSubscribedOnceRef.current = true;
+      }
+
       scheduleRealtimeRecovery(status, () => cancelled);
     });
 
     return () => {
       cancelled = true;
+      isChatRealtimeConnectedRef.current = false;
+      setIsChatRealtimeConnected(false);
       if (realtimeRefreshTimerRef.current) {
         window.clearTimeout(realtimeRefreshTimerRef.current);
+        realtimeRefreshTimerRef.current = null;
       }
       void supabase.removeChannel(radarProfilesChannel);
       void supabase.removeChannel(channel);
@@ -3401,15 +3514,13 @@ export default function App() {
 
   handleRefreshMatchesListRef.current = handleRefreshMatchesList;
 
-  // Silent 1s background refresh for chat list & bottom-nav "Sohbet" unread badge:
-  // - Reuses the exact existing pull-to-refresh query (`handleRefreshMatchesList`)
-  // - Pauses while document is hidden or offline, never overlaps in-flight fetches
-  // - Equality-guarded state updates prevent unnecessary re-renders, scroll jumps, or focus loss
+  // Immediate silent chat/unread sync on visibilitychange, window focus, and network reconnect.
+  // Primary unread sync runs over Supabase Realtime (`karsilas-live`), with listeners cleaned up on unmount.
   useEffect(() => {
     if (!isAuthenticated || !authSession?.userId) return;
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-    const triggerSilentChatRefresh = () => {
+    const triggerImmediateChatSync = () => {
       const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
       if (
         !shouldRunSilentChatRefresh({
@@ -3425,31 +3536,62 @@ export default function App() {
       void handleRefreshMatchesListRef.current();
     };
 
-    const intervalId = window.setInterval(triggerSilentChatRefresh, CHAT_SILENT_POLL_INTERVAL_MS);
-
     const handleVisibilityChange = () => {
       if (!document.hidden) {
-        triggerSilentChatRefresh();
+        triggerImmediateChatSync();
       }
     };
     const handleWindowFocus = () => {
-      triggerSilentChatRefresh();
+      triggerImmediateChatSync();
     };
     const handleOnline = () => {
-      triggerSilentChatRefresh();
+      triggerImmediateChatSync();
+    };
+    const handleOffline = () => {
+      isChatRealtimeConnectedRef.current = false;
+      setIsChatRealtimeConnected(false);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     return () => {
-      window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, [isAuthenticated, authSession?.userId]);
+
+  // 15000ms polling fallback ONLY when authenticated, page is visible, and Realtime is disconnected.
+  // No interval timer is allocated while Supabase Realtime is connected; cleaned up on reconnect/unmount.
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId || isChatRealtimeConnected) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const intervalId = window.setInterval(() => {
+      const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+      if (
+        !shouldRunChatPollingFallback({
+          isAuthenticated: true,
+          userId: uid,
+          isHidden: document.hidden,
+          isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+          isRealtimeConnected: isChatRealtimeConnectedRef.current,
+          isFetching: isFetchingMatchesRef.current,
+        })
+      ) {
+        return;
+      }
+      void handleRefreshMatchesListRef.current();
+    }, CHAT_REALTIME_FALLBACK_POLL_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isAuthenticated, authSession?.userId, isChatRealtimeConnected]);
 
   const handleRefreshNotificationsList = useCallback(async () => {
     if (!isAuthenticated) return;

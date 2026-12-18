@@ -162,6 +162,10 @@ import {
   type ChatReportReasonId,
 } from './services/chatSafetyService';
 import {
+  formatChatUnreadBadgeCount,
+  resolveChatListUnreadCount,
+} from './services/chatV2Service';
+import {
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   RADAR_POLL_INTERVAL_MS,
   normalizeProfileGender,
@@ -3091,10 +3095,13 @@ export default function App() {
     return discoveryQueue.some((p) => p.gender && p.gender !== preferredOpposite);
   }, [discoveryQueue, user.gender]);
 
-  const totalUnreadCount = useMemo(
-    () => matches.reduce((sum, match) => sum + match.unreadCount, 0),
-    [matches]
-  );
+  const totalUnreadCount = useMemo(() => {
+    const activeUid = authSession?.userId || user.id;
+    return matches.reduce(
+      (sum, match) => sum + resolveChatListUnreadCount(match, activeUid),
+      0
+    );
+  }, [matches, authSession?.userId, user.id]);
 
   const unreadNotificationsCount = useMemo(
     () => computeUnreadNotificationCount(notifications),
@@ -4894,7 +4901,7 @@ export default function App() {
                       title={label}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => handleRequestTabSwitch(id)}
-                      className={`relative min-h-[48px] w-full rounded-xl flex items-center justify-center transition-all active:scale-95 cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 dark:focus-visible:ring-[#00E5FF]/80 ${
+                      className={`relative min-h-[48px] w-full rounded-xl flex items-center justify-center transition-all active:scale-95 cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 dark:focus-visible:ring-[#00E5FF]/80 ${
                         active
                           ? 'text-slate-950 dark:text-[#F8FAFC]'
                           : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
@@ -4922,7 +4929,7 @@ export default function App() {
                         ) : (
                           Icon && (
                             <Icon
-                              className="w-[26px] h-[26px] shrink-0"
+                              className="w-[26px] h-[26px] shrink-0 pointer-events-none"
                               strokeWidth={active ? 2.4 : 1.85}
                               aria-hidden="true"
                             />
@@ -4932,17 +4939,19 @@ export default function App() {
                         {id === 'chat' && totalUnreadCount > 0 && (
                           <span
                             data-testid="nav-badge-chat"
-                            className="absolute -top-0.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0b0d17]"
+                            aria-hidden="true"
+                            className="pointer-events-none select-none absolute -top-0.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0b0d17]"
                           >
-                            {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                            {formatChatUnreadBadgeCount(totalUnreadCount)}
                           </span>
                         )}
                         {id === 'notifications' && unreadNotificationsCount > 0 && (
                           <span
                             data-testid="nav-badge-notifications"
-                            className="absolute -top-0.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0b0d17]"
+                            aria-hidden="true"
+                            className="pointer-events-none select-none absolute -top-0.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#EC4899] text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-white dark:ring-[#0b0d17]"
                           >
-                            {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                            {formatChatUnreadBadgeCount(unreadNotificationsCount)}
                           </span>
                         )}
                       </div>

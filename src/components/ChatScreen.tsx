@@ -790,7 +790,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           }}
           className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
         >
-          <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200/80 dark:border-white/12">
+          <div className="w-12 h-12 rounded-full overflow-hidden shrink-0 bg-slate-100 dark:bg-[#101426] border border-slate-200/80 dark:border-white/12">
             <UserAvatar
               src={match.avatarSrc}
               avatarId={match.peerAvatarId}
@@ -798,15 +798,9 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               alt={peerDisplayName}
               loading="lazy"
               decoding="async"
+              className="w-full h-full object-cover"
             />
           </div>
-          {partnerOnline && (
-            <span
-              data-testid={`chat-list-online-dot-${match.id}`}
-              aria-label="Çevrimiçi"
-              className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0b0d17]"
-            />
-          )}
         </button>
 
         <button
@@ -875,11 +869,12 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           </div>
         </button>
 
-        {/* Circular delete icon button with balanced hit target & stopPropagation */}
+        {/* Circular delete icon button with balanced hit target & preventDefault + stopPropagation */}
         <button
           type="button"
           data-testid={`chat-list-delete-btn-${match.id}`}
           onClick={(e) => {
+            e.preventDefault();
             e.stopPropagation();
             onRequestDelete(match);
           }}
@@ -1896,9 +1891,9 @@ export function ChatScreen({
                 onSelectMatch(null);
               }}
               aria-label="Sohbet listesine dön"
-              className="w-9 h-9 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
-              <ChevronLeft className="w-5 h-5 -ml-0.5" strokeWidth={2.3} />
+              <ChevronLeft className="w-5 h-5 -ml-0.5 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
             </button>
 
             <button
@@ -1908,29 +1903,25 @@ export function ChatScreen({
               onClick={() =>
                 openPeerProfileModal(activeMatch, activeDisplayName, activePartnerOnline)
               }
-              className="flex items-center gap-2 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 -ml-1 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="flex items-center gap-2.5 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 -ml-1 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
-              <div className="relative shrink-0">
-                <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200/90 dark:border-white/15 ring-1 ring-white/80 dark:ring-white/10">
-                  <UserAvatar
-                    src={activeMatch.avatarSrc}
-                    avatarId={activeMatch.peerAvatarId}
-                    gender={activeMatch.peerGender}
-                    alt={activeDisplayName}
-                  />
-                </div>
-                {activePartnerOnline && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-[#0B1020]"
-                  />
-                )}
+              <div
+                data-testid="active-chat-header-avatar"
+                className="w-11 h-11 rounded-full overflow-hidden shrink-0 bg-slate-100 dark:bg-[#101426] border border-slate-200/90 dark:border-white/15 ring-1 ring-white/80 dark:ring-white/10"
+              >
+                <UserAvatar
+                  src={activeMatch.avatarSrc}
+                  avatarId={activeMatch.peerAvatarId}
+                  gender={activeMatch.peerGender}
+                  alt={activeDisplayName}
+                  className="w-full h-full object-cover"
+                />
               </div>
 
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 flex flex-col justify-center gap-[1px]">
                 <h1
                   data-testid="active-chat-peer-name"
-                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate leading-tight"
+                  className="text-[14.5px] font-bold text-slate-900 dark:text-[#F8FAFC] truncate leading-[1.15]"
                 >
                   {activeDisplayName}
                 </h1>
@@ -1940,7 +1931,7 @@ export function ChatScreen({
                   <p
                     data-testid="chat-partner-status"
                     data-status="typing"
-                    className="text-[11px] font-semibold text-cyan-600 dark:text-[#00E5FF] leading-tight mt-0.5 truncate"
+                    className="text-[11px] font-semibold text-cyan-600 dark:text-[#00E5FF] leading-[1.15] truncate"
                   >
                     Yazıyor...
                   </p>
@@ -1948,9 +1939,13 @@ export function ChatScreen({
                   <p
                     data-testid="chat-partner-status"
                     data-status="online"
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-[1.15]"
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span
+                      data-testid="chat-partner-online-dot"
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                    />
                     <span>Çevrimiçi</span>
                   </p>
                 ) : null}

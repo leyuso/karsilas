@@ -1275,19 +1275,14 @@ export function RadarScreen({
                       </span>
                     </div>
 
-                    {topCard.liveNote?.trim() && (
-                      <div
+                    {topCard.liveNote?.trim() ? (
+                      <p
                         data-testid="radar-card-bio"
-                        className="flex items-start gap-1.5 pt-0.5 text-[12.5px] sm:text-[13px] text-white/95 leading-snug"
+                        className="text-[12.5px] sm:text-[13px] text-white/95 leading-snug min-w-0 break-words whitespace-pre-line"
                       >
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-white/15 border border-white/20 text-[10px] font-bold uppercase tracking-wide text-[#00E5FF] shrink-0 mt-0.5">
-                          Anlık
-                        </span>
-                        <p className="min-w-0 break-words whitespace-pre-line">
-                          {topCard.liveNote.trim()}
-                        </p>
-                      </div>
-                    )}
+                        {topCard.liveNote.trim()}
+                      </p>
+                    ) : null}
                   </div>
 
                   {/* Balanced 3-Button Action Row: Geri Al (Left) — Tanışmak İstiyorum (Center) — Geç (Right) */}
@@ -1306,14 +1301,14 @@ export function RadarScreen({
                       }}
                       aria-label="Geri Al"
                       title="Geri Al"
-                      className={`w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl border shadow-none whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                      className={`w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl border shadow-none whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
                         canRewind && !actionBusy
                           ? 'bg-[#0b0d17]/85 hover:bg-[#161C34] active:scale-[0.97] border-white/20 text-[#F8FAFC] cursor-pointer'
                           : 'bg-[#0b0d17]/60 border-white/12 text-white/70 opacity-40 cursor-not-allowed'
                       }`}
                     >
                       <RotateCcw
-                        className={`w-3.5 h-3.5 shrink-0 ${
+                        className={`w-3.5 h-3.5 shrink-0 pointer-events-none ${
                           canRewind ? 'text-[#00E5FF]' : 'text-white/70'
                         }`}
                         strokeWidth={2.3}
@@ -1332,9 +1327,9 @@ export function RadarScreen({
                         triggerCardExit('right');
                       }}
                       aria-label={`${topDisplayName} ile tanışmak istiyorum`}
-                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 disabled:opacity-75 disabled:cursor-wait"
+                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 disabled:opacity-75 disabled:cursor-wait"
                     >
-                      <Hand className="w-4 h-4 shrink-0" strokeWidth={2.3} aria-hidden="true" />
+                      <Hand className="w-4 h-4 shrink-0 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
                       <span className="truncate">Tanışmak İstiyorum</span>
                     </button>
 
@@ -1349,9 +1344,9 @@ export function RadarScreen({
                       }}
                       aria-label={`${topDisplayName} profilini geç`}
                       title="Geç"
-                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#DC2626] hover:bg-[#B91C1C] active:scale-[0.97] border border-red-300/40 shadow-[0_2px_10px_rgba(220,38,38,0.42)] text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/95 disabled:opacity-60 disabled:cursor-wait"
+                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#DC2626] hover:bg-[#B91C1C] active:scale-[0.97] border border-red-300/40 shadow-[0_2px_10px_rgba(220,38,38,0.42)] text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/95 disabled:opacity-60 disabled:cursor-wait"
                     >
-                      <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                      <X className="w-3.5 h-3.5 shrink-0 pointer-events-none" strokeWidth={2.5} aria-hidden="true" />
                       <span className="text-[10px] font-bold leading-none">Geç</span>
                     </button>
                   </div>

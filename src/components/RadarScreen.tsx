@@ -4,14 +4,17 @@ import {
   type PointerEvent,
   type TouchEvent,
   useEffect,
+  useId,
   useRef,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BellOff,
+  Briefcase,
   Flag,
   Hand,
+  History,
   Loader2,
   MapPin,
   MapPinOff,
@@ -38,7 +41,12 @@ import {
 } from '../services/cardSwipePhysics';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
-import { resolveRadarCardScopeLocationLabel } from '../utils/radarCardHelpers';
+import {
+  resolveRadarCardScopeLocationLabel,
+  resolveRadarGenderBadgeMeta,
+  type RadarGenderBadgeMeta,
+} from '../utils/radarCardHelpers';
+import { IntentIcon } from './IntentIcon';
 import { UserAvatar } from './UserAvatar';
 import {
   extractFirstPhotoSrc,
@@ -109,14 +117,14 @@ const RadarCardMedia = memo(function RadarCardMedia({
     <div
       data-testid="radar-card-avatar-fallback"
       data-avatar-kind="preset"
-      className="relative w-full h-full flex items-center justify-center pb-14 bg-gradient-to-br from-slate-200 via-cyan-50/90 to-indigo-100/90 dark:from-[#0C1226] dark:via-[#121B38] dark:to-[#1B1130] overflow-hidden select-none"
+      className="relative w-full h-full flex items-center justify-center pb-32 bg-gradient-to-br from-slate-200 via-cyan-50/90 to-indigo-100/90 dark:from-[#0C1226] dark:via-[#121B38] dark:to-[#1B1130] overflow-hidden select-none"
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-[42%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full blur-3xl opacity-45 dark:opacity-35 bg-[radial-gradient(circle,_rgba(0,229,255,0.42)_0%,_rgba(139,92,246,0.28)_55%,_transparent_75%)]"
+        className="pointer-events-none absolute top-[30%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full blur-3xl opacity-45 dark:opacity-35 bg-[radial-gradient(circle,_rgba(0,229,255,0.42)_0%,_rgba(139,92,246,0.28)_55%,_transparent_75%)]"
       />
-      <div className="relative w-44 h-44 sm:w-52 sm:h-52 rounded-[36px] p-1.5 bg-white/75 dark:bg-white/[0.08] border border-slate-300/80 dark:border-white/15 shadow-lg shadow-slate-900/10 dark:shadow-black/45">
-        <div className="w-full h-full rounded-[30px] overflow-hidden bg-[#0A1320]">
+      <div className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-[34px] p-1.5 bg-white/75 dark:bg-white/[0.08] border border-slate-300/80 dark:border-white/15 shadow-lg shadow-slate-900/10 dark:shadow-black/45">
+        <div className="w-full h-full rounded-[28px] overflow-hidden bg-[#0A1320]">
           <UserAvatar
             src={visual.src}
             avatarId={avatarId}
@@ -130,6 +138,116 @@ const RadarCardMedia = memo(function RadarCardMedia({
         </div>
       </div>
     </div>
+  );
+});
+
+const RadarGenderBadge = memo(function RadarGenderBadge({
+  meta,
+}: {
+  meta: RadarGenderBadgeMeta;
+}) {
+  const gradientId = useId();
+
+  if (meta.variant === 'male') {
+    return (
+      <span
+        role="img"
+        aria-label={meta.ariaLabel}
+        title={meta.ariaLabel}
+        data-testid="radar-card-gender-badge"
+        data-gender="male"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-sky-500/20 border border-sky-400/45 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.28)]"
+      >
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="14" r="5" />
+          <path d="M13.8 10.2L19 5" />
+          <path d="M14.5 5H19v4.5" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (meta.variant === 'female') {
+    return (
+      <span
+        role="img"
+        aria-label={meta.ariaLabel}
+        title={meta.ariaLabel}
+        data-testid="radar-card-gender-badge"
+        data-gender="female"
+        className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-pink-500/20 border border-pink-400/45 text-[#EC4899] dark:text-pink-400 shadow-[0_0_10px_rgba(236,72,153,0.3)]"
+      >
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2.3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="9" r="5" />
+          <path d="M12 14v7" />
+          <path d="M9 18h6" />
+        </svg>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      role="img"
+      aria-label={meta.ariaLabel}
+      title={meta.ariaLabel}
+      data-testid="radar-card-gender-badge"
+      data-gender="pride"
+      className="w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 bg-[#0b0d17]/75 border border-white/25 shadow-[0_0_10px_rgba(168,85,247,0.3)]"
+    >
+      <svg
+        className="w-4 h-4"
+        viewBox="0 0 24 24"
+        fill="none"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0%" y1="50%" x2="100%" y2="50%">
+            <stop offset="0%" stopColor="#EF4444" />
+            <stop offset="25%" stopColor="#F59E0B" />
+            <stop offset="50%" stopColor="#10B981" />
+            <stop offset="75%" stopColor="#3B82F6" />
+            <stop offset="100%" stopColor="#A855F7" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M3.5 16.5a8.5 8.5 0 0 1 17 0"
+          stroke={`url(#${gradientId})`}
+          strokeWidth={2.4}
+        />
+        <path
+          d="M6.8 16.5a5.2 5.2 0 0 1 10.4 0"
+          stroke={`url(#${gradientId})`}
+          strokeWidth={2.2}
+          strokeOpacity={0.9}
+        />
+        <path
+          d="M10 16.5a2 2 0 0 1 4 0"
+          stroke={`url(#${gradientId})`}
+          strokeWidth={2}
+          strokeOpacity={0.85}
+        />
+      </svg>
+    </span>
   );
 });
 
@@ -541,6 +659,7 @@ export function RadarScreen({
         radarScope
       )
     : null;
+  const topGenderBadge = topCard ? resolveRadarGenderBadgeMeta(topCard.gender) : null;
 
   return (
     <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden">
@@ -940,7 +1059,7 @@ export function RadarScreen({
                     loading="lazy"
                     decoding="async"
                   />
-                  <div className="absolute inset-x-0 bottom-0 h-[18%] bg-gradient-to-t from-[#070913]/65 via-[#070913]/20 to-transparent" />
+                  <div className="absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-[#070913]/85 via-[#070913]/40 to-transparent" />
                 </div>
               )}
 
@@ -1070,18 +1189,111 @@ export function RadarScreen({
                   </div>
                 )}
 
-                {/* Subtle bottom gradient scrim framing only the action controls so the photo fills the card cleanly */}
+                {/* Smooth bottom gradient scrim keeping full metadata & actions crisp over any photo */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[20%] bg-gradient-to-t from-[#070913]/72 via-[#070913]/24 to-transparent"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-[#070913]/94 via-[#070913]/62 to-transparent"
                 />
 
-                {/* Bottom Action Bar (Photo-only Instagram-style card — no text labels below/over the photo) */}
-                <div className="absolute inset-x-0 bottom-0 z-20 px-3.5 pb-3.5 pt-4 flex flex-col">
+                {/* Bottom Identity, Tags, Instant Note ("Anlık"), Prior Connection & Action Bar */}
+                <div className="absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
+                  <div className="min-w-0 space-y-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
+                    {topCard.hasChattedBefore && (
+                      <div
+                        data-testid="radar-past-chat-badge"
+                        className="inline-flex items-start gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/22 border border-amber-300/50 text-[11px] font-semibold text-amber-100 leading-snug max-w-full"
+                      >
+                        <History className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" strokeWidth={2.2} aria-hidden="true" />
+                        <span className="break-words">
+                          {topCard.previousChatNotice || 'Bu kişiyle daha önce eşleştin ve konuştun'}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                      <h2
+                        data-testid="radar-card-name"
+                        className="text-[21px] sm:text-[22px] leading-tight tracking-tight text-white font-bold break-words"
+                      >
+                        {topDisplayName}
+                        {typeof topCard.age === 'number' && (
+                          <span className="font-normal text-white/90 tabular-nums">, {topCard.age}</span>
+                        )}
+                      </h2>
+                      {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
+                    </div>
+
+                    {topCard.occupation && (
+                      <div
+                        data-testid="radar-card-profession"
+                        className="flex items-start gap-1.5 text-[12.5px] sm:text-[13px] font-medium text-slate-100/95 leading-snug min-w-0"
+                      >
+                        <Briefcase
+                          className="w-3.5 h-3.5 text-[#00E5FF] shrink-0 mt-0.5"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                        <span className="break-words">{topCard.occupation}</span>
+                      </div>
+                    )}
+
+                    <div
+                      data-testid="radar-card-meta"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      {topCard.hasExplicitCategory !== false && (
+                        <span
+                          data-testid="radar-card-category"
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[11px] font-semibold text-[#F8FAFC]"
+                        >
+                          <IntentIcon
+                            intent={topCard.intent}
+                            className="w-3 h-3 text-[#00E5FF] shrink-0"
+                          />
+                          <span>{getIntentMeta(topCard.intent).label}</span>
+                        </span>
+                      )}
+
+                      <span
+                        data-testid="radar-card-online-status"
+                        data-online-state={topCard.isOnline === true ? 'active' : 'offline'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${
+                          topCard.isOnline === true
+                            ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
+                            : 'bg-[#0D1326]/90 border-rose-400/30 text-slate-200'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            topCard.isOnline === true
+                              ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
+                              : 'bg-rose-400/85'
+                          }`}
+                        />
+                        <span>{topCard.isOnline === true ? 'Şu an çevrimiçi' : 'Şu an çevrimdışı'}</span>
+                      </span>
+                    </div>
+
+                    {topCard.liveNote?.trim() && (
+                      <div
+                        data-testid="radar-card-bio"
+                        className="flex items-start gap-1.5 pt-0.5 text-[12.5px] sm:text-[13px] text-white/95 leading-snug"
+                      >
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-white/15 border border-white/20 text-[10px] font-bold uppercase tracking-wide text-[#00E5FF] shrink-0 mt-0.5">
+                          Anlık
+                        </span>
+                        <p className="min-w-0 break-words whitespace-pre-line">
+                          {topCard.liveNote.trim()}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Balanced 3-Button Action Row: Geri Al (Left) — Tanışmak İstiyorum (Center) — Geç (Right) */}
                   <div
                     data-testid="radar-card-action-row"
-                    className="flex items-center gap-2"
+                    className="flex items-center gap-2 pt-0.5"
                   >
                     <button
                       type="button"
@@ -1137,7 +1349,7 @@ export function RadarScreen({
                       }}
                       aria-label={`${topDisplayName} profilini geç`}
                       title="Geç"
-                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#1C2233] hover:bg-[#272F45] active:scale-[0.97] border border-white/25 shadow-[0_2px_10px_rgba(0,0,0,0.38)] text-[#F8FAFC] hover:text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/90 disabled:opacity-60 disabled:cursor-wait"
+                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#DC2626] hover:bg-[#B91C1C] active:scale-[0.97] border border-red-300/40 shadow-[0_2px_10px_rgba(220,38,38,0.42)] text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/95 disabled:opacity-60 disabled:cursor-wait"
                     >
                       <X className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                       <span className="text-[10px] font-bold leading-none">Geç</span>

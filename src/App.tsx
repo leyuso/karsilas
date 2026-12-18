@@ -4867,12 +4867,12 @@ export default function App() {
               )}
             </div>
 
-            {/* Instagram-inspired 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room */}
+            {/* Instagram-inspired Icon-Only 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room */}
             {!isChatRoomOpen && (
               <nav
                 aria-label="Ana gezinme"
                 data-testid="bottom-nav"
-                className="ig-bottom-nav fixed bottom-0 left-0 right-0 sm:static w-full px-2 pt-1.5 pb-[max(9px,calc(env(safe-area-inset-bottom)-8px))] grid grid-cols-4 shrink-0 z-40 shadow-none"
+                className="ig-bottom-nav fixed bottom-0 left-0 right-0 sm:static w-full px-3 pt-1.5 pb-[max(10px,calc(env(safe-area-inset-bottom)-6px))] grid grid-cols-4 items-center gap-1 shrink-0 z-40 shadow-none select-none"
               >
                 {(
                   [
@@ -4890,27 +4890,21 @@ export default function App() {
                       key={id}
                       type="button"
                       data-testid={`nav-tab-${id}`}
-                      aria-label={isProfileTab ? 'Profil' : undefined}
-                      title={isProfileTab ? 'Profil' : undefined}
+                      aria-label={label}
+                      title={label}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => handleRequestTabSwitch(id)}
-                      className={`relative min-h-[46px] rounded-xl flex flex-col items-center justify-center ${
-                        isProfileTab ? 'gap-0' : 'gap-0.5'
-                      } transition-all active:scale-95 cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 dark:focus-visible:ring-[#00E5FF]/80 ${
+                      className={`relative min-h-[48px] w-full rounded-xl flex items-center justify-center transition-all active:scale-95 cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 dark:focus-visible:ring-[#00E5FF]/80 ${
                         active
                           ? 'text-slate-950 dark:text-[#F8FAFC]'
                           : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
                       }`}
                     >
-                      <div
-                        className={`relative flex items-center justify-center ${
-                          isProfileTab ? 'w-8 h-8' : 'w-7 h-7'
-                        }`}
-                      >
+                      <div className="relative flex items-center justify-center w-8 h-8">
                         {isProfileTab ? (
                           <span
                             data-testid="nav-profile-avatar-ring"
-                            className={`w-[30px] h-[30px] sm:w-[32px] sm:h-[32px] aspect-square shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-slate-200 dark:bg-[#161C34] transition-all ${
+                            className={`w-[26px] h-[26px] aspect-square shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-slate-200 dark:bg-[#161C34] transition-all ${
                               active
                                 ? 'ring-[2px] ring-slate-900 dark:ring-white ring-offset-[2px] ring-offset-white dark:ring-offset-[#0b0d17]'
                                 : 'ring-1 ring-slate-300/90 dark:ring-white/25'
@@ -4928,8 +4922,9 @@ export default function App() {
                         ) : (
                           Icon && (
                             <Icon
-                              className="w-[22px] h-[22px]"
-                              strokeWidth={active ? 2.45 : 1.85}
+                              className="w-[26px] h-[26px] shrink-0"
+                              strokeWidth={active ? 2.4 : 1.85}
+                              aria-hidden="true"
                             />
                           )
                         )}
@@ -4951,15 +4946,6 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      {!isProfileTab && (
-                        <span
-                          className={`text-[10px] tracking-[0.01em] truncate max-w-full ${
-                            active ? 'font-bold' : 'font-medium'
-                          }`}
-                        >
-                          {label}
-                        </span>
-                      )}
                     </button>
                   );
                 })}

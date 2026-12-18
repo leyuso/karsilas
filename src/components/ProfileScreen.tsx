@@ -58,6 +58,7 @@ import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import type { ManagedPhotoItem, PhotoChangeOptions } from './ProfilePhotoUploader';
 import { UserAvatar } from './UserAvatar';
+import { PWAInstallBanner } from './PWAInstallBanner';
 import type {
   BlockedUserSummary,
   NotificationPrefs,
@@ -1561,6 +1562,9 @@ export function ProfileScreen({
               <span>Paylaş</span>
             </button>
           </div>
+
+          {/* Localized Turkish Animated "Ana Ekrana Ekle" Prompt — directly below Share ("Paylaş") */}
+          <PWAInstallBanner variant="inline" />
         </section>
 
         {/* Compact Bottom Social Icon Row + Sign-Out Button */}

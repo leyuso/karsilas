@@ -192,7 +192,10 @@ import {
 } from './utils/notificationPrefs';
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
-import { OfflineIndicator, PWAInstallBanner } from './components/PWAInstallBanner';
+import { OfflineIndicator } from './components/PWAInstallBanner';
+import { initPWAInstallPromptListener } from './hooks/usePWAInstall';
+
+initPWAInstallPromptListener();
 import {
   PUSH_OPT_IN_DISMISSED_SESSION_KEY,
   PushOptInModal,
@@ -5025,14 +5028,6 @@ export default function App() {
               />
             )}
           </>
-        )}
-
-        {!passwordRecoveryMode && (introDone || Boolean(authSession)) && (
-          <PWAInstallBanner
-            hasBottomNav={Boolean(
-              !authLoading && authSession && !pendingPhotoSetup && user.onboardingCompleted
-            )}
-          />
         )}
       </div>
     </div>

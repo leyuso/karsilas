@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   PWA_DISMISS_COOLDOWN_MS,
+  detectAndroidDevice,
   detectIOSDevice,
   detectMobileBrowser,
   isDismissCooldownActive,
@@ -25,6 +26,21 @@ describe('pwaInstallService — platform detection, standalone lock & 3-day dism
     );
     assert.equal(
       detectIOSDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36'),
+      false
+    );
+  });
+
+  it('detects Android user agents accurately', () => {
+    assert.equal(
+      detectAndroidDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36'),
+      true
+    );
+    assert.equal(
+      detectAndroidDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)'),
+      false
+    );
+    assert.equal(
+      detectAndroidDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'),
       false
     );
   });
@@ -61,7 +77,7 @@ describe('pwaInstallService — platform detection, standalone lock & 3-day dism
     assert.equal(isDismissCooldownActive(t0, t0 + PWA_DISMISS_COOLDOWN_MS + 1000), false);
   });
 
-  it('never shows banner when installed or dismissed, and resolves Android vs iOS mode cleanly', () => {
+  it('never shows banner when installed, dismissed, or on desktop; resolves Android native, Android fallback guide, and iOS cleanly', () => {
     assert.equal(
       resolveInstallBannerMode({
         isInstalled: true,
@@ -82,22 +98,50 @@ describe('pwaInstallService — platform detection, standalone lock & 3-day dism
       }),
       'hidden'
     );
+    // Desktop browser should stay hidden even if beforeinstallprompt fired
     assert.equal(
       resolveInstallBannerMode({
         isInstalled: false,
         isDismissed: false,
         canNativeInstall: true,
         isIOS: false,
+        isAndroid: false,
+        isMobile: false,
+      }),
+      'hidden'
+    );
+    // Android Chrome with deferredPrompt available
+    assert.equal(
+      resolveInstallBannerMode({
+        isInstalled: false,
+        isDismissed: false,
+        canNativeInstall: true,
+        isIOS: false,
+        isAndroid: true,
         isMobile: true,
       }),
       'android'
     );
+    // Android mobile browser when native prompt is unavailable -> fallback 2-step guide
+    assert.equal(
+      resolveInstallBannerMode({
+        isInstalled: false,
+        isDismissed: false,
+        canNativeInstall: false,
+        isIOS: false,
+        isAndroid: true,
+        isMobile: true,
+      }),
+      'android_guide'
+    );
+    // iOS Safari / iOS mobile browser -> 2-step animated iOS guide
     assert.equal(
       resolveInstallBannerMode({
         isInstalled: false,
         isDismissed: false,
         canNativeInstall: false,
         isIOS: true,
+        isAndroid: false,
         isMobile: true,
       }),
       'ios'
@@ -108,6 +152,7 @@ describe('pwaInstallService — platform detection, standalone lock & 3-day dism
         isDismissed: false,
         canNativeInstall: false,
         isIOS: false,
+        isAndroid: false,
         isMobile: false,
       }),
       'hidden'

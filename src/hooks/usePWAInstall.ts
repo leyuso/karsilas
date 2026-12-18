@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   PWA_BANNER_DELAY_MS,
+  detectAndroidDevice,
   detectIOSDevice,
   detectMobileBrowser,
   isDismissCooldownActive,
@@ -16,9 +17,47 @@ export interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+/**
+ * Module-level singleton capture so `beforeinstallprompt` is never missed even
+ * when it fires on initial page load before the user opens the Profile tab.
+ */
+let capturedDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let capturedAppInstalled = false;
+let globalListenersAttached = false;
+const promptSubscribers = new Set<() => void>();
+
+function notifyPromptSubscribers() {
+  for (const listener of promptSubscribers) {
+    listener();
+  }
+}
+
+export function initPWAInstallPromptListener(): void {
+  if (typeof window === 'undefined' || globalListenersAttached) return;
+  globalListenersAttached = true;
+
+  window.addEventListener('beforeinstallprompt', (event: Event) => {
+    event.preventDefault();
+    capturedDeferredPrompt = event as BeforeInstallPromptEvent;
+    notifyPromptSubscribers();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    capturedAppInstalled = true;
+    capturedDeferredPrompt = null;
+    notifyPromptSubscribers();
+  });
+}
+
+// Attach early on client module evaluation so initial beforeinstallprompt is captured immediately.
+initPWAInstallPromptListener();
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => capturedDeferredPrompt
+  );
   const [isInstalled, setIsInstalled] = useState<boolean>(() => {
+    if (capturedAppInstalled) return true;
     if (typeof window === 'undefined') return false;
     return isStandaloneDisplayMode({
       matchMediaStandalone: window.matchMedia?.('(display-mode: standalone)').matches,
@@ -28,6 +67,10 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return detectIOSDevice(window.navigator.userAgent, window.navigator.maxTouchPoints);
+  });
+  const [isAndroid, setIsAndroid] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return detectAndroidDevice(window.navigator.userAgent);
   });
   const [isMobile, setIsMobile] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -43,15 +86,20 @@ export function usePWAInstall() {
   const [isDelayElapsed, setIsDelayElapsed] = useState(false);
 
   useEffect(() => {
+    initPWAInstallPromptListener();
+
     const mediaQuery = window.matchMedia?.('(display-mode: standalone)');
     const syncEnvironment = () => {
       setIsInstalled(
-        isStandaloneDisplayMode({
-          matchMediaStandalone: mediaQuery?.matches,
-          navigatorStandalone: (window.navigator as unknown as { standalone?: boolean }).standalone,
-        })
+        capturedAppInstalled ||
+          isStandaloneDisplayMode({
+            matchMediaStandalone: mediaQuery?.matches,
+            navigatorStandalone: (window.navigator as unknown as { standalone?: boolean })
+              .standalone,
+          })
       );
       setIsIOS(detectIOSDevice(window.navigator.userAgent, window.navigator.maxTouchPoints));
+      setIsAndroid(detectAndroidDevice(window.navigator.userAgent));
       setIsMobile(
         detectMobileBrowser(
           window.navigator.userAgent,
@@ -59,33 +107,30 @@ export function usePWAInstall() {
           window.innerWidth
         )
       );
+      setDeferredPrompt(capturedDeferredPrompt);
     };
 
     syncEnvironment();
 
-    const handleBeforeInstallPrompt = (event: Event) => {
-      event.preventDefault();
-      setDeferredPrompt(event as BeforeInstallPromptEvent);
+    const handleGlobalUpdate = () => {
+      setDeferredPrompt(capturedDeferredPrompt);
+      if (capturedAppInstalled) {
+        setIsInstalled(true);
+      }
     };
 
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
+    promptSubscribers.add(handleGlobalUpdate);
 
     const delayTimer = window.setTimeout(() => {
       setIsDelayElapsed(true);
     }, PWA_BANNER_DELAY_MS);
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
     window.addEventListener('resize', syncEnvironment);
     mediaQuery?.addEventListener?.('change', syncEnvironment);
 
     return () => {
       window.clearTimeout(delayTimer);
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      promptSubscribers.delete(handleGlobalUpdate);
       window.removeEventListener('resize', syncEnvironment);
       mediaQuery?.removeEventListener?.('change', syncEnvironment);
     };
@@ -97,12 +142,16 @@ export function usePWAInstall() {
   }, []);
 
   const triggerInstall = useCallback(async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
+    const promptEvent = deferredPrompt ?? capturedDeferredPrompt;
+    if (!promptEvent) return false;
     try {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      capturedDeferredPrompt = null;
       setDeferredPrompt(null);
+      notifyPromptSubscribers();
       if (outcome === 'accepted') {
+        capturedAppInstalled = true;
         setIsInstalled(true);
         return true;
       }
@@ -119,6 +168,7 @@ export function usePWAInstall() {
     isDismissed,
     canNativeInstall: Boolean(deferredPrompt),
     isIOS,
+    isAndroid,
     isMobile,
   });
 
@@ -126,6 +176,7 @@ export function usePWAInstall() {
     canNativeInstall: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    isAndroid,
     isMobile,
     isDismissed,
     isDelayElapsed,

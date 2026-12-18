@@ -597,4 +597,136 @@
   }
 }
 
+/* Localized Turkish Animated PWA "Ana Ekrana Ekle" Banner Surface & Keyframes */
+.pwa-install-glass {
+  background-color: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dark .pwa-install-glass {
+  background-color: rgba(16, 20, 38, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pwa-install-glass {
+    background-image: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(248, 250, 252, 0.82) 100%
+    );
+    -webkit-backdrop-filter: saturate(175%) blur(16px);
+    backdrop-filter: saturate(175%) blur(16px);
+  }
+
+  .dark .pwa-install-glass {
+    background-image: linear-gradient(
+      180deg,
+      rgba(19, 24, 46, 0.82) 0%,
+      rgba(11, 13, 23, 0.88) 100%
+    );
+    -webkit-backdrop-filter: saturate(175%) blur(16px);
+    backdrop-filter: saturate(175%) blur(16px);
+  }
+}
+
+@keyframes pwa-guide-step-1-loop {
+  0%,
+  42% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  48%,
+  94% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pwa-guide-step-2-loop {
+  0%,
+  46% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  52%,
+  92% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes pwa-guide-tap-pulse-loop {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.15;
+  }
+}
+
+@keyframes pwa-guide-download-bounce-loop {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 2.5px, 0);
+  }
+}
+
+.pwa-guide-phase-1 {
+  animation: pwa-guide-step-1-loop 4.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.pwa-guide-phase-2 {
+  animation: pwa-guide-step-2-loop 4.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.pwa-guide-tap-pulse {
+  animation: pwa-guide-tap-pulse-loop 1.6s ease-in-out infinite;
+}
+
+.pwa-guide-download-bounce {
+  animation: pwa-guide-download-bounce-loop 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pwa-guide-phase-1 {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .pwa-guide-phase-2 {
+    animation: none;
+    opacity: 0;
+  }
+
+  .pwa-guide-tap-pulse,
+  .pwa-guide-download-bounce {
+    animation: none;
+  }
+}
+
+
 

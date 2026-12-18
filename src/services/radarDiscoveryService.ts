@@ -169,7 +169,9 @@ export function normalizeRadarScope(raw?: unknown): RadarScope {
       clean === 'turkiye' ||
       clean === 'türkiye' ||
       clean === 'türkiye geneli' ||
-      clean === 'turkiye geneli'
+      clean === 'turkiye geneli' ||
+      clean === 'türkiye genelinde' ||
+      clean === 'turkiye genelinde'
     ) {
       return 'turkey';
     }

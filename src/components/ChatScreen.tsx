@@ -734,10 +734,10 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
     <div
       data-swipe-ignore="true"
       className={`relative overflow-hidden ${
-        swipeRevealVisible ? 'bg-[#EF4444]' : 'bg-white dark:bg-[#101426]'
+        swipeRevealVisible ? 'bg-[#EF4444]' : 'bg-white dark:bg-[#0b0d17]'
       }`}
     >
-      {/* Revealed Delete Action behind card */}
+      {/* Revealed Delete Action behind row */}
       <button
         type="button"
         data-testid={`chat-list-swipe-delete-${match.id}`}
@@ -747,16 +747,17 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           setOffsetX(0);
           onRequestDelete(match);
         }}
-        className={`absolute inset-y-0 right-0 w-[88px] bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer transition-opacity ${
+        className={`absolute inset-y-0 right-0 w-[88px] bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-bold cursor-pointer transition-opacity select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80 ${
           swipeRevealVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <Trash2 className="w-4 h-4" strokeWidth={2.2} />
+        <Trash2 className="w-4 h-4 pointer-events-none" strokeWidth={2.2} aria-hidden="true" />
         <span>Sohbeti Sil</span>
       </button>
 
-      {/* Foreground Chat Row */}
+      {/* Foreground Flat Chat Row (~68-70px compact height) */}
       <div
+        data-testid={`chat-list-row-${match.id}`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -765,10 +766,10 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           transform: `translate3d(${offsetX}px, 0, 0)`,
           transition: isDragging ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className={`relative z-10 w-full px-3.5 py-3 flex items-center gap-3 transition-colors ${
+        className={`relative z-10 w-full min-h-[68px] px-4 py-2.5 flex items-center gap-3 transition-colors select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] ${
           hasUnread
-            ? 'bg-[#FFF5FA] hover:bg-[#FDECF5] dark:bg-[#141A32] dark:hover:bg-[#19213E]'
-            : 'bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151A30]'
+            ? 'bg-[#FFF7FB] hover:bg-[#FCEFF6] active:bg-[#F9E4F0] dark:bg-[#101528] dark:hover:bg-[#161C34] dark:active:bg-[#1B2340]'
+            : 'bg-white hover:bg-slate-50 active:bg-slate-100/90 dark:bg-[#0b0d17] dark:hover:bg-[#121629] dark:active:bg-[#171C33]'
         }`}
       >
         <button
@@ -787,9 +788,9 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             }
             onInspectProfile?.(match, peerDisplayName, partnerOnline);
           }}
-          className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+          className="relative shrink-0 rounded-full cursor-pointer active:scale-95 transition-transform select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
         >
-          <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#070913] border border-slate-200 dark:border-white/12">
+          <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-100 dark:bg-[#101426] border border-slate-200/80 dark:border-white/12">
             <UserAvatar
               src={match.avatarSrc}
               avatarId={match.peerAvatarId}
@@ -803,7 +804,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             <span
               data-testid={`chat-list-online-dot-${match.id}`}
               aria-label="Çevrimiçi"
-              className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#101426]"
+              className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0b0d17]"
             />
           )}
         </button>
@@ -822,13 +823,13 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             }
             onSelectMatch(match.id);
           }}
-          className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
+          className="flex-1 min-w-0 flex items-center text-left cursor-pointer rounded-lg select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80"
         >
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <span
                 data-testid={`chat-list-peer-name-${match.id}`}
-                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+                className="text-[14.5px] leading-tight font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
               >
                 {peerDisplayName}
               </span>
@@ -846,10 +847,10 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                 {isWaitingStart ? 'Başlamadı · 10 dk' : formatChatCountdown(remainingMs)}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2 mt-0.5 min-h-[20px]">
+            <div className="flex items-center justify-between gap-2 mt-1 min-h-[20px]">
               <p
                 data-testid={`chat-list-preview-${match.id}`}
-                className={`text-xs truncate flex-1 min-w-0 ${
+                className={`text-[12.5px] leading-snug truncate flex-1 min-w-0 ${
                   hasUnread
                     ? 'font-semibold text-slate-900 dark:text-[#F1F5F9]'
                     : 'text-slate-500 dark:text-[#94A3B8]'
@@ -865,7 +866,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                 <span
                   data-testid={`chat-list-unread-badge-${match.id}`}
                   aria-label={`${unreadCount} okunmamış mesaj`}
-                  className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#EC4899] text-white text-[10.5px] font-bold leading-none inline-flex items-center justify-center shrink-0 tabular-nums shadow-[0_0_10px_rgba(236,72,153,0.35)]"
+                  className="min-w-[20px] h-5 px-1 rounded-full bg-[#EC4899] text-white text-[10.5px] font-bold leading-none inline-flex items-center justify-center shrink-0 tabular-nums select-none"
                 >
                   {unreadBadgeText}
                 </span>
@@ -874,7 +875,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           </div>
         </button>
 
-        {/* Accessible direct delete button for desktop / non-swipe users */}
+        {/* Circular delete icon button with balanced hit target & stopPropagation */}
         <button
           type="button"
           data-testid={`chat-list-delete-btn-${match.id}`}
@@ -884,9 +885,9 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           }}
           aria-label="Sohbeti sil"
           title="Sohbeti sil"
-          className="w-8 h-8 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 dark:text-[#64748B] dark:hover:text-[#F87171] dark:hover:bg-[#EF4444]/15 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-9 h-9 rounded-full bg-slate-100/90 hover:bg-red-50 active:bg-red-100 text-slate-500 hover:text-red-600 dark:bg-white/[0.06] dark:hover:bg-[#EF4444]/18 dark:active:bg-[#EF4444]/28 dark:text-[#94A3B8] dark:hover:text-[#F87171] flex items-center justify-center transition-colors cursor-pointer shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
         >
-          <Trash2 className="w-3.5 h-3.5" strokeWidth={2.1} />
+          <Trash2 className="w-4 h-4 pointer-events-none" strokeWidth={2} aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -3276,10 +3277,10 @@ export function ChatScreen({
   // CHATS LIST ("Sohbetler")
   // ============================================================================
   return (
-    <div className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#0b0d17] overflow-hidden">
+    <div className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#0b0d17] overflow-hidden">
       <header
         data-testid="chats-list-header"
-        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-900/[0.06] dark:border-white/[0.06] bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0 select-none"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-900/[0.06] dark:border-white/[0.06] bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
       >
         <h1 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">Sohbetler</h1>
 
@@ -3288,9 +3289,9 @@ export function ChatScreen({
           data-testid="chats-safety-shield-btn"
           onClick={() => setSafetyRemindersModalOpen(true)}
           aria-label="Güvenlik Hatırlatmaları"
-          className="w-10 h-10 rounded-full bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-600 dark:bg-[#101426] dark:border-[#00E5FF]/30 dark:hover:border-[#00E5FF]/55 dark:hover:bg-[#161C34] dark:text-[#00E5FF] shadow-none flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="w-10 h-10 rounded-full bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-600 dark:bg-[#101426] dark:border-[#00E5FF]/30 dark:hover:border-[#00E5FF]/55 dark:hover:bg-[#161C34] dark:text-[#00E5FF] shadow-none flex items-center justify-center transition-colors cursor-pointer shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
         >
-          <ShieldCheck className="w-5 h-5" strokeWidth={2.1} />
+          <ShieldCheck className="w-5 h-5 pointer-events-none" strokeWidth={2.1} aria-hidden="true" />
         </button>
       </header>
 
@@ -3299,12 +3300,12 @@ export function ChatScreen({
         onRefresh={() => onRefreshMatches?.()}
         disabled={!onRefreshMatches}
         className="flex-1 min-h-0 overflow-y-auto"
-        contentClassName="px-4 py-3 space-y-2.5"
+        contentClassName="pb-2"
       >
         {expiredPurgedMatchName && (
           <div
             role="status"
-            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none p-3 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
+            className="mx-4 mt-2.5 mb-1 rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none p-3 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
           >
             <span>
               <strong className="text-slate-900 dark:text-[#F8FAFC]">{expiredPurgedMatchName}</strong> ile 10 dakikalık
@@ -3313,7 +3314,7 @@ export function ChatScreen({
             <button
               type="button"
               onClick={onDismissExpiredNotice}
-              className="text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white px-2 py-1 cursor-pointer shrink-0"
+              className="text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white px-2 py-1 cursor-pointer shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded-md"
             >
               Kapat
             </button>
@@ -3322,7 +3323,7 @@ export function ChatScreen({
 
         {matches.length === 0 ? (
           <div className="py-16 flex flex-col items-center text-center px-5">
-            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
               <MessageCircle className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz aktif sohbet yok</h2>
@@ -3335,17 +3336,14 @@ export function ChatScreen({
                 type="button"
                 data-testid="chats-return-radar-btn"
                 onClick={onGoToRadar}
-                className="min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white text-xs font-bold shadow-none cursor-pointer transition-all"
+                className="min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white text-xs font-bold shadow-none cursor-pointer transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
               >
                 Radara Dön
               </button>
             </div>
           </div>
         ) : (
-          <div
-            data-testid="chat-list-container"
-            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] overflow-hidden"
-          >
+          <div data-testid="chat-list-container" className="w-full">
             {matches.map((match, index) => {
               const isWaitingStart = !match.timerStartedAt;
               const remainingMs = isWaitingStart
@@ -3386,9 +3384,9 @@ export function ChatScreen({
                       role="separator"
                       aria-orientation="horizontal"
                       data-testid={`chat-list-divider-${match.id}`}
-                      className="bg-white dark:bg-[#101426]"
+                      className="bg-white dark:bg-[#0b0d17]"
                     >
-                      <div className="ml-[74px] mr-3.5 h-px bg-slate-200/90 dark:bg-white/[0.09]" />
+                      <div className="ml-[76px] mr-4 h-px bg-slate-200/85 dark:bg-white/[0.08]" />
                     </div>
                   )}
                 </Fragment>

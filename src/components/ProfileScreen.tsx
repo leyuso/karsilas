@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronLeft,
   LogOut,
+  Mail,
   MapPin,
   Pencil,
   Settings,
@@ -1363,6 +1364,17 @@ export function ProfileScreen({
                 </p>
               )}
 
+              {accountEmail.trim() &&
+                !accountEmail.trim().toLowerCase().endsWith('@users.karsilas.internal') && (
+                  <p
+                    data-testid="profile-email-summary"
+                    className="text-[11.5px] text-slate-500 dark:text-[#94A3B8] font-medium flex items-center gap-1.5 truncate mt-0.5 max-w-full"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
+                    <span className="truncate">{accountEmail.trim()}</span>
+                  </p>
+                )}
+
               <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-50 dark:bg-[#00E5FF]/10 border border-cyan-200/80 dark:border-[#00E5FF]/25 text-cyan-700 dark:text-[#00E5FF] font-semibold text-[11px] truncate">
                   <IntentIcon intent={user.intent} className="w-3 h-3 shrink-0" />
@@ -1580,6 +1592,10 @@ export function ProfileScreen({
             blockedUsers={blockedUsers}
             mutedMeetupRequesters={mutedMeetupRequesters}
             notificationPrefs={notificationPrefs}
+            pushStatus={pushStatus}
+            pushBusy={pushBusy}
+            pushMeta={pushMeta}
+            onToggleWebPush={handleToggleWebPush}
             onClose={() => setActiveModal(null)}
             onUnblockUser={onUnblockUser}
             onUnmuteMeetupRequester={onUnmuteMeetupRequester}

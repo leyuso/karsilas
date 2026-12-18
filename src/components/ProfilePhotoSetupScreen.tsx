@@ -4,10 +4,7 @@ import {
   saveOnboardingPhotosForSession,
   type AuthSession,
 } from '../services/authService';
-import {
-  LEGAL_HUB_URLS,
-  getDefaultAvatarForGender,
-} from '../services/complianceService';
+import { getDefaultAvatarForGender } from '../services/complianceService';
 import { ProfilePhotoUploader, type ManagedPhotoItem } from './ProfilePhotoUploader';
 
 interface ProfilePhotoSetupScreenProps {
@@ -189,20 +186,6 @@ export function ProfilePhotoSetupScreen({
           >
             Atla ve Radara Geç
           </button>
-
-          <p className="pt-1 text-center text-[11px] text-slate-600 dark:text-[#94A3B8] leading-relaxed">
-            Kişisel verilerin{' '}
-            <a
-              href={LEGAL_HUB_URLS.kvkk}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="photo-setup-kvkk-link"
-              className="no-underline text-cyan-700 dark:text-[#00E5FF] font-semibold hover:text-cyan-800 dark:hover:text-[#7CF0FF] transition-colors"
-            >
-              KVKK Aydınlatma Metni
-            </a>{' '}
-            kapsamında korunur.
-          </p>
         </div>
       </div>
     </div>

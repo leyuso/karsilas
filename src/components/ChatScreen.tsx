@@ -42,7 +42,7 @@ import {
 import type { ChatMessage, ChatThemeKey, MatchThread, NearbyProfileRecord } from '../types/radar';
 import { formatChatCountdown } from '../services/radarService';
 import { SCAM_SAFETY_WARNING_TEXT } from '../services/trustSafetyService';
-import { LEGAL_HUB_URLS, checkProfanityOrAbuse } from '../services/complianceService';
+import { checkProfanityOrAbuse } from '../services/complianceService';
 import {
   CHAT_LAST_5_MIN_WARNING_TEXT,
   CHAT_REPORT_REASONS,
@@ -3028,7 +3028,7 @@ export function ChatScreen({
                 </p>
               </div>
 
-              <div className="space-y-2.5">
+              <div>
                 <button
                   type="button"
                   data-testid="chat-safety-ack-btn"
@@ -3037,18 +3037,6 @@ export function ChatScreen({
                 >
                   Anladım, Sohbete Başla
                 </button>
-
-                <div className="text-center">
-                  <a
-                    href={LEGAL_HUB_URLS.privacy5651}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="chat-safety-privacy-link"
-                    className="inline-flex items-center justify-center text-[11px] font-semibold text-cyan-600 hover:text-cyan-800 dark:text-[#00E5FF] dark:hover:text-white underline underline-offset-2 transition-colors"
-                  >
-                    Gizlilik ve Güvenlik Politikası ↗
-                  </a>
-                </div>
               </div>
             </div>
           </div>

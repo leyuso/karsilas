@@ -1,8 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   Bell,
   BellOff,
+  BellRing,
   Building2,
   CheckCircle2,
   Clock,
@@ -11,13 +13,10 @@ import {
   ExternalLink,
   HelpCircle,
   KeyRound,
-  MapPin,
   PauseCircle,
   Scale,
   Send,
-  Server,
   ShieldAlert,
-  ShieldCheck,
   Trash2,
   UserX,
   Volume2,
@@ -53,6 +52,7 @@ import {
   type NotificationPrefs,
   type ProfileSettingsModalId,
 } from '../utils/notificationPrefs';
+import type { PushSubscriptionStatus } from '../utils/pushNotifications';
 
 export {
   NOTIF_STORAGE_KEY,
@@ -63,7 +63,8 @@ export {
   type ProfileSettingsModalId,
 };
 
-type LegalHubTab = 'kvkk' | 'policy5651' | 'imprint';
+type LegalHubTab = 'policy5651' | 'imprint';
+type RestrictionsTab = 'blocked' | 'muted_requests';
 
 interface ProfileSettingsModalsProps {
   activeModal: ProfileSettingsModalId;
@@ -73,6 +74,16 @@ interface ProfileSettingsModalsProps {
   blockedUsers: BlockedUserSummary[];
   mutedMeetupRequesters?: BlockedUserSummary[];
   notificationPrefs: NotificationPrefs;
+  pushStatus?: PushSubscriptionStatus;
+  pushBusy?: boolean;
+  pushMeta?: {
+    label: string;
+    description: string;
+    checked: boolean;
+    canToggle: boolean;
+    hint?: string;
+  };
+  onToggleWebPush?: () => Promise<void> | void;
   onClose: () => void;
   onUnblockUser: (profileId: string) => void;
   onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
@@ -93,6 +104,10 @@ export function ProfileSettingsModals({
   blockedUsers,
   mutedMeetupRequesters = [],
   notificationPrefs,
+  pushStatus = 'unsupported',
+  pushBusy = false,
+  pushMeta,
+  onToggleWebPush,
   onClose,
   onUnblockUser,
   onUnmuteMeetupRequester,
@@ -115,8 +130,10 @@ export function ProfileSettingsModals({
   const [pwSuccess, setPwSuccess] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
-  // 3-tab legal hub
-  const [legalTab, setLegalTab] = useState<LegalHubTab>('kvkk');
+  // 2-tab legal hub (KVKK stays exclusively on Sign Up)
+  const [legalTab, setLegalTab] = useState<LegalHubTab>('policy5651');
+  // Unified Blocked Users & Meetup Requests tab
+  const [restrictionsTab, setRestrictionsTab] = useState<RestrictionsTab>('blocked');
 
   const isSyntheticInternalEmail = accountEmail.trim().toLowerCase().endsWith('@users.karsilas.internal');
   const displayableEmail = isSyntheticInternalEmail ? '' : accountEmail;
@@ -130,14 +147,6 @@ export function ProfileSettingsModals({
     loadFeedbackRecords()
   );
 
-  // Browser notification permission indicator
-  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
-    () =>
-      typeof window !== 'undefined' && 'Notification' in window
-        ? Notification.permission
-        : 'unsupported'
-  );
-
   useEffect(() => {
     if (activeModal === 'help') {
       setFeedbackEmail(displayableEmail);
@@ -145,10 +154,13 @@ export function ProfileSettingsModals({
       setFeedbackRecords(loadFeedbackRecords());
     }
     if (activeModal === 'privacy') {
-      setLegalTab('kvkk');
+      setLegalTab('policy5651');
     }
-    if (activeModal === 'notifications' && typeof window !== 'undefined' && 'Notification' in window) {
-      setNotifPermission(Notification.permission);
+    if (activeModal === 'blocked') {
+      setRestrictionsTab('blocked');
+    }
+    if (activeModal === 'muted_requests') {
+      setRestrictionsTab('muted_requests');
     }
   }, [activeModal, displayableEmail]);
 
@@ -208,19 +220,6 @@ export function ProfileSettingsModals({
     }
   };
 
-  const handleRequestBrowserNotifPermission = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    try {
-      const perm = await Notification.requestPermission();
-      setNotifPermission(perm);
-      if (perm === 'granted') {
-        onNotify('Tarayıcı bildirim izni açıldı.');
-      }
-    } catch {
-      // ignore browser permission dialog errors
-    }
-  };
-
   const handleFeedbackSubmit = (e: FormEvent) => {
     e.preventDefault();
     setFeedbackError(null);
@@ -241,11 +240,11 @@ export function ProfileSettingsModals({
   };
 
   const modalTitle: Record<Exclude<ProfileSettingsModalId, null>, string> = {
-    blocked: 'Engellenen Kullanıcılar',
-    muted_requests: 'Tanışma İsteği Engellenenler',
+    blocked: 'Engellenenler ve İstekler',
+    muted_requests: 'Engellenenler ve İstekler',
     password: hasPassword ? 'Şifre Değiştir' : 'Şifre Oluştur',
     notifications: 'Bildirim Ayarları',
-    help: 'Yardım ve Destek',
+    help: 'Tavsiye / Öneri ve Destek',
     privacy: 'Gizlilik ve Şartlar',
     delete: 'Hesabı Dondur / Kalıcı Sil',
   };
@@ -279,25 +278,61 @@ export function ProfileSettingsModals({
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-          {activeModal === 'blocked' && (
-            <>
-              {blockedUsers.length === 0 ? (
-                <div className="py-8 text-center space-y-2.5">
-                  <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center justify-center">
-                    <UserX className="w-5 h-5 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
+          {(activeModal === 'blocked' || activeModal === 'muted_requests') && (
+            <div className="space-y-3.5" data-testid="unified-restrictions-view">
+              {/* Organized 2-tab selector: Engellenenler | Tanışma İstekleri */}
+              <div
+                role="tablist"
+                aria-label="Engellenenler ve istek yönetimi"
+                className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={restrictionsTab === 'blocked'}
+                  data-testid="restrictions-tab-blocked"
+                  onClick={() => setRestrictionsTab('blocked')}
+                  className={`min-h-[34px] px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none ${
+                    restrictionsTab === 'blocked'
+                      ? 'bg-neon-gradient text-white'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  Engellenenler ({blockedUsers.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={restrictionsTab === 'muted_requests'}
+                  data-testid="restrictions-tab-muted-requests"
+                  onClick={() => setRestrictionsTab('muted_requests')}
+                  className={`min-h-[34px] px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none ${
+                    restrictionsTab === 'muted_requests'
+                      ? 'bg-neon-gradient text-white'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  Tanışma İstekleri ({mutedMeetupRequesters.length})
+                </button>
+              </div>
+
+              {restrictionsTab === 'blocked' ? (
+                blockedUsers.length === 0 ? (
+                  <div className="py-8 text-center space-y-2.5">
+                    <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 flex items-center justify-center">
+                      <UserX className="w-5 h-5 text-slate-500 dark:text-[#94A3B8]" strokeWidth={2} />
+                    </div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                      Engellenen kullanıcı yok
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
+                      Sohbette bildirdiğin veya engellediğin kişiler burada görünür ve radarda bir
+                      daha karşına çıkmaz.
+                    </p>
                   </div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                    Engellenen kullanıcı yok
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[260px] mx-auto leading-relaxed">
-                    Sohbette bildirdiğin veya engellediğin kişiler burada görünür ve radarda bir
-                    daha karşına çıkmaz.
-                  </p>
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
-                  {blockedUsers.map((person) => {
-                    return (
+                ) : (
+                  <div className="divide-y divide-slate-200/80 dark:divide-white/[0.07] rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/10 overflow-hidden">
+                    {blockedUsers.map((person) => (
                       <div
                         key={person.id}
                         data-testid={`blocked-user-row-${person.id}`}
@@ -333,22 +368,16 @@ export function ProfileSettingsModals({
                           Engeli Kaldır
                         </button>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-
-          {activeModal === 'muted_requests' && (
-            <>
-              {mutedMeetupRequesters.length === 0 ? (
+                    ))}
+                  </div>
+                )
+              ) : mutedMeetupRequesters.length === 0 ? (
                 <div className="py-8 text-center space-y-2.5">
                   <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/12 border border-amber-200 dark:border-amber-400/25 flex items-center justify-center">
                     <BellOff className="w-5 h-5 text-amber-600 dark:text-amber-300" strokeWidth={2} />
                   </div>
                   <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                    Tanışma isteği engellenen kişi yok
+                    Tanışma isteği kısıtlanan kişi yok
                   </p>
                   <p className="text-xs text-slate-500 dark:text-[#94A3B8] max-w-[268px] mx-auto leading-relaxed">
                     Radardan veya bildirimlerden tanışma isteklerini engellediğin kişiler burada
@@ -395,7 +424,7 @@ export function ProfileSettingsModals({
                   ))}
                 </div>
               )}
-            </>
+            </div>
           )}
 
           {activeModal === 'password' && (
@@ -537,13 +566,90 @@ export function ProfileSettingsModals({
 
           {activeModal === 'notifications' && (
             <div className="space-y-3" data-testid="notifications-settings-list">
+              {/* Unified Push + App Notification Control */}
+              {pushMeta && onToggleWebPush && (
+                <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                        <BellRing className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                            Anlık Bildirimler (Push)
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                              pushStatus === 'subscribed'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-[#10B981]/14 dark:border-[#10B981]/35 dark:text-[#34D399]'
+                                : pushStatus === 'denied'
+                                  ? 'bg-amber-50 border-amber-200 text-amber-700 dark:bg-[#F59E0B]/14 dark:border-[#F59E0B]/35 dark:text-[#FBBF24]'
+                                  : 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-white/[0.06] dark:border-white/10 dark:text-[#94A3B8]'
+                            }`}
+                          >
+                            {pushBusy ? 'İşleniyor...' : pushMeta.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-snug mt-0.5">
+                          {pushMeta.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      data-testid="web-push-toggle"
+                      aria-checked={pushMeta.checked}
+                      aria-label="Anlık Bildirimler (Push)"
+                      disabled={!pushMeta.canToggle || pushBusy}
+                      onClick={() => {
+                        if (!pushMeta.checked && !notificationPrefs.enabled) {
+                          onUpdateNotificationPrefs({ ...notificationPrefs, enabled: true });
+                        }
+                        void onToggleWebPush();
+                      }}
+                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 shadow-none border-0 overflow-hidden ${
+                        !pushMeta.canToggle || pushBusy
+                          ? 'bg-slate-200 dark:bg-white/10 opacity-55 cursor-not-allowed'
+                          : pushMeta.checked
+                            ? 'bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border cursor-pointer'
+                            : 'bg-slate-300 dark:bg-white/15 cursor-pointer'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white border border-slate-200/80 dark:border-transparent shadow-none transition-transform ${
+                          pushMeta.checked ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {pushMeta.hint && (
+                    <div
+                      data-testid="web-push-hint"
+                      className="rounded-xl bg-amber-50/90 dark:bg-[#F59E0B]/10 border border-amber-200/80 dark:border-[#F59E0B]/30 px-3 py-2 flex items-start gap-2"
+                    >
+                      <AlertCircle
+                        className="w-3.5 h-3.5 text-amber-600 dark:text-[#FBBF24] shrink-0 mt-0.5"
+                        strokeWidth={2.1}
+                      />
+                      <p className="text-[11px] text-amber-900 dark:text-[#FDE68A] leading-snug">
+                        {pushMeta.hint}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-200/75 dark:divide-white/[0.06]">
                 {(
                   [
                     {
                       key: 'enabled',
-                      title: 'Bildirimler',
-                      desc: 'Uygulama içi ve tarayıcı bildirimlerini aç veya kapat.',
+                      title: 'Uygulama İçi Bildirimler',
+                      desc: 'Uygulama açıkken üst bildirim şeritlerini göster.',
                       Icon: Bell,
                     },
                     {
@@ -555,7 +661,7 @@ export function ProfileSettingsModals({
                     {
                       key: 'newMatches',
                       title: 'Tanışma İstekleri ve Eşleşmeler',
-                      desc: 'Yeni tanışma isteği veya karşılıklı eşleşme olduğunda anında uyar.',
+                      desc: 'Yeni tanışma isteği veya karşılıklı eşleşme olduğunda uyar.',
                       Icon: Bell,
                     },
                     {
@@ -616,28 +722,6 @@ export function ProfileSettingsModals({
                   );
                 })}
               </div>
-
-              {notifPermission === 'default' && (
-                <button
-                  type="button"
-                  data-testid="request-browser-notif-btn"
-                  onClick={() => void handleRequestBrowserNotifPermission()}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/12 dark:hover:bg-[#00E5FF]/20 dark:border-[#00E5FF]/35 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Bell className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                  <span>Tarayıcı Bildirimlerine İzin Ver</span>
-                </button>
-              )}
-
-              <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-relaxed px-1">
-                {notifPermission === 'granted'
-                  ? 'Tarayıcı bildirim izni açık. Sekme arka plandayken yeni karşılaşma ve mesajlarda anında uyarılırsın.'
-                  : notifPermission === 'denied'
-                    ? 'Tarayıcı bildirim izni engellenmiş görünüyor. Bildirim almak için tarayıcı site ayarlarından izin verebilirsin.'
-                    : notifPermission === 'unsupported'
-                      ? 'Bu tarayıcı arka plan web bildirimlerini desteklemiyor; uygulama içi bildirimlerin aktif.'
-                      : 'Arka plan bildirimleri almak istersen yukarıdaki düğmeden tarayıcı izni verebilirsin.'}
-              </p>
             </div>
           )}
 
@@ -801,15 +885,14 @@ export function ProfileSettingsModals({
 
           {activeModal === 'privacy' && (
             <div className="space-y-3.5">
-              {/* 3 Clean Legal Tabs */}
+              {/* 2 Clean Legal Tabs (KVKK lives exclusively on Sign Up) */}
               <div
                 role="tablist"
                 aria-label="Yasal bilgi sekmeleri"
-                className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
+                className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
               >
                 {(
                   [
-                    { id: 'kvkk', label: 'KVKK Aydınlatma' },
                     { id: 'policy5651', label: '5651 & Güvenlik' },
                     { id: 'imprint', label: 'Künye & İletişim' },
                   ] as const
@@ -823,7 +906,7 @@ export function ProfileSettingsModals({
                       aria-selected={active}
                       data-testid={`legal-tab-${tab.id}`}
                       onClick={() => setLegalTab(tab.id)}
-                      className={`min-h-[34px] px-1.5 rounded-xl text-[10.5px] font-bold transition-all cursor-pointer shadow-none transform-gpu ${
+                      className={`min-h-[34px] px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none transform-gpu ${
                         active
                           ? 'bg-neon-gradient text-white'
                           : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
@@ -834,72 +917,6 @@ export function ProfileSettingsModals({
                   );
                 })}
               </div>
-
-              {legalTab === 'kvkk' && (
-                <div data-testid="legal-kvkk-content" className="space-y-2.5">
-                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        KVKK 2026/347 · Takma Ad Minimizasyonu &amp; Sıfır Biyometri
-                      </h3>
-                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Gerçek ad-soyad, T.C. kimlik numarası, kimlik görseli veya biyometrik yüz
-                        verisi toplanmaz. Yalnızca seçtiğin takma ad (nick), e-posta ve isteğe
-                        bağlı profil görselin işlenir. Aydınlatma metni açık rızayla hiçbir
-                        biçimde tek kutuda birleştirilmez.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
-                      <MapPin className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        Yalnızca Aktif Oturum Konumu &amp; 10 dk Sohbet İmhası
-                      </h3>
-                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Konumun yalnızca sen Görünürüm modunu açık tuttuğun sürece işlenir ve
-                        kapattığında anında sıfırlanır. Sohbet içerikleri 10 dakika sonunda
-                        otomatik olarak silinir.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-violet-50 dark:bg-[#8B5CF6]/14 border border-violet-200 dark:border-[#8B5CF6]/30 flex items-center justify-center shrink-0">
-                      <Server className="w-4 h-4 text-violet-600 dark:text-[#A78BFA]" strokeWidth={2} />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        AB (Frankfurt) Şifreli Altyapı &amp; KVKK m.11
-                      </h3>
-                      <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Verilerin şifreli AB (Frankfurt) Supabase altyapısında standart sözleşme
-                        güvenceleriyle korunur. KVKK m.11 kapsamındaki silme, erişim ve düzeltme
-                        haklarını Profil ekranından veya{' '}
-                        <strong className="text-slate-900 dark:text-[#F8FAFC]">{SUPPORT_EMAIL}</strong> üzerinden
-                        kullanabilirsin.
-                      </p>
-                    </div>
-                  </div>
-
-                  <a
-                    href={LEGAL_HUB_URLS.kvkk}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="legal-ext-kvkk"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
-                  >
-                    <span>KVKK Aydınlatma Metni (Web)</span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                  </a>
-                </div>
-              )}
 
               {legalTab === 'policy5651' && (
                 <div data-testid="legal-5651-content" className="space-y-2.5">

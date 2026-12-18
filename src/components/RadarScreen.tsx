@@ -28,7 +28,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  INTENT_OPTIONS,
   RADAR_SCOPE_OPTIONS,
   getIntentMeta,
   type DiscoveryCardProfile,
@@ -819,7 +818,7 @@ export function RadarScreen({
           role="radiogroup"
           aria-label="Radar kapsamı"
           data-testid="radar-scope-selector"
-          className="grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-slate-200/75 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.08] mb-2 shrink-0"
+          className="grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-slate-200/75 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.08] mb-1.5 shrink-0"
         >
           {RADAR_SCOPE_OPTIONS.map((opt) => {
             const selected = radarScope === opt.id;
@@ -842,52 +841,6 @@ export function RadarScreen({
             );
           })}
         </div>
-
-        {/* Single-Row Horizontally Scrollable Radar Category Filter Rail */}
-        {isVisible && (isTurkeyScope || !locationPermissionDenied) && (
-          <div
-            role="tablist"
-            aria-label="Radar kategori filtresi"
-            data-testid="radar-category-rail"
-            className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar touch-pan-x pb-0.5 mb-2 -mx-0.5 px-0.5 shrink-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={intentFilter === 'all'}
-              data-testid="radar-category-all"
-              onClick={() => onSelectIntentFilter('all')}
-              className={`shrink-0 min-h-[30px] px-3 rounded-full text-[11.5px] font-semibold whitespace-nowrap transition-colors inline-flex items-center justify-center cursor-pointer ${
-                intentFilter === 'all'
-                  ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
-                  : 'bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-700 hover:text-slate-900 dark:bg-[#101426] dark:hover:bg-[#161C34] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
-              }`}
-            >
-              Tümü
-            </button>
-            {INTENT_OPTIONS.map((option) => {
-              const selected = intentFilter === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  data-testid={`radar-category-${option.id}`}
-                  onClick={() => onSelectIntentFilter(option.id)}
-                  className={`shrink-0 min-h-[30px] px-3 rounded-full text-[11.5px] font-semibold whitespace-nowrap transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
-                    selected
-                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
-                      : 'bg-white hover:bg-slate-50 border border-slate-200/90 text-slate-700 hover:text-slate-900 dark:bg-[#101426] dark:hover:bg-[#161C34] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
-                  }`}
-                >
-                  <IntentIcon intent={option.id} className="w-3.5 h-3.5 shrink-0" />
-                  <span>{option.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
 
         {/* State 1: Visibility OFF — clear friendly Turkish banner preventing "nobody here" confusion */}
         {!isVisible ? (

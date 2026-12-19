@@ -31,7 +31,9 @@ import {
   parseMeetupRequestRpcPayload,
   resolveMeetupRequestRejectedMessage,
 } from '../utils/meetupRequestProtection';
+import { parseAcceptMeetupRpcPayload } from '../utils/acceptMeetupFlow';
 import {
+  collectRadarProfileIdsNeedingEnrichment,
   computeAdultAgeFromBirthDate,
   isBlindZoneError,
   isLocationRpcThrottled,
@@ -1189,6 +1191,23 @@ export async function fetchNearbyUsersViaRpc(params: {
       };
     }
 
+    const enrichAndMapRows = async (rows: ReturnType<typeof parseNearbyProfilesRpcData>) => {
+      if (rows.length === 0) return [];
+      const idsToEnrich = collectRadarProfileIdsNeedingEnrichment(rows, supabaseUserId);
+      const profileById =
+        idsToEnrich.length > 0
+          ? await fetchPublicProfilesRpc(idsToEnrich).catch(
+              () => new Map<string, RawSupabaseProfileRow>()
+            )
+          : undefined;
+      return mapNearbyUsersRpcRows(rows, {
+        currentUserId: supabaseUserId,
+        requestedBand: safeBand,
+        requestedScope: safeScope,
+        profileById,
+      });
+    };
+
     // Handle object wrapper `{ in_blind_zone: true, profiles: [...] }` if returned
     if (data && !Array.isArray(data) && typeof data === 'object') {
       const record = data as { in_blind_zone?: unknown; profiles?: unknown; rows?: unknown };
@@ -1197,11 +1216,7 @@ export async function fetchNearbyUsersViaRpc(params: {
       }
       const nestedRows = parseNearbyProfilesRpcData(record.profiles ?? record.rows ?? []);
       return {
-        profiles: mapNearbyUsersRpcRows(nestedRows, {
-          currentUserId: supabaseUserId,
-          requestedBand: safeBand,
-          requestedScope: safeScope,
-        }),
+        profiles: await enrichAndMapRows(nestedRows),
       };
     }
 
@@ -1214,11 +1229,7 @@ export async function fetchNearbyUsersViaRpc(params: {
     }
 
     return {
-      profiles: mapNearbyUsersRpcRows(rpcRows, {
-        currentUserId: supabaseUserId,
-        requestedBand: safeBand,
-        requestedScope: safeScope,
-      }),
+      profiles: await enrichAndMapRows(rpcRows),
     };
   } catch (err) {
     const msg = extractTurkishRpcError(err, 'Yakındaki kullanıcılar alınamadı.');
@@ -1574,6 +1585,95 @@ export async function sendMeetupRequestRpc(targetId: string): Promise<{
   }
 }
 
+function isRpcSignatureMismatchError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = (error.code ?? '').toUpperCase();
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    msg.includes('schema cache')
+  );
+}
+
+/**
+ * Accepts an incoming meetup request via `accept_meetup_request` RPC and extracts
+ * `match_id` (falling back to `data?.matchId` / `data?.id` only if needed).
+ */
+export async function acceptMeetupRequestRpc(
+  senderId: string,
+  notificationId?: string | null
+): Promise<{ ok: boolean; matchId: string | null; error?: string }> {
+  const senderUuid = toSupabaseUuid(senderId);
+  if (!senderUuid) {
+    return { ok: false, matchId: null, error: 'İstek gönderen kullanıcı kimliği bulunamadı.' };
+  }
+
+  const cleanNotificationId =
+    typeof notificationId === 'string' && notificationId.trim().length > 0
+      ? notificationId.trim()
+      : null;
+
+  const candidateArgSets: Array<Record<string, unknown>> = [
+    { p_sender_id: senderUuid, p_notification_id: cleanNotificationId },
+    { sender_id: senderUuid, notification_id: cleanNotificationId },
+    { p_sender_id: senderUuid },
+  ];
+
+  try {
+    let lastError: { code?: string; message?: string } | null = null;
+
+    for (let idx = 0; idx < candidateArgSets.length; idx++) {
+      const { data, error } = await supabase.rpc('accept_meetup_request', candidateArgSets[idx]);
+      if (!error) {
+        const parsed = parseAcceptMeetupRpcPayload(data);
+        if (!parsed.ok) {
+          console.error('[Karşılaş Supabase] accept_meetup_request returned failure:', parsed.error);
+          return {
+            ok: false,
+            matchId: parsed.matchId,
+            error: parsed.error || 'Tanışma isteği kabul edilemedi.',
+          };
+        }
+        return {
+          ok: true,
+          matchId: parsed.matchId,
+        };
+      }
+
+      lastError = error;
+      if (!isRpcSignatureMismatchError(error) || idx === candidateArgSets.length - 1) {
+        console.error('[Karşılaş Supabase] accept_meetup_request RPC error:', error.message);
+        return {
+          ok: false,
+          matchId: null,
+          error: extractTurkishRpcError(
+            error,
+            'Tanışma isteği kabul edilemedi. Lütfen tekrar dene.'
+          ),
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      matchId: null,
+      error: extractTurkishRpcError(
+        lastError,
+        'Tanışma isteği kabul edilemedi. Lütfen tekrar dene.'
+      ),
+    };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] accept_meetup_request RPC exception:', err);
+    return {
+      ok: false,
+      matchId: null,
+      error: extractTurkishRpcError(err, 'Tanışma isteği kabul edilemedi. Lütfen tekrar dene.'),
+    };
+  }
+}
+
 /**
  * Blocks future meetup requests from a specific user via the hardened
  * `SECURITY DEFINER` RPC `block_meetup_requests_from_user({ p_target_user_id })`.
@@ -1747,15 +1847,24 @@ export async function unmuteMeetupRequesterInSupabase(
 export async function setActiveChatScreenRpc(
   matchId: string | null
 ): Promise<{ ok: boolean; error?: string }> {
+  const normalizedMatchId = matchId && matchId.trim() ? matchId.trim() : null;
   try {
     const { error } = await supabase.rpc('set_active_chat_screen', {
-      p_match_id: matchId && matchId.trim() ? matchId.trim() : null,
+      p_match_id: normalizedMatchId,
     });
     if (error) {
+      console.error('[Karşılaş Supabase] set_active_chat_screen RPC error:', {
+        matchId: normalizedMatchId,
+        error: error.message,
+      });
       return { ok: false, error: error.message };
     }
     return { ok: true };
   } catch (err) {
+    console.error('[Karşılaş Supabase] set_active_chat_screen RPC exception:', {
+      matchId: normalizedMatchId,
+      err,
+    });
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Active chat status failed',
@@ -1986,6 +2095,57 @@ async function selectRowsWithMissingColumnFallback<T>(
   return { rows: null, error: { message: `${table} sorgulanamadı.` } };
 }
 
+export interface RawActiveMatchRpcRow {
+  id?: string | null;
+  match_id?: string | null;
+  user_a?: string | null;
+  user_b?: string | null;
+  other_user_id?: string | null;
+  peer_id?: string | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+  timer_started_at?: string | null;
+  status?: string | null;
+  extended_once?: boolean | null;
+  extension_requested_by?: string | null;
+  chat_theme?: string | null;
+  chat_theme_a?: string | null;
+  chat_theme_b?: string | null;
+  deleted_by_a_at?: string | null;
+  deleted_by_b_at?: string | null;
+}
+
+/**
+ * Calls `get_my_active_matches()` RPC directly and returns normalized active rows
+ * (preserving rows where `timer_started_at` is `null`).
+ */
+export async function getMyActiveMatchesRpc(): Promise<{
+  ok: boolean;
+  rows: RawActiveMatchRpcRow[] | null;
+  signatureMissing?: boolean;
+  error?: string;
+}> {
+  try {
+    const { data, error } = await supabase.rpc('get_my_active_matches');
+    if (error) {
+      const signatureMissing = isRpcSignatureMismatchError(error);
+      if (!signatureMissing) {
+        console.error('[Karşılaş Supabase] get_my_active_matches RPC error:', error.message);
+      }
+      return { ok: false, rows: null, signatureMissing, error: error.message };
+    }
+    const rows = Array.isArray(data) ? (data as RawActiveMatchRpcRow[]) : [];
+    return { ok: true, rows };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] get_my_active_matches RPC exception:', err);
+    return {
+      ok: false,
+      rows: null,
+      error: err instanceof Error ? err.message : 'Aktif sohbetler alınamadı.',
+    };
+  }
+}
+
 export async function fetchActiveMatchesFromSupabase(
   currentUserId: string
 ): Promise<MatchThread[] | null> {
@@ -1996,6 +2156,7 @@ export async function fetchActiveMatchesFromSupabase(
       id: string;
       user_a: string;
       user_b: string;
+      other_user_id?: string | null;
       created_at?: string | null;
       expires_at?: string | null;
       timer_started_at?: string | null;
@@ -2009,32 +2170,78 @@ export async function fetchActiveMatchesFromSupabase(
       deleted_by_b_at?: string | null;
     };
 
-    const { rows: matchRows, error } = await selectRowsWithMissingColumnFallback<RawMatchRow>(
-      'matches',
-      [
-        'id',
-        'user_a',
-        'user_b',
-        'created_at',
-        'expires_at',
-        'timer_started_at',
-        'status',
-        'extended_once',
-        'extension_requested_by',
-        'chat_theme_a',
-        'chat_theme_b',
-        'deleted_by_a_at',
-        'deleted_by_b_at',
-        'chat_theme',
-      ],
-      (cols) =>
-        supabase
-          .from('matches')
-          .select(cols)
-          .order('created_at', { ascending: false })
-    );
+    let matchRows: RawMatchRow[] | null = null;
+    const rpcRes = await getMyActiveMatchesRpc();
 
-    if (error || !Array.isArray(matchRows)) return null;
+    if (rpcRes.ok && Array.isArray(rpcRes.rows)) {
+      matchRows = rpcRes.rows
+        .map((row): RawMatchRow | null => {
+          const resolvedId =
+            (typeof row.match_id === 'string' && row.match_id.trim()) ||
+            (typeof row.id === 'string' && row.id.trim()) ||
+            '';
+          if (!resolvedId) return null;
+
+          const otherId =
+            (typeof row.other_user_id === 'string' && row.other_user_id.trim()) ||
+            (typeof row.peer_id === 'string' && row.peer_id.trim()) ||
+            '';
+          const userA =
+            (typeof row.user_a === 'string' && row.user_a.trim()) || supabaseUserId;
+          const userB =
+            (typeof row.user_b === 'string' && row.user_b.trim()) ||
+            (userA === supabaseUserId ? otherId : supabaseUserId);
+
+          if (!userA || !userB) return null;
+
+          return {
+            id: resolvedId,
+            user_a: userA,
+            user_b: userB,
+            other_user_id: otherId || (userA === supabaseUserId ? userB : userA),
+            created_at: row.created_at ?? null,
+            expires_at: row.expires_at ?? null,
+            timer_started_at: row.timer_started_at ?? null,
+            status: row.status ?? null,
+            extended_once: row.extended_once ?? null,
+            extension_requested_by: row.extension_requested_by ?? null,
+            chat_theme: row.chat_theme ?? null,
+            chat_theme_a: row.chat_theme_a ?? null,
+            chat_theme_b: row.chat_theme_b ?? null,
+            deleted_by_a_at: row.deleted_by_a_at ?? null,
+            deleted_by_b_at: row.deleted_by_b_at ?? null,
+          };
+        })
+        .filter((row): row is RawMatchRow => row !== null);
+    } else {
+      const { rows: tableRows, error } = await selectRowsWithMissingColumnFallback<RawMatchRow>(
+        'matches',
+        [
+          'id',
+          'user_a',
+          'user_b',
+          'created_at',
+          'expires_at',
+          'timer_started_at',
+          'status',
+          'extended_once',
+          'extension_requested_by',
+          'chat_theme_a',
+          'chat_theme_b',
+          'deleted_by_a_at',
+          'deleted_by_b_at',
+          'chat_theme',
+        ],
+        (cols) =>
+          supabase
+            .from('matches')
+            .select(cols)
+            .order('created_at', { ascending: false })
+      );
+
+      if (error || !Array.isArray(tableRows)) return null;
+      matchRows = tableRows;
+    }
 
     const nowMs = Date.now();
     const myMatches = matchRows.filter((row) => {
@@ -2374,6 +2581,7 @@ export async function joinMatchChatRpc(matchId: string): Promise<JoinMatchChatRe
           : undefined,
     };
   } catch (err) {
+    console.error('[Karşılaş Supabase] join_match_chat RPC exception:', { matchId, err });
     return { ok: false, error: err instanceof Error ? err.message : 'Sohbete katılınamadı.' };
   }
 }

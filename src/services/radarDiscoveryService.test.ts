@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   PRESENCE_ACTIVE_WINDOW_MS,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
+  collectRadarProfileIdsNeedingEnrichment,
   filterAndMapNearbyProfileRows,
   formatApproximateDistanceLabel,
   formatNearbyActiveCountBadge,
@@ -978,5 +979,173 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(queue.length, 2);
     assert.equal(queue[0].avatarId, 'preset_woman_2');
     assert.equal(queue[1].avatarId, null);
+  });
+
+  test('normalizes multi-photo galleries from photo_urls, Postgres array literals, objects, and profileById enrichment alongside profession', () => {
+    const pgLiteral = `{"${SUPABASE_URL}/storage/v1/object/public/avatars/u1/p1.jpg","${SUPABASE_URL}/storage/v1/object/public/avatars/u1/p2.jpg","${SUPABASE_URL}/storage/v1/object/public/avatars/u1/p3.jpg"}`;
+    const fromPg = sanitizeProfilePhotoUrls(pgLiteral, null, 3);
+    assert.equal(fromPg.length, 3);
+    assert.equal(fromPg[1], `${SUPABASE_URL}/storage/v1/object/public/avatars/u1/p2.jpg`);
+
+    const fromObjects = sanitizeProfilePhotoUrls(
+      [
+        { url: `${SUPABASE_URL}/storage/v1/object/public/avatars/u2/a.jpg` },
+        { src: `${SUPABASE_URL}/storage/v1/object/public/avatars/u2/b.jpg` },
+      ],
+      null,
+      3
+    );
+    assert.equal(fromObjects.length, 2);
+
+    const leanRpcRows: NearbyUserRpcRow[] = [
+      {
+        user_id: 'peer-lean',
+        display_name: 'Selin Kaya',
+        age: 27,
+        gender: 'female',
+        category: 'coffee',
+        status_note: 'Sahilde kahve',
+        city: 'İstanbul',
+        district: 'Kadıköy',
+        cover_photo: `${SUPABASE_URL}/storage/v1/object/public/avatars/selin/1.jpg`,
+      },
+      {
+        user_id: 'peer-complete',
+        display_name: 'Mert',
+        age: 30,
+        gender: 'male',
+        profession: 'Mimar',
+        category: 'cowork',
+        photo_urls: [
+          `${SUPABASE_URL}/storage/v1/object/public/avatars/mert/1.jpg`,
+          `${SUPABASE_URL}/storage/v1/object/public/avatars/mert/2.jpg`,
+        ],
+      },
+    ];
+
+    const idsNeedingEnrichment = collectRadarProfileIdsNeedingEnrichment(leanRpcRows, 'viewer-1');
+    assert.deepEqual(idsNeedingEnrichment, ['peer-lean']);
+
+    const enrichedMap = new Map([
+      [
+        'peer-lean',
+        {
+          id: 'peer-lean',
+          profession: 'Ürün Tasarımcısı',
+          photos: [
+            `${SUPABASE_URL}/storage/v1/object/public/avatars/selin/1.jpg`,
+            `${SUPABASE_URL}/storage/v1/object/public/avatars/selin/2.jpg`,
+            `${SUPABASE_URL}/storage/v1/object/public/avatars/selin/3.jpg`,
+          ],
+        },
+      ],
+    ]);
+
+    const mapped = mapNearbyUsersRpcRows(leanRpcRows, {
+      currentUserId: 'viewer-1',
+      requestedScope: 'turkey',
+      profileById: enrichedMap,
+    });
+
+    assert.equal(mapped.length, 2);
+    assert.equal(mapped[0].photos.length, 3);
+    assert.equal(mapped[0].occupation, 'Ürün Tasarımcısı');
+    assert.equal(mapped[0].profession, 'Ürün Tasarımcısı');
+    assert.equal(mapped[1].photos.length, 2);
+    assert.equal(mapped[1].occupation, 'Mimar');
+    assert.equal(mapped[1].profession, 'Mimar');
+  });
+
+  test('maps trimmed profession and normalized photos from get_nearby_radar_profiles with cover_photo / avatar_url fallback only when photos is empty', () => {
+    const rpcRows: NearbyUserRpcRow[] = [
+      {
+        user_id: 'peer-multi',
+        display_name: 'Deniz Arslan',
+        age: 28,
+        gender: 'female',
+        profession: '  Yazılım Mühendisi  ',
+        status_note: 'Kadıköyde kahvedeyim',
+        category: 'coffee',
+        photos: [
+          '',
+          null as unknown as string,
+          '   ',
+          `${SUPABASE_URL}/storage/v1/object/public/avatars/deniz/1.jpg`,
+          `${SUPABASE_URL}/storage/v1/object/public/avatars/deniz/2.jpg`,
+        ],
+        cover_photo: `${SUPABASE_URL}/storage/v1/object/public/avatars/deniz/1.jpg`,
+        avatar_url: `${SUPABASE_URL}/storage/v1/object/public/avatars/deniz/stale-old.jpg`,
+      },
+      {
+        user_id: 'peer-cover-fallback',
+        display_name: 'Kaan Yıldız',
+        age: 30,
+        gender: 'male',
+        profession: '   ',
+        category: 'cowork',
+        photos: ['', null as unknown as string],
+        cover_photo: `${SUPABASE_URL}/storage/v1/object/public/avatars/kaan/cover.jpg`,
+        avatar_url: `${SUPABASE_URL}/storage/v1/object/public/avatars/kaan/avatar.jpg`,
+      },
+      {
+        user_id: 'peer-avatar-fallback',
+        display_name: 'Ece Koç',
+        age: 25,
+        gender: 'female',
+        profession: null,
+        category: 'social',
+        photos: [],
+        cover_photo: null,
+        avatar_url: `${SUPABASE_URL}/storage/v1/object/public/avatars/ece/avatar.jpg`,
+      },
+    ];
+
+    const mapped = mapNearbyUsersRpcRows(rpcRows, {
+      currentUserId: 'viewer-1',
+      requestedScope: 'turkey',
+    });
+
+    assert.equal(mapped.length, 3);
+    assert.equal(mapped[0].profession, 'Yazılım Mühendisi');
+    assert.equal(mapped[0].occupation, 'Yazılım Mühendisi');
+    assert.deepEqual(
+      mapped[0].photos.map((p) => p.src),
+      [
+        `${SUPABASE_URL}/storage/v1/object/public/avatars/deniz/1.jpg`,
+        `${SUPABASE_URL}/storage/v1/object/public/avatars/deniz/2.jpg`,
+      ]
+    );
+
+    assert.equal(mapped[1].profession, undefined);
+    assert.equal(mapped[1].occupation, undefined);
+    assert.deepEqual(
+      mapped[1].photos.map((p) => p.src),
+      [`${SUPABASE_URL}/storage/v1/object/public/avatars/kaan/cover.jpg`]
+    );
+
+    assert.equal(mapped[2].profession, undefined);
+    assert.deepEqual(
+      mapped[2].photos.map((p) => p.src),
+      [`${SUPABASE_URL}/storage/v1/object/public/avatars/ece/avatar.jpg`]
+    );
+
+    const queue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: true,
+      blindZones: [],
+      radarScope: 'turkey',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+
+    assert.equal(queue[0].profession, 'Yazılım Mühendisi');
+    assert.equal(queue[0].occupation, 'Yazılım Mühendisi');
+    assert.equal(queue[0].photos.length, 2);
+    assert.equal(queue[1].profession, undefined);
+    assert.equal(queue[1].photos.length, 1);
+    assert.equal(queue[2].photos.length, 1);
   });
 });

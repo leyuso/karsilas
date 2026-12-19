@@ -184,6 +184,7 @@ export interface NearbyProfileRecord {
   lastInitial: string;
   age?: number;
   gender?: Gender;
+  profession?: string;
   occupation?: string;
   avatarId?: string | null;
   photos: ProfilePhoto[];
@@ -232,6 +233,7 @@ export interface DiscoveryCardProfile {
   displayName: string;
   age?: number;
   gender?: Gender;
+  profession?: string;
   occupation?: string;
   avatarId?: string | null;
   photos: ProfilePhoto[];

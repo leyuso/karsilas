@@ -51,6 +51,7 @@ interface ProfilePhotoUploaderProps {
   /** Fallback gender used if an uploaded photo fails to load (`onError`). */
   fallbackGender?: Gender | null;
   compact?: boolean;
+  size?: 'default' | 'compact' | 'large';
   label?: string;
   helperText?: string;
 }
@@ -63,6 +64,7 @@ export function ProfilePhotoUploader({
   selectedAvatar = null,
   fallbackGender = null,
   compact = false,
+  size,
   label = 'Profil Fotoğrafları',
   helperText = 'En fazla 3 fotoğraf ekleyebilirsin. İlk fotoğraf profil kapağın olur.',
 }: ProfilePhotoUploaderProps) {
@@ -239,8 +241,16 @@ export function ProfilePhotoUploader({
     maxPhotos: MAX_PROFILE_PHOTOS,
   });
 
+  const resolvedSize = size ?? (compact ? 'compact' : 'default');
+  const aspectClass =
+    resolvedSize === 'large'
+      ? 'aspect-[3/4]'
+      : resolvedSize === 'compact'
+        ? 'aspect-square'
+        : 'aspect-[4/5]';
+
   return (
-    <div data-testid="profile-photo-uploader" className={compact ? 'space-y-1.5' : 'space-y-2'}>
+    <div data-testid="profile-photo-uploader" className={resolvedSize === 'default' ? 'space-y-2' : 'space-y-1.5'}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-slate-700 dark:text-[#CBD5E1] flex items-center gap-1.5">
           <Camera className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
@@ -254,11 +264,10 @@ export function ProfilePhotoUploader({
         </span>
       </div>
 
-      <div className={`grid grid-cols-3 ${compact ? 'gap-2' : 'gap-2.5'}`}>
+      <div className={`grid grid-cols-3 ${resolvedSize === 'default' ? 'gap-2.5' : 'gap-2'}`}>
         {slots.map((slot) => {
           const idx = slot.slotIndex;
           const isBusy = busySlot === idx;
-          const aspectClass = compact ? 'aspect-square' : 'aspect-[4/5]';
 
           if (slot.kind === 'avatar') {
             return (

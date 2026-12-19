@@ -212,7 +212,11 @@ export function normalizePublicProfileRow(
     sanitizeCardText(preview?.displayName) ??
     'Kullanıcı';
 
-  const photos = deduplicateProfileGallery(row.photos, row.avatar_url);
+  const combinedPhotosInput = [
+    ...parseRawPhotosInput(row.photos),
+    ...parseRawPhotosInput(row.photo_urls),
+  ];
+  const photos = deduplicateProfileGallery(combinedPhotosInput, row.avatar_url);
   const fallbackAvatarSrc = resolveFallbackAvatarSrc({
     avatarId: row.avatar_id ?? preview?.avatarId,
     avatarUrl: row.avatar_url ?? preview?.avatarUrl,
@@ -240,7 +244,13 @@ export function normalizePublicProfileRow(
     isOnline,
     city: sanitizeCardText(row.city),
     district: sanitizeCardText(row.district),
-    profession: sanitizeCardText(row.profession),
+    profession:
+      sanitizeCardText(row.profession) ??
+      sanitizeCardText(row.occupation) ??
+      sanitizeCardText(row.job_title) ??
+      sanitizeCardText(row.job) ??
+      sanitizeCardText(row.title) ??
+      sanitizeCardText(preview?.profession),
     statusNote,
     bio,
     photos,

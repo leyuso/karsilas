@@ -53,6 +53,9 @@ export interface RawSupabaseProfileRow {
   avatar_id?: string | null;
   avatar_url?: string | null;
   photos?: string[] | string | null;
+  photo_urls?: string[] | string | null;
+  images?: string[] | string | null;
+  gallery?: string[] | string | null;
   location_name?: string | null;
   city?: string | null;
   district?: string | null;
@@ -301,26 +304,54 @@ export function isValidPersistablePhotoUrl(raw: unknown): raw is string {
   return resolveUploadedPhotoUrl(raw) !== null;
 }
 
+function extractRawPhotoList(rawPhotos: unknown): unknown[] {
+  if (Array.isArray(rawPhotos)) {
+    return rawPhotos;
+  }
+  if (typeof rawPhotos === 'string') {
+    const trimmed = rawPhotos.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        return [];
+      }
+    }
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      const inner = trimmed.slice(1, -1).trim();
+      if (!inner) return [];
+      return inner
+        .split(',')
+        .map((part) => part.trim().replace(/^"(.*)"$/, '$1').replace(/\\"/g, '"'))
+        .filter(Boolean);
+    }
+    return [trimmed];
+  }
+  return [];
+}
+
+function extractPhotoCandidateUrl(item: unknown): string | null {
+  if (typeof item === 'string') return item;
+  if (item && typeof item === 'object') {
+    const obj = item as { src?: unknown; url?: unknown; publicUrl?: unknown; photo_url?: unknown };
+    const candidate = obj.src ?? obj.url ?? obj.publicUrl ?? obj.photo_url;
+    if (typeof candidate === 'string') return candidate;
+  }
+  return null;
+}
+
 /**
- * Extracts, resolves via `resolveUploadedPhotoUrl`, and deduplicates up to 3 valid permanent
- * photo URLs from a `photos` array (or JSON-encoded array) and optional `avatar_url`.
+ * Extracts, resolves via `resolveUploadedPhotoUrl`, and deduplicates up to `maxCount` valid permanent
+ * photo URLs from a `photos` / `photo_urls` array (or JSON / Postgres array string) and optional `avatar_url`.
  */
 export function sanitizeProfilePhotoUrls(
   rawPhotos: unknown,
   fallbackAvatarUrl?: unknown,
   maxCount = 3
 ): string[] {
-  let list: unknown[] = [];
-  if (Array.isArray(rawPhotos)) {
-    list = rawPhotos;
-  } else if (typeof rawPhotos === 'string' && rawPhotos.trim().startsWith('[')) {
-    try {
-      const parsed = JSON.parse(rawPhotos);
-      if (Array.isArray(parsed)) list = parsed;
-    } catch {
-      list = [];
-    }
-  }
+  const list = extractRawPhotoList(rawPhotos);
 
   const orderedCandidates: unknown[] =
     list.length > 0 ? [...list, fallbackAvatarUrl] : [fallbackAvatarUrl, ...list];
@@ -328,8 +359,9 @@ export function sanitizeProfilePhotoUrls(
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const item of orderedCandidates) {
-    if (typeof item !== 'string') continue;
-    const resolved = resolveUploadedPhotoUrl(item);
+    const rawUrl = extractPhotoCandidateUrl(item);
+    if (!rawUrl) continue;
+    const resolved = resolveUploadedPhotoUrl(rawUrl);
     if (!resolved) continue;
     if (seen.has(resolved)) continue;
     seen.add(resolved);
@@ -369,7 +401,11 @@ export interface NearbyUserRpcRow {
   avatar_id?: string | null;
   avatar_url?: string | null;
   cover_photo?: string | null;
+  photo_url?: string | null;
   photos?: string[] | string | null;
+  photo_urls?: string[] | string | null;
+  images?: string[] | string | null;
+  gallery?: string[] | string | null;
   distance_band?: string | null;
   distance_meters?: number | string | null;
   is_online?: boolean | null;
@@ -414,6 +450,65 @@ export function parseNearbyProfilesRpcData(raw: unknown): NearbyUserRpcRow[] {
     }
   }
   return [];
+}
+
+/**
+ * Unwraps nested RPC wrapper shapes (`get_nearby_radar_profiles`, `get_nearby_profiles`, etc.)
+ * into the underlying NearbyUserRpcRow.
+ */
+function unwrapNearbyRpcRow(rawEntry: NearbyUserRpcRow): NearbyUserRpcRow | null {
+  if (!rawEntry || typeof rawEntry !== 'object') return null;
+  if (rawEntry.get_nearby_radar_profiles && typeof rawEntry.get_nearby_radar_profiles === 'object') {
+    return rawEntry.get_nearby_radar_profiles;
+  }
+  if (rawEntry.get_nearby_profiles && typeof rawEntry.get_nearby_profiles === 'object') {
+    return rawEntry.get_nearby_profiles;
+  }
+  if (rawEntry.get_nearby_active_users && typeof rawEntry.get_nearby_active_users === 'object') {
+    return rawEntry.get_nearby_active_users;
+  }
+  return rawEntry;
+}
+
+/**
+ * Returns user IDs from nearby RPC rows that lack multi-photo gallery data (`<= 1` photo)
+ * or lack a profession/occupation string, so `get_public_profiles` can enrich them in one batch.
+ */
+export function collectRadarProfileIdsNeedingEnrichment(
+  rows: NearbyUserRpcRow[],
+  currentUserId?: string
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawEntry of rows) {
+    const row = unwrapNearbyRpcRow(rawEntry);
+    if (!row) continue;
+
+    const uid = String(row.user_id ?? row.id ?? '').trim();
+    if (!uid) continue;
+    if (currentUserId && uid === currentUserId) continue;
+    if (seen.has(uid)) continue;
+
+    const rowPhotos = sanitizeProfilePhotoUrls(
+      [
+        ...extractRawPhotoList(row.photos),
+        ...extractRawPhotoList(row.photo_urls),
+        ...extractRawPhotoList(row.images),
+        ...extractRawPhotoList(row.gallery),
+      ],
+      row.cover_photo ?? row.avatar_url ?? row.photo_url,
+      10
+    );
+    const hasOccupation = resolveProfileOccupation(row) !== null;
+
+    if (rowPhotos.length <= 1 || !hasOccupation) {
+      seen.add(uid);
+      ids.push(uid);
+    }
+  }
+
+  return ids;
 }
 
 export function isValidIntentId(raw?: string | null): raw is IntentId {
@@ -579,13 +674,15 @@ export function filterAndMapNearbyProfileRows(
         : computeAdultAgeFromBirthDate(row.birth_date, new Date(nowMs));
     const parsedVisibleUntil = row.visible_until ? Date.parse(row.visible_until) : NaN;
 
+    const mappedProfession = resolveProfileOccupation(row) ?? undefined;
     results.push({
       id: String(row.id),
       firstName: displayName,
       lastInitial: '',
       age: resolvedAge,
       gender,
-      occupation: resolveProfileOccupation(row) ?? undefined,
+      profession: mappedProfession,
+      occupation: mappedProfession,
       avatarId: presetAvatar?.id ?? (row.avatar_id?.trim() || null),
       photos: [
         {
@@ -761,13 +858,46 @@ export function mapNearbyUsersRpcRows(
       findPresetAvatar(enriched?.avatar_url) ??
       findPresetAvatar(enriched?.avatar_id);
 
-    const rpcUrls = sanitizeProfilePhotoUrls(row.photos, row.cover_photo ?? row.avatar_url, 10);
-    const enrichedUrls = sanitizeProfilePhotoUrls(enriched?.photos, enriched?.avatar_url, 10);
+    const rpcPhotoArray = sanitizeProfilePhotoUrls(
+      [
+        ...extractRawPhotoList(row.photos),
+        ...extractRawPhotoList(row.photo_urls),
+        ...extractRawPhotoList(row.images),
+        ...extractRawPhotoList(row.gallery),
+      ],
+      null,
+      10
+    );
+    const enrichedPhotoArray = sanitizeProfilePhotoUrls(
+      [
+        ...extractRawPhotoList(enriched?.photos),
+        ...extractRawPhotoList(enriched?.photo_urls),
+        ...extractRawPhotoList(enriched?.images),
+        ...extractRawPhotoList(enriched?.gallery),
+      ],
+      null,
+      10
+    );
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
-    const visualCandidates = activePreset
-      ? [activePreset.src, ...rpcUrls, ...enrichedUrls]
-      : [row.cover_photo, row.avatar_url, ...rpcUrls, enriched?.avatar_url, ...enrichedUrls];
+    const hasNormalizedGallery = rpcPhotoArray.length > 0 || enrichedPhotoArray.length > 0;
+    const fallbackSingleUrl =
+      resolveUploadedPhotoUrl(row.cover_photo) ??
+      resolveUploadedPhotoUrl(row.avatar_url) ??
+      resolveUploadedPhotoUrl(row.photo_url) ??
+      resolveUploadedPhotoUrl(enriched?.avatar_url) ??
+      null;
+
+    const visualCandidates: Array<string | null | undefined> = activePreset
+      ? [
+          activePreset.src,
+          ...rpcPhotoArray,
+          ...enrichedPhotoArray,
+          ...(!hasNormalizedGallery ? [fallbackSingleUrl] : []),
+        ]
+      : hasNormalizedGallery
+        ? [...rpcPhotoArray, ...enrichedPhotoArray]
+        : [fallbackSingleUrl];
 
     for (const candidate of visualCandidates) {
       const resolved = resolveAvatarUrl(candidate);
@@ -840,6 +970,7 @@ export function mapNearbyUsersRpcRows(
       lastInitial: '',
       age: resolvedAge,
       gender,
+      profession,
       occupation: profession,
       avatarId: resolvedAvatarId,
       photos: resolvedPhotos,

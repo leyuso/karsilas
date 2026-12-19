@@ -784,7 +784,7 @@ export function ProfileScreen({
             const isPresetActive = Boolean(effectiveSelectedAvatar);
 
             return (
-              <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3 space-y-2.5 shadow-none">
+              <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-2.5 py-2.5 space-y-2.5 shadow-none">
                 <div
                   data-testid="edit-active-avatar-preview"
                   className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70 dark:border-white/[0.06]"
@@ -833,9 +833,9 @@ export function ProfileScreen({
                     presetAvatarActive={isPresetActive}
                     selectedAvatar={effectiveSelectedAvatar}
                     fallbackGender={effectiveGender}
-                    compact
+                    size="large"
                     label="Profil Fotoğrafları (En fazla 3)"
-                    helperText="Fotoğraflar cihazında sıkıştırılır ve 'Değişiklikleri Kaydet' dediğinde hesabına yüklenir."
+                    helperText=""
                   />
                 </Suspense>
 

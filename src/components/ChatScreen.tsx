@@ -936,7 +936,7 @@ interface ChatScreenProps {
     note: string
   ) => Promise<boolean | void> | boolean | void;
   onBlockUser: (match: MatchThread) => Promise<void> | void;
-  onNotify?: (message: string) => void;
+  onNotify?: (message: string, durationMs?: number, tone?: 'default' | 'warning') => void;
   onGoToRadar: () => void;
   onRefreshMatches?: () => Promise<void> | void;
 }
@@ -1407,19 +1407,59 @@ export function ChatScreen({
   // 45-second DB window active-chat push silence sync: refresh every 25s while visible,
   // and immediately clear via `keepalive: true` on visibilitychange(hidden), pagehide, and unmount.
   const openMatchId = activeMatch && !isChatExpired ? activeMatch.id : null;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
   useEffect(() => {
     if (!openMatchId) return;
+
+    let cancelled = false;
+    let notifiedActiveScreenFailure = false;
 
     const isVisibleNow = () =>
       typeof document === 'undefined' || document.visibilityState === 'visible';
 
+    const syncActiveChatScreen = (targetMatchId: string, showErrorToast: boolean) => {
+      void setActiveChatScreenRpc(targetMatchId)
+        .then((res) => {
+          if (cancelled || res.ok) return;
+          console.error('[Karşılaş Chat] set_active_chat_screen failed:', {
+            matchId: targetMatchId,
+            error: res.error,
+          });
+          if (showErrorToast && !notifiedActiveScreenFailure) {
+            notifiedActiveScreenFailure = true;
+            onNotifyRef.current?.(
+              'Sohbet aktiflik durumu senkronize edilemedi.',
+              3600,
+              'warning'
+            );
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          console.error('[Karşılaş Chat] set_active_chat_screen unexpected error:', {
+            matchId: targetMatchId,
+            err,
+          });
+          if (showErrorToast && !notifiedActiveScreenFailure) {
+            notifiedActiveScreenFailure = true;
+            onNotifyRef.current?.(
+              'Sohbet aktiflik durumu senkronize edilemedi.',
+              3600,
+              'warning'
+            );
+          }
+        });
+    };
+
     if (isVisibleNow()) {
-      void setActiveChatScreenRpc(openMatchId);
+      syncActiveChatScreen(openMatchId, true);
     }
 
     const intervalId = window.setInterval(() => {
       if (!isVisibleNow()) return;
-      void setActiveChatScreenRpc(openMatchId);
+      syncActiveChatScreen(openMatchId, false);
     }, 25_000);
 
     const clearWithKeepalive = () => {
@@ -1427,7 +1467,11 @@ export function ChatScreen({
       if (token) {
         sendActiveChatScreenKeepalive(null, token);
       } else {
-        void setActiveChatScreenRpc(null);
+        void setActiveChatScreenRpc(null).then((res) => {
+          if (!res.ok) {
+            console.error('[Karşılaş Chat] Failed to clear active chat screen on exit:', res.error);
+          }
+        });
       }
     };
 
@@ -1435,7 +1479,7 @@ export function ChatScreen({
       if (document.visibilityState === 'hidden') {
         clearWithKeepalive();
       } else if (document.visibilityState === 'visible') {
-        void setActiveChatScreenRpc(openMatchId);
+        syncActiveChatScreen(openMatchId, false);
       }
     };
 
@@ -1447,6 +1491,7 @@ export function ChatScreen({
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
+      cancelled = true;
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', handlePageHide);

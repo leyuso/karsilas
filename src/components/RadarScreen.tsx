@@ -44,6 +44,7 @@ import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
 import {
   resolveDiscoveryCardPhotos,
+  resolveProfileOccupation,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
   stepGalleryPhotoIndex,
@@ -328,6 +329,7 @@ export function RadarScreen({
   const topPhotos = resolveDiscoveryCardPhotos(topCard);
   const secondPhotos = resolveDiscoveryCardPhotos(secondCard);
   const topDisplayName = topCard?.displayName?.trim() || 'Kullanıcı';
+  const topOccupation = resolveProfileOccupation(topCard);
   const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
@@ -1151,7 +1153,7 @@ export function RadarScreen({
                           stepGalleryPhotoIndex(prev, topPhotos.length, 'prev')
                         );
                       }}
-                      className="absolute left-2.5 top-[34%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
+                      className="absolute left-2.5 top-[26%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
                     >
                       <ChevronLeft
                         className="w-5 h-5 pointer-events-none"
@@ -1174,7 +1176,7 @@ export function RadarScreen({
                           stepGalleryPhotoIndex(prev, topPhotos.length, 'next')
                         );
                       }}
-                      className="absolute right-2.5 top-[34%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
+                      className="absolute right-2.5 top-[26%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
                     >
                       <ChevronRight
                         className="w-5 h-5 pointer-events-none"
@@ -1258,10 +1260,10 @@ export function RadarScreen({
                 {/* Smooth bottom gradient scrim keeping full metadata & actions crisp over any photo */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[52%] bg-gradient-to-t from-[#070913]/94 via-[#070913]/62 to-transparent"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-[#070913]/95 via-[#070913]/68 to-transparent"
                 />
 
-                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Instant Note -> (3) Intent & Prior Interaction -> Action Row */}
+                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Profession -> (3) Instant Note -> (4) Intent & Prior Interaction -> Action Row */}
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
                   <div className="min-w-0 space-y-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
                     {/* 1. Full Name, Age & Gender Icon */}
@@ -1278,7 +1280,17 @@ export function RadarScreen({
                       {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
                     </div>
 
-                    {/* 2. Custom Instant Note Text (no "ANLIK" heading; omitted cleanly when empty) */}
+                    {/* 2. Profession / Occupation (directly beneath name/age/gender; omitted cleanly when empty) */}
+                    {topOccupation && (
+                      <p
+                        data-testid="radar-card-occupation"
+                        className="text-[13px] sm:text-[13.5px] font-medium text-white/85 leading-snug min-w-0 break-words"
+                      >
+                        {topOccupation}
+                      </p>
+                    )}
+
+                    {/* 3. Custom Instant Note Text (no "ANLIK" heading; omitted cleanly when empty) */}
                     {topCard.liveNote?.trim() ? (
                       <p
                         data-testid="radar-card-bio"

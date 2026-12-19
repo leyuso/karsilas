@@ -10,6 +10,7 @@ import type {
 import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService';
 import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
 import { normalizeTurkishCityName } from '../constants/turkishCities';
+import { resolveProfileOccupation } from '../utils/radarCardHelpers';
 
 export { resolveAvatarUrl };
 
@@ -40,6 +41,9 @@ export interface RawSupabaseProfileRow {
   display_name?: string | null;
   gender?: string | null;
   profession?: string | null;
+  occupation?: string | null;
+  job_title?: string | null;
+  job?: string | null;
   birth_date?: string | null;
   age?: number | null;
   category?: string | null;
@@ -354,6 +358,9 @@ export interface NearbyUserRpcRow {
   birth_date?: string | null;
   gender?: string | null;
   profession?: string | null;
+  occupation?: string | null;
+  job_title?: string | null;
+  job?: string | null;
   bio?: string | null;
   status_note?: string | null;
   category?: string | null;
@@ -576,7 +583,7 @@ export function filterAndMapNearbyProfileRows(
       lastInitial: '',
       age: resolvedAge,
       gender,
-      occupation: row.profession?.trim() || undefined,
+      occupation: resolveProfileOccupation(row) ?? undefined,
       avatarId: presetAvatar?.id ?? (row.avatar_id?.trim() || null),
       photos: [
         {
@@ -677,8 +684,8 @@ export function mapNearbyUsersRpcRows(
       'Kullanıcı';
 
     const profession =
-      (row.profession ?? '').trim() ||
-      (enriched?.profession ?? '').trim() ||
+      resolveProfileOccupation(row) ??
+      resolveProfileOccupation(enriched) ??
       undefined;
 
     const rawDistanceMeters = parseNumericField(row.distance_meters);

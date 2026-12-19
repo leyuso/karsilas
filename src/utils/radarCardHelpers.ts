@@ -195,4 +195,42 @@ export function resolveDiscoveryCardPhotos(
   return result;
 }
 
+export interface ProfileOccupationCandidate {
+  occupation?: string | null;
+  profession?: string | null;
+  job_title?: string | null;
+  jobTitle?: string | null;
+  job?: string | null;
+}
+
+/**
+ * Resolves a user's visible profession/occupation from common profile keys
+ * (`occupation`, `profession`, `job_title`, `jobTitle`, `job`), returning `null`
+ * when empty, whitespace-only, or placeholder strings so UI can omit cleanly.
+ */
+export function resolveProfileOccupation(
+  profile?: ProfileOccupationCandidate | null
+): string | null {
+  if (!profile || typeof profile !== 'object') return null;
+
+  const candidates = [
+    profile.occupation,
+    profile.profession,
+    profile.job_title,
+    profile.jobTitle,
+    profile.job,
+  ];
+
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLocaleLowerCase('tr-TR');
+    if (lower === 'null' || lower === 'undefined') continue;
+    return trimmed;
+  }
+
+  return null;
+}
+
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   resolveDiscoveryCardPhotos,
+  resolveProfileOccupation,
   resolveRadarCardCityLabel,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
@@ -157,5 +158,29 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
     });
     assert.equal(fallbackSingle.length, 1);
     assert.equal(fallbackSingle[0].src, 'https://cdn.example.com/solo.jpg');
+  });
+
+  it('resolves profession/occupation across common fallback keys and omits empty/whitespace values cleanly', () => {
+    assert.equal(resolveProfileOccupation({ occupation: '  Mimar  ' }), 'Mimar');
+    assert.equal(resolveProfileOccupation({ profession: 'Yazılım Mühendisi' }), 'Yazılım Mühendisi');
+    assert.equal(resolveProfileOccupation({ job_title: 'Ürün Tasarımcısı' }), 'Ürün Tasarımcısı');
+    assert.equal(resolveProfileOccupation({ jobTitle: 'Grafiker' }), 'Grafiker');
+    assert.equal(resolveProfileOccupation({ job: 'Barista' }), 'Barista');
+
+    // Priority: occupation -> profession -> job_title -> jobTitle -> job
+    assert.equal(
+      resolveProfileOccupation({
+        occupation: '   ',
+        profession: 'Doktor',
+        job_title: 'Fallback',
+      }),
+      'Doktor'
+    );
+
+    // Cleanly returns null for empty, whitespace-only, placeholder, or nullish inputs
+    assert.equal(resolveProfileOccupation({ occupation: '', profession: '   ' }), null);
+    assert.equal(resolveProfileOccupation({ occupation: 'null', job: 'undefined' }), null);
+    assert.equal(resolveProfileOccupation(null), null);
+    assert.equal(resolveProfileOccupation(undefined), null);
   });
 });

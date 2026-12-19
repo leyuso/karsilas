@@ -750,23 +750,24 @@ export function ProfileScreen({
       <div
         className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]"
       >
-        <header className="ios-safe-top-header px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
+        <header className="ios-safe-top-header px-3.5 pt-[calc(env(safe-area-inset-top)+8px)] pb-2 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
           <button
             type="button"
             data-testid="edit-profile-back-btn"
             onClick={handleRequestExitEdit}
-            className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 text-sm font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[40px] px-2 -ml-2 rounded-lg text-sm font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
           >
             <ChevronLeft className="w-4 h-4" strokeWidth={2} />
             <span>Geri</span>
           </button>
-          <h1 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Profili Düzenle</h1>
+          <h1 className="text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC]">Profili Düzenle</h1>
           <div className="w-14" aria-hidden="true" />
         </header>
 
         <form
           onSubmit={handleSaveProfile}
-          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-8 space-y-4"
+          data-testid="edit-profile-form"
+          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3 pb-5 space-y-2.5"
         >
           {/* Active Profile Visual Preview + Up to 3 Profile Photos + Preset Avatar Picker */}
           {(() => {
@@ -783,12 +784,12 @@ export function ProfileScreen({
             const isPresetActive = Boolean(effectiveSelectedAvatar);
 
             return (
-              <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3.5 shadow-none">
+              <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3 space-y-2.5 shadow-none">
                 <div
                   data-testid="edit-active-avatar-preview"
-                  className="flex items-center gap-3 pb-3 border-b border-slate-200/70 dark:border-white/[0.06]"
+                  className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70 dark:border-white/[0.06]"
                 >
-                  <div className="w-14 h-14 rounded-full p-[2px] border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070913] shrink-0 overflow-hidden shadow-none">
+                  <div className="w-12 h-12 rounded-full p-[2px] border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-[#070913] shrink-0 overflow-hidden shadow-none">
                     <UserAvatar
                       src={
                         isPresetActive
@@ -801,8 +802,8 @@ export function ProfileScreen({
                       className="w-full h-full rounded-full object-cover"
                     />
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
                         Aktif Profil Görselin
                       </span>
@@ -832,16 +833,17 @@ export function ProfileScreen({
                     presetAvatarActive={isPresetActive}
                     selectedAvatar={effectiveSelectedAvatar}
                     fallbackGender={effectiveGender}
+                    compact
                     label="Profil Fotoğrafları (En fazla 3)"
                     helperText="Fotoğraflar cihazında sıkıştırılır ve 'Değişiklikleri Kaydet' dediğinde hesabına yüklenir."
                   />
                 </Suspense>
 
                 <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
-                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] mb-2">
+                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1] mb-1.5">
                     Veya Avatar Kullan
                   </span>
-                  <div className="grid grid-cols-6 gap-2" data-testid="avatar-picker-grid">
+                  <div className="grid grid-cols-6 gap-1.5" data-testid="avatar-picker-grid">
                     {ABSTRACT_AVATARS.map((avatar) => {
                       const selected = effectiveSelectedAvatar?.id === avatar.id;
                       return (
@@ -853,7 +855,7 @@ export function ProfileScreen({
                           aria-pressed={selected}
                           onClick={() => handleSelectAbstractAvatar(avatar)}
                           aria-label={`${avatar.label} avatarını seç`}
-                          className={`aspect-square rounded-xl overflow-hidden transition-colors cursor-pointer shadow-none ${
+                          className={`aspect-square rounded-xl overflow-hidden transition-colors cursor-pointer shadow-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70 ${
                             selected
                               ? 'border-2 border-[#8B5CF6] dark:border-[#A78BFA] p-[1.5px] bg-[#8B5CF6]/15'
                               : 'border border-slate-200 dark:border-white/15 hover:border-slate-400 dark:hover:border-white/35'
@@ -877,7 +879,7 @@ export function ProfileScreen({
 
           {/* Ad Soyad — Full Clean Row Width */}
           <div>
-            <label htmlFor="edit-nickname" className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
+            <label htmlFor="edit-nickname" className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1">
               Ad Soyad
             </label>
             <input
@@ -891,7 +893,7 @@ export function ProfileScreen({
                 setEditNickname(e.target.value);
                 setEditError(null);
               }}
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30"
             />
           </div>
 
@@ -915,7 +917,7 @@ export function ProfileScreen({
                 : !activeYear && !activeMonth && !activeDay && typeof user.age === 'number' && user.age >= 18
                   ? `${user.age} yaşında`
                   : null;
-            const selectBaseClass = `w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl border pl-2.5 pr-6 text-base font-medium focus:outline-none transition-colors dark:[color-scheme:dark] ${
+            const selectBaseClass = `w-full max-w-full min-w-0 block box-border appearance-none h-[42px] min-h-[42px] rounded-xl border pl-2.5 pr-6 text-base font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30 transition-colors select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] dark:[color-scheme:dark] ${
               isBirthDateLocked
                 ? 'bg-slate-100/90 dark:bg-[#101426]/65 border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-[#94A3B8] cursor-not-allowed'
                 : birthEval.status === 'underage'
@@ -924,7 +926,7 @@ export function ProfileScreen({
             }`;
 
             return (
-              <div data-testid="edit-age-date-section" className="space-y-1.5">
+              <div data-testid="edit-age-date-section" className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-600 dark:text-[#94A3B8]">
                     Yaş
@@ -939,7 +941,7 @@ export function ProfileScreen({
                   )}
                 </div>
 
-                <div className="grid grid-cols-[0.82fr_1.3fr_0.98fr] gap-2">
+                <div className="grid grid-cols-[0.82fr_1.3fr_0.98fr] gap-1.5">
                   {/* Gün */}
                   <div className="relative min-w-0 overflow-hidden rounded-xl">
                     <select
@@ -1069,7 +1071,7 @@ export function ProfileScreen({
           <div>
             <label
               htmlFor="edit-gender"
-              className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
+              className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
             >
               Cinsiyet
             </label>
@@ -1085,7 +1087,7 @@ export function ProfileScreen({
                     handleSelectEditGender(val);
                   }
                 }}
-                className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 pl-3.5 pr-10 text-base focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                className={`w-full max-w-full min-w-0 block box-border appearance-none h-[42px] min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 pl-3 pr-9 text-base focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] dark:[color-scheme:dark] ${
                   editGender
                     ? 'text-slate-900 dark:text-[#F8FAFC]'
                     : 'text-slate-400 dark:text-[#94A3B8]/55'
@@ -1101,7 +1103,7 @@ export function ProfileScreen({
                 <option value="prefer_not_to_say">Belirtmek istemiyorum</option>
               </select>
               <ChevronDown
-                className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 strokeWidth={2}
                 aria-hidden="true"
               />
@@ -1110,7 +1112,7 @@ export function ProfileScreen({
 
           {/* Profession (Optional) */}
           <div>
-            <label htmlFor="edit-occupation" className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
+            <label htmlFor="edit-occupation" className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1">
               Meslek (İsteğe bağlı)
             </label>
             <input
@@ -1125,18 +1127,18 @@ export function ProfileScreen({
                 setEditError(null);
               }}
               placeholder="Mesleğiniz"
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30"
             />
           </div>
 
           {/* Auto-detected City / District (Read-only — synced exclusively via GPS RPC) */}
           <div>
-            <span className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-1.5">
+            <span className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1">
               Konum
             </span>
             <div
               data-testid="edit-auto-location-readonly"
-              className="w-full min-h-[46px] rounded-xl bg-slate-100/90 dark:bg-[#101426]/80 border border-slate-200/80 dark:border-white/10 px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
+              className="w-full min-h-[40px] rounded-xl bg-slate-100/90 dark:bg-[#101426]/80 border border-slate-200/80 dark:border-white/10 px-3 py-2 flex items-center gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
             >
               <MapPin className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
               <span className="truncate">
@@ -1149,8 +1151,8 @@ export function ProfileScreen({
 
           {/* Strictly 4 Neutral Categories */}
           <div>
-            <span className="block text-xs text-slate-600 dark:text-[#94A3B8] mb-2">Aktivite Kategorin</span>
-            <div className="grid grid-cols-2 gap-2">
+            <span className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1">Aktivite Kategorin</span>
+            <div className="grid grid-cols-2 gap-1.5">
               {INTENT_OPTIONS.map((option) => {
                 const selected = editIntent === option.id;
                 return (
@@ -1160,7 +1162,7 @@ export function ProfileScreen({
                     data-testid={`edit-intent-${option.id}`}
                     aria-pressed={selected}
                     onClick={() => handleSelectEditIntent(option.id)}
-                    className={`min-h-[48px] px-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer shadow-none ${
+                    className={`min-h-[42px] px-2.5 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition-colors cursor-pointer shadow-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70 ${
                       selected
                         ? 'bg-neon-gradient-subtle border-cyan-500/60 dark:border-[#00E5FF]/60 text-slate-900 dark:text-[#F8FAFC]'
                         : 'bg-white dark:bg-[#101426] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-[#94A3B8]'
@@ -1176,8 +1178,8 @@ export function ProfileScreen({
 
           {/* Short Status Note */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="edit-live-note" className="text-xs text-slate-600 dark:text-[#94A3B8]">
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="edit-live-note" className="text-xs font-medium text-slate-600 dark:text-[#94A3B8]">
                 Anlık not
               </label>
               <span className="text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums">{editLiveNote.length}/90</span>
@@ -1191,7 +1193,7 @@ export function ProfileScreen({
                 setEditLiveNote(e.target.value.slice(0, 90));
                 setEditError(null);
               }}
-              className="w-full max-w-full min-w-0 box-border min-h-[46px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3.5 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
+              className="w-full max-w-full min-w-0 box-border min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30"
             />
           </div>
 
@@ -1205,7 +1207,7 @@ export function ProfileScreen({
             type="submit"
             disabled={savingProfile}
             data-testid="edit-profile-save-btn"
-            className="w-full min-h-[48px] rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full min-h-[44px] mt-1 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
           >
             {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
@@ -1220,22 +1222,22 @@ export function ProfileScreen({
             data-testid="profile-discard-modal"
             className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
           >
-            <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
+            <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-4 space-y-3 animate-toast-enter">
               <h2
                 id="profile-discard-title"
                 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug"
               >
                 Kaydedilmemiş değişiklikler var. Çıkmak istediğine emin misin?
               </h2>
-              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-snug">
                 Çıkarsan bu ekranda yaptığın fotoğraf ve profil düzenlemeleri kaydedilmez.
               </p>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   data-testid="profile-discard-stay-btn"
                   onClick={() => setDiscardConfirmOpen(false)}
-                  className="min-h-[44px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-xs font-bold text-white cursor-pointer"
+                  className="min-h-[42px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-xs font-bold text-white cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
                 >
                   Düzenlemeye Devam Et
                 </button>
@@ -1243,7 +1245,7 @@ export function ProfileScreen({
                   type="button"
                   data-testid="profile-discard-exit-btn"
                   onClick={handleConfirmDiscardEdit}
-                  className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-xs font-semibold text-red-600 dark:text-[#FCA5A5] cursor-pointer"
+                  className="min-h-[42px] rounded-2xl bg-slate-100 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-xs font-semibold text-red-600 dark:text-[#FCA5A5] cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
                 >
                   Çık
                 </button>

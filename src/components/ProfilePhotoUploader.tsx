@@ -240,7 +240,7 @@ export function ProfilePhotoUploader({
   });
 
   return (
-    <div data-testid="profile-photo-uploader" className="space-y-2">
+    <div data-testid="profile-photo-uploader" className={compact ? 'space-y-1.5' : 'space-y-2'}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-slate-700 dark:text-[#CBD5E1] flex items-center gap-1.5">
           <Camera className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
@@ -254,7 +254,7 @@ export function ProfilePhotoUploader({
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className={`grid grid-cols-3 ${compact ? 'gap-2' : 'gap-2.5'}`}>
         {slots.map((slot) => {
           const idx = slot.slotIndex;
           const isBusy = busySlot === idx;

@@ -10,7 +10,6 @@ import {
   Loader2,
   MapPin,
   MessageCircle,
-  Quote,
   UserX,
   X,
 } from 'lucide-react';
@@ -24,7 +23,7 @@ import {
   type NormalizedPublicProfileCard,
 } from '../services/publicProfileCardService';
 import {
-  resolveProfileOccupation,
+  buildProfileCardSubtitleRow,
   resolveRadarCardCityLabel,
   resolveRadarGenderBadgeMeta,
   type RadarGenderBadgeMeta,
@@ -368,7 +367,10 @@ export function UserProfileCardModal({
     ? resolveRadarCardCityLabel({ city: profile.city, district: profile.district })
     : null;
   const genderBadge = profile ? resolveRadarGenderBadgeMeta(profile.gender) : null;
-  const resolvedProfession = resolveProfileOccupation(profile);
+  const modalSubtitleRow = buildProfileCardSubtitleRow({
+    instantNote: profile?.statusNote,
+    profile,
+  });
   const subtitleLocation =
     profile && profile.city && profile.district && profile.city.toLocaleLowerCase('tr-TR') !== profile.district.toLocaleLowerCase('tr-TR')
       ? `${profile.district}, ${profile.city}`
@@ -379,7 +381,6 @@ export function UserProfileCardModal({
   const hasDetailContent = Boolean(
     profile &&
       (subtitleLocation ||
-        profile.statusNote ||
         profile.bio ||
         trimmedReactionNote)
   );
@@ -607,13 +608,38 @@ export function UserProfileCardModal({
                   )}
                 </div>
 
-                {resolvedProfession && (
-                  <p
-                    data-testid="user-profile-modal-profession"
-                    className="text-[13px] font-medium text-white/85 leading-snug min-w-0 break-words"
+                {modalSubtitleRow.hasAny && (
+                  <div
+                    data-testid="user-profile-modal-subtitle-row"
+                    className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 max-w-full"
                   >
-                    {resolvedProfession}
-                  </p>
+                    {modalSubtitleRow.quotedNote && (
+                      <span
+                        data-testid="user-profile-modal-status-note"
+                        className="text-[12.5px] sm:text-[13px] text-white/95 leading-snug min-w-0 max-w-full break-words"
+                      >
+                        {modalSubtitleRow.quotedNote}
+                      </span>
+                    )}
+
+                    {modalSubtitleRow.occupation && (
+                      <span
+                        data-testid="user-profile-modal-profession"
+                        className="text-[12.5px] sm:text-[13px] font-medium text-white/80 leading-snug min-w-0 max-w-full truncate"
+                      >
+                        {modalSubtitleRow.occupation}
+                      </span>
+                    )}
+
+                    {modalSubtitleRow.suffix && (
+                      <span
+                        data-testid="user-profile-modal-profession-suffix"
+                        className="text-[12px] sm:text-[12.5px] font-normal text-white/75 leading-snug min-w-0 max-w-full truncate"
+                      >
+                        {modalSubtitleRow.suffix}
+                      </span>
+                    )}
+                  </div>
                 )}
 
                 {profile.category !== null && (
@@ -655,22 +681,6 @@ export function UserProfileCardModal({
                       />
                     </div>
                     <span className="min-w-0 truncate">{subtitleLocation}</span>
-                  </div>
-                )}
-
-                {profile.statusNote && (
-                  <div
-                    data-testid="user-profile-modal-status-note"
-                    className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3 flex items-start gap-2.5"
-                  >
-                    <Quote
-                      className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0 mt-0.5"
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                    />
-                    <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed break-words">
-                      {profile.statusNote}
-                    </p>
                   </div>
                 )}
 

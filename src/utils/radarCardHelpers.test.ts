@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildProfileCardSubtitleRow,
+  formatQuotedInstantNote,
   resolveDiscoveryCardPhotos,
   resolveProfileOccupation,
   resolveRadarCardCityLabel,
@@ -182,5 +184,58 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
     assert.equal(resolveProfileOccupation({ occupation: 'null', job: 'undefined' }), null);
     assert.equal(resolveProfileOccupation(null), null);
     assert.equal(resolveProfileOccupation(undefined), null);
+  });
+
+  it('wraps instant notes in double quotes and builds the inline Row 2 subtitle cleanly', () => {
+    assert.equal(formatQuotedInstantNote('Moda sahilde kahve içiyorum!'), '"Moda sahilde kahve içiyorum!"');
+    assert.equal(formatQuotedInstantNote('  "Zaten tırnaklı"  '), '"Zaten tırnaklı"');
+    assert.equal(formatQuotedInstantNote('“Akıllı tırnak”'), '"Akıllı tırnak"');
+    assert.equal(formatQuotedInstantNote('   '), null);
+    assert.equal(formatQuotedInstantNote('""'), null);
+    assert.equal(formatQuotedInstantNote(null), null);
+
+    // Note + occupation with default unset suffix -> suffix omitted cleanly
+    assert.deepEqual(
+      buildProfileCardSubtitleRow({
+        instantNote: 'Kahveye açığım',
+        profile: { occupation: 'Mimar' },
+      }),
+      {
+        quotedNote: '"Kahveye açığım"',
+        occupation: 'Mimar',
+        suffix: null,
+        hasAny: true,
+      }
+    );
+
+    // Note + occupation + explicit suffix phrase -> suffix included right after profession
+    assert.deepEqual(
+      buildProfileCardSubtitleRow({
+        instantNote: 'Kahveye açığım',
+        profile: { job_title: 'Yazılımcı' },
+        professionSuffix: 'olarak çalışıyor',
+      }),
+      {
+        quotedNote: '"Kahveye açığım"',
+        occupation: 'Yazılımcı',
+        suffix: 'olarak çalışıyor',
+        hasAny: true,
+      }
+    );
+
+    // Suffix without profession is omitted cleanly; empty row yields hasAny: false
+    assert.deepEqual(
+      buildProfileCardSubtitleRow({
+        instantNote: '   ',
+        profile: { occupation: '' },
+        professionSuffix: 'olarak çalışıyor',
+      }),
+      {
+        quotedNote: null,
+        occupation: null,
+        suffix: null,
+        hasAny: false,
+      }
+    );
   });
 });

@@ -43,8 +43,8 @@ import {
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
 import {
+  buildProfileCardSubtitleRow,
   resolveDiscoveryCardPhotos,
-  resolveProfileOccupation,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
   stepGalleryPhotoIndex,
@@ -329,7 +329,10 @@ export function RadarScreen({
   const topPhotos = resolveDiscoveryCardPhotos(topCard);
   const secondPhotos = resolveDiscoveryCardPhotos(secondCard);
   const topDisplayName = topCard?.displayName?.trim() || 'Kullanıcı';
-  const topOccupation = resolveProfileOccupation(topCard);
+  const topSubtitleRow = buildProfileCardSubtitleRow({
+    instantNote: topCard?.liveNote,
+    profile: topCard,
+  });
   const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [visibilityBusy, setVisibilityBusy] = useState(false);
@@ -1263,7 +1266,7 @@ export function RadarScreen({
                   className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-[#070913]/95 via-[#070913]/68 to-transparent"
                 />
 
-                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Profession -> (3) Instant Note -> (4) Intent & Prior Interaction -> Action Row */}
+                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Quoted Instant Note + Profession (+ optional suffix) -> (3) Intent & Prior Interaction -> Action Row */}
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
                   <div className="min-w-0 space-y-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
                     {/* 1. Full Name, Age & Gender Icon */}
@@ -1280,25 +1283,40 @@ export function RadarScreen({
                       {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
                     </div>
 
-                    {/* 2. Profession / Occupation (directly beneath name/age/gender; omitted cleanly when empty) */}
-                    {topOccupation && (
-                      <p
-                        data-testid="radar-card-occupation"
-                        className="text-[13px] sm:text-[13.5px] font-medium text-white/85 leading-snug min-w-0 break-words"
+                    {/* 2. Inline Row: Quoted Instant Note + Profession (+ optional suffix); omitted cleanly when empty */}
+                    {topSubtitleRow.hasAny && (
+                      <div
+                        data-testid="radar-card-subtitle-row"
+                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 max-w-full"
                       >
-                        {topOccupation}
-                      </p>
-                    )}
+                        {topSubtitleRow.quotedNote && (
+                          <span
+                            data-testid="radar-card-bio"
+                            className="text-[12.5px] sm:text-[13px] text-white/95 leading-snug min-w-0 max-w-full break-words"
+                          >
+                            {topSubtitleRow.quotedNote}
+                          </span>
+                        )}
 
-                    {/* 3. Custom Instant Note Text (no "ANLIK" heading; omitted cleanly when empty) */}
-                    {topCard.liveNote?.trim() ? (
-                      <p
-                        data-testid="radar-card-bio"
-                        className="text-[12.5px] sm:text-[13px] text-white/95 leading-snug min-w-0 break-words whitespace-pre-line"
-                      >
-                        {topCard.liveNote.trim()}
-                      </p>
-                    ) : null}
+                        {topSubtitleRow.occupation && (
+                          <span
+                            data-testid="radar-card-occupation"
+                            className="text-[12.5px] sm:text-[13px] font-medium text-white/80 leading-snug min-w-0 max-w-full truncate"
+                          >
+                            {topSubtitleRow.occupation}
+                          </span>
+                        )}
+
+                        {topSubtitleRow.suffix && (
+                          <span
+                            data-testid="radar-card-profession-suffix"
+                            className="text-[12px] sm:text-[12.5px] font-normal text-white/75 leading-snug min-w-0 max-w-full truncate"
+                          >
+                            {topSubtitleRow.suffix}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* 3. Bottom Row: Category ("Kahve ve Sohbet") on left + Prior-Interaction indicator inline next to it */}
                     {(topCard.hasExplicitCategory !== false || topCard.hasChattedBefore) && (

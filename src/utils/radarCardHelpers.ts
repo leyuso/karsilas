@@ -233,4 +233,63 @@ export function resolveProfileOccupation(
   return null;
 }
 
+/**
+ * Optional Turkish phrase rendered directly to the right of the profession on profile cards.
+ * Kept empty while unset so it is omitted cleanly with zero empty wrapper or extra gap.
+ */
+export const PROFILE_CARD_PROFESSION_SUFFIX_PHRASE = '';
+
+/**
+ * Wraps a non-empty custom instant note in double quotes (avoiding duplicate outer quotes).
+ * Returns `null` when empty, whitespace-only, or nullish so UI can omit cleanly.
+ */
+export function formatQuotedInstantNote(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const unwrapped =
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith('“') && trimmed.endsWith('”') && trimmed.length >= 2)
+      ? trimmed.slice(1, -1).trim()
+      : trimmed;
+
+  if (!unwrapped) return null;
+  return `"${unwrapped}"`;
+}
+
+export interface ProfileCardSubtitleRow {
+  quotedNote: string | null;
+  occupation: string | null;
+  suffix: string | null;
+  hasAny: boolean;
+}
+
+/**
+ * Builds the inline Row 2 subtitle segments directly beneath Name/Age/Gender:
+ * (a) quoted instant note -> (b) profession/occupation -> (c) optional suffix phrase.
+ * Omits each empty/unset segment cleanly; `hasAny` is false when all segments are absent.
+ */
+export function buildProfileCardSubtitleRow(params: {
+  instantNote?: string | null;
+  profile?: ProfileOccupationCandidate | null;
+  professionSuffix?: string | null;
+}): ProfileCardSubtitleRow {
+  const quotedNote = formatQuotedInstantNote(params.instantNote);
+  const occupation = resolveProfileOccupation(params.profile);
+  const rawSuffix =
+    params.professionSuffix !== undefined
+      ? params.professionSuffix
+      : PROFILE_CARD_PROFESSION_SUFFIX_PHRASE;
+  const trimmedSuffix = typeof rawSuffix === 'string' ? rawSuffix.trim() : '';
+  const suffix = occupation && trimmedSuffix ? trimmedSuffix : null;
+
+  return {
+    quotedNote,
+    occupation,
+    suffix,
+    hasAny: Boolean(quotedNote || occupation || suffix),
+  };
+}
+
 

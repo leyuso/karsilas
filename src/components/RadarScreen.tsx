@@ -715,17 +715,18 @@ export function RadarScreen({
           </div>
 
           {/* Center: Prominent Centered Brand Logo */}
-          <div className="justify-self-center flex items-center justify-center">
-            <div className="w-[58px] h-[58px] rounded-[15px] dark:shadow-[0_0_16px_rgba(0,229,255,0.22)] overflow-hidden flex items-center justify-center shrink-0">
+          <div className="justify-self-center flex items-center justify-center select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]">
+            <div className="w-[54px] h-[54px] aspect-square bg-transparent flex items-center justify-center shrink-0">
               <img
-                src="/logo.png"
+                src="/assets/aistudio/Designer_7002221c.png"
                 alt="Karşılaş"
-                width={58}
-                height={58}
+                width={54}
+                height={54}
                 loading="eager"
                 decoding="sync"
+                draggable={false}
                 data-testid="radar-center-logo"
-                className="w-full h-full object-cover scale-[1.03] shadow-none opacity-100 block"
+                className="w-full h-full aspect-square object-contain bg-transparent dark:drop-shadow-[0_0_10px_rgba(0,229,255,0.28)] opacity-100 block pointer-events-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
               />
             </div>
           </div>

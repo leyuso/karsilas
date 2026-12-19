@@ -550,34 +550,60 @@ export function UserProfileCardModal({
               )}
 
               {/* Carousel Chevron Controls when multiple photos exist */}
-              {photoCount > 1 && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="user-profile-modal-prev-photo"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handlePrevPhoto();
-                    }}
-                    aria-label="Önceki fotoğraf"
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-[#0b0d17]/65 hover:bg-[#0b0d17]/85 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-                  >
-                    <ChevronLeft className="w-4 h-4" strokeWidth={2.4} />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="user-profile-modal-next-photo"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleNextPhoto();
-                    }}
-                    aria-label="Sonraki fotoğraf"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-[#0b0d17]/65 hover:bg-[#0b0d17]/85 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-                  >
-                    <ChevronRight className="w-4 h-4" strokeWidth={2.4} />
-                  </button>
-                </>
-              )}
+              {photoCount > 1 && (() => {
+                const canGoPrev = safePhotoIndex > 0;
+                const canGoNext = safePhotoIndex < photoCount - 1;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="user-profile-modal-prev-photo"
+                      data-boundary={canGoPrev ? 'false' : 'true'}
+                      aria-disabled={!canGoPrev}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!canGoPrev) return;
+                        setActivePhotoIndex((prev) => Math.max(0, prev - 1));
+                      }}
+                      aria-label="Önceki fotoğraf"
+                      className={`absolute left-2 top-[44%] -translate-y-1/2 z-20 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
+                        canGoPrev
+                          ? 'bg-black/22 hover:bg-black/45 focus-visible:bg-black/45 active:scale-95 border-white/15 text-white/75 hover:text-white focus-visible:text-white cursor-pointer'
+                          : 'opacity-25 bg-black/15 border-white/10 text-white/55 cursor-default'
+                      }`}
+                    >
+                      <ChevronLeft className="w-5 h-5 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="user-profile-modal-next-photo"
+                      data-boundary={canGoNext ? 'false' : 'true'}
+                      aria-disabled={!canGoNext}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!canGoNext) return;
+                        setActivePhotoIndex((prev) => Math.min(photoCount - 1, prev + 1));
+                      }}
+                      aria-label="Sonraki fotoğraf"
+                      className={`absolute right-2 top-[44%] -translate-y-1/2 z-20 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
+                        canGoNext
+                          ? 'bg-black/22 hover:bg-black/45 focus-visible:bg-black/45 active:scale-95 border-white/15 text-white/75 hover:text-white focus-visible:text-white cursor-pointer'
+                          : 'opacity-25 bg-black/15 border-white/10 text-white/55 cursor-default'
+                      }`}
+                    >
+                      <ChevronRight className="w-5 h-5 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
+                    </button>
+                  </>
+                );
+              })()}
 
               {/* Bottom Gradient Scrim */}
               <div

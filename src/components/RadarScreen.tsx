@@ -1111,86 +1111,102 @@ export function RadarScreen({
                   fetchPriority="high"
                 />
 
-                {/* Subtle photo index dots + 1/N indicator & translucent edge arrows when user has multiple photos */}
-                {topPhotos.length > 1 && (
-                  <>
-                    <div
-                      data-testid="radar-photo-progress"
-                      aria-label={`Fotoğraf ${safePhotoIndex + 1} / ${topPhotos.length}`}
-                      className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/15 pointer-events-none select-none"
-                    >
+                {/* Subtle photo index dots + 1/N indicator & faint semi-transparent edge arrows when user has multiple photos */}
+                {topPhotos.length > 1 && (() => {
+                  const canGoPrev = safePhotoIndex > 0;
+                  const canGoNext = safePhotoIndex < topPhotos.length - 1;
+                  return (
+                    <>
                       <div
-                        data-testid="radar-photo-dots"
-                        className="inline-flex items-center gap-1"
-                        aria-hidden="true"
+                        data-testid="radar-photo-progress"
+                        aria-label={`Fotoğraf ${safePhotoIndex + 1} / ${topPhotos.length}`}
+                        className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/15 pointer-events-none select-none"
                       >
-                        {topPhotos.map((photo, idx) => (
-                          <span
-                            key={photo.id}
-                            data-active={idx === safePhotoIndex ? 'true' : 'false'}
-                            className={`h-1.5 rounded-full transition-all ${
-                              idx === safePhotoIndex
-                                ? 'w-3.5 bg-white'
-                                : 'w-1.5 bg-white/40'
-                            }`}
-                          />
-                        ))}
+                        <div
+                          data-testid="radar-photo-dots"
+                          className="inline-flex items-center gap-1"
+                          aria-hidden="true"
+                        >
+                          {topPhotos.map((photo, idx) => (
+                            <span
+                              key={photo.id}
+                              data-active={idx === safePhotoIndex ? 'true' : 'false'}
+                              className={`h-1.5 rounded-full transition-all ${
+                                idx === safePhotoIndex
+                                  ? 'w-3.5 bg-white'
+                                  : 'w-1.5 bg-white/40'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span
+                          data-testid="radar-photo-counter"
+                          className="text-[10px] font-semibold text-white/90 tabular-nums leading-none"
+                        >
+                          {safePhotoIndex + 1}/{topPhotos.length}
+                        </span>
                       </div>
-                      <span
-                        data-testid="radar-photo-counter"
-                        className="text-[10px] font-semibold text-white/90 tabular-nums leading-none"
+
+                      <button
+                        type="button"
+                        data-testid="radar-photo-prev-btn"
+                        data-boundary={canGoPrev ? 'false' : 'true'}
+                        aria-label="Önceki fotoğraf"
+                        aria-disabled={!canGoPrev}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!canGoPrev) return;
+                          setActivePhotoIndex((prev) => Math.max(0, prev - 1));
+                        }}
+                        className={`absolute left-2 top-[42%] -translate-y-1/2 z-30 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
+                          canGoPrev
+                            ? 'bg-black/22 hover:bg-black/45 focus-visible:bg-black/45 active:scale-95 border-white/15 text-white/75 hover:text-white focus-visible:text-white cursor-pointer'
+                            : 'opacity-25 bg-black/15 border-white/10 text-white/55 cursor-default'
+                        }`}
                       >
-                        {safePhotoIndex + 1}/{topPhotos.length}
-                      </span>
-                    </div>
+                        <ChevronLeft
+                          className="w-5 h-5 pointer-events-none"
+                          strokeWidth={2.3}
+                          aria-hidden="true"
+                        />
+                      </button>
 
-                    <button
-                      type="button"
-                      data-testid="radar-photo-prev-btn"
-                      aria-label="Önceki fotoğraf"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onPointerUp={(e) => e.stopPropagation()}
-                      onTouchStart={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setActivePhotoIndex((prev) =>
-                          stepGalleryPhotoIndex(prev, topPhotos.length, 'prev')
-                        );
-                      }}
-                      className="absolute left-2.5 top-[26%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
-                    >
-                      <ChevronLeft
-                        className="w-5 h-5 pointer-events-none"
-                        strokeWidth={2.4}
-                        aria-hidden="true"
-                      />
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="radar-photo-next-btn"
-                      aria-label="Sonraki fotoğraf"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onPointerUp={(e) => e.stopPropagation()}
-                      onTouchStart={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setActivePhotoIndex((prev) =>
-                          stepGalleryPhotoIndex(prev, topPhotos.length, 'next')
-                        );
-                      }}
-                      className="absolute right-2.5 top-[26%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
-                    >
-                      <ChevronRight
-                        className="w-5 h-5 pointer-events-none"
-                        strokeWidth={2.4}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </>
-                )}
+                      <button
+                        type="button"
+                        data-testid="radar-photo-next-btn"
+                        data-boundary={canGoNext ? 'false' : 'true'}
+                        aria-label="Sonraki fotoğraf"
+                        aria-disabled={!canGoNext}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!canGoNext) return;
+                          setActivePhotoIndex((prev) =>
+                            Math.min(topPhotos.length - 1, prev + 1)
+                          );
+                        }}
+                        className={`absolute right-2 top-[42%] -translate-y-1/2 z-30 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
+                          canGoNext
+                            ? 'bg-black/22 hover:bg-black/45 focus-visible:bg-black/45 active:scale-95 border-white/15 text-white/75 hover:text-white focus-visible:text-white cursor-pointer'
+                            : 'opacity-25 bg-black/15 border-white/10 text-white/55 cursor-default'
+                        }`}
+                      >
+                        <ChevronRight
+                          className="w-5 h-5 pointer-events-none"
+                          strokeWidth={2.3}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </>
+                  );
+                })()}
 
                 {/* Top-Left Prominent 3-Dot Profile Safety Menu */}
                 {(onBlockMeetupRequests || onReportProfile || onBlockProfile || onReportInappropriatePhoto) && (

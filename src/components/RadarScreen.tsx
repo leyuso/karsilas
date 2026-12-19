@@ -43,6 +43,7 @@ import {
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
 import {
+  resolveDiscoveryCardPhotos,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
   stepGalleryPhotoIndex,
@@ -324,8 +325,8 @@ export function RadarScreen({
 }: RadarScreenProps) {
   const topCard = queue[0] ?? null;
   const secondCard = queue[1] ?? null;
-  const topPhotos = topCard && Array.isArray(topCard.photos) ? topCard.photos : [];
-  const secondPhotos = secondCard && Array.isArray(secondCard.photos) ? secondCard.photos : [];
+  const topPhotos = resolveDiscoveryCardPhotos(topCard);
+  const secondPhotos = resolveDiscoveryCardPhotos(secondCard);
   const topDisplayName = topCard?.displayName?.trim() || 'Kullanıcı';
   const secondDisplayName = secondCard?.displayName?.trim() || 'Kullanıcı';
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
@@ -1103,22 +1104,37 @@ export function RadarScreen({
                   fetchPriority="high"
                 />
 
-                {/* Photo progress bars & translucent edge arrows when user has multiple photos */}
+                {/* Subtle photo index dots + 1/N indicator & translucent edge arrows when user has multiple photos */}
                 {topPhotos.length > 1 && (
                   <>
                     <div
                       data-testid="radar-photo-progress"
-                      className="absolute top-2.5 inset-x-4 z-10 flex gap-1.5 pointer-events-none"
+                      aria-label={`Fotoğraf ${safePhotoIndex + 1} / ${topPhotos.length}`}
+                      className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/15 pointer-events-none select-none"
                     >
-                      {topPhotos.map((photo, idx) => (
-                        <span
-                          key={photo.id}
-                          data-active={idx === safePhotoIndex ? 'true' : 'false'}
-                          className={`h-1 flex-1 rounded-full transition-colors ${
-                            idx === safePhotoIndex ? 'bg-white' : 'bg-white/30'
-                          }`}
-                        />
-                      ))}
+                      <div
+                        data-testid="radar-photo-dots"
+                        className="inline-flex items-center gap-1"
+                        aria-hidden="true"
+                      >
+                        {topPhotos.map((photo, idx) => (
+                          <span
+                            key={photo.id}
+                            data-active={idx === safePhotoIndex ? 'true' : 'false'}
+                            className={`h-1.5 rounded-full transition-all ${
+                              idx === safePhotoIndex
+                                ? 'w-3.5 bg-white'
+                                : 'w-1.5 bg-white/40'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span
+                        data-testid="radar-photo-counter"
+                        className="text-[10px] font-semibold text-white/90 tabular-nums leading-none"
+                      >
+                        {safePhotoIndex + 1}/{topPhotos.length}
+                      </span>
                     </div>
 
                     <button
@@ -1135,7 +1151,7 @@ export function RadarScreen({
                           stepGalleryPhotoIndex(prev, topPhotos.length, 'prev')
                         );
                       }}
-                      className="absolute left-2.5 top-[42%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
+                      className="absolute left-2.5 top-[34%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
                     >
                       <ChevronLeft
                         className="w-5 h-5 pointer-events-none"
@@ -1158,7 +1174,7 @@ export function RadarScreen({
                           stepGalleryPhotoIndex(prev, topPhotos.length, 'next')
                         );
                       }}
-                      className="absolute right-2.5 top-[42%] -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
+                      className="absolute right-2.5 top-[34%] -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 active:scale-95 backdrop-blur-sm border border-white/20 text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.3)] flex items-center justify-center transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85"
                     >
                       <ChevronRight
                         className="w-5 h-5 pointer-events-none"
@@ -1171,11 +1187,7 @@ export function RadarScreen({
 
                 {/* Top-Left Prominent 3-Dot Profile Safety Menu */}
                 {(onBlockMeetupRequests || onReportProfile || onBlockProfile || onReportInappropriatePhoto) && (
-                  <div
-                    className={`absolute ${
-                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                    } left-3.5 z-20 flex items-center`}
-                  >
+                  <div className="absolute top-3.5 left-3.5 z-20 flex items-center">
                     <button
                       type="button"
                       data-testid="radar-card-more-trigger"
@@ -1196,11 +1208,7 @@ export function RadarScreen({
 
                 {/* Top-Right Scope-Aware Location Badge */}
                 {topLocationLabel && (
-                  <div
-                    className={`absolute ${
-                      topPhotos.length > 1 ? 'top-5' : 'top-3.5'
-                    } right-3.5 z-20 flex flex-col items-end max-w-[68%]`}
-                  >
+                  <div className="absolute top-3.5 right-3.5 z-20 flex flex-col items-end max-w-[68%]">
                     <div
                       data-testid="radar-card-city"
                       aria-label={
@@ -1254,7 +1262,7 @@ export function RadarScreen({
                 />
 
                 {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Instant Note -> (3) Intent & Prior Interaction -> Action Row */}
-                <div className="absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
                   <div className="min-w-0 space-y-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
                     {/* 1. Full Name, Age & Gender Icon */}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
@@ -1321,7 +1329,7 @@ export function RadarScreen({
                   {/* Balanced 3-Button Action Row: Geri Al (Left) — Tanışmak İstiyorum (Center) — Geç (Right) */}
                   <div
                     data-testid="radar-card-action-row"
-                    className="flex items-center gap-2 pt-0.5"
+                    className="pointer-events-auto flex items-center gap-2 pt-0.5"
                   >
                     <button
                       type="button"

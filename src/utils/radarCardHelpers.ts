@@ -138,3 +138,61 @@ export function stepGalleryPhotoIndex(
   return direction === 'next' ? (normalized + 1) % count : (normalized - 1 + count) % count;
 }
 
+export interface DiscoveryCardPhotoCandidate {
+  id: string;
+  src: string;
+  alt: string;
+  objectPosition?: string;
+}
+
+/**
+ * Reads all valid, deduplicated images from a profile's `photos` array,
+ * falling back cleanly to a single photo/avatar URL field if the array is empty.
+ */
+export function resolveDiscoveryCardPhotos(
+  profile: {
+    id?: string;
+    displayName?: string;
+    photos?: readonly DiscoveryCardPhotoCandidate[] | null;
+    photoUrl?: string | null;
+    avatarUrl?: string | null;
+  } | null
+): DiscoveryCardPhotoCandidate[] {
+  if (!profile) return [];
+  const label = profile.displayName?.trim() || 'Kullanıcı';
+  const result: DiscoveryCardPhotoCandidate[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(profile.photos)) {
+    for (let idx = 0; idx < profile.photos.length; idx += 1) {
+      const item = profile.photos[idx];
+      const src = typeof item?.src === 'string' ? item.src.trim() : '';
+      if (!src || seen.has(src)) continue;
+      seen.add(src);
+      result.push({
+        id: item.id || `${profile.id ?? 'card'}_photo_${idx}`,
+        src,
+        alt: item.alt || `${label} profil fotoğrafı ${result.length + 1}`,
+        objectPosition: item.objectPosition ?? 'center 20%',
+      });
+    }
+  }
+
+  if (result.length === 0) {
+    const fallbackSingle =
+      (typeof profile.photoUrl === 'string' ? profile.photoUrl.trim() : '') ||
+      (typeof profile.avatarUrl === 'string' ? profile.avatarUrl.trim() : '');
+    if (fallbackSingle) {
+      result.push({
+        id: `${profile.id ?? 'card'}_photo_0`,
+        src: fallbackSingle,
+        alt: `${label} profil fotoğrafı 1`,
+        objectPosition: 'center 20%',
+      });
+    }
+  }
+
+  return result;
+}
+
+

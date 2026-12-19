@@ -752,8 +752,8 @@ export function mapNearbyUsersRpcRows(
       findPresetAvatar(enriched?.avatar_url) ??
       findPresetAvatar(enriched?.avatar_id);
 
-    const rpcUrls = sanitizeProfilePhotoUrls(row.photos, row.cover_photo ?? row.avatar_url);
-    const enrichedUrls = sanitizeProfilePhotoUrls(enriched?.photos, enriched?.avatar_url);
+    const rpcUrls = sanitizeProfilePhotoUrls(row.photos, row.cover_photo ?? row.avatar_url, 10);
+    const enrichedUrls = sanitizeProfilePhotoUrls(enriched?.photos, enriched?.avatar_url, 10);
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
     const visualCandidates = activePreset
@@ -766,7 +766,7 @@ export function mapNearbyUsersRpcRows(
       if (seenUrls.has(resolved)) continue;
       seenUrls.add(resolved);
       combinedRealUrls.push(resolved);
-      if (combinedRealUrls.length >= 3) break;
+      if (combinedRealUrls.length >= 10) break;
     }
 
     const resolvedPhotos =

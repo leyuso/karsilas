@@ -2,6 +2,7 @@ import { type ChangeEvent, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
+  Crop,
   Loader2,
   MapPin,
   ShieldCheck,
@@ -22,12 +23,20 @@ import {
   validateBirthDate,
   validateFullName,
 } from '../services/authService';
-import { uploadProfileAvatarToSupabase } from '../services/betaSupabaseService';
+import {
+  uploadProfileAvatarToSupabase,
+  validateProfilePhotoFile,
+} from '../services/betaSupabaseService';
+import {
+  INVALID_PHOTO_ERROR,
+  validatePhotoMagicBytesAndSafety,
+} from '../utils/contentSafety';
 import {
   isPushSupported,
   subscribeToPushNotifications,
 } from '../utils/pushNotifications';
 import { IntentIcon } from './IntentIcon';
+import { type CroppedPhotoResult, PhotoCropperModal } from './PhotoCropperModal';
 import { UserAvatar } from './UserAvatar';
 import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 
@@ -52,31 +61,70 @@ export function OnboardingFlow({
     initialUser.photos[0]?.src || ABSTRACT_AVATARS[0].src
   );
   const [uploading, setUploading] = useState(false);
+  const [pendingCropSource, setPendingCropSource] = useState<File | Blob | string | null>(null);
+  const [selectedPhotoOriginal, setSelectedPhotoOriginal] = useState<File | null>(null);
   const [intent, setIntent] = useState<IntentId>(initialUser.intent);
   const [liveNote, setLiveNote] = useState(
     initialUser.liveNote || 'Şu an yakın çevrede sohbete açığım.'
   );
   const [error, setError] = useState<string | null>(null);
 
+  const isCustomPhotoSelected = Boolean(avatarSrc) && !findPresetAvatar(avatarSrc);
+
   const handlePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    setUploading(true);
-    setError(null);
-    const res = await uploadProfileAvatarToSupabase(
-      initialUser.id,
-      file,
-      useSupabaseStorage
-    );
-    setUploading(false);
-
-    if (!res.ok || !res.publicUrl) {
-      setError(res.error ?? 'Fotoğraf yüklenemedi.');
+    const validation = validateProfilePhotoFile(file);
+    if (!validation.valid) {
+      setError(validation.error ?? INVALID_PHOTO_ERROR);
       return;
     }
-    setAvatarSrc(res.publicUrl);
+
+    setError(null);
+    setUploading(true);
+    try {
+      const safety = await validatePhotoMagicBytesAndSafety(file);
+      if (!safety.ok || !safety.sanitizedFile) {
+        setError(safety.error ?? INVALID_PHOTO_ERROR);
+        return;
+      }
+      setPendingCropSource(safety.sanitizedFile);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : INVALID_PHOTO_ERROR);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleConfirmCrop = async (cropped: CroppedPhotoResult) => {
+    if (uploading) return;
+    const originalIfFile = pendingCropSource instanceof File ? pendingCropSource : selectedPhotoOriginal;
+    setUploading(true);
+    setError(null);
+    try {
+      const res = await uploadProfileAvatarToSupabase(
+        initialUser.id,
+        cropped.file,
+        useSupabaseStorage
+      );
+      if (!res.ok || !res.publicUrl) {
+        setError(res.error ?? 'Fotoğraf yüklenemedi.');
+        setPendingCropSource(null);
+        return;
+      }
+      setAvatarSrc(res.publicUrl);
+      if (originalIfFile) {
+        setSelectedPhotoOriginal(originalIfFile);
+      }
+      setPendingCropSource(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fotoğraf yüklenemedi.');
+      setPendingCropSource(null);
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleNext = () => {
@@ -214,21 +262,40 @@ export function OnboardingFlow({
                   </div>
                 </div>
                 <div className="flex-1 min-w-0 space-y-1.5">
-                  <label className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#F8FAFC] cursor-pointer">
-                    {uploading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF]" />
-                    ) : (
-                      <Camera className="w-3.5 h-3.5 text-[#00E5FF]" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#F8FAFC] cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-within:ring-2 focus-within:ring-[#00E5FF]">
+                      {uploading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00E5FF]" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5 text-[#00E5FF]" />
+                      )}
+                      <span>{uploading ? 'Yükleniyor...' : 'Fotoğraf Yükle'}</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={uploading}
+                        data-testid="onboarding-photo-input"
+                        onChange={(e) => void handlePhotoUpload(e)}
+                        className="sr-only"
+                      />
+                    </label>
+
+                    {isCustomPhotoSelected && (
+                      <button
+                        type="button"
+                        data-testid="onboarding-photo-adjust-btn"
+                        disabled={uploading}
+                        onClick={() => {
+                          setError(null);
+                          setPendingCropSource(selectedPhotoOriginal ?? avatarSrc);
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/12 text-xs font-semibold text-[#CBD5E1] hover:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF]"
+                      >
+                        <Crop className="w-3.5 h-3.5 text-[#00E5FF]" />
+                        <span>Ayarla</span>
+                      </button>
                     )}
-                    <span>{uploading ? 'Yükleniyor...' : 'Fotoğraf Yükle'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      disabled={uploading}
-                      onChange={handlePhotoUpload}
-                      className="sr-only"
-                    />
-                  </label>
+                  </div>
                   <p className="text-[11px] text-[#94A3B8]">
                     Veya aşağıdan minimalist bir avatar seç.
                   </p>
@@ -247,7 +314,10 @@ export function OnboardingFlow({
                       <button
                         key={avatar.id}
                         type="button"
-                        onClick={() => setAvatarSrc(avatar.src)}
+                        onClick={() => {
+                          setAvatarSrc(avatar.src);
+                          setSelectedPhotoOriginal(null);
+                        }}
                         aria-label={`${avatar.label} avatarını seç`}
                         className={`aspect-square rounded-xl overflow-hidden border transition-all cursor-pointer ${
                           selected
@@ -458,6 +528,20 @@ export function OnboardingFlow({
           </div>
         )}
       </main>
+
+      <PhotoCropperModal
+        open={Boolean(pendingCropSource)}
+        source={pendingCropSource}
+        frameVariant="avatar"
+        title="Profil Fotoğrafını Ayarla"
+        submitting={uploading}
+        onCancel={() => {
+          if (!uploading) {
+            setPendingCropSource(null);
+          }
+        }}
+        onConfirm={handleConfirmCrop}
+      />
     </div>
   );
 }

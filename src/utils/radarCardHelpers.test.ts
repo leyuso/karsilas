@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  resolveDiscoveryCardPhotos,
   resolveRadarCardCityLabel,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
@@ -129,5 +130,32 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
     assert.equal(stepGalleryPhotoIndex(0, 1, 'next'), 0);
     assert.equal(stepGalleryPhotoIndex(0, 1, 'prev'), 0);
     assert.equal(stepGalleryPhotoIndex(0, 0, 'next'), 0);
+  });
+
+  it('reads all unique images from profile photos array and falls back to single photo field when empty', () => {
+    const multi = resolveDiscoveryCardPhotos({
+      id: 'u-1',
+      displayName: 'Selin Yılmaz',
+      photos: [
+        { id: 'p1', src: 'https://cdn.example.com/1.jpg', alt: '1' },
+        { id: 'p2', src: 'https://cdn.example.com/2.jpg', alt: '2' },
+        { id: 'p2-dup', src: 'https://cdn.example.com/2.jpg', alt: '2' },
+        { id: 'p3', src: 'https://cdn.example.com/3.jpg', alt: '3' },
+      ],
+    });
+    assert.equal(multi.length, 3);
+    assert.deepEqual(
+      multi.map((p) => p.src),
+      ['https://cdn.example.com/1.jpg', 'https://cdn.example.com/2.jpg', 'https://cdn.example.com/3.jpg']
+    );
+
+    const fallbackSingle = resolveDiscoveryCardPhotos({
+      id: 'u-2',
+      displayName: 'Ege',
+      photos: [],
+      avatarUrl: 'https://cdn.example.com/solo.jpg',
+    });
+    assert.equal(fallbackSingle.length, 1);
+    assert.equal(fallbackSingle[0].src, 'https://cdn.example.com/solo.jpg');
   });
 });

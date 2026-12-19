@@ -137,23 +137,14 @@ export function toDiscoveryCard(
       cleanFormatted || cleanCity || cleanDistrict || cleanArea || (profile.isOnline === false ? '' : bandLabel);
   }
 
-  const resolvedProfession =
-    (profile.profession ?? profile.occupation ?? '').trim() || undefined;
-  const resolvedPhotos = Array.isArray(profile.photos)
-    ? profile.photos.filter(
-        (photo) => Boolean(photo && typeof photo.src === 'string' && photo.src.trim().length > 0)
-      )
-    : [];
-
   return {
     id: profile.id,
     displayName: (profile.firstName ?? '').trim() || 'Kullanıcı',
     age: profile.age,
     gender: profile.gender,
-    profession: resolvedProfession,
-    occupation: resolvedProfession,
+    occupation: profile.occupation,
     avatarId: profile.avatarId ?? null,
-    photos: resolvedPhotos,
+    photos: Array.isArray(profile.photos) ? profile.photos : [],
     intent: profile.intent,
     hasExplicitCategory: profile.hasExplicitCategory,
     liveNote: profile.liveNote ?? '',

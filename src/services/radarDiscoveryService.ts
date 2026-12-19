@@ -674,15 +674,13 @@ export function filterAndMapNearbyProfileRows(
         : computeAdultAgeFromBirthDate(row.birth_date, new Date(nowMs));
     const parsedVisibleUntil = row.visible_until ? Date.parse(row.visible_until) : NaN;
 
-    const mappedProfession = resolveProfileOccupation(row) ?? undefined;
     results.push({
       id: String(row.id),
       firstName: displayName,
       lastInitial: '',
       age: resolvedAge,
       gender,
-      profession: mappedProfession,
-      occupation: mappedProfession,
+      occupation: resolveProfileOccupation(row) ?? undefined,
       avatarId: presetAvatar?.id ?? (row.avatar_id?.trim() || null),
       photos: [
         {
@@ -858,46 +856,38 @@ export function mapNearbyUsersRpcRows(
       findPresetAvatar(enriched?.avatar_url) ??
       findPresetAvatar(enriched?.avatar_id);
 
-    const rpcPhotoArray = sanitizeProfilePhotoUrls(
+    const rpcUrls = sanitizeProfilePhotoUrls(
       [
         ...extractRawPhotoList(row.photos),
         ...extractRawPhotoList(row.photo_urls),
         ...extractRawPhotoList(row.images),
         ...extractRawPhotoList(row.gallery),
       ],
-      null,
+      row.cover_photo ?? row.avatar_url ?? row.photo_url,
       10
     );
-    const enrichedPhotoArray = sanitizeProfilePhotoUrls(
+    const enrichedUrls = sanitizeProfilePhotoUrls(
       [
         ...extractRawPhotoList(enriched?.photos),
         ...extractRawPhotoList(enriched?.photo_urls),
         ...extractRawPhotoList(enriched?.images),
         ...extractRawPhotoList(enriched?.gallery),
       ],
-      null,
+      enriched?.avatar_url,
       10
     );
     const combinedRealUrls: string[] = [];
     const seenUrls = new Set<string>();
-    const hasNormalizedGallery = rpcPhotoArray.length > 0 || enrichedPhotoArray.length > 0;
-    const fallbackSingleUrl =
-      resolveUploadedPhotoUrl(row.cover_photo) ??
-      resolveUploadedPhotoUrl(row.avatar_url) ??
-      resolveUploadedPhotoUrl(row.photo_url) ??
-      resolveUploadedPhotoUrl(enriched?.avatar_url) ??
-      null;
-
-    const visualCandidates: Array<string | null | undefined> = activePreset
-      ? [
-          activePreset.src,
-          ...rpcPhotoArray,
-          ...enrichedPhotoArray,
-          ...(!hasNormalizedGallery ? [fallbackSingleUrl] : []),
-        ]
-      : hasNormalizedGallery
-        ? [...rpcPhotoArray, ...enrichedPhotoArray]
-        : [fallbackSingleUrl];
+    const visualCandidates = activePreset
+      ? [activePreset.src, ...rpcUrls, ...enrichedUrls]
+      : [
+          row.cover_photo,
+          row.avatar_url,
+          row.photo_url,
+          ...rpcUrls,
+          enriched?.avatar_url,
+          ...enrichedUrls,
+        ];
 
     for (const candidate of visualCandidates) {
       const resolved = resolveAvatarUrl(candidate);
@@ -970,7 +960,6 @@ export function mapNearbyUsersRpcRows(
       lastInitial: '',
       age: resolvedAge,
       gender,
-      profession,
       occupation: profession,
       avatarId: resolvedAvatarId,
       photos: resolvedPhotos,

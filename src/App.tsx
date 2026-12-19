@@ -84,7 +84,6 @@ import {
   removeProfileFromUndoStack,
 } from './utils/radarUndoStack';
 import {
-  acceptMeetupRequestRpc,
   blockAndReportUserInSupabase,
   blockMeetupRequestsFromUserRpc,
   blockUserInSupabase,
@@ -106,7 +105,6 @@ import {
   fetchNearbyUsersViaRpc,
   fetchSingleMatchStatusFromSupabase,
   fetchUserProfileFromSupabase,
-  getMyActiveMatchesRpc,
   type BlockedUserRecord,
   handleChatExtensionRpc,
   heartbeatMyPresenceRpc,
@@ -133,11 +131,6 @@ import {
   updateUserLocationRpc,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
-import {
-  buildAppRouteUrl,
-  ensureMatchThreadInList,
-  resolveMatchIdFromActiveMatches,
-} from './utils/acceptMeetupFlow';
 import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
 import {
   isEndedMatchErrorText,
@@ -235,6 +228,7 @@ import {
   dedupeAndPrependNotification,
   deleteNotificationInSupabase,
   enrichSingleNotificationRow,
+  ensureMatchOnAcceptRequest,
   fetchNotificationsFromSupabase,
   filterNotificationsExcludingBlocked,
   getCountdownWarningThreshold,
@@ -601,102 +595,57 @@ export default function App() {
     };
   }, [isAuthenticated, authSession?.userId]);
 
-  const syncAppRouteUrl = useCallback((tab: AppTab, matchId: string | null) => {
-    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=notifications, ?tab=chats)
+  const applyAppDeepLink = useCallback((rawUrl: string) => {
     try {
-      const nextUrl = buildAppRouteUrl(window.location.href, tab, matchId);
-      const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentRelative) {
-        window.history.replaceState(window.history.state, '', nextUrl);
+      const url = new URL(rawUrl, window.location.origin);
+      const tabParam = url.searchParams.get('tab');
+      const matchParam =
+        url.searchParams.get('chat') ||
+        url.searchParams.get('matchId') ||
+        url.searchParams.get('match');
+      if (!tabParam && !matchParam) return false;
+
+      const normalizedTab = tabParam === 'chats' ? 'chat' : tabParam;
+      if (
+        normalizedTab === 'radar' ||
+        normalizedTab === 'chat' ||
+        normalizedTab === 'notifications' ||
+        normalizedTab === 'profile'
+      ) {
+        setActiveTab(normalizedTab);
+        if (normalizedTab !== 'chat') {
+          setActiveMatchId(null);
+        }
       }
-    } catch (err) {
-      console.error('[Karşılaş Router] URL sync error:', err);
+      if (matchParam) {
+        setActiveTab('chat');
+        setActiveMatchId(matchParam);
+      }
+      return true;
+    } catch {
+      return false;
     }
   }, []);
 
-  const openChatRoom = useCallback(
-    (matchId: string) => {
-      const cleanMatchId = matchId.trim();
-      if (!cleanMatchId) return;
-      setExpiredPurgedMatchName(null);
-      setActiveTab('chat');
-      setActiveMatchId(cleanMatchId);
-      syncAppRouteUrl('chat', cleanMatchId);
-    },
-    [syncAppRouteUrl]
-  );
-
-  // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=chat&match=<matchId>, ?tab=notifications, ?tab=chats)
-  const applyAppDeepLink = useCallback(
-    (rawUrl: string) => {
-      try {
-        const url = new URL(rawUrl, window.location.origin);
-        const tabParam = url.searchParams.get('tab');
-        const matchParam =
-          url.searchParams.get('match') ||
-          url.searchParams.get('chat') ||
-          url.searchParams.get('matchId');
-        if (!tabParam && !matchParam) return false;
-
-        if (matchParam && matchParam.trim()) {
-          openChatRoom(matchParam.trim());
-          return true;
-        }
-
-        const normalizedTab = tabParam === 'chats' ? 'chat' : tabParam;
-        if (
-          normalizedTab === 'radar' ||
-          normalizedTab === 'chat' ||
-          normalizedTab === 'notifications' ||
-          normalizedTab === 'profile'
-        ) {
-          setActiveTab(normalizedTab);
-          if (normalizedTab !== 'chat') {
-            setActiveMatchId(null);
-          }
-          syncAppRouteUrl(normalizedTab, null);
-        }
-        return true;
-      } catch (err) {
-        console.error('[Karşılaş Router] applyAppDeepLink error:', err);
-        return false;
-      }
-    },
-    [openChatRoom, syncAppRouteUrl]
-  );
-
   useEffect(() => {
     if (!isAuthenticated || typeof window === 'undefined') return;
-    applyAppDeepLink(window.location.href);
+    try {
+      const handled = applyAppDeepLink(window.location.href);
+      if (!handled) return;
+
+      const url = new URL(window.location.href);
+      url.searchParams.delete('tab');
+      url.searchParams.delete('chat');
+      url.searchParams.delete('matchId');
+      url.searchParams.delete('match');
+      const nextSearch = url.searchParams.toString();
+      const cleaned = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+      window.history.replaceState(window.history.state, '', cleaned);
+    } catch {
+      // ignore URL parsing errors
+    }
   }, [isAuthenticated, applyAppDeepLink]);
-
-  // Keep browser URL (`/?tab=chat&match=<matchId>`) synchronized with active chat room state
-  useEffect(() => {
-    if (!isAuthenticated || typeof window === 'undefined') return;
-    syncAppRouteUrl(activeTab, activeTab === 'chat' ? activeMatchId : null);
-  }, [isAuthenticated, activeTab, activeMatchId, syncAppRouteUrl]);
-
-  // Reflect browser URL query param changes (`/?tab=chat&match=<id>`) into activeTab/activeMatchId
-  useEffect(() => {
-    if (!isAuthenticated || typeof window === 'undefined') return;
-    const handlePopState = () => {
-      try {
-        const url = new URL(window.location.href);
-        const matchParam =
-          url.searchParams.get('match') ||
-          url.searchParams.get('chat') ||
-          url.searchParams.get('matchId');
-        if (matchParam && matchParam.trim() && matchParam.trim() !== activeMatchIdRef.current) {
-          setActiveTab('chat');
-          setActiveMatchId(matchParam.trim());
-        }
-      } catch {
-        // ignore invalid URLs
-      }
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [isAuthenticated]);
 
   const showToast = useCallback(
     (message: string, durationMs = 3800, tone: 'default' | 'warning' = 'default') => {
@@ -2209,68 +2158,45 @@ export default function App() {
     void Promise.all([
       joinMatchChatRpc(activeMatchId),
       fetchMatchMessagesFromSupabase(activeMatchId, matchCreatedAt),
-    ])
-      .then(([joinRes, loaded]) => {
-        if (cancelled) return;
-        if (!joinRes.ok) {
-          console.error('[Karşılaş Chat] join_match_chat failed on room entry:', {
-            matchId: activeMatchId,
-            error: joinRes.error,
-          });
-          showToast(
-            joinRes.error
-              ? `Sohbet oturumu başlatılamadı: ${joinRes.error}`
-              : 'Sohbet oturumu senkronize edilemedi. Bağlantını kontrol et.',
-            4200,
-            'warning'
-          );
-        }
-
-        setMatches((prev) =>
-          prev.map((m) => {
-            if (m.id !== activeMatchId) return m;
-            return {
-              ...m,
-              ...(loaded ? { messages: mergeChatMessages(m.messages, loaded) } : {}),
-              unreadCount: 0,
-              ...(joinRes.ok
-                ? {
-                    timerStartedAt:
-                      joinRes.timerStartedAt !== undefined
-                        ? joinRes.timerStartedAt
-                        : m.timerStartedAt,
-                    expiresAt: joinRes.expiresAt ?? m.expiresAt,
-                    extendedOnce:
-                      joinRes.extendedOnce !== undefined ? joinRes.extendedOnce : m.extendedOnce,
-                    extensionRequestedBy:
-                      joinRes.extensionRequestedBy !== undefined
-                        ? joinRes.extensionRequestedBy
-                        : m.extensionRequestedBy,
-                  }
-                : {}),
-            };
-          })
-        );
-        if (
-          activeTabRef.current === 'chat' &&
-          (typeof document === 'undefined' || document.visibilityState === 'visible')
-        ) {
-          markMatchIncomingMessagesReadRef.current(activeMatchId);
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        console.error('[Karşılaş Chat] Unexpected error while entering chat room:', {
-          matchId: activeMatchId,
-          err,
-        });
-        showToast('Sohbet odasına bağlanırken bir hata oluştu. Lütfen tekrar dene.', 4200, 'warning');
-      });
+    ]).then(([joinRes, loaded]) => {
+      if (cancelled) return;
+      setMatches((prev) =>
+        prev.map((m) => {
+          if (m.id !== activeMatchId) return m;
+          return {
+            ...m,
+            ...(loaded ? { messages: mergeChatMessages(m.messages, loaded) } : {}),
+            unreadCount: 0,
+            ...(joinRes.ok
+              ? {
+                  timerStartedAt:
+                    joinRes.timerStartedAt !== undefined
+                      ? joinRes.timerStartedAt
+                      : m.timerStartedAt,
+                  expiresAt: joinRes.expiresAt ?? m.expiresAt,
+                  extendedOnce:
+                    joinRes.extendedOnce !== undefined ? joinRes.extendedOnce : m.extendedOnce,
+                  extensionRequestedBy:
+                    joinRes.extensionRequestedBy !== undefined
+                      ? joinRes.extensionRequestedBy
+                      : m.extensionRequestedBy,
+                }
+              : {}),
+          };
+        })
+      );
+      if (
+        activeTabRef.current === 'chat' &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible')
+      ) {
+        markMatchIncomingMessagesReadRef.current(activeMatchId);
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [activeMatchId, activeTab, isAuthenticated, showToast]);
+  }, [activeMatchId, activeTab, isAuthenticated]);
 
   // 4a. Dedicated, Stable Supabase Realtime Subscription for Active Chat `public.messages`
   // Isolated from radar/profile re-renders so incoming/outgoing messages are never dropped.
@@ -2584,11 +2510,7 @@ export default function App() {
   useEffect(() => {
     if (!isAuthenticated || !authSession?.userId || accountGateState !== 'ACTIVE') return;
     if (activeTab !== 'chat' || !activeMatchId) {
-      void setActiveChatScreenRpc(null).then((res) => {
-        if (!res.ok) {
-          console.error('[Karşılaş Chat] Failed to clear active chat screen:', res.error);
-        }
-      });
+      void setActiveChatScreenRpc(null);
     }
   }, [isAuthenticated, authSession?.userId, accountGateState, activeTab, activeMatchId]);
 
@@ -3863,105 +3785,30 @@ export default function App() {
     try {
       const requesterId = notification.actorId;
       if (!requesterId) {
-        console.error('[Karşılaş Notifications] Missing senderId (actorId) on notification:', notification.id);
+        await respondToMeetupRequestInSupabase(notification.id, 'accepted');
         setNotifications((prev) =>
           prev.map((item) =>
             item.id === notification.id ? { ...item, status: 'accepted', isRead: true } : item
           )
         );
-        void respondToMeetupRequestInSupabase(notification.id, 'accepted').then((res) => {
-          if (!res.ok) {
-            console.error('[Karşılaş Notifications] Non-blocking status update failed:', res.error);
-          }
-        });
-        if (notification.referenceId) {
-          openChatRoom(notification.referenceId);
-        }
         return;
       }
 
-      // 1. Primary accept RPC: accept_meetup_request(senderId, notificationId)
-      const acceptRes = await acceptMeetupRequestRpc(requesterId, notification.id);
-      let resolvedMatchId: string | null = acceptRes.matchId;
+      const matchRes = await ensureMatchOnAcceptRequest(user.id, requesterId);
+      await respondToMeetupRequestInSupabase(notification.id, 'accepted');
 
-      // 2. Refresh notifications & active matches (get_my_active_matches()) in parallel
-      const [freshMatchesResult, freshNotifsResult] = await Promise.allSettled([
-        fetchActiveMatchesFromSupabase(user.id),
-        fetchNotificationsFromSupabase(user.id, blockedPeerIdsRef.current),
-      ]);
-
-      const freshMatches =
-        freshMatchesResult.status === 'fulfilled' ? freshMatchesResult.value : null;
-      const freshNotifs =
-        freshNotifsResult.status === 'fulfilled' ? freshNotifsResult.value : null;
-
-      if (freshMatchesResult.status === 'rejected') {
-        console.error(
-          '[Karşılaş Notifications] Active matches refresh failed after accept:',
-          freshMatchesResult.reason
-        );
-      }
-      if (freshNotifsResult.status === 'rejected') {
-        console.error(
-          '[Karşılaş Notifications] Notifications refresh failed after accept:',
-          freshNotifsResult.reason
-        );
-      }
-
-      // 3. Fallback: if match_id was missing in accept_meetup_request payload,
-      // resolve from get_my_active_matches() by matching other_user_id (requesterId) before aborting.
-      if (!resolvedMatchId && freshMatches) {
-        resolvedMatchId = resolveMatchIdFromActiveMatches(freshMatches, requesterId);
-      }
-      if (!resolvedMatchId) {
-        const directActiveRes = await getMyActiveMatchesRpc();
-        if (directActiveRes.ok && directActiveRes.rows) {
-          resolvedMatchId = resolveMatchIdFromActiveMatches(directActiveRes.rows, requesterId);
-        }
-      }
-
-      if (!resolvedMatchId) {
-        console.error('[Karşılaş Notifications] Could not resolve match_id after accept_meetup_request:', {
-          notificationId: notification.id,
-          senderId: requesterId,
-          acceptError: acceptRes.error,
-        });
-        showToast(
-          acceptRes.error || 'Tanışma isteği kabul edilemedi. Lütfen tekrar dene.',
-          4200,
-          'warning'
-        );
-        return;
-      }
-
-      // 4. Non-blocking notification row status/read sync (must never block chat navigation)
-      const applyAcceptedNotification = (items: AppNotification[]): AppNotification[] =>
-        items.map((item) =>
+      setNotifications((prev) =>
+        prev.map((item) =>
           item.id === notification.id
             ? {
                 ...item,
                 status: 'accepted',
                 isRead: true,
-                referenceId: resolvedMatchId ?? item.referenceId,
+                referenceId: matchRes.matchId ?? item.referenceId,
               }
             : item
-        );
-
-      if (freshNotifs) {
-        setNotifications(applyAcceptedNotification(freshNotifs));
-      } else {
-        setNotifications((prev) => applyAcceptedNotification(prev));
-      }
-
-      void respondToMeetupRequestInSupabase(notification.id, 'accepted')
-        .then((res) => {
-          if (!res.ok) {
-            console.error('[Karşılaş Notifications] Non-blocking notification update failed:', res.error);
-          }
-        })
-        .catch((err) => {
-          console.error('[Karşılaş Notifications] Non-blocking notification update exception:', err);
-        });
+        )
+      );
 
       const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
       void createNotificationInSupabase({
@@ -3971,42 +3818,31 @@ export default function App() {
         title: 'Eşleştiniz ✨',
         body: `${myName} tanışma isteğini kabul etti ✨ 10 dakikalık sohbet başladı.`,
         status: 'info',
-        referenceId: resolvedMatchId,
-      }).catch((err) => {
-        console.error('[Karşılaş Notifications] Match notification create error:', err);
+        referenceId: matchRes.matchId ?? null,
       });
+      // Web Push for new matches is dispatched server-side by DB trigger `trg_queue_new_match_notification`
+      // (do NOT fire a duplicate frontend push request here).
 
-      // 5. Merge fresh matches and guarantee the accepted match exists in state even if
-      // timer_started_at is null or the list hasn't caught up yet, so ChatScreen mounts the room.
-      const matchedPeerFromList =
-        freshMatches?.find((m) => m.id === resolvedMatchId || m.profileId === requesterId) ?? null;
+      const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
+      if (freshMatches) {
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
+        const targetMatch =
+          freshMatches.find(
+            (m) => (matchRes.matchId && m.id === matchRes.matchId) || m.profileId === requesterId
+          ) ?? null;
+        if (targetMatch) {
+          setActiveTab('chat');
+          setActiveMatchId(targetMatch.id);
+          showToast(`${targetMatch.displayName} ile eşleştin ✨ 10 dakikalık sohbet başladı.`);
+          return;
+        }
+      }
 
-      setMatches((prev) => {
-        const merged = freshMatches ? mergeMatchesPreservingMessages(prev, freshMatches) : prev;
-        return ensureMatchThreadInList(merged, resolvedMatchId, {
-          senderId: requesterId,
-          displayName: matchedPeerFromList?.displayName ?? notification.actorName,
-          avatarSrc: matchedPeerFromList?.avatarSrc ?? notification.actorAvatarUrl,
-          avatarId: matchedPeerFromList?.peerAvatarId ?? notification.actorAvatarId ?? null,
-          gender: matchedPeerFromList?.peerGender ?? notification.actorGender ?? null,
-          intent: matchedPeerFromList?.intent ?? null,
-          liveNote: matchedPeerFromList?.quotedLiveNote ?? '',
-        });
-      });
-
-      // 6. Switch active tab to chat, set selectedMatchId = resolvedMatchId, and sync /?tab=chat&match=<matchId>
-      openChatRoom(resolvedMatchId);
-
-      const partnerDisplayName =
-        matchedPeerFromList?.displayName || notification.actorName?.trim() || '';
-      showToast(
-        partnerDisplayName
-          ? `${partnerDisplayName} ile eşleştin ✨ Sohbet açıldı.`
-          : 'Tanışma isteği kabul edildi ✨ Sohbet açıldı.'
-      );
-    } catch (err) {
-      console.error('[Karşılaş Notifications] handleAcceptMeetupRequest unexpected error:', err);
-      showToast('Tanışma isteği kabul edilirken bir hata oluştu. Lütfen tekrar dene.', 4200, 'warning');
+      setActiveTab('chat');
+      if (matchRes.matchId) {
+        setActiveMatchId(matchRes.matchId);
+      }
+      showToast('Tanışma isteği kabul edildi ✨ Sohbet açıldı.');
     } finally {
       acceptingNotifIdsRef.current.delete(notification.id);
     }
@@ -4070,11 +3906,11 @@ export default function App() {
           (notification.referenceId && m.id === notification.referenceId) ||
           (notification.actorId && m.profileId === notification.actorId)
       );
-      const targetMatchId = targetMatch?.id ?? notification.referenceId ?? null;
-      if (targetMatchId) {
-        openChatRoom(targetMatchId);
-      } else {
-        setActiveTab('chat');
+      setActiveTab('chat');
+      if (targetMatch) {
+        setActiveMatchId(targetMatch.id);
+      } else if (notification.referenceId) {
+        setActiveMatchId(notification.referenceId);
       }
     }
   };

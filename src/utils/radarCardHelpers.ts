@@ -201,11 +201,12 @@ export interface ProfileOccupationCandidate {
   job_title?: string | null;
   jobTitle?: string | null;
   job?: string | null;
+  title?: string | null;
 }
 
 /**
  * Resolves a user's visible profession/occupation from common profile keys
- * (`occupation`, `profession`, `job_title`, `jobTitle`, `job`), returning `null`
+ * (`occupation`, `profession`, `job_title`, `jobTitle`, `job`, `title`), returning `null`
  * when empty, whitespace-only, or placeholder strings so UI can omit cleanly.
  */
 export function resolveProfileOccupation(
@@ -219,6 +220,7 @@ export function resolveProfileOccupation(
     profile.job_title,
     profile.jobTitle,
     profile.job,
+    profile.title,
   ];
 
   for (const raw of candidates) {

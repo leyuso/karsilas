@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import {
   BellOff,
+  Briefcase,
   ChevronLeft,
   ChevronRight,
   Flag,
@@ -1283,11 +1284,11 @@ export function RadarScreen({
                       {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
                     </div>
 
-                    {/* 2. Inline Row: Quoted Instant Note + Profession (+ optional suffix); omitted cleanly when empty */}
+                    {/* 2. Inline Row: Quoted Instant Note + Briefcase Profession Badge (+ optional suffix); omitted cleanly when empty */}
                     {topSubtitleRow.hasAny && (
                       <div
                         data-testid="radar-card-subtitle-row"
-                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 max-w-full"
+                        className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 max-w-full"
                       >
                         {topSubtitleRow.quotedNote && (
                           <span
@@ -1301,9 +1302,14 @@ export function RadarScreen({
                         {topSubtitleRow.occupation && (
                           <span
                             data-testid="radar-card-occupation"
-                            className="text-[12.5px] sm:text-[13px] font-medium text-white/80 leading-snug min-w-0 max-w-full truncate"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0D1326]/90 border border-[#00E5FF]/35 text-[11px] font-semibold text-[#F8FAFC] leading-tight min-w-0 max-w-full"
                           >
-                            {topSubtitleRow.occupation}
+                            <Briefcase
+                              className="w-3 h-3 text-[#00E5FF] shrink-0"
+                              strokeWidth={2.2}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{topSubtitleRow.occupation}</span>
                           </span>
                         )}
 

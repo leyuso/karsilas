@@ -2,6 +2,7 @@ import { memo, type PointerEvent, useCallback, useEffect, useId, useRef, useStat
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  Briefcase,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -611,7 +612,7 @@ export function UserProfileCardModal({
                 {modalSubtitleRow.hasAny && (
                   <div
                     data-testid="user-profile-modal-subtitle-row"
-                    className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 max-w-full"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 max-w-full"
                   >
                     {modalSubtitleRow.quotedNote && (
                       <span
@@ -625,9 +626,14 @@ export function UserProfileCardModal({
                     {modalSubtitleRow.occupation && (
                       <span
                         data-testid="user-profile-modal-profession"
-                        className="text-[12.5px] sm:text-[13px] font-medium text-white/80 leading-snug min-w-0 max-w-full truncate"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0D1326]/90 border border-[#00E5FF]/35 text-[11px] font-semibold text-[#F8FAFC] leading-tight min-w-0 max-w-full"
                       >
-                        {modalSubtitleRow.occupation}
+                        <Briefcase
+                          className="w-3 h-3 text-[#00E5FF] shrink-0"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{modalSubtitleRow.occupation}</span>
                       </span>
                     )}
 

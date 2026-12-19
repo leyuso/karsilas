@@ -44,6 +44,7 @@ export interface RawSupabaseProfileRow {
   occupation?: string | null;
   job_title?: string | null;
   job?: string | null;
+  title?: string | null;
   birth_date?: string | null;
   age?: number | null;
   category?: string | null;
@@ -361,6 +362,7 @@ export interface NearbyUserRpcRow {
   occupation?: string | null;
   job_title?: string | null;
   job?: string | null;
+  title?: string | null;
   bio?: string | null;
   status_note?: string | null;
   category?: string | null;

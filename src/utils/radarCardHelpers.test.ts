@@ -168,6 +168,7 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
     assert.equal(resolveProfileOccupation({ job_title: 'Ürün Tasarımcısı' }), 'Ürün Tasarımcısı');
     assert.equal(resolveProfileOccupation({ jobTitle: 'Grafiker' }), 'Grafiker');
     assert.equal(resolveProfileOccupation({ job: 'Barista' }), 'Barista');
+    assert.equal(resolveProfileOccupation({ title: 'Karşılaş Kurucusu' }), 'Karşılaş Kurucusu');
 
     // Priority: occupation -> profession -> job_title -> jobTitle -> job
     assert.equal(

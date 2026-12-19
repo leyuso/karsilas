@@ -1325,13 +1325,13 @@ export function ProfileScreen({
       <main
         ref={profileScrollRef}
         data-testid="profile-scroll-container"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-5"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-7 space-y-3.5"
       >
         {/* User Profile Summary Card */}
         <section
           aria-label="Profil özeti"
           data-testid="profile-identity-card"
-          className="rounded-3xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 shadow-none p-4 space-y-3.5"
+          className="rounded-3xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 shadow-none px-4 py-3.5 space-y-2.5"
         >
           <div className="flex items-center gap-3.5">
             <div className="w-16 h-16 rounded-full border border-slate-200 dark:border-white/15 p-[2px] bg-white dark:bg-[#070913] shadow-none shrink-0">
@@ -1408,7 +1408,7 @@ export function ProfileScreen({
           </div>
 
           {user.liveNote.trim() && (
-            <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed">
+            <p className="text-[13px] text-slate-700 dark:text-slate-200 leading-snug">
               “{user.liveNote.trim()}”
             </p>
           )}
@@ -1417,7 +1417,7 @@ export function ProfileScreen({
             type="button"
             data-testid="profile-edit-btn"
             onClick={openEdit}
-            className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-slate-200 dark:border-white/15 shadow-none text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="w-full min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.12] border border-slate-200 dark:border-white/15 shadow-none text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
           >
             <Pencil className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.2} />
             <span>Profili Düzenle</span>
@@ -1430,12 +1430,12 @@ export function ProfileScreen({
             aria-label="Radar'da Görmek İstediğin Kişiler"
             data-testid="profile-section-radar-category"
           >
-            <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-2 px-1">
+            <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-1.5 px-1">
               Radar&apos;da Görmek İstediğin Kişiler
             </h2>
 
-            <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-3">
-              <p className="text-xs text-slate-500 dark:text-[#94A3B8] leading-relaxed">
+            <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-2.5 space-y-2">
+              <p className="text-xs text-slate-500 dark:text-[#94A3B8] leading-snug">
                 Seçtiğin kategoriye göre Radar akışın filtrelenir.
               </p>
 
@@ -1451,7 +1451,7 @@ export function ProfileScreen({
                   aria-selected={intentFilter === 'all'}
                   data-testid="profile-radar-category-all"
                   onClick={() => onSelectIntentFilter('all')}
-                  className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70 ${
                     intentFilter === 'all'
                       ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white'
                       : 'border bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-300 dark:bg-white/[0.04] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
@@ -1469,7 +1469,7 @@ export function ProfileScreen({
                       aria-selected={selected}
                       data-testid={`profile-radar-category-${option.id}`}
                       onClick={() => onSelectIntentFilter(option.id)}
-                      className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                      className={`shrink-0 min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70 ${
                         selected
                           ? 'bg-neon-gradient-subtle border-cyan-500/70 dark:border-[#00E5FF]/70 text-slate-900 dark:text-[#F8FAFC]'
                           : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900 hover:border-slate-300 dark:bg-white/[0.04] dark:border-white/12 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
@@ -1487,18 +1487,18 @@ export function ProfileScreen({
 
         {/* 3. Destek E-postası (Directly above Uygulamayı Tavsiye Et) */}
         <section aria-label="Destek E-postası" data-testid="profile-section-support-email">
-          <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-2 px-1">
+          <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-1.5 px-1">
             Destek E-postası
           </h2>
 
           <div
             data-testid="profile-support-email-card"
-            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2"
+            className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2"
           >
             <a
               href={`mailto:${SUPPORT_EMAIL}`}
               data-testid="contact-email-link"
-              className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity"
+              className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-opacity rounded-lg select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
             >
               <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
                 <Mail className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} aria-hidden="true" />
@@ -1515,7 +1515,7 @@ export function ProfileScreen({
               href={`mailto:${SUPPORT_EMAIL}`}
               data-testid="send-support-email-btn"
               aria-label={`${SUPPORT_EMAIL} adresine e-posta gönder`}
-              className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
             >
               <Send
                 className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
@@ -1529,11 +1529,11 @@ export function ProfileScreen({
 
         {/* 4. Uygulamayı Tavsiye Et */}
         <section aria-label="Uygulamayı Tavsiye Et" data-testid="profile-section-recommend">
-          <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-2 px-1">
+          <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-1.5 px-1">
             Uygulamayı Tavsiye Et
           </h2>
 
-          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-3.5 flex items-center justify-between gap-2">
+          <div className="rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
                 <Share2

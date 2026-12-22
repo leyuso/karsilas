@@ -24,6 +24,7 @@ import type {
 } from '../utils/notificationPrefs';
 import type { PushSubscriptionStatus } from '../utils/pushNotifications';
 import { shareInviteLink } from '../utils/inviteShare';
+import { KVKK_VERSION_BADGE, LEGAL_PAGE_PATHS } from '../constants/legal';
 
 const ProfileSettingsModals = lazy(() =>
   import('./ProfileSettingsModals').then((m) => ({ default: m.ProfileSettingsModals }))
@@ -431,6 +432,57 @@ export function ProfileSettingsView({
             </button>
           </div>
         </section>
+
+        {/* Direct Static Legal Page Links */}
+        <footer
+          data-testid="settings-legal-footer"
+          className="pt-1 pb-2 flex flex-col items-center gap-1.5 text-center"
+        >
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            <a
+              href={LEGAL_PAGE_PATHS.privacy}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
+            >
+              Gizlilik Politikası
+            </a>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <a
+              href={LEGAL_PAGE_PATHS.terms}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
+            >
+              Kullanım Koşulları
+            </a>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <a
+              href={LEGAL_PAGE_PATHS.kvkk}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
+            >
+              KVKK &amp; Künye
+            </a>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <a
+              href={LEGAL_PAGE_PATHS.childSafety}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
+            >
+              Çocuk Güvenliği
+            </a>
+          </div>
+          <p className="text-[10.5px] text-slate-400 dark:text-[#64748B]">{KVKK_VERSION_BADGE}</p>
+        </footer>
       </main>
 
       {activeModal !== null && (

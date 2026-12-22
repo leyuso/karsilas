@@ -43,9 +43,9 @@ import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCi
 import { stripLegacyBoilerplateNote } from '../utils/radarCardHelpers';
 import {
   EXPLICIT_CONSENT_LABEL,
+  LEGAL_PAGE_PATHS,
   SIGNUP_CONSENT_ERROR_MESSAGE,
 } from '../constants/legal';
-import type { PublicLegalTab } from '../utils/legalConsent';
 import { ROTATING_STATUS_NOTE_PLACEHOLDERS } from '../utils/inviteShare';
 
 interface OnboardingFlowProps {
@@ -81,7 +81,6 @@ export function OnboardingFlow({
   const [kvkkNoticeRead, setKvkkNoticeRead] = useState(false);
   const [explicitConsentAccepted, setExplicitConsentAccepted] = useState(false);
   const [kvkkConfirmModalOpen, setKvkkConfirmModalOpen] = useState(false);
-  const [publicLegalTab, setPublicLegalTab] = useState<PublicLegalTab | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
 
@@ -570,18 +569,16 @@ export function OnboardingFlow({
                       Aydınlatma Metnini
                     </button>{' '}
                     ve{' '}
-                    <button
-                      type="button"
+                    <a
+                      href={LEGAL_PAGE_PATHS.privacy}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       data-testid="onboarding-privacy-open-btn"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setPublicLegalTab('privacy');
-                      }}
+                      onClick={(e) => e.stopPropagation()}
                       className="inline font-semibold text-[#00E5FF] underline underline-offset-2 hover:text-[#7CF0FF] cursor-pointer"
                     >
                       Gizlilik Politikasını
-                    </button>{' '}
+                    </a>{' '}
                     okudum, kabul ediyorum.
                   </span>
                 </label>
@@ -655,13 +652,6 @@ export function OnboardingFlow({
           setNoticeConsentAccepted(true);
           setError(null);
         }}
-      />
-
-      <LegalHubModal
-        open={publicLegalTab !== null}
-        initialTab={publicLegalTab ?? 'terms'}
-        requireScrollConfirm={false}
-        onClose={() => setPublicLegalTab(null)}
       />
     </div>
   );

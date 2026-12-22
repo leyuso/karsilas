@@ -12,16 +12,24 @@ export const CHAT_RETENTION_DAYS = 30;
 
 export const LEGAL_HUB_BASE_URL = 'https://karsilas.vercel.app';
 
+export const LEGAL_PAGE_PATHS = {
+  privacy: '/gizlilik.html',
+  terms: '/kosullar.html',
+  kvkk: '/kvkk.html',
+  childSafety: '/cocuk-guvenligi.html',
+} as const;
+
 export const LEGAL_HUB_URLS = {
   base: LEGAL_HUB_BASE_URL,
-  kvkk: `${LEGAL_HUB_BASE_URL}/#kvkk`,
-  privacy5651: `${LEGAL_HUB_BASE_URL}/#gizlilik`,
-  terms: `${LEGAL_HUB_BASE_URL}/#kosullar`,
-  imprint: `${LEGAL_HUB_BASE_URL}/#kunye`,
+  kvkk: `${LEGAL_HUB_BASE_URL}/kvkk.html`,
+  privacy5651: `${LEGAL_HUB_BASE_URL}/gizlilik.html`,
+  terms: `${LEGAL_HUB_BASE_URL}/kosullar.html`,
+  imprint: `${LEGAL_HUB_BASE_URL}/kvkk.html`,
+  childSafety: `${LEGAL_HUB_BASE_URL}/cocuk-guvenligi.html`,
 } as const;
 
 export const KVKK_MODAL_TITLE = 'KVKK Aydınlatma Metni';
-export const KVKK_VERSION_BADGE = `Sürüm: ${CURRENT_KVKK_VERSION} – ${KVKK_UPDATED_AT}`;
+export const KVKK_VERSION_BADGE = `Son güncelleme: ${KVKK_UPDATED_AT}`;
 
 export const SIGNUP_CONSENT_ERROR_MESSAGE =
   'Devam etmek için aydınlatma metni ve açık rıza onaylarını işaretlemelisin.';
@@ -92,7 +100,7 @@ export const KVKK_SECTIONS: readonly KvkkSection[] = [
   {
     id: 'legal_hub',
     heading: '7. Hukuk Merkezi ve Güncel Metinler:',
-    body: `Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası ve Künye bilgilerinin güncel sürümüne her zaman ${LEGAL_HUB_URLS.kvkk} adresinden ulaşabilirsin.`,
+    body: `Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası, Çocuk Güvenliği Standartları ve Künye bilgilerinin güncel metinlerine her zaman ${LEGAL_HUB_URLS.kvkk} adresinden ulaşabilirsin.`,
     hasLegalHubLink: true,
   },
 ] as const;
@@ -108,6 +116,6 @@ export const KUNYE_FIELDS: readonly { label: string; value: string; href?: strin
   },
   {
     label: 'Yasal Metinler',
-    value: `KVKK Aydınlatma Metni (${CURRENT_KVKK_VERSION}), Kullanım Koşulları, Gizlilik Politikası`,
+    value: 'KVKK Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası, Çocuk Güvenliği',
   },
 ] as const;

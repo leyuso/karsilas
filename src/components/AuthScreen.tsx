@@ -30,6 +30,7 @@ import {
 import {
   CURRENT_KVKK_VERSION,
   EXPLICIT_CONSENT_LABEL,
+  LEGAL_PAGE_PATHS,
   SIGNUP_CONSENT_ERROR_MESSAGE,
 } from '../constants/legal';
 import {
@@ -43,7 +44,6 @@ import { DEFAULT_SIGNUPS_DISABLED_MESSAGE } from '../utils/appConfig';
 import {
   clearPendingOAuthConsents,
   savePendingOAuthConsents,
-  type PublicLegalTab,
 } from '../utils/legalConsent';
 import { LegalHubModal } from './LegalHubModal';
 import {
@@ -306,7 +306,6 @@ export function AuthScreen({
   const [kvkkNoticeRead, setKvkkNoticeRead] = useState(false);
   const [explicitConsentAccepted, setExplicitConsentAccepted] = useState(false);
   const [kvkkConfirmModalOpen, setKvkkConfirmModalOpen] = useState(false);
-  const [publicLegalModalTab, setPublicLegalModalTab] = useState<PublicLegalTab | null>(null);
   const [signupInfo, setSignupInfo] = useState<string | null>(null);
 
   // Cloudflare Turnstile state
@@ -1277,18 +1276,16 @@ export function AuthScreen({
                         Aydınlatma Metnini
                       </button>{' '}
                       ve{' '}
-                      <button
-                        type="button"
+                      <a
+                        href={LEGAL_PAGE_PATHS.privacy}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         data-testid="signup-privacy-open-btn"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setPublicLegalModalTab('privacy');
-                        }}
+                        onClick={(e) => e.stopPropagation()}
                         className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
                       >
                         Gizlilik Politikasını
-                      </button>{' '}
+                      </a>{' '}
                       okudum, kabul ediyorum.
                     </span>
                   </label>
@@ -1593,38 +1590,53 @@ export function AuthScreen({
           {/* Public Legal & 5651 Künye Footer (Accessible Without Logging In) */}
           <footer
             data-testid="auth-legal-footer"
-            className="mt-4 pt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-slate-500 dark:text-[#94A3B8]"
+            className="mt-4 pt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-500 dark:text-[#94A3B8]"
           >
-            <button
-              type="button"
-              data-testid="auth-footer-kvkk-btn"
-              onClick={() => setPublicLegalModalTab('kvkk')}
-              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors cursor-pointer"
+            <a
+              href={LEGAL_PAGE_PATHS.privacy}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="auth-footer-privacy-link"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
             >
-              KVKK Aydınlatma Metni
-            </button>
+              Gizlilik Politikası
+            </a>
             <span aria-hidden="true" className="opacity-45">
               ·
             </span>
-            <button
-              type="button"
-              data-testid="auth-footer-terms-btn"
-              onClick={() => setPublicLegalModalTab('terms')}
-              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors cursor-pointer"
+            <a
+              href={LEGAL_PAGE_PATHS.terms}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="auth-footer-terms-link"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
             >
               Kullanım Koşulları
-            </button>
+            </a>
             <span aria-hidden="true" className="opacity-45">
               ·
             </span>
-            <button
-              type="button"
-              data-testid="auth-footer-imprint-btn"
-              onClick={() => setPublicLegalModalTab('imprint')}
-              className="font-semibold text-slate-600 dark:text-[#CBD5E1] hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors cursor-pointer"
+            <a
+              href={LEGAL_PAGE_PATHS.kvkk}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="auth-footer-kvkk-link"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
             >
-              Künye &amp; İletişim
-            </button>
+              KVKK &amp; Künye
+            </a>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <a
+              href={LEGAL_PAGE_PATHS.childSafety}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="auth-footer-child-safety-link"
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors"
+            >
+              Çocuk Güvenliği
+            </a>
           </footer>
         </div>
       </div>
@@ -1640,14 +1652,6 @@ export function AuthScreen({
           setNoticeConsentAccepted(true);
           setError(null);
         }}
-      />
-
-      {/* Public Legal / Terms / Privacy / 5651 Künye Modal */}
-      <LegalHubModal
-        open={publicLegalModalTab !== null}
-        initialTab={publicLegalModalTab ?? 'kvkk'}
-        requireScrollConfirm={false}
-        onClose={() => setPublicLegalModalTab(null)}
       />
     </div>
   );

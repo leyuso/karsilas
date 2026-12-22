@@ -6,10 +6,12 @@ import {
   KUNYE_FIELDS,
   KVKK_SECTIONS,
   KVKK_UPDATED_AT,
+  KVKK_VERSION_BADGE,
   LEGAL_ADDRESS,
   LEGAL_CONTROLLER_NAME,
   LEGAL_EMAIL,
   LEGAL_HUB_URLS,
+  LEGAL_PAGE_PATHS,
 } from '../constants/legal';
 import {
   evaluatePostAuthConsentState,
@@ -19,9 +21,16 @@ import {
 } from './legalConsent';
 
 describe('legal constants & legalConsent pure helpers', () => {
-  it('exposes exact centralized KVKK v1.1 constants and 7 sections', () => {
+  it('exposes centralized legal constants without visible v1.1 labels and with static HTML paths', () => {
     assert.equal(CURRENT_KVKK_VERSION, 'v1.1');
     assert.equal(KVKK_UPDATED_AT, '22.12.2026');
+    assert.equal(KVKK_VERSION_BADGE, 'Son güncelleme: 22.12.2026');
+    assert.equal(KVKK_VERSION_BADGE.includes('v1.1'), false);
+    assert.equal(KVKK_VERSION_BADGE.includes('Sürüm'), false);
+    assert.equal(LEGAL_PAGE_PATHS.privacy, '/gizlilik.html');
+    assert.equal(LEGAL_PAGE_PATHS.terms, '/kosullar.html');
+    assert.equal(LEGAL_PAGE_PATHS.kvkk, '/kvkk.html');
+    assert.equal(LEGAL_PAGE_PATHS.childSafety, '/cocuk-guvenligi.html');
     assert.equal(LEGAL_CONTROLLER_NAME, 'İbrahim Kılıç');
     assert.equal(LEGAL_ADDRESS, 'Akdeniz / Mersin');
     assert.equal(LEGAL_EMAIL, 'karsilasapp@gmail.com');
@@ -32,6 +41,9 @@ describe('legal constants & legalConsent pure helpers', () => {
     assert.ok(KVKK_SECTIONS[3].body.includes('30 gün'));
     assert.ok(KVKK_SECTIONS[6].body.includes(LEGAL_HUB_URLS.kvkk));
     assert.equal(KUNYE_FIELDS.length, 5);
+    for (const field of KUNYE_FIELDS) {
+      assert.equal(field.value.includes('v1.1'), false);
+    }
   });
 
   it('parses public legal hash routes without catching auth/recovery hashes', () => {

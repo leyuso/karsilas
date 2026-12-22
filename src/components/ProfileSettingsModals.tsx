@@ -41,10 +41,10 @@ import {
 } from '../services/complianceService';
 import {
   CHAT_RETENTION_DAYS,
-  CURRENT_KVKK_VERSION,
   KUNYE_FIELDS,
   KVKK_SECTIONS,
   KVKK_VERSION_BADGE,
+  LEGAL_PAGE_PATHS,
 } from '../constants/legal';
 import { playNotificationChime } from '../services/notificationSoundService';
 import { translateAuthError } from '../utils/authErrors';
@@ -883,7 +883,7 @@ export function ProfileSettingsModals({
 
           {activeModal === 'privacy' && (
             <div className="space-y-3.5">
-              {/* 3 Clean Legal Tabs: KVKK v1.1, 5651 & Güvenlik, Künye & İletişim */}
+              {/* 3 Clean Legal Tabs: KVKK, 5651 & Güvenlik, Künye & İletişim */}
               <div
                 role="tablist"
                 aria-label="Yasal bilgi sekmeleri"
@@ -891,7 +891,7 @@ export function ProfileSettingsModals({
               >
                 {(
                   [
-                    { id: 'kvkk', label: `KVKK (${CURRENT_KVKK_VERSION})` },
+                    { id: 'kvkk', label: 'KVKK' },
                     { id: 'policy5651', label: '5651 & Güvenlik' },
                     { id: 'imprint', label: 'Künye & İletişim' },
                   ] as const
@@ -937,10 +937,10 @@ export function ProfileSettingsModals({
                       </h3>
                       {section.hasLegalHubLink ? (
                         <p>
-                          Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası ve Künye
-                          bilgilerinin güncel sürümüne her zaman{' '}
+                          Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası, Çocuk Güvenliği
+                          ve Künye bilgilerinin güncel metinlerine her zaman{' '}
                           <a
-                            href={LEGAL_HUB_URLS.kvkk}
+                            href={LEGAL_PAGE_PATHS.kvkk}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 break-all"
@@ -1015,34 +1015,44 @@ export function ProfileSettingsModals({
 
                   <div className="space-y-2 pt-0.5">
                     <a
-                      href={LEGAL_HUB_URLS.kvkk}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="legal-ext-kvkk"
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 dark:bg-[#10B981]/10 dark:hover:bg-[#10B981]/18 dark:border-[#10B981]/30 text-xs font-semibold dark:text-[#34D399] flex items-center justify-between gap-2 transition-colors"
-                    >
-                      <span>KVKK Aydınlatma Metni ({CURRENT_KVKK_VERSION})</span>
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                    </a>
-                    <a
-                      href={LEGAL_HUB_URLS.privacy5651}
+                      href={LEGAL_PAGE_PATHS.privacy}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-testid="legal-ext-gizlilik"
                       className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
                     >
-                      <span>Gizlilik &amp; 5651 Politikası (Web)</span>
+                      <span>Gizlilik Politikası ve Hesap Silme</span>
                       <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
                     </a>
                     <a
-                      href={LEGAL_HUB_URLS.terms}
+                      href={LEGAL_PAGE_PATHS.terms}
                       target="_blank"
                       rel="noopener noreferrer"
                       data-testid="legal-ext-kosullar"
                       className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.05] dark:hover:bg-white/10 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] flex items-center justify-between gap-2 transition-colors"
                     >
-                      <span>Kullanım Koşulları (Web)</span>
+                      <span>Kullanım Koşulları</span>
                       <ExternalLink className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
+                    </a>
+                    <a
+                      href={LEGAL_PAGE_PATHS.kvkk}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="legal-ext-kvkk"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 dark:bg-[#10B981]/10 dark:hover:bg-[#10B981]/18 dark:border-[#10B981]/30 text-xs font-semibold dark:text-[#34D399] flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span>KVKK Aydınlatma Metni ve Künye</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                    </a>
+                    <a
+                      href={LEGAL_PAGE_PATHS.childSafety}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="legal-ext-cocuk-guvenligi"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 dark:bg-[#EC4899]/10 dark:hover:bg-[#EC4899]/18 dark:border-[#EC4899]/30 text-xs font-semibold dark:text-[#F472B6] flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span>Çocuk Güvenliği Standartları (CSAE / CSAM)</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
                     </a>
                   </div>
                 </div>
@@ -1051,9 +1061,14 @@ export function ProfileSettingsModals({
               {legalTab === 'imprint' && (
                 <div data-testid="legal-imprint-content" className="space-y-2.5">
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 space-y-2.5 text-[11px] text-slate-600 dark:text-[#CBD5E1]">
-                    <div className="flex items-center gap-2 text-slate-900 dark:text-[#F8FAFC] font-bold text-xs mb-1">
-                      <Building2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" />
-                      <span>Künye &amp; İletişim</span>
+                    <div className="flex items-center justify-between gap-2 text-slate-900 dark:text-[#F8FAFC] font-bold text-xs mb-1">
+                      <span className="inline-flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" />
+                        <span>Künye &amp; İletişim</span>
+                      </span>
+                      <span className="text-[10.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+                        {KVKK_VERSION_BADGE}
+                      </span>
                     </div>
                     {KUNYE_FIELDS.map((item) => (
                       <div
@@ -1079,16 +1094,45 @@ export function ProfileSettingsModals({
                     ))}
                   </div>
 
-                  <a
-                    href={LEGAL_HUB_URLS.imprint}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="legal-ext-kunye"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-xs font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-2 transition-colors"
-                  >
-                    <span>Künye ve İletişim (Web)</span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                  </a>
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={LEGAL_PAGE_PATHS.privacy}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.05] dark:hover:bg-white/10 dark:border-white/12 text-[11.5px] font-semibold dark:text-[#F8FAFC] flex items-center justify-between gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">Gizlilik Politikası</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
+                    </a>
+                    <a
+                      href={LEGAL_PAGE_PATHS.terms}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.05] dark:hover:bg-white/10 dark:border-white/12 text-[11.5px] font-semibold dark:text-[#F8FAFC] flex items-center justify-between gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">Kullanım Koşulları</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
+                    </a>
+                    <a
+                      href={LEGAL_PAGE_PATHS.kvkk}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="legal-ext-kunye"
+                      className="min-h-[40px] px-3 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/10 dark:hover:bg-[#00E5FF]/18 dark:border-[#00E5FF]/30 text-[11.5px] font-semibold dark:text-[#00E5FF] flex items-center justify-between gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">KVKK &amp; Künye</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                    </a>
+                    <a
+                      href={LEGAL_PAGE_PATHS.childSafety}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-800 dark:bg-white/[0.05] dark:hover:bg-white/10 dark:border-white/12 text-[11.5px] font-semibold dark:text-[#F8FAFC] flex items-center justify-between gap-1.5 transition-colors"
+                    >
+                      <span className="truncate">Çocuk Güvenliği</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.2} />
+                    </a>
+                  </div>
                 </div>
               )}
             </div>

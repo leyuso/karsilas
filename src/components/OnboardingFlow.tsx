@@ -1,4 +1,4 @@
-import { type ChangeEvent, useState } from 'react';
+import { type ChangeEvent, useEffect, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -46,6 +46,7 @@ import {
   SIGNUP_CONSENT_ERROR_MESSAGE,
 } from '../constants/legal';
 import type { PublicLegalTab } from '../utils/legalConsent';
+import { ROTATING_STATUS_NOTE_PLACEHOLDERS } from '../utils/inviteShare';
 
 interface OnboardingFlowProps {
   initialUser: CurrentUserProfile;
@@ -82,6 +83,15 @@ export function OnboardingFlow({
   const [kvkkConfirmModalOpen, setKvkkConfirmModalOpen] = useState(false);
   const [publicLegalTab, setPublicLegalTab] = useState<PublicLegalTab | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [placeholderIndex, setPlaceholderIndex] = useState(0);
+
+  useEffect(() => {
+    if (step !== 2) return;
+    const timer = window.setInterval(() => {
+      setPlaceholderIndex((prev) => (prev + 1) % ROTATING_STATUS_NOTE_PLACEHOLDERS.length);
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [step]);
 
   const isCustomPhotoSelected = Boolean(avatarSrc) && !findPresetAvatar(avatarSrc);
 
@@ -211,9 +221,6 @@ export function OnboardingFlow({
       false
     );
   };
-
-  const selectedIntentMeta =
-    INTENT_OPTIONS.find((item) => item.id === intent) ?? INTENT_OPTIONS[0];
 
   return (
     <div className="flex flex-col flex-1 bg-[#070913] text-[#F8FAFC] overflow-y-auto">
@@ -424,7 +431,7 @@ export function OnboardingFlow({
                   htmlFor="onboarding-birth-date"
                   className="block text-xs font-medium text-[#94A3B8] mb-1.5"
                 >
-                  Doğum Tarihi (18+)
+                  Doğum Tarihi
                 </label>
                 <input
                   id="onboarding-birth-date"
@@ -515,7 +522,7 @@ export function OnboardingFlow({
                   setLiveNote(e.target.value.slice(0, 90));
                   setError(null);
                 }}
-                placeholder={selectedIntentMeta.placeholderNote}
+                placeholder={ROTATING_STATUS_NOTE_PLACEHOLDERS[placeholderIndex]}
                 className="w-full min-h-[48px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
               />
             </div>
@@ -560,22 +567,22 @@ export function OnboardingFlow({
                       }}
                       className="inline font-semibold text-[#00E5FF] underline underline-offset-2 hover:text-[#7CF0FF] cursor-pointer"
                     >
-                      KVKK Aydınlatma Metni&apos;ni
+                      Aydınlatma Metnini
                     </button>{' '}
                     ve{' '}
                     <button
                       type="button"
-                      data-testid="onboarding-terms-open-btn"
+                      data-testid="onboarding-privacy-open-btn"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setPublicLegalTab('terms');
+                        setPublicLegalTab('privacy');
                       }}
                       className="inline font-semibold text-[#00E5FF] underline underline-offset-2 hover:text-[#7CF0FF] cursor-pointer"
                     >
-                      Kullanım Koşulları&apos;nı
+                      Gizlilik Politikasını
                     </button>{' '}
-                    okudum; 18 yaşından büyük olduğumu beyan ediyorum.
+                    okudum, kabul ediyorum.
                   </span>
                 </label>
 

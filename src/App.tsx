@@ -139,6 +139,13 @@ import {
   isPhotoRequiredMeetupError,
   stripLegacyBoilerplateNote,
 } from './utils/radarCardHelpers';
+import { fetchAppConfigFromSupabase } from './services/appConfigService';
+import {
+  DEFAULT_APP_CONFIG,
+  DEFAULT_CHAT_DISABLED_MESSAGE,
+  type AppConfig,
+} from './utils/appConfig';
+import { shuffleNationwideBySubgroup } from './utils/nationwideFeed';
 import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
 import {
   buildChatRouteUrl,
@@ -435,6 +442,21 @@ export default function App() {
   const [photoRequiredPromptOpen, setPhotoRequiredPromptOpen] = useState<boolean>(false);
   const [autoOpenPhotoUpload, setAutoOpenPhotoUpload] = useState<boolean>(false);
   const [savingShowInNationwide, setSavingShowInNationwide] = useState<boolean>(false);
+  const [appConfig, setAppConfig] = useState<AppConfig>(() => ({ ...DEFAULT_APP_CONFIG }));
+  const appConfigRef = useRef<AppConfig>(appConfig);
+  appConfigRef.current = appConfig;
+
+  useEffect(() => {
+    let active = true;
+    void fetchAppConfigFromSupabase().then((cfg) => {
+      if (active) {
+        setAppConfig(cfg);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [matches, setMatches] = useState<MatchThread[]>([]);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
@@ -1560,8 +1582,12 @@ export default function App() {
           return;
         }
 
-        setProfiles(res.profiles);
-        const visibleCount = res.profiles.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
+        const nextProfiles =
+          activeScope === 'turkey'
+            ? shuffleNationwideBySubgroup(res.profiles, userRef.current.city)
+            : res.profiles;
+        setProfiles(nextProfiles);
+        const visibleCount = nextProfiles.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
         setNearbyActiveCount(visibleCount);
       })().finally(() => {
         requestHandle.finish();
@@ -4195,6 +4221,15 @@ export default function App() {
     text: string,
     replyToId?: string | null
   ): Promise<{ ok: boolean; error?: string }> => {
+    if (!appConfigRef.current.chat_enabled) {
+      return {
+        ok: false,
+        error:
+          appConfigRef.current.maintenance_message?.trim() ||
+          DEFAULT_CHAT_DISABLED_MESSAGE,
+      };
+    }
+
     const ts = Date.now();
     const targetMatch = matchesRef.current.find((m) => m.id === matchId);
     if (!targetMatch || !isAuthenticated) {
@@ -5138,6 +5173,8 @@ export default function App() {
             initialTab={authInitialTab}
             initialError={recoveryAuthError}
             onClearInitialError={() => setRecoveryAuthError(null)}
+            signupsEnabled={appConfig.signups_enabled}
+            maintenanceMessage={appConfig.maintenance_message}
             onAuthenticated={(session) => void handleAuthenticated(session)}
             onSignedUp={(session) => void handleSignedUp(session)}
             onBeginSignUp={() => {
@@ -5211,6 +5248,10 @@ export default function App() {
                   onReportInappropriatePhoto={(profile) => handleReportInappropriatePhoto(profile)}
                   hasCurrentUserRealPhoto={!isAuthenticated || hasRealProfilePhoto(user)}
                   onRequireRealPhoto={() => setPhotoRequiredPromptOpen(true)}
+                  currentUserId={user.id}
+                  nationwideFeedEnabled={appConfig.nationwide_feed_enabled}
+                  maintenanceMessage={appConfig.maintenance_message}
+                  onNotify={showToast}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
                     handleSelectIntentFilter('all');
@@ -5269,6 +5310,8 @@ export default function App() {
                   onNotify={showToast}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
                   onRefreshMatches={handleRefreshMatchesList}
+                  chatEnabled={appConfig.chat_enabled}
+                  chatMaintenanceMessage={appConfig.maintenance_message}
                 />
               )}
 
@@ -5540,7 +5583,7 @@ export default function App() {
                       Gerçek fotoğraf gerekli
                     </h2>
                     <p className="text-sm text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
-                      Tanışma isteği göndermek için en az 1 gerçek fotoğraf eklemelisin
+                      Tanışmak İstiyorum göndermek için en az 1 gerçek fotoğraf eklemelisin
                     </p>
                   </div>
                   <div className="flex flex-col gap-2 pt-1">

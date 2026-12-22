@@ -67,4 +67,25 @@ test('captureFirstTouchAttribution saves first-touch params and never overwrites
   const stored = readStoredAttribution(storage);
   assert.equal(stored?.utm_source, 'tiktok');
   assert.equal(stored?.ref, 'REF1');
+  assert.equal(ATTRIBUTION_STORAGE_KEY, 'karsilas_attr_v1');
+  assert.equal(storage.data.has('karsilas_attr_v1'), true);
 });
+
+test('readStoredAttribution falls back to legacy karsilas_attribution_v1 key', () => {
+  const storage = createMemoryStorage();
+  storage.setItem(
+    'karsilas_attribution_v1',
+    JSON.stringify({
+      utm_source: 'legacy_ig',
+      utm_medium: 'story',
+      utm_campaign: null,
+      ref: 'OLDREF',
+      captured_at: '2026-12-20T00:00:00.000Z',
+    })
+  );
+
+  const stored = readStoredAttribution(storage);
+  assert.equal(stored?.utm_source, 'legacy_ig');
+  assert.equal(stored?.ref, 'OLDREF');
+});
+

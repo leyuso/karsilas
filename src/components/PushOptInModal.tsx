@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BellRing, Loader2, X } from 'lucide-react';
 import {
   subscribeToPushNotifications,
   type PushActionResult,
 } from '../utils/pushNotifications';
+import { trackEvent } from '../utils/attribution';
 
 export const PUSH_OPT_IN_DISMISSED_SESSION_KEY = 'karsilas_push_prompt_dismissed_session_v1';
 
@@ -19,6 +20,14 @@ export function PushOptInModal({
   onDismiss,
 }: PushOptInModalProps) {
   const [busy, setBusy] = useState(false);
+  const promptedTrackedRef = useRef(false);
+
+  useEffect(() => {
+    if (!promptedTrackedRef.current) {
+      promptedTrackedRef.current = true;
+      trackEvent('notification_prompted');
+    }
+  }, []);
 
   const handleAllow = () => {
     if (busy) return;
@@ -26,6 +35,9 @@ export function PushOptInModal({
     // Call directly inside the click handler (before any await) for iOS Safari / PWA gesture compatibility
     void subscribeToPushNotifications(userId)
       .then((res) => {
+        if (res.ok && res.status === 'subscribed') {
+          trackEvent('notification_granted');
+        }
         onResult(res);
       })
       .finally(() => {

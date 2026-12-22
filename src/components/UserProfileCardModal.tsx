@@ -365,25 +365,18 @@ export function UserProfileCardModal({
   if (!isOpen) return null;
 
   const cityLabel = profile
-    ? resolveRadarCardCityLabel({ city: profile.city, district: profile.district })
+    ? resolveRadarCardCityLabel({ city: profile.city })
     : null;
   const genderBadge = profile ? resolveRadarGenderBadgeMeta(profile.gender) : null;
   const modalSubtitleRow = buildProfileCardSubtitleRow({
     instantNote: profile?.statusNote,
     profile,
   });
-  const subtitleLocation =
-    profile && profile.city && profile.district && profile.city.toLocaleLowerCase('tr-TR') !== profile.district.toLocaleLowerCase('tr-TR')
-      ? `${profile.district}, ${profile.city}`
-      : null;
 
   const trimmedReactionNote = reactionNote?.trim() || null;
 
   const hasDetailContent = Boolean(
-    profile &&
-      (subtitleLocation ||
-        profile.bio ||
-        trimmedReactionNote)
+    profile && (profile.bio || trimmedReactionNote)
   );
 
   const modalContent = (
@@ -700,21 +693,6 @@ export function UserProfileCardModal({
                 data-testid="user-profile-modal-details"
                 className="px-4 py-4 space-y-3 bg-white dark:bg-[#0D101D]"
               >
-
-                {subtitleLocation && (
-                  <div
-                    data-testid="user-profile-modal-location-subtitle"
-                    className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-[#94A3B8]"
-                  >
-                    <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0">
-                      <MapPin
-                        className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]"
-                        strokeWidth={2.1}
-                      />
-                    </div>
-                    <span className="min-w-0 truncate">{subtitleLocation}</span>
-                  </div>
-                )}
 
                 {trimmedReactionNote && (
                   <div

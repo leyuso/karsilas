@@ -32,7 +32,14 @@ import {
   EXPLICIT_CONSENT_LABEL,
   SIGNUP_CONSENT_ERROR_MESSAGE,
 } from '../constants/legal';
-import { copyTextToClipboard, isInAppBrowserUserAgent } from '../utils/inAppBrowser';
+import {
+  buildAndroidChromeIntentUrl,
+  copyTextToClipboard,
+  detectInAppBrowserPlatform,
+  getInAppBrowserGuidance,
+  isInAppBrowserUserAgent,
+} from '../utils/inAppBrowser';
+import { DEFAULT_SIGNUPS_DISABLED_MESSAGE } from '../utils/appConfig';
 import {
   clearPendingOAuthConsents,
   savePendingOAuthConsents,
@@ -68,9 +75,11 @@ declare global {
           sitekey: string;
           theme?: 'light' | 'dark' | 'auto';
           size?: 'normal' | 'compact' | 'flexible';
+          appearance?: 'always' | 'execute' | 'interaction-only';
           language?: string;
           callback?: (token: string) => void;
           'expired-callback'?: () => void;
+          'timeout-callback'?: () => void;
           'error-callback'?: () => void;
         }
       ) => string;
@@ -153,9 +162,29 @@ function TurnstileBox({ siteKey, resetKey, onToken, onError }: TurnstileBoxProps
           sitekey: siteKey,
           theme: isDark ? 'dark' : 'light',
           size: 'flexible',
+          appearance: 'interaction-only',
           language: 'tr',
           callback: (token: string) => onTokenRef.current(token),
-          'expired-callback': () => onTokenRef.current(null),
+          'expired-callback': () => {
+            onTokenRef.current(null);
+            if (widgetIdRef.current && window.turnstile) {
+              try {
+                window.turnstile.reset(widgetIdRef.current);
+              } catch {
+                // Ignore if widget already unmounted
+              }
+            }
+          },
+          'timeout-callback': () => {
+            onTokenRef.current(null);
+            if (widgetIdRef.current && window.turnstile) {
+              try {
+                window.turnstile.reset(widgetIdRef.current);
+              } catch {
+                // Ignore if widget already unmounted
+              }
+            }
+          },
           'error-callback': () => {
             onTokenRef.current(null);
             onErrorRef.current?.();
@@ -186,14 +215,21 @@ function TurnstileBox({ siteKey, resetKey, onToken, onError }: TurnstileBoxProps
     if (prevResetKeyRef.current !== resetKey) {
       prevResetKeyRef.current = resetKey;
       if (widgetIdRef.current && window.turnstile) {
-        window.turnstile.reset(widgetIdRef.current);
+        try {
+          window.turnstile.reset(widgetIdRef.current);
+        } catch {
+          // Ignore stale widget reset errors
+        }
       }
       onTokenRef.current(null);
     }
   }, [resetKey]);
 
   return (
-    <div className="w-full min-h-[65px] pt-0.5 flex items-center justify-center overflow-hidden">
+    <div
+      data-testid="turnstile-widget-container"
+      className="w-full pt-0.5 flex items-center justify-center overflow-hidden"
+    >
       <div ref={containerRef} className="w-full" />
     </div>
   );
@@ -230,6 +266,8 @@ interface AuthScreenProps {
   initialTab?: AuthTab;
   initialError?: string | null;
   onClearInitialError?: () => void;
+  signupsEnabled?: boolean;
+  maintenanceMessage?: string | null;
 }
 
 type AuthTab = 'login' | 'signup';
@@ -242,6 +280,8 @@ export function AuthScreen({
   initialTab = 'signup',
   initialError = null,
   onClearInitialError,
+  signupsEnabled = true,
+  maintenanceMessage = null,
 }: AuthScreenProps) {
   const [tab, setTab] = useState<AuthTab>(initialTab);
 
@@ -287,6 +327,17 @@ export function AuthScreen({
   };
 
   const isInAppBrowser = useMemo(() => isInAppBrowserUserAgent(), []);
+  const inAppPlatform = useMemo(() => detectInAppBrowserPlatform(), []);
+  const inAppGuidance = useMemo(
+    () => getInAppBrowserGuidance(inAppPlatform),
+    [inAppPlatform]
+  );
+  const androidChromeIntentUrl = useMemo(
+    () => (inAppPlatform === 'android' ? buildAndroidChromeIntentUrl() : null),
+    [inAppPlatform]
+  );
+  const signupsDisabledNotice =
+    maintenanceMessage?.trim() || DEFAULT_SIGNUPS_DISABLED_MESSAGE;
   const eligibleBirthYears = useMemo(() => getEligibleBirthYears(), []);
   const maxDaysInSelectedMonth = useMemo(
     () => getDaysInMonth(birthYear || null, birthMonth || null),
@@ -486,6 +537,11 @@ export function AuthScreen({
       return;
     }
 
+    if (!signupsEnabled) {
+      setError(signupsDisabledNotice);
+      return;
+    }
+
     if (!noticeConsentAccepted || !explicitConsentAccepted) {
       setError(SIGNUP_CONSENT_ERROR_MESSAGE);
       return;
@@ -539,6 +595,10 @@ export function AuthScreen({
     setSignupInfo(null);
 
     if (mode === 'signup') {
+      if (!signupsEnabled) {
+        setError(signupsDisabledNotice);
+        return;
+      }
       if (!noticeConsentAccepted || !explicitConsentAccepted) {
         setError(SIGNUP_CONSENT_ERROR_MESSAGE);
         return;
@@ -567,6 +627,7 @@ export function AuthScreen({
   const consentsAccepted = noticeConsentAccepted && explicitConsentAccepted;
   const isTurnstileSatisfied = !TURNSTILE_SITE_KEY || Boolean(captchaToken);
   const isSignupDisabled =
+    !signupsEnabled ||
     submitting ||
     googleLoading ||
     birthDateStatus.isUnderage ||
@@ -603,81 +664,95 @@ export function AuthScreen({
       />
     ) : null;
 
-  const renderGoogleSignInSection = (mode: 'signup' | 'login') => (
-    <div className="pt-1 space-y-3" data-testid={`google-auth-section-${mode}`}>
-      <div className="flex items-center gap-3">
-        <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
-        <span className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">veya</span>
-        <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
-      </div>
+  const renderGoogleSignInSection = (mode: 'signup' | 'login') => {
+    const isGoogleSignupBlocked = mode === 'signup' && !signupsEnabled;
 
-      {isInAppBrowser ? (
-        <div
-          data-testid={`in-app-browser-card-${mode}`}
-          className="rounded-2xl bg-slate-50 dark:bg-[#0D1224] border border-slate-200 dark:border-[#00E5FF]/25 p-4 space-y-3 text-left"
-        >
-          <div className="flex items-start gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/70 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0 mt-0.5">
-              <ExternalLink
-                className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]"
-                strokeWidth={2.2}
-                aria-hidden="true"
-              />
+    return (
+      <div className="pt-1 space-y-3" data-testid={`google-auth-section-${mode}`}>
+        <div className="flex items-center gap-3">
+          <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
+          <span className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">veya</span>
+          <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" aria-hidden="true" />
+        </div>
+
+        {isInAppBrowser ? (
+          <div
+            data-testid={`in-app-browser-card-${mode}`}
+            className="rounded-2xl bg-[#0D1224]/95 backdrop-blur-md border border-[#00E5FF]/30 p-4 space-y-3 text-left shadow-[0_12px_30px_rgba(0,0,0,0.32)]"
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-[#00E5FF]/14 border border-[#00E5FF]/30 flex items-center justify-center shrink-0 mt-0.5">
+                <ExternalLink
+                  className="w-4 h-4 text-[#00E5FF]"
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-sm font-bold text-[#F8FAFC] leading-snug">
+                  Güvenli giriş için tarayıcıda aç
+                </h3>
+                <p className="text-xs text-[#CBD5E1] leading-relaxed">{inAppGuidance}</p>
+              </div>
             </div>
-            <div className="space-y-1 min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug">
-                Tarayıcıda Aç
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
-                Google ile güvenli giriş yapabilmek için sağ üstteki menüden (⋯) &apos;Tarayıcıda
-                Aç&apos; (Safari / Chrome) seçeneğine dokun.
-              </p>
+
+            <div className={androidChromeIntentUrl ? 'grid grid-cols-2 gap-2' : ''}>
+              {androidChromeIntentUrl && (
+                <a
+                  href={androidChromeIntentUrl}
+                  data-testid={`in-app-open-chrome-btn-${mode}`}
+                  className="w-full min-h-[44px] px-3 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 bg-neon-gradient text-white shadow-neon-cyan transition-all active:scale-[0.99]"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  <span>Chrome&apos;da Aç</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                data-testid={`in-app-copy-link-btn-${mode}`}
+                onClick={() => void handleCopyCurrentLink()}
+                className={`w-full min-h-[44px] px-3 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.99] ${
+                  copiedLink
+                    ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-200'
+                    : 'bg-[#161D36] hover:bg-[#1E2747] border border-white/15 text-[#F8FAFC]'
+                }`}
+              >
+                {copiedLink ? (
+                  <span>Kopyalandı ✓</span>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} aria-hidden="true" />
+                    <span>Bağlantıyı Kopyala</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
-
+        ) : (
           <button
             type="button"
-            data-testid={`in-app-copy-link-btn-${mode}`}
-            onClick={() => void handleCopyCurrentLink()}
-            className={`w-full min-h-[44px] px-4 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99] ${
-              copiedLink
-                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                : 'bg-white hover:bg-slate-100 dark:bg-[#161D36] dark:hover:bg-[#1E2747] border border-slate-200 dark:border-white/15 text-slate-900 dark:text-[#F8FAFC]'
-            }`}
+            disabled={submitting || googleLoading || isGoogleSignupBlocked}
+            data-testid={`google-signin-btn-${mode}`}
+            onClick={() => void handleGoogleSignIn(mode)}
+            className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#161C34] active:scale-[0.99] border border-slate-200 hover:border-cyan-500/50 dark:border-white/15 dark:hover:border-[#00E5FF]/45 text-slate-900 dark:text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            {copiedLink ? (
-              <span>Kopyalandı ✓</span>
+            {googleLoading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
+                <span>Google ile bağlanılıyor...</span>
+              </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
-                <span>Linki Kopyala</span>
+                <GoogleBrandIcon />
+                <span>Google ile Devam Et</span>
               </>
             )}
           </button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          disabled={submitting || googleLoading}
-          data-testid={`google-signin-btn-${mode}`}
-          onClick={() => void handleGoogleSignIn(mode)}
-          className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#161C34] active:scale-[0.99] border border-slate-200 hover:border-cyan-500/50 dark:border-white/15 dark:hover:border-[#00E5FF]/45 text-slate-900 dark:text-[#F8FAFC] font-semibold text-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
-        >
-          {googleLoading ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF]" />
-              <span>Google ile bağlanılıyor...</span>
-            </>
-          ) : (
-            <>
-              <GoogleBrandIcon />
-              <span>Google ile Devam Et</span>
-            </>
-          )}
-        </button>
-      )}
-    </div>
-  );
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -762,6 +837,23 @@ export function AuthScreen({
           <div className="mt-3 w-full max-w-full min-w-0 rounded-3xl glass-surface p-4 overflow-hidden">
             {tab === 'signup' ? (
               <form onSubmit={handleSignUpSubmit} className="space-y-3" noValidate>
+                {!signupsEnabled && (
+                  <div
+                    role="status"
+                    data-testid="signups-disabled-banner"
+                    className="flex items-start gap-2.5 rounded-2xl bg-amber-50 dark:bg-amber-500/12 border border-amber-300/70 dark:border-amber-400/35 px-3.5 py-3 text-left"
+                  >
+                    <AlertCircle
+                      className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5"
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                    />
+                    <p className="text-xs font-medium text-amber-900 dark:text-amber-100 leading-relaxed">
+                      {signupsDisabledNotice}
+                    </p>
+                  </div>
+                )}
+
                 {/* Subtle Step 1/2 Header */}
                 <div className="space-y-1.5 pb-0.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1182,22 +1274,22 @@ export function AuthScreen({
                         }}
                         className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
                       >
-                        KVKK Aydınlatma Metni&apos;ni
+                        Aydınlatma Metnini
                       </button>{' '}
                       ve{' '}
                       <button
                         type="button"
-                        data-testid="signup-terms-open-btn"
+                        data-testid="signup-privacy-open-btn"
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          setPublicLegalModalTab('terms');
+                          setPublicLegalModalTab('privacy');
                         }}
                         className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
                       >
-                        Kullanım Koşulları&apos;nı
+                        Gizlilik Politikasını
                       </button>{' '}
-                      okudum; 18 yaşından büyük olduğumu beyan ediyorum.
+                      okudum, kabul ediyorum.
                     </span>
                   </label>
 

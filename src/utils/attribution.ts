@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
-export const ATTRIBUTION_STORAGE_KEY = 'karsilas_attribution_v1';
+export const ATTRIBUTION_STORAGE_KEY = 'karsilas_attr_v1';
+const LEGACY_ATTRIBUTION_STORAGE_KEY = 'karsilas_attribution_v1';
 export const ATTRIBUTION_RECORDED_KEY_PREFIX = 'karsilas_attribution_recorded_v1_';
 
 export type FunnelEventName =
@@ -78,7 +79,8 @@ export function readStoredAttribution(storage?: StorageLike | null): StoredAttri
   const store = storage === undefined ? getBrowserStorage() : storage;
   if (!store) return null;
   try {
-    const raw = store.getItem(ATTRIBUTION_STORAGE_KEY);
+    const raw =
+      store.getItem(ATTRIBUTION_STORAGE_KEY) ?? store.getItem(LEGACY_ATTRIBUTION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredAttribution> | null;
     if (!parsed || typeof parsed !== 'object') return null;

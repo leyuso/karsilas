@@ -85,7 +85,8 @@ import {
   type PushSubscriptionStatus,
 } from '../utils/pushNotifications';
 import { toSupabaseUuid } from '../utils/userId';
-import { copyTextToClipboard } from '../utils/inAppBrowser';
+import { trackEvent } from '../utils/attribution';
+import { ROTATING_STATUS_NOTE_PLACEHOLDERS, shareInviteLink } from '../utils/inviteShare';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 import { validateUserTextSafety } from '../utils/contentSafety';
 import {
@@ -363,6 +364,18 @@ export function ProfileScreen({
 
   const resolvedSupabaseUserId = toSupabaseUuid(user.id || '');
 
+  const [notePlaceholderIndex, setNotePlaceholderIndex] = useState(0);
+
+  useEffect(() => {
+    if (!editing) return;
+    const timer = window.setInterval(() => {
+      setNotePlaceholderIndex(
+        (prev) => (prev + 1) % ROTATING_STATUS_NOTE_PLACEHOLDERS.length
+      );
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [editing]);
+
   const handleToggleWebPush = async () => {
     if (pushBusy) return;
     if (pushStatus === 'unsupported' || pushStatus === 'denied' || pushStatus === 'loading') return;
@@ -378,9 +391,13 @@ export function ProfileScreen({
           onNotify(res.error);
         }
       } else {
+        trackEvent('notification_prompted');
         const res = await subscribeToPushNotifications(resolvedSupabaseUserId);
         setPushStatus(res.status);
         if (res.ok) {
+          if (res.status === 'subscribed') {
+            trackEvent('notification_granted');
+          }
           onNotify('Anlık bildirimler açıldı.');
         } else if (res.error) {
           onNotify(res.error);
@@ -1209,12 +1226,13 @@ export function ProfileScreen({
               id="edit-live-note"
               type="text"
               value={editLiveNote}
+              placeholder={ROTATING_STATUS_NOTE_PLACEHOLDERS[notePlaceholderIndex]}
               onChange={(e) => {
                 markEditDirty(true);
                 setEditLiveNote(e.target.value.slice(0, 90));
                 setEditError(null);
               }}
-              className="w-full max-w-full min-w-0 box-border min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30"
+              className="w-full max-w-full min-w-0 box-border min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30"
             />
           </div>
 
@@ -1569,9 +1587,9 @@ export function ProfileScreen({
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Arkadaşlarına Öner</p>
+                <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">Bağlantını Paylaş</p>
                 <p className="text-[12.5px] font-semibold text-slate-900 dark:text-[#F8FAFC] truncate">
-                  Karşılaş&apos;ı Tavsiye Et
+                  Arkadaşını Davet Et
                 </p>
               </div>
             </div>
@@ -1580,23 +1598,10 @@ export function ProfileScreen({
               type="button"
               data-testid="profile-share-app-btn"
               onClick={async () => {
-                const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
-                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-                  try {
-                    await navigator.share({
-                      title: 'Karşılaş',
-                      text: 'Aynı anda, aynı ortamda anlık tanış! Sen de katıl:',
-                      url: shareUrl,
-                    });
-                    return;
-                  } catch (err) {
-                    if (err instanceof Error && err.name === 'AbortError') {
-                      return;
-                    }
-                  }
+                const outcome = await shareInviteLink(user.id);
+                if (outcome.method === 'copy') {
+                  onNotify('Davet bağlantısı kopyalandı.');
                 }
-                await copyTextToClipboard(shareUrl);
-                onNotify('Davet linki kopyalandı');
               }}
               className="min-h-[36px] px-2.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/35 dark:text-[#F8FAFC] text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
@@ -1605,7 +1610,7 @@ export function ProfileScreen({
                 strokeWidth={2.1}
                 aria-hidden="true"
               />
-              <span>Paylaş</span>
+              <span>Davet Et</span>
             </button>
           </div>
 

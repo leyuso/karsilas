@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, X } from 'lucide-react';
 import {
+  buildAndroidChromeIntentUrl,
   copyTextToClipboard,
   detectInAppBrowserPlatform,
   getInAppBrowserGuidance,
@@ -17,6 +18,10 @@ export function InAppBrowserBanner() {
   const isInApp = useMemo(() => isInAppBrowserUserAgent(), []);
   const platform = useMemo(() => detectInAppBrowserPlatform(), []);
   const guidance = useMemo(() => getInAppBrowserGuidance(platform), [platform]);
+  const androidChromeIntentUrl = useMemo(
+    () => (platform === 'android' ? buildAndroidChromeIntentUrl() : null),
+    [platform]
+  );
 
   const [dismissed, setDismissed] = useState<boolean>(() => {
     try {
@@ -101,28 +106,41 @@ export function InAppBrowserBanner() {
           </button>
         </div>
 
-        <button
-          type="button"
-          data-testid="in-app-browser-banner-copy"
-          onClick={() => void handleCopyUrl()}
-          className={`w-full min-h-[36px] px-3 rounded-xl text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] ${
-            copied
-              ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-200'
-              : 'bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#F8FAFC]'
-          }`}
-        >
-          {copied ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-emerald-300" strokeWidth={2.5} aria-hidden="true" />
-              <span>Kopyalandı ✓</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} aria-hidden="true" />
-              <span>Bağlantıyı Kopyala</span>
-            </>
+        <div className={androidChromeIntentUrl ? 'grid grid-cols-2 gap-2' : ''}>
+          {androidChromeIntentUrl && (
+            <a
+              href={androidChromeIntentUrl}
+              data-testid="in-app-browser-banner-open-chrome"
+              className="w-full min-h-[36px] px-3 rounded-xl text-[11.5px] font-bold flex items-center justify-center gap-1.5 bg-neon-gradient text-white shadow-neon-cyan transition-all active:scale-[0.99]"
+            >
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={2.2} aria-hidden="true" />
+              <span>Chrome&apos;da Aç</span>
+            </a>
           )}
-        </button>
+
+          <button
+            type="button"
+            data-testid="in-app-browser-banner-copy"
+            onClick={() => void handleCopyUrl()}
+            className={`w-full min-h-[36px] px-3 rounded-xl text-[11.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF] ${
+              copied
+                ? 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-200'
+                : 'bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#F8FAFC]'
+            }`}
+          >
+            {copied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-300" strokeWidth={2.5} aria-hidden="true" />
+                <span>Kopyalandı ✓</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5 text-[#00E5FF]" strokeWidth={2.2} aria-hidden="true" />
+                <span>Bağlantıyı Kopyala</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

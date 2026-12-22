@@ -397,7 +397,9 @@ export function LegalHubModal({
                   </h3>
                   <p>
                     Konum verin yalnızca görünürlük açıkken yaklaşık ızgara/il bazlı eşleştirme
-                    amacıyla işlenir; haritada tam konumun gösterilmez. Verilerin şifreli AB
+                    amacıyla işlenir; haritada tam konumun gösterilmez. Ayarlar ekranındaki
+                    &ldquo;Türkiye genelinde görün&rdquo; seçeneğini kapatarak profilinin yalnızca
+                    yakın çevrendeki aramalarda görünmesini sağlayabilirsin. Verilerin şifreli AB
                     (Frankfurt) Supabase altyapısında saklanır.
                   </p>
                 </div>

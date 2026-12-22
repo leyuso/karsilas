@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertCircle,
   BellOff,
   Briefcase,
   ChevronLeft,
@@ -24,6 +25,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Share2,
   Sparkles,
   UserX,
   X,
@@ -43,7 +45,17 @@ import {
 } from '../services/cardSwipePhysics';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
+import {
+  fetchLiveCommunityStatsRpc,
+  fetchNationwideProfilesCountRpc,
+} from '../services/appConfigService';
+import {
+  DEFAULT_NATIONWIDE_DISABLED_MESSAGE,
+  formatLiveCommunityStatsPill,
+  type LiveCommunityStats,
+} from '../utils/appConfig';
 import { trackEvent } from '../utils/attribution';
+import { shareInviteLink } from '../utils/inviteShare';
 import { normalizeTurkishCityName } from '../constants/turkishCities';
 import {
   buildProfileCardSubtitleRow,
@@ -292,6 +304,10 @@ interface RadarScreenProps {
   onReportInappropriatePhoto?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   hasCurrentUserRealPhoto?: boolean;
   onRequireRealPhoto?: () => void;
+  currentUserId?: string | null;
+  nationwideFeedEnabled?: boolean;
+  maintenanceMessage?: string | null;
+  onNotify?: (message: string) => void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
 }
@@ -328,6 +344,10 @@ export function RadarScreen({
   onReportInappropriatePhoto,
   hasCurrentUserRealPhoto = true,
   onRequireRealPhoto,
+  currentUserId = null,
+  nationwideFeedEnabled = true,
+  maintenanceMessage = null,
+  onNotify,
   onDismissProximityToast,
   onClickProximityToast,
 }: RadarScreenProps) {
@@ -348,6 +368,54 @@ export function RadarScreen({
   );
   const [cardMenuSubmitting, setCardMenuSubmitting] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [liveStats, setLiveStats] = useState<LiveCommunityStats | null>(null);
+  const [nationwideProfilesCount, setNationwideProfilesCount] = useState<number | null>(null);
+
+  // Fetch real community stats once on radar mount (fail-silent; pill only renders above thresholds)
+  useEffect(() => {
+    let active = true;
+    void fetchLiveCommunityStatsRpc().then((stats) => {
+      if (active && stats) {
+        setLiveStats(stats);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Fetch active nationwide user count when proximity empty state is shown
+  useEffect(() => {
+    if (
+      !isVisible ||
+      locationPermissionDenied ||
+      radarScope === 'turkey' ||
+      Boolean(topCard) ||
+      !nationwideFeedEnabled
+    ) {
+      return;
+    }
+    let active = true;
+    void fetchNationwideProfilesCountRpc().then((count) => {
+      if (active && typeof count === 'number') {
+        setNationwideProfilesCount(count);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isVisible, locationPermissionDenied, radarScope, topCard, nationwideFeedEnabled]);
+
+  const communityStatsPill = formatLiveCommunityStatsPill(liveStats);
+  const nationwideDisabledNotice =
+    maintenanceMessage?.trim() || DEFAULT_NATIONWIDE_DISABLED_MESSAGE;
+
+  const handleInviteFriend = async () => {
+    const outcome = await shareInviteLink(currentUserId);
+    if (outcome.method === 'copy') {
+      onNotify?.('Davet bağlantısı kopyalandı.');
+    }
+  };
 
   // Immediately close open card safety menu when visibility toggles off
   useEffect(() => {
@@ -877,6 +945,21 @@ export function RadarScreen({
           })}
         </div>
 
+        {communityStatsPill && (
+          <div className="flex justify-center mb-1.5 shrink-0">
+            <span
+              data-testid="radar-community-stats-pill"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/85 dark:bg-[#101426]/90 border border-slate-200/80 dark:border-white/10 text-[10.5px] font-medium text-slate-600 dark:text-[#CBD5E1] tabular-nums"
+            >
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0"
+              />
+              <span>{communityStatsPill}</span>
+            </span>
+          </div>
+        )}
+
         {/* State 1: Visibility OFF — clear friendly Turkish banner preventing "nobody here" confusion */}
         {!isVisible ? (
           <div
@@ -957,6 +1040,36 @@ export function RadarScreen({
               <span>Konum İznini Tekrar Dene</span>
             </button>
           </div>
+        ) : isTurkeyScope && !nationwideFeedEnabled ? (
+          /* State 3: Nationwide Feed Temporarily Disabled via app_config */
+          <div
+            data-testid="radar-nationwide-maintenance-state"
+            className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
+          >
+            <div className="w-full max-w-[340px] rounded-3xl bg-white dark:bg-[#101426] border border-amber-200/90 dark:border-amber-400/25 px-5 py-6 flex flex-col items-center shadow-sm dark:shadow-none">
+              <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-500/12 border border-amber-200/80 dark:border-amber-400/30 flex items-center justify-center mb-4">
+                <AlertCircle
+                  className="w-6 h-6 text-amber-600 dark:text-amber-300"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              </div>
+              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
+                Türkiye Geneli Geçici Olarak Bakımda
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed">
+                {nationwideDisabledNotice}
+              </p>
+              <button
+                type="button"
+                data-testid="radar-maintenance-switch-nearby-btn"
+                onClick={() => onSelectRadarScope('near_5km')}
+                className="mt-5 w-full min-h-[46px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <span>Yakın Çevrene Geç</span>
+              </button>
+            </div>
+          </div>
         ) : !topCard ? (
           /* State 4: Zero Dead-End Empty Discovery Queue */
           <div
@@ -986,14 +1099,22 @@ export function RadarScreen({
               </p>
             )}
 
-            <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-1.5 max-w-[300px] leading-relaxed">
+            <p
+              data-testid="radar-empty-state-subtitle"
+              className="text-sm text-slate-600 dark:text-[#94A3B8] mt-1.5 max-w-[300px] leading-relaxed"
+            >
               {intentFilter !== 'all'
                 ? 'Tüm kategorileri açarak etrafındaki tüm aktif kişileri hemen görebilirsin.'
-                : radarScope === 'near_500m'
-                  ? 'Arama alanını yakın çevrene genişleterek daha fazla kişi keşfedebilirsin.'
-                  : radarScope === 'near_5km'
-                    ? 'Türkiye geneline geçerek diğer şehirlerdeki aktif kullanıcılarla tanışabilirsin.'
-                    : 'Biraz sonra yenileyerek yeni aktif kullanıcıları keşfedebilirsin.'}
+                : !isTurkeyScope &&
+                    nationwideFeedEnabled &&
+                    typeof nationwideProfilesCount === 'number' &&
+                    nationwideProfilesCount > 0
+                  ? `Şu an yakınında kimse yok. Türkiye genelinde ${nationwideProfilesCount} kişi aktif.`
+                  : radarScope === 'near_500m'
+                    ? 'Arama alanını yakın çevrene genişleterek daha fazla kişi keşfedebilirsin.'
+                    : radarScope === 'near_5km'
+                      ? 'Türkiye geneline geçerek diğer şehirlerdeki aktif kullanıcılarla tanışabilirsin.'
+                      : 'Biraz sonra yenileyerek yeni aktif kullanıcıları keşfedebilirsin.'}
             </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -1009,33 +1130,41 @@ export function RadarScreen({
                 </button>
               )}
 
+              {!isTurkeyScope &&
+                nationwideFeedEnabled &&
+                ((typeof nationwideProfilesCount === 'number' && nationwideProfilesCount > 0) ||
+                  radarScope === 'near_5km') && (
+                  <button
+                    type="button"
+                    data-testid="radar-expand-turkey-btn"
+                    onClick={() => onSelectRadarScope('turkey')}
+                    className={`min-h-[44px] px-4 rounded-xl shadow-none text-xs inline-flex items-center justify-center cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/75 dark:focus-visible:ring-[#00E5FF]/75 transition-colors ${
+                      intentFilter === 'all'
+                        ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white font-bold'
+                        : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 font-semibold'
+                    }`}
+                  >
+                    <span>Türkiye Geneline Geç</span>
+                  </button>
+                )}
+
               {radarScope === 'near_500m' && (
                 <button
                   type="button"
                   data-testid="radar-expand-5km-btn"
                   onClick={() => onSelectRadarScope('near_5km')}
                   className={`min-h-[44px] px-4 rounded-xl shadow-none text-xs inline-flex items-center justify-center cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/75 dark:focus-visible:ring-[#00E5FF]/75 transition-colors ${
-                    intentFilter === 'all'
+                    intentFilter === 'all' &&
+                    !(
+                      nationwideFeedEnabled &&
+                      typeof nationwideProfilesCount === 'number' &&
+                      nationwideProfilesCount > 0
+                    )
                       ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white font-bold'
                       : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 font-semibold'
                   }`}
                 >
                   <span>Yakın çevrene geç</span>
-                </button>
-              )}
-
-              {radarScope === 'near_5km' && (
-                <button
-                  type="button"
-                  data-testid="radar-expand-turkey-btn"
-                  onClick={() => onSelectRadarScope('turkey')}
-                  className={`min-h-[44px] px-4 rounded-xl shadow-none text-xs inline-flex items-center justify-center cursor-pointer select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/75 dark:focus-visible:ring-[#00E5FF]/75 transition-colors ${
-                    intentFilter === 'all'
-                      ? 'border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white font-bold'
-                      : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 font-semibold'
-                  }`}
-                >
-                  <span>Türkiye geneline geç</span>
                 </button>
               )}
 
@@ -1067,6 +1196,16 @@ export function RadarScreen({
                   strokeWidth={2}
                 />
                 <span>Yenile</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="radar-empty-invite-btn"
+                onClick={() => void handleInviteFriend()}
+                className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 shadow-none text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Share2 className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.1} />
+                <span>Arkadaşını Davet Et</span>
               </button>
             </div>
           </div>

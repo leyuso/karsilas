@@ -121,21 +121,16 @@ export function toDiscoveryCard(
   const band = normalizeDistanceBand(profile.distanceBand ?? profile.serverDistanceMeters);
   const bandLabel = getDistanceBandLabel(band);
   const cleanCity = cleanCardLocationValue(profile.city);
-  const cleanDistrict = cleanCardLocationValue(profile.district);
-  const cleanNeighborhood = cleanCardLocationValue(profile.neighborhood);
-  const cleanArea = cleanCardLocationValue(profile.areaLabel);
   const cleanFormatted = cleanCardLocationValue(profile.formattedDistanceLabel);
 
   let resolvedDistanceLabel: string;
   if (scope === 'turkey') {
     resolvedDistanceLabel = cleanCity || '';
-  } else if (scope === 'near_5km') {
-    resolvedDistanceLabel = cleanDistrict || cleanCity || '';
-  } else if (scope === 'near_500m') {
-    resolvedDistanceLabel = cleanNeighborhood || cleanDistrict || cleanCity || '';
+  } else if (scope === 'near_5km' || scope === 'near_500m') {
+    resolvedDistanceLabel = cleanFormatted || cleanCity || '';
   } else {
     resolvedDistanceLabel =
-      cleanFormatted || cleanCity || cleanDistrict || cleanArea || (profile.isOnline === false ? '' : bandLabel);
+      cleanFormatted || cleanCity || (profile.isOnline === false ? '' : bandLabel);
   }
 
   return {
@@ -150,9 +145,9 @@ export function toDiscoveryCard(
     hasExplicitCategory: profile.hasExplicitCategory,
     liveNote: profile.liveNote ?? '',
     city: cleanCity || null,
-    district: cleanDistrict || null,
-    neighborhood: cleanNeighborhood || null,
-    areaLabel: cleanNeighborhood || cleanDistrict || cleanCity || cleanArea || '',
+    district: null,
+    neighborhood: null,
+    areaLabel: cleanCity || '',
     distanceBand: band,
     distanceMeters: profile.distanceMeters ?? null,
     formattedDistanceLabel: resolvedDistanceLabel,

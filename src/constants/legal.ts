@@ -27,7 +27,7 @@ export const SIGNUP_CONSENT_ERROR_MESSAGE =
   'Devam etmek için aydınlatma metni ve açık rıza onaylarını işaretlemelisin.';
 
 export const EXPLICIT_CONSENT_LABEL =
-  'Konum ve profil fotoğrafı verilerimin eşleşme amacıyla işlenmesine ve AB (Frankfurt) altyapısında saklanmasına açık rıza veriyorum.';
+  'Konum ve fotoğraf verilerimin işlenmesine açık rıza veriyorum.';
 
 export interface KvkkSection {
   id: string;

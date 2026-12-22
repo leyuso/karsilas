@@ -4,6 +4,11 @@ import { APP_VERSION } from '../constants/appVersion';
 const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const COORD_PAIR_PATTERN =
   /(^|[^\d-])(-?(?:[1-8]?\d(?:\.\d{3,})|90(?:\.0+)?))\s*,\s*(-?(?:1[0-7]\d(?:\.\d{3,})|[1-9]?\d(?:\.\d{3,})|180(?:\.0+)?))(?=$|[^\d])/g;
+// Matches international (+90 532 123 45 67, +1 (555) 123-4567) and Turkish mobile (0532 123 45 67, 05321234567, 532-123-45-67) numbers
+const PHONE_PATTERN =
+  /(?<![a-zA-Z0-9])(?:\+\d{1,3}[\s.-]?(?:\(?\d{2,4}\)?[\s.-]?){2,4}\d{2,4}|0?5\d{2}[\s.-]?\d{3}[\s.-]?\d{2}[\s.-]?\d{2}|\(\d{3}\)[\s.-]?\d{3}[\s.-]?\d{4}|\d{3}[\s.-]\d{3}[\s.-]\d{2}[\s.-]?\d{2})(?![a-zA-Z0-9])/g;
+// Matches standalone 11-digit T.C. Kimlik No patterns without touching 13-digit epoch timestamps or hex UUIDs
+const TC_ID_PATTERN = /(?<![a-zA-Z0-9])\d{11}(?![a-zA-Z0-9])/g;
 
 const SENSITIVE_LOCATION_KEYS = new Set([
   'lat',
@@ -31,15 +36,41 @@ const SENSITIVE_MESSAGE_KEYS = new Set([
   'draft',
   'email',
   'user_email',
+  'phone',
+  'phone_number',
+  'tc',
+  'tc_no',
+  'tckn',
+]);
+
+const SENSITIVE_HEADER_KEYS = new Set([
+  'authorization',
+  'cookie',
+  'cookies',
+  'set-cookie',
+  'x-api-key',
 ]);
 
 export function scrubSensitiveText(input: string): string {
   return input
     .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]')
-    .replace(COORD_PAIR_PATTERN, '$1[REDACTED_COORDS]');
+    .replace(COORD_PAIR_PATTERN, '$1[REDACTED_COORDS]')
+    .replace(PHONE_PATTERN, '[REDACTED_PHONE]')
+    .replace(TC_ID_PATTERN, '[REDACTED_TC_ID]');
 }
 
-function sanitizeValue(value: unknown, depth = 0): unknown {
+function stripSensitiveHeaders(headers: Record<string, unknown>): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(headers)) {
+    if (SENSITIVE_HEADER_KEYS.has(key.toLowerCase())) {
+      continue;
+    }
+    clean[key] = typeof val === 'string' ? scrubSensitiveText(val) : val;
+  }
+  return clean;
+}
+
+function sanitizeValue(value: unknown, depth = 0, redactRootMessageKeys = true): unknown {
   if (depth > 8 || value === null || value === undefined) return value;
 
   if (typeof value === 'string') {
@@ -47,22 +78,25 @@ function sanitizeValue(value: unknown, depth = 0): unknown {
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item, depth + 1));
+    return value.map((item) => sanitizeValue(item, depth + 1, true));
   }
 
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [rawKey, rawVal] of Object.entries(value as Record<string, unknown>)) {
       const lowerKey = rawKey.toLowerCase();
+      if (SENSITIVE_HEADER_KEYS.has(lowerKey)) {
+        continue;
+      }
       if (SENSITIVE_LOCATION_KEYS.has(lowerKey)) {
         out[rawKey] = '[REDACTED_LOCATION]';
         continue;
       }
-      if (SENSITIVE_MESSAGE_KEYS.has(lowerKey)) {
+      if (SENSITIVE_MESSAGE_KEYS.has(lowerKey) && (depth > 0 || redactRootMessageKeys)) {
         out[rawKey] = '[REDACTED_CONTENT]';
         continue;
       }
-      out[rawKey] = sanitizeValue(rawVal, depth + 1);
+      out[rawKey] = sanitizeValue(rawVal, depth + 1, true);
     }
     return out;
   }
@@ -71,37 +105,48 @@ function sanitizeValue(value: unknown, depth = 0): unknown {
 }
 
 /**
- * Pure Sentry `beforeSend` sanitizer: removes PII (email, IP, username),
- * GPS coordinates, and chat message bodies before any event leaves the client.
+ * Pure Sentry `beforeSend` sanitizer: removes PII (emails, phone numbers,
+ * 11-digit T.C. IDs, IP, username), `request.cookies`, `Authorization` headers,
+ * GPS coordinates (`lat`/`lng`), and `body`/`message` fields from extra and
+ * breadcrumb payloads before any event leaves the client.
  */
 export function sanitizeSentryEvent<T extends Record<string, unknown>>(event: T): T {
-  const cloned = sanitizeValue(event) as Record<string, unknown>;
+  const cloned = sanitizeValue(event, 0, false) as Record<string, unknown>;
 
   if (cloned.user && typeof cloned.user === 'object') {
     const userObj = { ...(cloned.user as Record<string, unknown>) };
     delete userObj.email;
     delete userObj.ip_address;
     delete userObj.username;
+    delete userObj.phone;
     cloned.user = userObj;
   }
 
   if (cloned.request && typeof cloned.request === 'object') {
     const reqObj = { ...(cloned.request as Record<string, unknown>) };
+    delete reqObj.cookies;
     if (typeof reqObj.url === 'string') {
       reqObj.url = scrubSensitiveText(reqObj.url);
     }
     if (reqObj.data !== undefined) {
-      reqObj.data = sanitizeValue(reqObj.data);
+      reqObj.data = sanitizeValue(reqObj.data, 1, true);
     }
     if (reqObj.headers && typeof reqObj.headers === 'object') {
-      const cleanHeaders = { ...(reqObj.headers as Record<string, unknown>) };
-      delete cleanHeaders.authorization;
-      delete cleanHeaders.Authorization;
-      delete cleanHeaders.cookie;
-      delete cleanHeaders.Cookie;
-      reqObj.headers = cleanHeaders;
+      reqObj.headers = stripSensitiveHeaders(reqObj.headers as Record<string, unknown>);
     }
     cloned.request = reqObj;
+  }
+
+  if (Array.isArray(cloned.breadcrumbs)) {
+    cloned.breadcrumbs = cloned.breadcrumbs.map((crumb) => sanitizeValue(crumb, 1, true));
+  } else if (
+    cloned.breadcrumbs &&
+    typeof cloned.breadcrumbs === 'object' &&
+    Array.isArray((cloned.breadcrumbs as Record<string, unknown>).values)
+  ) {
+    const bcObj = { ...(cloned.breadcrumbs as Record<string, unknown>) };
+    bcObj.values = (bcObj.values as unknown[]).map((crumb) => sanitizeValue(crumb, 1, true));
+    cloned.breadcrumbs = bcObj;
   }
 
   return cloned as T;
@@ -135,7 +180,7 @@ export function initSentry(): boolean {
       },
       beforeBreadcrumb(breadcrumb) {
         if (!breadcrumb) return null;
-        return sanitizeValue(breadcrumb) as typeof breadcrumb;
+        return sanitizeValue(breadcrumb, 1, true) as typeof breadcrumb;
       },
     };
     Sentry.init(initOptions);

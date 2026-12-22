@@ -1,28 +1,52 @@
 export const IN_APP_BROWSER_REGEX =
-  /Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|Snapchat|LinkedInApp|LinkedIn|Line\//i;
+  /Instagram|FBAN|FBAV|FB_IAB|BytedanceWebview|TikTok|musical_ly|Snapchat|LinkedInApp|LinkedIn|Line\//i;
 
 export type InAppBrowserPlatform = 'ios' | 'android' | 'other';
 
+function resolveUserAgent(userAgent?: string): string {
+  return typeof userAgent === 'string'
+    ? userAgent
+    : typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
+      ? navigator.userAgent
+      : '';
+}
+
 export function isInAppBrowserUserAgent(userAgent?: string): boolean {
-  const ua =
-    typeof userAgent === 'string'
-      ? userAgent
-      : typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
-        ? navigator.userAgent
-        : '';
-  return IN_APP_BROWSER_REGEX.test(ua);
+  return IN_APP_BROWSER_REGEX.test(resolveUserAgent(userAgent));
+}
+
+export function isIOSUserAgent(userAgent?: string): boolean {
+  return /iPhone|iPad|iPod/i.test(resolveUserAgent(userAgent));
+}
+
+export function isAndroidUserAgent(userAgent?: string): boolean {
+  return /Android/i.test(resolveUserAgent(userAgent));
 }
 
 export function detectInAppBrowserPlatform(userAgent?: string): InAppBrowserPlatform {
-  const ua =
-    typeof userAgent === 'string'
-      ? userAgent
-      : typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
-        ? navigator.userAgent
-        : '';
+  const ua = resolveUserAgent(userAgent);
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
   if (/Android/i.test(ua)) return 'android';
   return 'other';
+}
+
+export function buildAndroidChromeIntentUrl(
+  loc?: { host?: string; pathname?: string; search?: string } | null
+): string {
+  const source =
+    loc ??
+    (typeof window !== 'undefined' && window.location
+      ? {
+          host: window.location.host,
+          pathname: window.location.pathname,
+          search: window.location.search,
+        }
+      : null);
+  const host = source?.host ?? '';
+  const pathname = source?.pathname ?? '/';
+  const search = source?.search ?? '';
+  if (!host) return '';
+  return `intent://${host}${pathname}${search}#Intent;scheme=https;package=com.android.chrome;end`;
 }
 
 export function getInAppBrowserGuidance(platform: InAppBrowserPlatform): string {

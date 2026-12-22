@@ -105,6 +105,7 @@ import {
   type LinkRiskAssessment,
 } from '../utils/contentSafety';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
+import { DEFAULT_CHAT_DISABLED_MESSAGE } from '../utils/appConfig';
 import { PullToRefresh } from './PullToRefresh';
 
 const UserProfileCardModal = lazy(() =>
@@ -935,6 +936,8 @@ interface ChatScreenProps {
   onNotify?: (message: string) => void;
   onGoToRadar: () => void;
   onRefreshMatches?: () => Promise<void> | void;
+  chatEnabled?: boolean;
+  chatMaintenanceMessage?: string | null;
 }
 
 export function ChatScreen({
@@ -966,7 +969,11 @@ export function ChatScreen({
   onNotify,
   onGoToRadar,
   onRefreshMatches,
+  chatEnabled = true,
+  chatMaintenanceMessage = null,
 }: ChatScreenProps) {
+  const chatDisabledNotice =
+    chatMaintenanceMessage?.trim() || DEFAULT_CHAT_DISABLED_MESSAGE;
   const [draft, setDraft] = useState('');
   const [moderationError, setModerationError] = useState<string | null>(null);
   const [safetyAcknowledged, setSafetyAcknowledged] = useState<boolean>(() =>
@@ -1102,7 +1109,7 @@ export function ChatScreen({
   const isChatExpired = Boolean(
     activeMatch?.status === 'expired' || timerState?.phase === 'expired'
   );
-  const isChatLocked = isPeerSuspended || isChatExpired;
+  const isChatLocked = isPeerSuspended || isChatExpired || !chatEnabled;
 
   const miniGames = useChatMiniGames({
     matchId: activeMatch?.id ?? null,
@@ -2175,6 +2182,21 @@ export function ChatScreen({
 
         {/* Server-Enforced Waiting / Extension / 5-Min Warning Banners */}
         <div className="relative z-20 px-3.5 space-y-2 shrink-0">
+          {!chatEnabled && (
+            <div
+              role="status"
+              data-testid="chat-maintenance-banner"
+              className="mt-2.5 rounded-2xl bg-amber-50/95 dark:bg-amber-500/14 backdrop-blur-md border border-amber-300/80 dark:border-amber-400/35 px-3.5 py-2.5 flex items-start gap-2 text-[11.5px] font-medium text-amber-900 dark:text-amber-100 leading-snug"
+            >
+              <AlertTriangle
+                className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5"
+                strokeWidth={2.2}
+                aria-hidden="true"
+              />
+              <span>{chatDisabledNotice}</span>
+            </div>
+          )}
+
           {timerState.phase === 'waiting_for_partner' && (
             <div
               role="status"
@@ -2698,7 +2720,13 @@ export function ChatScreen({
                   }}
                   onBlur={() => onStopTyping?.(activeMatch.id)}
                   disabled={isChatLocked}
-                  placeholder={isPeerSuspended ? 'Sohbet kilitlendi' : 'Mesaj yaz...'}
+                  placeholder={
+                    !chatEnabled
+                      ? 'Sohbet geçici olarak bakımda'
+                      : isPeerSuspended
+                        ? 'Sohbet kilitlendi'
+                        : 'Mesaj yaz...'
+                  }
                   aria-label="Mesaj yaz"
                   className="flex-1 min-w-0 max-h-[128px] overflow-y-auto bg-transparent py-2 px-1 text-[16px] leading-snug text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none resize-none disabled:opacity-50"
                 />
@@ -3389,6 +3417,21 @@ export function ChatScreen({
         className="flex-1 min-h-0 overflow-y-auto"
         contentClassName="pb-2"
       >
+        {!chatEnabled && (
+          <div
+            role="status"
+            data-testid="chat-list-maintenance-banner"
+            className="mx-4 mt-2.5 mb-1 rounded-2xl bg-amber-50 dark:bg-amber-500/12 border border-amber-300/80 dark:border-amber-400/35 p-3 flex items-start gap-2.5 text-xs font-medium text-amber-900 dark:text-amber-100 leading-relaxed"
+          >
+            <AlertTriangle
+              className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5"
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+            <span>{chatDisabledNotice}</span>
+          </div>
+        )}
+
         {expiredPurgedMatchName && (
           <div
             role="status"

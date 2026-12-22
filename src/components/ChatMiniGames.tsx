@@ -1,0 +1,1122 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  Gamepad2,
+  Loader2,
+  MessageSquarePlus,
+  Send,
+  Sparkles,
+  Trophy,
+  X,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import {
+  CHAT_GAME_CATALOG,
+  RPS_OPTIONS,
+  WINNER_ICEBREAKER_QUESTIONS,
+  findActiveWaitingGame,
+  getGameCatalogItem,
+  getRpsOptionMeta,
+  parseFirstImpressionConfig,
+  parseFirstImpressionResult,
+  parseRpsResult,
+  parseVibeQuestions,
+  parseVibeResult,
+  resolveGameSubmissionState,
+  upsertChatGameInList,
+  type ChatGameMovePayload,
+  type ChatGameRecord,
+  type ChatGameType,
+  type FirstImpressionChoice,
+  type VibeAnswer,
+} from '../utils/chatMiniGamesLogic';
+
+export interface UseChatMiniGamesParams {
+  matchId: string | null;
+  currentUserId: string;
+  isChatLocked: boolean;
+}
+
+export interface ChatMiniGamesController {
+  games: ChatGameRecord[];
+  activeWaitingGame: ChatGameRecord | null;
+  focusedGame: ChatGameRecord | null;
+  isUserA: boolean | null;
+  userAId: string | null;
+  hasUnansweredWaitingGame: boolean;
+  isSheetOpen: boolean;
+  submitting: boolean;
+  cancelling: boolean;
+  errorMsg: string | null;
+  openLauncherOrActiveGame: () => void;
+  openSpecificGame: (gameId: string) => void;
+  showLauncher: () => void;
+  closeSheet: () => void;
+  startGame: (gameType: ChatGameType) => Promise<void>;
+  submitMove: (gameId: string, move: ChatGameMovePayload) => Promise<void>;
+  cancelGame: (gameId: string) => Promise<void>;
+}
+
+/**
+ * Manages `public.chat_games` initial load, `matches.user_a` resolution,
+ * Supabase Realtime subscription (with guaranteed cleanup), and RPC actions.
+ */
+export function useChatMiniGames({
+  matchId,
+  currentUserId,
+  isChatLocked,
+}: UseChatMiniGamesParams): ChatMiniGamesController {
+  const [games, setGames] = useState<ChatGameRecord[]>([]);
+  const [userAId, setUserAId] = useState<string | null>(null);
+  const [isSheetOpen, setIsSheetOpen] = useState(false);
+  const [focusedGameId, setFocusedGameId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const focusedGameIdRef = useRef<string | null>(null);
+  focusedGameIdRef.current = focusedGameId;
+
+  useEffect(() => {
+    setGames([]);
+    setUserAId(null);
+    setFocusedGameId(null);
+    setIsSheetOpen(false);
+    setErrorMsg(null);
+
+    if (!matchId || !currentUserId) return;
+
+    let cancelled = false;
+
+    // 1. Fetch ground-truth `user_a` from the match record so `a_submitted` vs `b_submitted` is always exact
+    void supabase
+      .from('matches')
+      .select('user_a')
+      .eq('id', matchId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled) return;
+        const row = data as { user_a?: string | null } | null;
+        if (row?.user_a) {
+          setUserAId(String(row.user_a));
+        }
+      });
+
+    // 2. Fetch latest non-cancelled games for this match (limit 5, newest first)
+    void supabase
+      .from('chat_games')
+      .select('*')
+      .eq('match_id', matchId)
+      .neq('status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .limit(5)
+      .then(({ data }) => {
+        if (cancelled || !Array.isArray(data)) return;
+        setGames(data as ChatGameRecord[]);
+      });
+
+    // 3. Realtime subscription on `public.chat_games` filtered by `match_id`
+    const channel = supabase
+      .channel(`chat-games-${matchId}-${Date.now()}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'chat_games',
+          filter: `match_id=eq.${matchId}`,
+        },
+        (payload) => {
+          if (cancelled) return;
+
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as { id?: string } | undefined;
+            if (!oldRow?.id) return;
+            setGames((prev) => prev.filter((g) => g.id !== oldRow.id));
+            if (focusedGameIdRef.current === oldRow.id) {
+              setFocusedGameId(null);
+            }
+            return;
+          }
+
+          const incoming = payload.new as ChatGameRecord | undefined;
+          if (!incoming?.id) return;
+
+          setGames((prev) => upsertChatGameInList(prev, incoming, 5));
+
+          if (incoming.status === 'cancelled' && focusedGameIdRef.current === incoming.id) {
+            setFocusedGameId(null);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [matchId, currentUserId]);
+
+  useEffect(() => {
+    if (isChatLocked && isSheetOpen) {
+      setIsSheetOpen(false);
+    }
+  }, [isChatLocked, isSheetOpen]);
+
+  const isUserA = useMemo(() => {
+    if (!userAId || !currentUserId) return null;
+    return currentUserId === userAId;
+  }, [userAId, currentUserId]);
+
+  const activeWaitingGame = useMemo(() => findActiveWaitingGame(games), [games]);
+
+  const focusedGame = useMemo(() => {
+    if (focusedGameId) {
+      const found = games.find((g) => g.id === focusedGameId);
+      if (found) return found;
+    }
+    return activeWaitingGame;
+  }, [games, focusedGameId, activeWaitingGame]);
+
+  const hasUnansweredWaitingGame = useMemo(() => {
+    if (!activeWaitingGame || isChatLocked) return false;
+    return resolveGameSubmissionState(activeWaitingGame, isUserA).needsMyAction;
+  }, [activeWaitingGame, isUserA, isChatLocked]);
+
+  const openLauncherOrActiveGame = useCallback(() => {
+    if (isChatLocked) return;
+    setErrorMsg(null);
+    if (activeWaitingGame) {
+      setFocusedGameId(activeWaitingGame.id);
+    } else {
+      setFocusedGameId(null);
+    }
+    setIsSheetOpen(true);
+  }, [activeWaitingGame, isChatLocked]);
+
+  const openSpecificGame = useCallback(
+    (gameId: string) => {
+      if (isChatLocked) return;
+      setErrorMsg(null);
+      setFocusedGameId(gameId);
+      setIsSheetOpen(true);
+    },
+    [isChatLocked]
+  );
+
+  const showLauncher = useCallback(() => {
+    setErrorMsg(null);
+    setFocusedGameId(null);
+  }, []);
+
+  const closeSheet = useCallback(() => {
+    setErrorMsg(null);
+    setIsSheetOpen(false);
+  }, []);
+
+  const startGame = useCallback(
+    async (gameType: ChatGameType) => {
+      if (!matchId || isChatLocked || submitting) return;
+      setSubmitting(true);
+      setErrorMsg(null);
+      try {
+        const { data, error } = await supabase.rpc('start_chat_game', {
+          p_match_id: matchId,
+          p_game_type: gameType,
+        });
+
+        const payload = (Array.isArray(data) ? data[0] : data) as
+          | {
+              ok?: boolean;
+              already_active?: boolean;
+              game?: ChatGameRecord | null;
+              message?: string;
+              error?: string;
+            }
+          | null
+          | undefined;
+
+        if (error || payload?.ok === false || !payload?.game) {
+          setErrorMsg(
+            payload?.message ||
+              payload?.error ||
+              error?.message ||
+              'Oyun şu an başlatılamadı. Lütfen tekrar dene.'
+          );
+          return;
+        }
+
+        const startedGame = payload.game;
+        setGames((prev) => upsertChatGameInList(prev, startedGame, 5));
+        setFocusedGameId(startedGame.id);
+        setIsSheetOpen(true);
+      } catch {
+        setErrorMsg('Bağlantı hatası oluştu. Lütfen tekrar dene.');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [matchId, isChatLocked, submitting]
+  );
+
+  const submitMove = useCallback(
+    async (gameId: string, move: ChatGameMovePayload) => {
+      if (!gameId || isChatLocked || submitting) return;
+      setSubmitting(true);
+      setErrorMsg(null);
+      try {
+        const { data, error } = await supabase.rpc('submit_chat_game_move', {
+          p_game_id: gameId,
+          p_move: move,
+        });
+
+        const payload = (Array.isArray(data) ? data[0] : data) as
+          | {
+              ok?: boolean;
+              revealed?: boolean;
+              draw?: boolean;
+              game?: ChatGameRecord | null;
+              message?: string;
+              error?: string;
+            }
+          | null
+          | undefined;
+
+        if (error || payload?.ok === false) {
+          setErrorMsg(
+            payload?.message ||
+              payload?.error ||
+              error?.message ||
+              'Seçimin gönderilemedi. Lütfen tekrar dene.'
+          );
+          return;
+        }
+
+        if (payload?.game) {
+          setGames((prev) => upsertChatGameInList(prev, payload.game!, 5));
+          setFocusedGameId(payload.game.id);
+        }
+      } catch {
+        setErrorMsg('Seçimin gönderilemedi. Bağlantını kontrol et.');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [isChatLocked, submitting]
+  );
+
+  const cancelGame = useCallback(
+    async (gameId: string) => {
+      if (!gameId || cancelling) return;
+      setCancelling(true);
+      setErrorMsg(null);
+      try {
+        const { error } = await supabase.rpc('cancel_chat_game', {
+          p_game_id: gameId,
+        });
+        if (error) {
+          setErrorMsg(error.message || 'Oyun iptal edilemedi.');
+          return;
+        }
+        setGames((prev) => prev.filter((g) => g.id !== gameId));
+        if (focusedGameIdRef.current === gameId) {
+          setFocusedGameId(null);
+          setIsSheetOpen(false);
+        }
+      } catch {
+        setErrorMsg('Oyun iptal edilemedi.');
+      } finally {
+        setCancelling(false);
+      }
+    },
+    [cancelling]
+  );
+
+  return {
+    games,
+    activeWaitingGame,
+    focusedGame,
+    isUserA,
+    userAId,
+    hasUnansweredWaitingGame,
+    isSheetOpen,
+    submitting,
+    cancelling,
+    errorMsg,
+    openLauncherOrActiveGame,
+    openSpecificGame,
+    showLauncher,
+    closeSheet,
+    startGame,
+    submitMove,
+    cancelGame,
+  };
+}
+
+interface ChatMiniGamesHeaderButtonProps {
+  hasUnansweredWaitingGame: boolean;
+  hasActiveGame: boolean;
+  onClick: () => void;
+}
+
+export const ChatMiniGamesHeaderButton = memo(function ChatMiniGamesHeaderButton({
+  hasUnansweredWaitingGame,
+  hasActiveGame,
+  onClick,
+}: ChatMiniGamesHeaderButtonProps) {
+  return (
+    <button
+      type="button"
+      data-testid="active-chat-games-btn"
+      onClick={onClick}
+      aria-label={
+        hasUnansweredWaitingGame
+          ? 'Buz Kırıcı Oyunlar — sıran geldi'
+          : 'Buz Kırıcı Oyunlar'
+      }
+      title="Buz Kırıcı Oyunlar"
+      className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+        hasActiveGame
+          ? 'bg-cyan-50/95 hover:bg-cyan-100/90 border-cyan-300/90 text-cyan-700 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:border-[#00E5FF]/45 dark:text-[#00E5FF]'
+          : 'bg-slate-100/90 hover:bg-slate-200/90 border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-white/[0.06] dark:border-white/10 dark:hover:border-[#00E5FF]/45 dark:text-[#CBD5E1] dark:hover:text-white'
+      }`}
+    >
+      <Gamepad2 className="w-4 h-4 pointer-events-none" strokeWidth={2.1} aria-hidden="true" />
+      {hasUnansweredWaitingGame && (
+        <span
+          data-testid="active-chat-games-dot"
+          aria-hidden="true"
+          className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-[#00E5FF] ring-2 ring-white dark:ring-[#0D1121] animate-pulse"
+        />
+      )}
+    </button>
+  );
+});
+
+interface ChatMiniGamePinnedBannerProps {
+  game: ChatGameRecord;
+  isUserA: boolean | null;
+  cancelling: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+}
+
+export const ChatMiniGamePinnedBanner = memo(function ChatMiniGamePinnedBanner({
+  game,
+  isUserA,
+  cancelling,
+  onOpen,
+  onCancel,
+}: ChatMiniGamePinnedBannerProps) {
+  const catalog = getGameCatalogItem(game.game_type);
+  const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
+  const rpsInfo = game.game_type === 'rps' ? parseRpsResult(game, isUserA) : null;
+
+  const statusLine = mySubmitted
+    ? 'Seçimin kilitlendi · Karşı taraf bekleniyor'
+    : rpsInfo?.isDraw
+      ? `Berabere! (Tur ${game.round_no}) Tekrar seçin`
+      : partnerSubmitted
+        ? 'Karşı taraf seçimini yaptı · Sıra sende!'
+        : 'Aktif oyun daveti · Hemen katıl!';
+
+  return (
+    <div
+      role="status"
+      data-testid="chat-minigame-pinned-banner"
+      className="mt-2 rounded-2xl bg-white/95 dark:bg-[#121829]/95 backdrop-blur-md border border-cyan-300/80 dark:border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 animate-toast-enter"
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer select-none"
+      >
+        <span
+          aria-hidden="true"
+          className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200/80 dark:border-[#00E5FF]/30 flex items-center justify-center text-base shrink-0"
+        >
+          {catalog.emoji}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[12px] font-bold text-slate-900 dark:text-[#F8FAFC] truncate leading-tight">
+            {catalog.title}
+          </p>
+          <p className="text-[11px] font-medium text-cyan-700 dark:text-sky-300 truncate leading-snug mt-0.5">
+            {statusLine}
+          </p>
+        </div>
+      </button>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          data-testid="chat-minigame-banner-open-btn"
+          onClick={onOpen}
+          className="min-h-[30px] px-2.5 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
+        >
+          {mySubmitted ? 'Gör' : 'Oyna'}
+        </button>
+        <button
+          type="button"
+          data-testid="chat-minigame-banner-cancel-btn"
+          disabled={cancelling}
+          onClick={onCancel}
+          className="min-h-[30px] px-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] cursor-pointer disabled:opacity-50"
+        >
+          İptal
+        </button>
+      </div>
+    </div>
+  );
+});
+
+interface ChatMiniGamesSheetProps {
+  controller: ChatMiniGamesController;
+  currentUserId: string;
+  partnerDisplayName: string;
+  onSendIcebreakerMessage: (text: string) => Promise<void>;
+  onWriteCustomQuestion: () => void;
+}
+
+export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
+  controller,
+  currentUserId,
+  partnerDisplayName,
+  onSendIcebreakerMessage,
+  onWriteCustomQuestion,
+}: ChatMiniGamesSheetProps) {
+  const {
+    isSheetOpen,
+    focusedGame,
+    isUserA,
+    userAId,
+    submitting,
+    cancelling,
+    errorMsg,
+    closeSheet,
+    showLauncher,
+    startGame,
+    submitMove,
+    cancelGame,
+  } = controller;
+
+  // Local multi-step selection for 3 Soruda Uyum Testi
+  const [vibeStep, setVibeStep] = useState(0);
+  const [vibeAnswers, setVibeAnswers] = useState<VibeAnswer[]>([]);
+  const [sendingQuestion, setSendingQuestion] = useState<string | null>(null);
+
+  useEffect(() => {
+    setVibeStep(0);
+    setVibeAnswers([]);
+    setSendingQuestion(null);
+  }, [focusedGame?.id, focusedGame?.round_no]);
+
+  if (!isSheetOpen) return null;
+
+  const handleSendRewardText = async (text: string) => {
+    if (sendingQuestion) return;
+    setSendingQuestion(text);
+    try {
+      await onSendIcebreakerMessage(text);
+      closeSheet();
+    } finally {
+      setSendingQuestion(null);
+    }
+  };
+
+  const handleCustomQuestion = () => {
+    closeSheet();
+    onWriteCustomQuestion();
+  };
+
+  const renderWinnerRewardBlock = (headline: string) => (
+    <div
+      data-testid="chat-minigame-winner-reward"
+      className="rounded-2xl bg-cyan-50/90 dark:bg-[#0F2438]/80 border border-cyan-200 dark:border-[#00E5FF]/35 p-3 space-y-2.5"
+    >
+      <div className="flex items-center gap-2">
+        <Trophy className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" strokeWidth={2.2} />
+        <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">{headline}</p>
+      </div>
+      <div className="space-y-1.5">
+        {WINNER_ICEBREAKER_QUESTIONS.map((question) => {
+          const isSendingThis = sendingQuestion === question;
+          return (
+            <button
+              key={question}
+              type="button"
+              disabled={Boolean(sendingQuestion)}
+              onClick={() => void handleSendRewardText(question)}
+              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white hover:bg-cyan-50 dark:bg-[#11172B] dark:hover:bg-[#17203A] border border-slate-200/90 dark:border-white/10 hover:border-cyan-400/70 dark:hover:border-[#00E5FF]/45 flex items-center justify-between gap-2 text-left text-[11.5px] font-medium text-slate-800 dark:text-[#E2E8F0] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <span className="leading-snug">{question}</span>
+              {isSendingThis ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-600 dark:text-[#00E5FF] shrink-0" />
+              ) : (
+                <Send
+                  className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                  strokeWidth={2.2}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        data-testid="chat-minigame-custom-question-btn"
+        onClick={handleCustomQuestion}
+        className="w-full min-h-[38px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 border border-slate-200 dark:border-white/10 flex items-center justify-center gap-1.5 text-[11.5px] font-bold text-slate-700 dark:text-[#F8FAFC] transition-colors cursor-pointer"
+      >
+        <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+        <span>Kendi sorumu yazayım</span>
+      </button>
+    </div>
+  );
+
+  const renderRpsBody = (game: ChatGameRecord) => {
+    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
+    const parsed = parseRpsResult(game, isUserA);
+    const myMeta = getRpsOptionMeta(parsed.myChoice);
+    const partnerMeta = getRpsOptionMeta(parsed.partnerChoice);
+
+    if (game.status === 'completed') {
+      const iWon = Boolean(game.winner_id && game.winner_id === currentUserId);
+      return (
+        <div className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 p-3 text-center">
+              <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">Sen</p>
+              <p className="text-2xl mt-1" aria-hidden="true">
+                {myMeta?.emoji ?? '❔'}
+              </p>
+              <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] mt-0.5">
+                {myMeta?.label ?? 'Seçim'}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 p-3 text-center">
+              <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
+                {partnerDisplayName}
+              </p>
+              <p className="text-2xl mt-1" aria-hidden="true">
+                {partnerMeta?.emoji ?? '❔'}
+              </p>
+              <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] mt-0.5">
+                {partnerMeta?.label ?? 'Seçim'}
+              </p>
+            </div>
+          </div>
+
+          {iWon ? (
+            renderWinnerRewardBlock('Kazandın! Şimdi soru sırası sende')
+          ) : (
+            <div className="rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 px-3.5 py-3 text-center">
+              <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
+                Soru hakkı karşı tarafta — bakalım ne soracak 👀
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={showLauncher}
+            className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+          >
+            Yeni Oyun Seç
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-3.5">
+        {parsed.isDraw && (
+          <div
+            data-testid="chat-minigame-rps-draw-banner"
+            className="rounded-2xl bg-amber-50 dark:bg-amber-500/14 border border-amber-300/80 dark:border-amber-400/40 px-3 py-2.5 text-center space-y-1"
+          >
+            <p className="text-xs font-bold text-amber-800 dark:text-amber-200">
+              Berabere! (Tur {game.round_no}) Tekrar seçin
+            </p>
+            {myMeta && partnerMeta && (
+              <p className="text-[11px] font-medium text-amber-700/90 dark:text-amber-200/80">
+                Önceki tur: {myMeta.emoji} {myMeta.label} vs {partnerMeta.emoji} {partnerMeta.label}
+              </p>
+            )}
+          </div>
+        )}
+
+        {partnerSubmitted && !mySubmitted && (
+          <div className="mx-auto w-fit rounded-full bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-1 text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF]">
+            Karşı taraf seçimini yaptı · Sıra sende!
+          </div>
+        )}
+
+        {mySubmitted ? (
+          <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-5 text-center space-y-2">
+            <Loader2 className="w-6 h-6 animate-spin text-cyan-600 dark:text-[#00E5FF] mx-auto" />
+            <p className="text-xs font-semibold text-slate-800 dark:text-[#F8FAFC]">
+              Seçimin kilitlendi, karşı taraf bekleniyor...
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2.5">
+            {RPS_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={submitting}
+                data-testid={`chat-minigame-rps-${opt.id}`}
+                onClick={() => void submitMove(game.id, { choice: opt.id })}
+                className="min-h-[88px] rounded-2xl bg-slate-50 hover:bg-cyan-50/90 active:scale-[0.98] dark:bg-white/[0.05] dark:hover:bg-[#00E5FF]/14 border border-slate-200 dark:border-white/12 hover:border-cyan-400 dark:hover:border-[#00E5FF]/55 flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <span className="text-3xl leading-none" aria-hidden="true">
+                  {opt.emoji}
+                </span>
+                <span className="text-xs font-bold text-slate-800 dark:text-[#F8FAFC]">
+                  {opt.label}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderVibeMatchBody = (game: ChatGameRecord) => {
+    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
+    const questions = parseVibeQuestions(game.config);
+
+    if (game.status === 'completed') {
+      const parsed = parseVibeResult(game.config, game.result, isUserA);
+      return (
+        <div className="space-y-3.5">
+          <div className="flex flex-col items-center justify-center py-1">
+            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-cyan-500/20 via-sky-500/15 to-fuchsia-500/20 border-2 border-cyan-400 dark:border-[#00E5FF] flex flex-col items-center justify-center">
+              <span
+                data-testid="chat-minigame-vibe-score"
+                className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white leading-none"
+              >
+                %{parsed.score}
+              </span>
+              <span className="text-[10px] font-bold text-cyan-700 dark:text-[#00E5FF] mt-0.5">
+                Uyum
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {parsed.rows.map((row, idx) => (
+              <div
+                key={`${row.prompt}-${idx}`}
+                className={`rounded-xl px-3 py-2 border text-[11px] ${
+                  row.matched
+                    ? 'bg-emerald-50/90 dark:bg-emerald-500/12 border-emerald-200 dark:border-emerald-400/35'
+                    : 'bg-amber-50/90 dark:bg-amber-500/12 border-amber-200 dark:border-amber-400/35'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 dark:text-[#F8FAFC] truncate">
+                    {row.prompt}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold shrink-0 ${
+                      row.matched
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {row.matched ? 'Aynı ✓' : 'Farklı'}
+                  </span>
+                </div>
+                <p className="text-[10.5px] text-slate-600 dark:text-[#CBD5E1] mt-0.5">
+                  Sen: <strong className="font-semibold">{row.myLabel}</strong> ·{' '}
+                  {partnerDisplayName}: <strong className="font-semibold">{row.partnerLabel}</strong>
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-bold text-slate-500 dark:text-[#94A3B8]">
+              Sohbeti başlat:
+            </p>
+            {parsed.starters.map((starter) => (
+              <button
+                key={starter}
+                type="button"
+                disabled={Boolean(sendingQuestion)}
+                onClick={() => void handleSendRewardText(starter)}
+                className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-white hover:bg-cyan-50 dark:bg-[#11172B] dark:hover:bg-[#17203A] border border-slate-200 dark:border-white/10 hover:border-cyan-400/70 dark:hover:border-[#00E5FF]/45 flex items-center justify-between gap-2 text-left text-[11.5px] font-medium text-slate-800 dark:text-[#E2E8F0] cursor-pointer disabled:opacity-60"
+              >
+                <span className="leading-snug">{starter}</span>
+                {sendingQuestion === starter ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-600 dark:text-[#00E5FF] shrink-0" />
+                ) : (
+                  <Send className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" />
+                )}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={showLauncher}
+            className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+          >
+            Yeni Oyun Seç
+          </button>
+        </div>
+      );
+    }
+
+    if (mySubmitted) {
+      return (
+        <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-5 text-center space-y-2">
+          <Loader2 className="w-6 h-6 animate-spin text-cyan-600 dark:text-[#00E5FF] mx-auto" />
+          <p className="text-xs font-semibold text-slate-800 dark:text-[#F8FAFC]">
+            Cevapların kilitlendi, karşı taraf bekleniyor...
+          </p>
+        </div>
+      );
+    }
+
+    const currentQ = questions[vibeStep] ?? questions[0];
+    if (!currentQ) {
+      return (
+        <p className="text-xs text-slate-500 dark:text-[#94A3B8] text-center py-4">
+          Sorular yüklenemedi.
+        </p>
+      );
+    }
+
+    const handlePickVibe = (choice: VibeAnswer) => {
+      if (submitting) return;
+      const next = [...vibeAnswers.slice(0, vibeStep), choice];
+      setVibeAnswers(next);
+      if (next.length >= 3) {
+        void submitMove(game.id, {
+          answers: [next[0], next[1], next[2]],
+        });
+      } else {
+        setVibeStep(next.length);
+      }
+    };
+
+    return (
+      <div className="space-y-3.5">
+        {partnerSubmitted && (
+          <div className="mx-auto w-fit rounded-full bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-1 text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF]">
+            Karşı taraf seçimini yaptı · Sıra sende!
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-cyan-700 dark:text-[#00E5FF]">
+            Soru {Math.min(vibeStep + 1, 3)} / 3
+          </span>
+          <div className="flex items-center gap-1.5">
+            {[0, 1, 2].map((i) => (
+              <span
+                key={i}
+                className={`h-1.5 w-6 rounded-full transition-colors ${
+                  i <= vibeStep
+                    ? 'bg-cyan-500 dark:bg-[#00E5FF]'
+                    : 'bg-slate-200 dark:bg-white/15'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+
+        <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] text-center py-1">
+          {currentQ.prompt}
+        </p>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            disabled={submitting}
+            data-testid="chat-minigame-vibe-a"
+            onClick={() => handlePickVibe('a')}
+            className="min-h-[68px] p-3 rounded-2xl bg-slate-50 hover:bg-cyan-50/90 active:scale-[0.98] dark:bg-white/[0.05] dark:hover:bg-[#00E5FF]/14 border border-slate-200 dark:border-white/12 hover:border-cyan-400 dark:hover:border-[#00E5FF]/55 text-xs font-bold text-slate-800 dark:text-[#F8FAFC] transition-all cursor-pointer disabled:opacity-50"
+          >
+            {currentQ.optionA}
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            data-testid="chat-minigame-vibe-b"
+            onClick={() => handlePickVibe('b')}
+            className="min-h-[68px] p-3 rounded-2xl bg-slate-50 hover:bg-fuchsia-50/90 active:scale-[0.98] dark:bg-white/[0.05] dark:hover:bg-fuchsia-500/14 border border-slate-200 dark:border-white/12 hover:border-fuchsia-400 dark:hover:border-fuchsia-400/55 text-xs font-bold text-slate-800 dark:text-[#F8FAFC] transition-all cursor-pointer disabled:opacity-50"
+          >
+            {currentQ.optionB}
+          </button>
+        </div>
+
+        {vibeStep > 0 && (
+          <button
+            type="button"
+            onClick={() => setVibeStep((prev) => Math.max(0, prev - 1))}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-[#94A3B8] dark:hover:text-white cursor-pointer"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Önceki soru</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderFirstImpressionBody = (game: ChatGameRecord) => {
+    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
+    const cfg = parseFirstImpressionConfig(game.config);
+    const isSubject = Boolean(cfg.subjectId && cfg.subjectId === currentUserId);
+
+    if (game.status === 'completed') {
+      const parsed = parseFirstImpressionResult(game.config, game.result, userAId, game.winner_id);
+      const iWon = Boolean(game.winner_id && game.winner_id === currentUserId);
+
+      return (
+        <div className="space-y-3.5">
+          <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] text-center">
+            {cfg.prompt}
+          </p>
+
+          <div className="space-y-1.5">
+            {cfg.options.map((option, idx) => {
+              const isReal = parsed.realIndex === idx;
+              const isGuess = parsed.guessIndex === idx;
+              return (
+                <div
+                  key={`${option}-${idx}`}
+                  className={`rounded-xl px-3 py-2.5 border flex items-center justify-between gap-2 text-xs ${
+                    isReal && isGuess
+                      ? 'bg-emerald-50/95 dark:bg-emerald-500/15 border-emerald-300 dark:border-emerald-400/45 text-emerald-900 dark:text-emerald-200 font-bold'
+                      : isReal
+                        ? 'bg-cyan-50/90 dark:bg-[#00E5FF]/14 border-cyan-300 dark:border-[#00E5FF]/40 text-slate-900 dark:text-[#F8FAFC] font-semibold'
+                        : isGuess
+                          ? 'bg-amber-50/90 dark:bg-amber-500/14 border-amber-300 dark:border-amber-400/40 text-amber-900 dark:text-amber-200 font-semibold'
+                          : 'bg-slate-50/80 dark:bg-white/[0.04] border-slate-200/80 dark:border-white/10 text-slate-500 dark:text-[#94A3B8]'
+                  }`}
+                >
+                  <span className="leading-snug">{option}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isReal && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        Gerçek
+                      </span>
+                    )}
+                    {isGuess && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                        Tahmin
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {iWon ? (
+            renderWinnerRewardBlock('Kazandın! Şimdi soru sırası sende')
+          ) : (
+            <div className="rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 px-3.5 py-3 text-center">
+              <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
+                {game.winner_id
+                  ? 'Soru hakkı karşı tarafta — bakalım ne soracak 👀'
+                  : 'Tahmin tutmadı — gizemini korudun ✨'}
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={showLauncher}
+            className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+          >
+            Yeni Oyun Seç
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-3.5">
+        <div className="rounded-2xl bg-cyan-50/80 dark:bg-[#00E5FF]/10 border border-cyan-200/80 dark:border-[#00E5FF]/30 px-3 py-2 text-center">
+          <p className="text-[11px] font-bold text-cyan-800 dark:text-[#00E5FF]">
+            {isSubject
+              ? 'Senin cevabın hangisi? (Karşı taraf tahmin edecek)'
+              : 'Sence karşı taraf hangisini seçmiştir? Tahmin et!'}
+          </p>
+        </div>
+
+        <p className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] text-center">
+          {cfg.prompt}
+        </p>
+
+        {partnerSubmitted && !mySubmitted && (
+          <div className="mx-auto w-fit rounded-full bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-1 text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF]">
+            Karşı taraf seçimini yaptı · Sıra sende!
+          </div>
+        )}
+
+        {mySubmitted ? (
+          <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-5 text-center space-y-2">
+            <Loader2 className="w-6 h-6 animate-spin text-cyan-600 dark:text-[#00E5FF] mx-auto" />
+            <p className="text-xs font-semibold text-slate-800 dark:text-[#F8FAFC]">
+              Seçimin kilitlendi, karşı taraf bekleniyor...
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {cfg.options.map((option, idx) => {
+              const choice = String(idx) as FirstImpressionChoice;
+              return (
+                <button
+                  key={`${option}-${idx}`}
+                  type="button"
+                  disabled={submitting}
+                  data-testid={`chat-minigame-fi-${idx}`}
+                  onClick={() => void submitMove(game.id, { choice })}
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-slate-50 hover:bg-cyan-50/90 active:scale-[0.99] dark:bg-white/[0.05] dark:hover:bg-[#00E5FF]/14 border border-slate-200 dark:border-white/12 hover:border-cyan-400 dark:hover:border-[#00E5FF]/55 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <span>{option}</span>
+                  <Check
+                    className="w-3.5 h-3.5 text-slate-400 dark:text-[#64748B] shrink-0"
+                    strokeWidth={2.2}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const activeCatalog = focusedGame ? getGameCatalogItem(focusedGame.game_type) : null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="chat-minigames-sheet-title"
+      data-testid="chat-minigames-sheet"
+      onClick={closeSheet}
+      className="absolute inset-0 z-[94] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-3"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-[404px] max-h-[86dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200 dark:border-white/12 overflow-hidden flex flex-col animate-toast-enter pb-[env(safe-area-inset-bottom)]"
+      >
+        {/* Sheet Header */}
+        <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              aria-hidden="true"
+              className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200/80 dark:border-[#00E5FF]/30 flex items-center justify-center text-cyan-600 dark:text-[#00E5FF] shrink-0"
+            >
+              {activeCatalog ? (
+                <span className="text-base leading-none">{activeCatalog.emoji}</span>
+              ) : (
+                <Sparkles className="w-4 h-4" strokeWidth={2.1} />
+              )}
+            </span>
+            <div className="min-w-0">
+              <h2
+                id="chat-minigames-sheet-title"
+                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+              >
+                {activeCatalog ? activeCatalog.title : 'Buz Kırıcı Oyunlar'}
+              </h2>
+              {focusedGame && focusedGame.status === 'waiting' && (
+                <p className="text-[10.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+                  Tur {focusedGame.round_no} · Canlı Oyun
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {focusedGame && focusedGame.status === 'waiting' && (
+              <button
+                type="button"
+                data-testid="chat-minigame-sheet-cancel-btn"
+                disabled={cancelling}
+                onClick={() => void cancelGame(focusedGame.id)}
+                className="h-8 px-2.5 rounded-full bg-slate-100 hover:bg-red-50 dark:bg-white/[0.06] dark:hover:bg-red-500/15 text-[11px] font-semibold text-slate-500 hover:text-red-600 dark:text-[#94A3B8] dark:hover:text-red-300 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                İptal
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="chat-minigame-sheet-close-btn"
+              onClick={closeSheet}
+              aria-label="Kapat"
+              className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Sheet Body */}
+        <div className="p-4 overflow-y-auto space-y-3">
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 dark:bg-red-500/14 border border-red-200 dark:border-red-400/35 px-3 py-2 text-[11.5px] font-medium text-red-700 dark:text-red-200"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          {!focusedGame ? (
+            <div className="space-y-2.5">
+              <p className="text-xs text-slate-500 dark:text-[#94A3B8] leading-relaxed">
+                Sohbeti hızla ısıtmak için bir mini oyun seç. İkiniz de aynı anda hamlenizi yapın!
+              </p>
+              {CHAT_GAME_CATALOG.map((item) => (
+                <button
+                  key={item.type}
+                  type="button"
+                  disabled={submitting}
+                  data-testid={`chat-minigame-launch-${item.type}`}
+                  onClick={() => void startGame(item.type)}
+                  className="w-full min-h-[66px] p-3.5 rounded-2xl bg-slate-50/90 hover:bg-cyan-50/70 active:scale-[0.99] dark:bg-white/[0.04] dark:hover:bg-[#00E5FF]/10 border border-slate-200/90 dark:border-white/10 hover:border-cyan-300 dark:hover:border-[#00E5FF]/45 flex items-center gap-3 text-left transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-11 h-11 rounded-2xl bg-white dark:bg-[#141B2D] border border-slate-200/80 dark:border-white/10 flex items-center justify-center text-xl shrink-0"
+                  >
+                    {item.emoji}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-bold text-slate-900 dark:text-[#F8FAFC] leading-tight">
+                      {item.title}
+                    </p>
+                    <p className="text-[11.5px] text-slate-500 dark:text-[#94A3B8] leading-snug mt-0.5">
+                      {item.subtitle}
+                    </p>
+                  </div>
+                  {submitting && (
+                    <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-[#00E5FF] shrink-0" />
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : focusedGame.game_type === 'rps' ? (
+            renderRpsBody(focusedGame)
+          ) : focusedGame.game_type === 'vibe_match' ? (
+            renderVibeMatchBody(focusedGame)
+          ) : (
+            renderFirstImpressionBody(focusedGame)
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});

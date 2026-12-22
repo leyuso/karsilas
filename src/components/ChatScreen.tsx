@@ -85,6 +85,12 @@ import { PhotoAuthorBadge } from './PhotoAuthorBadge';
 import { SwipeableMessageRow } from './SwipeableMessageRow';
 import { CircularChatTimer } from './CircularChatTimer';
 import { CircularCountdownRing } from './CircularCountdownRing';
+import {
+  ChatMiniGamePinnedBanner,
+  ChatMiniGamesHeaderButton,
+  ChatMiniGamesSheet,
+  useChatMiniGames,
+} from './ChatMiniGames';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { supabase } from '../lib/supabase';
 import {
@@ -1098,6 +1104,26 @@ export function ChatScreen({
   );
   const isChatLocked = isPeerSuspended || isChatExpired;
 
+  const miniGames = useChatMiniGames({
+    matchId: activeMatch?.id ?? null,
+    currentUserId,
+    isChatLocked,
+  });
+
+  const handleSendMiniGameMessage = useCallback(
+    async (text: string) => {
+      if (!activeMatch || isChatLocked) return;
+      await onSendMessage(activeMatch.id, text, null);
+    },
+    [activeMatch, isChatLocked, onSendMessage]
+  );
+
+  const handleWriteCustomMiniGameQuestion = useCallback(() => {
+    window.setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 60);
+  }, []);
+
   const groupedMessages = useMemo(
     () => (activeMatch ? groupChatMessages(activeMatch.messages) : []),
     [activeMatch]
@@ -1994,6 +2020,19 @@ export function ChatScreen({
               />
             )}
 
+            {/* Icebreaker Mini-Games ("Buz Kırıcı Oyunlar") */}
+            {!isChatLocked && (
+              <ChatMiniGamesHeaderButton
+                hasUnansweredWaitingGame={miniGames.hasUnansweredWaitingGame}
+                hasActiveGame={Boolean(miniGames.activeWaitingGame)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setThemeMenuOpen(false);
+                  miniGames.openLauncherOrActiveGame();
+                }}
+              />
+            )}
+
             {/* Chat Theme Picker */}
             {onSelectChatTheme && !isChatLocked && (
               <div ref={themeMenuContainerRef} className="relative z-50 shrink-0">
@@ -2135,6 +2174,16 @@ export function ChatScreen({
               />
               <span>Karşı taraf sohbete girince 10 dakikalık süre başlayacak.</span>
             </div>
+          )}
+
+          {!isChatLocked && miniGames.activeWaitingGame && (
+            <ChatMiniGamePinnedBanner
+              game={miniGames.activeWaitingGame}
+              isUserA={miniGames.isUserA}
+              cancelling={miniGames.cancelling}
+              onOpen={() => miniGames.openSpecificGame(miniGames.activeWaitingGame!.id)}
+              onCancel={() => void miniGames.cancelGame(miniGames.activeWaitingGame!.id)}
+            />
           )}
 
           {!isChatLocked &&
@@ -2927,6 +2976,17 @@ export function ChatScreen({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Icebreaker Mini-Games Bottom Sheet */}
+        {!isChatLocked && (
+          <ChatMiniGamesSheet
+            controller={miniGames}
+            currentUserId={currentUserId}
+            partnerDisplayName={activeDisplayName}
+            onSendIcebreakerMessage={handleSendMiniGameMessage}
+            onWriteCustomQuestion={handleWriteCustomMiniGameQuestion}
+          />
         )}
 
         {/* End Chat Confirmation Modal */}

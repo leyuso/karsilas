@@ -175,6 +175,9 @@ export interface CurrentUserProfile {
   verifiedAt?: number;
   onboardingCompleted: boolean;
   locationPermissionGranted: boolean;
+  kvkkVersion?: string | null;
+  kvkkAcceptedAt?: string | null;
+  explicitConsentAt?: string | null;
 }
 
 export interface NearbyProfileRecord {

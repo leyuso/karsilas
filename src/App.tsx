@@ -113,6 +113,7 @@ import {
   muteMeetupRequesterRpc,
   normalizeChatThemeKey,
   patchUserProfileFieldsInSupabase,
+  recordUserConsentsRpc,
   reportUserInSupabase,
   sendHeartbeatPresenceKeepalive,
   sendMeetupRequestRpc,
@@ -187,6 +188,15 @@ import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
 import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
 import { ProfilePhotoSetupScreen } from './components/ProfilePhotoSetupScreen';
 import { OnboardingFlow } from './components/OnboardingFlow';
+import { LegalHubModal } from './components/LegalHubModal';
+import { CURRENT_KVKK_VERSION } from './constants/legal';
+import {
+  clearPendingOAuthConsents,
+  evaluatePostAuthConsentState,
+  parseLegalHashRoute,
+  readValidPendingOAuthConsents,
+  type PublicLegalTab,
+} from './utils/legalConsent';
 import { RadarScreen } from './components/RadarScreen';
 import { SplashScreen } from './components/SplashScreen';
 import { CHAT_SAFETY_ACK_STORAGE_KEY, ChatScreen } from './components/ChatScreen';
@@ -358,6 +368,10 @@ export default function App() {
   const [accountGateState, setAccountGateState] = useState<AccountGateState>('ACTIVE');
   const [hasPassword, setHasPassword] = useState<boolean>(true);
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
+  const [needsOnboardingConsent, setNeedsOnboardingConsent] = useState<boolean>(false);
+  const [publicLegalTab, setPublicLegalTab] = useState<PublicLegalTab | null>(() =>
+    typeof window !== 'undefined' ? parseLegalHashRoute(window.location.hash) : null
+  );
   const isSigningUpRef = useRef<boolean>(false);
   const [user, setUser] = useState<CurrentUserProfile>(() => createEmptyUserProfile());
 
@@ -366,7 +380,9 @@ export default function App() {
     setIntroDone(true);
   }, []);
 
-  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(true);
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? parseLegalHashRoute(window.location.hash) === null : true
+  );
   const [activeTab, setActiveTab] = useState<AppTab>('radar');
   const [profileRetapSeq, setProfileRetapSeq] = useState<number>(0);
   const [isVisible, setIsVisible] = useState<boolean>(() => loadPersistedVisibility(false));
@@ -894,6 +910,34 @@ export default function App() {
             ? true
             : initialProfile.onboardingCompleted;
 
+        const consentDecision = evaluatePostAuthConsentState({
+          hasProfileRow: true,
+          kvkkAcceptedAt: profileRow.kvkk_accepted_at,
+          explicitConsentAt: profileRow.explicit_consent_at,
+          isOnboardingOrNew: !resolvedOnboardingCompleted,
+          pendingSessionConsentVersion: readValidPendingOAuthConsents(),
+          metadataExplicitConsentAt: session.metadataExplicitConsentAt,
+          metadataKvkkVersion: session.metadataKvkkVersion,
+        });
+
+        let resolvedKvkkVersion = profileRow.kvkk_version ?? null;
+        let resolvedKvkkAcceptedAt = profileRow.kvkk_accepted_at ?? null;
+        let resolvedExplicitConsentAt = profileRow.explicit_consent_at ?? null;
+
+        if (consentDecision.shouldAutoRecordRpc) {
+          const consentRes = await recordUserConsentsRpc(consentDecision.kvkkVersionToRecord);
+          if (consentRes.ok) {
+            clearPendingOAuthConsents();
+            const recordedAt = new Date().toISOString();
+            resolvedKvkkVersion = consentDecision.kvkkVersionToRecord;
+            resolvedKvkkAcceptedAt = resolvedKvkkAcceptedAt ?? recordedAt;
+            resolvedExplicitConsentAt = resolvedExplicitConsentAt ?? recordedAt;
+          }
+        } else if (consentDecision.hasDbConsents) {
+          clearPendingOAuthConsents();
+        }
+        setNeedsOnboardingConsent(consentDecision.needsOnboardingConsentCheckboxes);
+
         const hydratedProfile: CurrentUserProfile = {
           ...initialProfile,
           username: profileRow.username ?? session.username ?? initialProfile.username ?? null,
@@ -914,6 +958,9 @@ export default function App() {
           selectedAvatarId: effectivePreset?.id ?? null,
           photos: nextPhotos,
           onboardingCompleted: resolvedOnboardingCompleted,
+          kvkkVersion: resolvedKvkkVersion,
+          kvkkAcceptedAt: resolvedKvkkAcceptedAt,
+          explicitConsentAt: resolvedExplicitConsentAt,
         };
         userRef.current = hydratedProfile;
         setUser(hydratedProfile);
@@ -953,6 +1000,14 @@ export default function App() {
             : {}),
         });
       } else if (needsOnboardingFromServer) {
+        const consentDecision = evaluatePostAuthConsentState({
+          hasProfileRow: false,
+          isOnboardingOrNew: true,
+          pendingSessionConsentVersion: readValidPendingOAuthConsents(),
+          metadataExplicitConsentAt: session.metadataExplicitConsentAt,
+          metadataKvkkVersion: session.metadataKvkkVersion,
+        });
+        setNeedsOnboardingConsent(consentDecision.needsOnboardingConsentCheckboxes);
         const fallbackOnboardingProfile: CurrentUserProfile = {
           ...initialProfile,
           firstName: initialProfile.firstName || 'Kullanıcı',
@@ -1213,6 +1268,11 @@ export default function App() {
 
     const handleHashChange = () => {
       if (cancelled || typeof window === 'undefined') return;
+      const legalTabFromHash = parseLegalHashRoute(window.location.hash);
+      if (legalTabFromHash) {
+        setPublicLegalTab(legalTabFromHash);
+        return;
+      }
       const nextState = parseRecoveryUrlState(window.location.search, window.location.hash);
       if (nextState.status === 'error') {
         failRecoveryLink(nextState.errorMessage);
@@ -3317,6 +3377,13 @@ export default function App() {
     isSigningUpRef.current = false;
     setPendingPhotoSetup(false);
     setAuthSession(updatedSession);
+    if (!userRef.current.kvkkAcceptedAt || !userRef.current.explicitConsentAt) {
+      const pendingVersion = readValidPendingOAuthConsents() ?? CURRENT_KVKK_VERSION;
+      const consentRes = await recordUserConsentsRpc(pendingVersion);
+      if (consentRes.ok) {
+        clearPendingOAuthConsents();
+      }
+    }
     await hydrateLiveUserData(updatedSession);
     radarScopeRef.current = 'turkey';
     setRadarScope('turkey');
@@ -3368,6 +3435,28 @@ export default function App() {
         radarScope: 'turkey',
         onboardingCompleted: true,
       });
+
+      const pendingConsentVersion = readValidPendingOAuthConsents();
+      const missingDbConsents =
+        !existingProfile?.kvkk_accepted_at || !existingProfile?.explicit_consent_at;
+      if (needsOnboardingConsent || pendingConsentVersion || missingDbConsents) {
+        const versionToRecord = pendingConsentVersion ?? CURRENT_KVKK_VERSION;
+        const consentRes = await recordUserConsentsRpc(versionToRecord);
+        if (consentRes.ok) {
+          clearPendingOAuthConsents();
+          setNeedsOnboardingConsent(false);
+          const recordedAt = new Date().toISOString();
+          const stampedUser: CurrentUserProfile = {
+            ...completedUser,
+            kvkkVersion: versionToRecord,
+            kvkkAcceptedAt: existingProfile?.kvkk_accepted_at ?? recordedAt,
+            explicitConsentAt: existingProfile?.explicit_consent_at ?? recordedAt,
+          };
+          userRef.current = stampedUser;
+          setUser(stampedUser);
+        }
+      }
+
       if (completedUser.city || completedUser.district) {
         const cleanCity = normalizeTurkishCityName(completedUser.city) ?? null;
         const cleanDistrict = completedUser.district?.trim() || null;
@@ -4939,6 +5028,7 @@ export default function App() {
           <OnboardingFlow
             initialUser={user}
             useSupabaseStorage={true}
+            needsConsentConfirmation={needsOnboardingConsent}
             onComplete={(completedUser) => void handleCompleteOnboarding(completedUser)}
           />
         ) : (
@@ -5284,6 +5374,26 @@ export default function App() {
             )}
           </>
         )}
+
+        <LegalHubModal
+          open={publicLegalTab !== null}
+          initialTab={publicLegalTab ?? 'kvkk'}
+          requireScrollConfirm={false}
+          onClose={() => {
+            setPublicLegalTab(null);
+            if (typeof window !== 'undefined' && parseLegalHashRoute(window.location.hash)) {
+              try {
+                window.history.replaceState(
+                  window.history.state,
+                  '',
+                  `${window.location.pathname}${window.location.search}`
+                );
+              } catch {
+                // ignore history replace errors
+              }
+            }
+          }}
+        />
       </div>
     </div>
   );

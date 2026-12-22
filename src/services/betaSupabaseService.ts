@@ -25,6 +25,7 @@ import {
   formatPresetAvatarValue,
   getDefaultAvatarForGender,
 } from './complianceService';
+import { CURRENT_KVKK_VERSION } from '../constants/legal';
 import { MATCH_TTL_MS } from './radarService';
 import {
   isMeetupRequestRejectedErrorText,
@@ -715,6 +716,38 @@ export async function checkMyAccountStatusRpc(): Promise<AccountStatusResult | n
   } catch (err) {
     console.error('[Karşılaş Supabase] check_my_account_status exception:', err);
     return null;
+  }
+}
+
+/**
+ * Records the signed-in user's KVKK notice & explicit consent timestamps
+ * via `public.record_user_consents(p_kvkk_version)`.
+ */
+export async function recordUserConsentsRpc(
+  kvkkVersion: string = CURRENT_KVKK_VERSION
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: 'Supabase bağlantısı yapılandırılmamış.' };
+  }
+  const cleanVersion = kvkkVersion.trim() || CURRENT_KVKK_VERSION;
+  try {
+    const { error } = await supabase.rpc('record_user_consents', {
+      p_kvkk_version: cleanVersion,
+    });
+    if (error) {
+      console.error('[Karşılaş Supabase] record_user_consents RPC error:', error.message);
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.'),
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] record_user_consents exception:', err);
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.'),
+    };
   }
 }
 

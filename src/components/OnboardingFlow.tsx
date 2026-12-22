@@ -36,19 +36,27 @@ import {
   subscribeToPushNotifications,
 } from '../utils/pushNotifications';
 import { IntentIcon } from './IntentIcon';
+import { LegalHubModal } from './LegalHubModal';
 import { type CroppedPhotoResult, PhotoCropperModal } from './PhotoCropperModal';
 import { UserAvatar } from './UserAvatar';
 import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
+import {
+  EXPLICIT_CONSENT_LABEL,
+  SIGNUP_CONSENT_ERROR_MESSAGE,
+} from '../constants/legal';
+import type { PublicLegalTab } from '../utils/legalConsent';
 
 interface OnboardingFlowProps {
   initialUser: CurrentUserProfile;
   useSupabaseStorage: boolean;
+  needsConsentConfirmation?: boolean;
   onComplete: (completedUser: CurrentUserProfile, enableVisibilityNow: boolean) => void;
 }
 
 export function OnboardingFlow({
   initialUser,
   useSupabaseStorage,
+  needsConsentConfirmation = false,
   onComplete,
 }: OnboardingFlowProps) {
   const [step, setStep] = useState<1 | 2>(1);
@@ -67,6 +75,11 @@ export function OnboardingFlow({
   const [liveNote, setLiveNote] = useState(
     initialUser.liveNote || 'Şu an yakın çevrede sohbete açığım.'
   );
+  const [noticeConsentAccepted, setNoticeConsentAccepted] = useState(false);
+  const [kvkkNoticeRead, setKvkkNoticeRead] = useState(false);
+  const [explicitConsentAccepted, setExplicitConsentAccepted] = useState(false);
+  const [kvkkConfirmModalOpen, setKvkkConfirmModalOpen] = useState(false);
+  const [publicLegalTab, setPublicLegalTab] = useState<PublicLegalTab | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const isCustomPhotoSelected = Boolean(avatarSrc) && !findPresetAvatar(avatarSrc);
@@ -153,6 +166,11 @@ export function OnboardingFlow({
     const modCheck = checkProfanityOrAbuse(trimmedNote);
     if (modCheck.blocked) {
       setError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
+      return;
+    }
+
+    if (needsConsentConfirmation && (!noticeConsentAccepted || !explicitConsentAccepted)) {
+      setError(SIGNUP_CONSENT_ERROR_MESSAGE);
       return;
     }
 
@@ -509,6 +527,79 @@ export function OnboardingFlow({
               </p>
             </div>
 
+            {needsConsentConfirmation && (
+              <div className="space-y-2" data-testid="onboarding-consents-group">
+                <label
+                  htmlFor="onboarding-kvkk-checkbox"
+                  className="flex items-start gap-2.5 rounded-xl bg-[#101426] border border-white/10 p-3 cursor-pointer select-none"
+                >
+                  <input
+                    id="onboarding-kvkk-checkbox"
+                    data-testid="onboarding-kvkk-checkbox"
+                    type="checkbox"
+                    checked={noticeConsentAccepted}
+                    onChange={(e) => {
+                      if (e.target.checked && !kvkkNoticeRead) {
+                        setKvkkConfirmModalOpen(true);
+                        return;
+                      }
+                      setNoticeConsentAccepted(e.target.checked);
+                      setError(null);
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded accent-[#00E5FF] shrink-0 cursor-pointer"
+                  />
+                  <span className="text-[11.5px] text-[#CBD5E1] leading-snug">
+                    <button
+                      type="button"
+                      data-testid="onboarding-kvkk-open-btn"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setKvkkConfirmModalOpen(true);
+                      }}
+                      className="inline font-semibold text-[#00E5FF] underline underline-offset-2 hover:text-[#7CF0FF] cursor-pointer"
+                    >
+                      KVKK Aydınlatma Metni&apos;ni
+                    </button>{' '}
+                    ve{' '}
+                    <button
+                      type="button"
+                      data-testid="onboarding-terms-open-btn"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setPublicLegalTab('terms');
+                      }}
+                      className="inline font-semibold text-[#00E5FF] underline underline-offset-2 hover:text-[#7CF0FF] cursor-pointer"
+                    >
+                      Kullanım Koşulları&apos;nı
+                    </button>{' '}
+                    okudum; 18 yaşından büyük olduğumu beyan ediyorum.
+                  </span>
+                </label>
+
+                <label
+                  htmlFor="onboarding-explicit-consent-checkbox"
+                  className="flex items-start gap-2.5 rounded-xl bg-[#101426] border border-white/10 p-3 cursor-pointer select-none"
+                >
+                  <input
+                    id="onboarding-explicit-consent-checkbox"
+                    data-testid="onboarding-explicit-consent-checkbox"
+                    type="checkbox"
+                    checked={explicitConsentAccepted}
+                    onChange={(e) => {
+                      setExplicitConsentAccepted(e.target.checked);
+                      setError(null);
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded accent-[#00E5FF] shrink-0 cursor-pointer"
+                  />
+                  <span className="text-[11.5px] text-[#CBD5E1] leading-snug">
+                    {EXPLICIT_CONSENT_LABEL}
+                  </span>
+                </label>
+              </div>
+            )}
+
             {error && (
               <p role="alert" className="text-xs font-medium text-[#FCA5A5]">
                 {error}
@@ -518,8 +609,11 @@ export function OnboardingFlow({
             <div className="mt-auto pt-4 pb-safe">
               <button
                 type="button"
+                disabled={
+                  needsConsentConfirmation && (!noticeConsentAccepted || !explicitConsentAccepted)
+                }
                 onClick={handleFinish}
-                className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>Radara Geç</span>
@@ -541,6 +635,25 @@ export function OnboardingFlow({
           }
         }}
         onConfirm={handleConfirmCrop}
+      />
+
+      <LegalHubModal
+        open={kvkkConfirmModalOpen}
+        initialTab="kvkk"
+        requireScrollConfirm={true}
+        onClose={() => setKvkkConfirmModalOpen(false)}
+        onConfirmRead={() => {
+          setKvkkNoticeRead(true);
+          setNoticeConsentAccepted(true);
+          setError(null);
+        }}
+      />
+
+      <LegalHubModal
+        open={publicLegalTab !== null}
+        initialTab={publicLegalTab ?? 'terms'}
+        requireScrollConfirm={false}
+        onClose={() => setPublicLegalTab(null)}
       />
     </div>
   );

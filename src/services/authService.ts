@@ -19,6 +19,7 @@ import {
   ensureUserProfileUpsert,
   fetchUserProfileFromSupabase,
   normalizeGender,
+  recordUserConsentsRpc,
   saveLocalUserPhotoUrls,
   uploadCompressedPhotoBlobToSupabase,
   uploadCompressedPhotoBlobWithResult,
@@ -27,6 +28,8 @@ import {
   isValidPersistablePhotoUrl,
   sanitizeProfilePhotoUrls,
 } from './radarDiscoveryService';
+import { CURRENT_KVKK_VERSION } from '../constants/legal';
+import { savePendingOAuthConsents } from '../utils/legalConsent';
 import type { Gender, IntentId, RadiusMeters } from '../types/radar';
 import {
   PASSWORD_UPDATED_SUCCESS_MESSAGE,
@@ -57,6 +60,8 @@ export interface AuthSession {
   isNewAccount: boolean;
   isDemoSession: boolean;
   provider?: 'email' | 'google';
+  metadataKvkkVersion?: string | null;
+  metadataExplicitConsentAt?: string | null;
   signedInAt: number;
 }
 
@@ -585,9 +590,7 @@ export async function buildSessionFromSupabaseUser(
         : (persistedPhotoUrls[0] ?? null),
       photos: persistedPhotoUrls,
       radarScope: !profileRow ? 'turkey' : undefined,
-      kvkkAcceptedAt: !profileRow
-        ? (overrides?.kvkkAcceptedAt ?? new Date().toISOString())
-        : undefined,
+      kvkkAcceptedAt: !profileRow ? overrides?.kvkkAcceptedAt : undefined,
     });
   }
 
@@ -595,6 +598,16 @@ export async function buildSessionFromSupabaseUser(
     (profileRow?.username ?? '').trim() ||
     (typeof user.user_metadata?.username === 'string' ? user.user_metadata.username.trim() : '') ||
     null;
+
+  const metadataKvkkVersion =
+    typeof user.user_metadata?.kvkk_version === 'string' && user.user_metadata.kvkk_version.trim()
+      ? user.user_metadata.kvkk_version.trim()
+      : null;
+  const metadataExplicitConsentAt =
+    typeof user.user_metadata?.explicit_consent_at === 'string' &&
+    user.user_metadata.explicit_consent_at.trim()
+      ? user.user_metadata.explicit_consent_at.trim()
+      : null;
 
   return {
     userId: user.id,
@@ -613,6 +626,8 @@ export async function buildSessionFromSupabaseUser(
     isNewAccount: false,
     isDemoSession: false,
     provider,
+    metadataKvkkVersion,
+    metadataExplicitConsentAt,
     signedInAt: Date.now(),
   };
 }
@@ -994,7 +1009,9 @@ export async function signUpWithSupabase(
           birth_date: birthDate,
           profession: profession ?? null,
           radar_scope: 'turkey',
+          kvkk_version: CURRENT_KVKK_VERSION,
           kvkk_accepted_at: kvkkAcceptedAt,
+          explicit_consent_at: kvkkAcceptedAt,
         },
       },
     });
@@ -1014,8 +1031,9 @@ export async function signUpWithSupabase(
     }
 
     // When email confirmation is enabled (or duplicate signup is suppressed by Supabase),
-    // Supabase returns no active session yet: show the confirmation notice cleanly.
+    // Supabase returns no active session yet: save pending consent flag and show confirmation notice.
     if (!activeSession) {
+      savePendingOAuthConsents(CURRENT_KVKK_VERSION);
       return {
         ok: true,
         info: EMAIL_CONFIRMATION_NOTICE,
@@ -1075,6 +1093,7 @@ export async function signUpWithSupabase(
     });
 
     await ensureUserProfileUpsert(registrationProfile);
+    await recordUserConsentsRpc(CURRENT_KVKK_VERSION);
 
     const session = await buildSessionFromSupabaseUser(
       activeUser,

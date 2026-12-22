@@ -74,6 +74,9 @@ export interface RawSupabaseProfileRow {
   is_online?: boolean | null;
   is_frozen?: boolean | null;
   onboarding_completed?: boolean | null;
+  kvkk_version?: string | null;
+  kvkk_accepted_at?: string | null;
+  explicit_consent_at?: string | null;
 }
 
 export const DISTANCE_BAND_RANK: Record<DistanceBand, number> = {

@@ -1,0 +1,515 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Building2,
+  Check,
+  ChevronDown,
+  Clock,
+  Copy,
+  ExternalLink,
+  FileText,
+  Scale,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  CHAT_RETENTION_DAYS,
+  CURRENT_KVKK_VERSION,
+  KUNYE_FIELDS,
+  KVKK_MODAL_TITLE,
+  KVKK_SECTIONS,
+  KVKK_VERSION_BADGE,
+  LEGAL_EMAIL,
+  LEGAL_HUB_URLS,
+} from '../constants/legal';
+import { copyTextToClipboard } from '../utils/inAppBrowser';
+import { hasScrolledToBottom, type PublicLegalTab } from '../utils/legalConsent';
+
+interface LegalHubModalProps {
+  open: boolean;
+  initialTab?: PublicLegalTab;
+  /**
+   * When true, renders the dedicated KVKK Aydınlatma Metni view with
+   * a mandatory scroll-to-bottom check before enabling "Okudum, Anladım".
+   */
+  requireScrollConfirm?: boolean;
+  onClose: () => void;
+  onConfirmRead?: () => void;
+}
+
+const PUBLIC_TABS: readonly { id: PublicLegalTab; label: string }[] = [
+  { id: 'kvkk', label: 'KVKK' },
+  { id: 'terms', label: 'Koşullar' },
+  { id: 'privacy', label: 'Gizlilik' },
+  { id: 'imprint', label: 'Künye' },
+];
+
+export function LegalHubModal({
+  open,
+  initialTab = 'kvkk',
+  requireScrollConfirm = false,
+  onClose,
+  onConfirmRead,
+}: LegalHubModalProps) {
+  const [activeTab, setActiveTab] = useState<PublicLegalTab>(initialTab);
+  const [hasReachedBottom, setHasReachedBottom] = useState(false);
+  const [copiedLegalLink, setCopiedLegalLink] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const checkScrollPosition = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (
+      hasScrolledToBottom({
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      })
+    ) {
+      setHasReachedBottom(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveTab(requireScrollConfirm ? 'kvkk' : initialTab);
+    setHasReachedBottom(false);
+    setCopiedLegalLink(false);
+
+    const frame = window.requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+      checkScrollPosition();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, initialTab, requireScrollConfirm, checkScrollPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (!open) return null;
+
+  const effectiveTab: PublicLegalTab = requireScrollConfirm ? 'kvkk' : activeTab;
+
+  const modalHeading =
+    effectiveTab === 'kvkk'
+      ? KVKK_MODAL_TITLE
+      : effectiveTab === 'terms'
+        ? 'Kullanım Koşulları'
+        : effectiveTab === 'privacy'
+          ? 'Gizlilik Politikası'
+          : 'Künye & İletişim';
+
+  const handleCopyKvkkUrl = async () => {
+    await copyTextToClipboard(LEGAL_HUB_URLS.kvkk);
+    setCopiedLegalLink(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedLegalLink(false);
+      copyTimerRef.current = null;
+    }, 2000);
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="legal-hub-modal-title"
+      data-testid={requireScrollConfirm ? 'signup-kvkk-modal' : 'public-legal-modal'}
+      onClick={onClose}
+      className="fixed inset-0 z-[110] bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[430px] max-h-[86dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200/90 dark:border-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.55)] flex flex-col overflow-hidden animate-toast-enter pb-[env(safe-area-inset-bottom)]"
+      >
+        {/* Mobile drag handle */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <span className="w-10 h-1 rounded-full bg-slate-300 dark:bg-white/20" aria-hidden="true" />
+        </div>
+
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
+              {effectiveTab === 'imprint' ? (
+                <Building2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.1} />
+              ) : effectiveTab === 'terms' ? (
+                <Scale className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.1} />
+              ) : effectiveTab === 'privacy' ? (
+                <FileText className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2.1} />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2.1} />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2
+                id="legal-hub-modal-title"
+                className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+              >
+                {modalHeading}
+              </h2>
+              {effectiveTab === 'kvkk' && (
+                <p
+                  data-testid="kvkk-version-badge"
+                  className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8] truncate"
+                >
+                  {KVKK_VERSION_BADGE}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="signup-kvkk-close-btn"
+            onClick={onClose}
+            aria-label="Kapat"
+            className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/12 text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" strokeWidth={2.2} />
+          </button>
+        </div>
+
+        {/* Public 4-tab bar when browsing freely (non-gating mode) */}
+        {!requireScrollConfirm && (
+          <div className="px-4 pt-3 pb-1 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Hukuk merkezi sekmeleri"
+              className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
+            >
+              {PUBLIC_TABS.map((t) => {
+                const selected = effectiveTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    data-testid={`public-legal-tab-${t.id}`}
+                    onClick={() => {
+                      setActiveTab(t.id);
+                      if (scrollContainerRef.current) {
+                        scrollContainerRef.current.scrollTop = 0;
+                      }
+                    }}
+                    className={`min-h-[34px] px-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                      selected
+                        ? 'bg-neon-gradient text-white'
+                        : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Scrollable Content */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={checkScrollPosition}
+          data-testid="signup-kvkk-scroll-body"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-3 text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed"
+        >
+          {effectiveTab === 'kvkk' && (
+            <div data-testid="kvkk-v1-1-content" className="space-y-3">
+              {KVKK_SECTIONS.map((section) => (
+                <div
+                  key={section.id}
+                  className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2"
+                >
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                    {section.heading}
+                  </h3>
+                  {section.hasLegalHubLink ? (
+                    <>
+                      <p>
+                        Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası ve Künye
+                        bilgilerinin güncel sürümüne her zaman{' '}
+                        <a
+                          href={LEGAL_HUB_URLS.kvkk}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] break-all"
+                        >
+                          {LEGAL_HUB_URLS.kvkk}
+                        </a>{' '}
+                        adresinden ulaşabilirsin.
+                      </p>
+                      <div className="rounded-xl bg-white dark:bg-[#070913] border border-slate-200/80 dark:border-white/10 px-3 py-2 flex items-center justify-between gap-2">
+                        <a
+                          href={LEGAL_HUB_URLS.kvkk}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="signup-kvkk-legal-link"
+                          className="text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline truncate inline-flex items-center gap-1 min-w-0"
+                        >
+                          <span className="truncate">{LEGAL_HUB_URLS.kvkk}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          data-testid="signup-kvkk-copy-legal-btn"
+                          onClick={() => void handleCopyKvkkUrl()}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-700 dark:text-[#F8FAFC] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                        >
+                          {copiedLegalLink ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-500" strokeWidth={2.4} />
+                              <span>Kopyalandı</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" strokeWidth={2.1} />
+                              <span>Kopyala</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p>{section.body}</p>
+                  )}
+
+                  {section.bullets && section.bullets.length > 0 && (
+                    <ul className="space-y-1.5 pt-0.5">
+                      {section.bullets.map((bullet) => (
+                        <li key={bullet.label} className="flex items-start gap-1.5">
+                          <span className="text-cyan-600 dark:text-[#00E5FF] font-bold shrink-0" aria-hidden="true">
+                            •
+                          </span>
+                          <span>
+                            <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                              {bullet.label}
+                            </strong>{' '}
+                            {bullet.text}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {effectiveTab === 'terms' && (
+            <div data-testid="public-legal-terms-content" className="space-y-3">
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                  1. Üyelik ve Yaş Sınırı
+                </h3>
+                <p>
+                  Karşılaş yalnızca 18 yaş ve üzeri gerçek kişilerin kullanımına açıktır. Yanıltıcı
+                  doğum tarihi, sahte kimlik veya 18 yaş altı kullanım tespit edildiğinde hesap
+                  derhal kapatılır.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                  2. Topluluk Güvenliği ve Davranış Kuralları
+                </h3>
+                <p>
+                  Taciz, tehdit, nefret söylemi, spam, ticari reklam, dolandırıcılık ve rıza dışı
+                  içerik paylaşımı kesinlikle yasaktır. Şikayet ve engelleme bildirimleri güvenlik
+                  ekibi tarafından incelenir.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                  3. Anlık Sohbet Süresi ve Hesap Yönetimi
+                </h3>
+                <p>
+                  Aktif sohbetler varsayılan 10 dakika sonunda (karşılıklı uzatma ile ek süre
+                  sonunda) yazışmaya kapanır. Hesabını Ayarlar ekranından dilediğin zaman
+                  dondurabilir veya kalıcı olarak silebilirsin.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                  4. İletişim ve Güncellemeler
+                </h3>
+                <p>
+                  Koşullara ilişkin soru ve bildirimlerin için{' '}
+                  <a
+                    href={`mailto:${LEGAL_EMAIL}`}
+                    className="font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline"
+                  >
+                    {LEGAL_EMAIL}
+                  </a>{' '}
+                  adresinden bize ulaşabilirsin.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {effectiveTab === 'privacy' && (
+            <div data-testid="public-legal-privacy-content" className="space-y-3">
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-pink-50 dark:bg-[#EC4899]/14 border border-pink-200 dark:border-[#EC4899]/30 flex items-center justify-center shrink-0">
+                  <Clock className="w-4 h-4 text-pink-600 dark:text-[#EC4899]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                    Sohbet Kapanışı ve {CHAT_RETENTION_DAYS} Günlük Saklama Politikası
+                  </h3>
+                  <p>
+                    Aktif sohbetler süre bitiminde (varsayılan 10 dakika; karşılıklı uzatmada ek
+                    süre sonunda) yazışmaya kapanır. Kapanan sohbet mesajları, şikayet/güvenlik
+                    incelemesi kapsamındaki kayıtlar hariç en geç{' '}
+                    <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                      {CHAT_RETENTION_DAYS} gün
+                    </strong>{' '}
+                    içinde silinir veya anonimleştirilir.
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                    Yaklaşık Konum &amp; AB (Frankfurt) Altyapısı
+                  </h3>
+                  <p>
+                    Konum verin yalnızca görünürlük açıkken yaklaşık ızgara/il bazlı eşleştirme
+                    amacıyla işlenir; haritada tam konumun gösterilmez. Verilerin şifreli AB
+                    (Frankfurt) Supabase altyapısında saklanır.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {effectiveTab === 'imprint' && (
+            <div data-testid="public-legal-imprint-content" className="space-y-3">
+              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2">
+                <div className="flex items-center gap-2 text-slate-900 dark:text-[#F8FAFC] font-bold text-xs mb-1">
+                  <Building2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" />
+                  <span>Künye &amp; İletişim (5651 Bilgilendirmesi)</span>
+                </div>
+                {KUNYE_FIELDS.map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-0.5 py-1.5 border-b border-slate-200/75 dark:border-white/[0.06] last:border-b-0"
+                  >
+                    <span className="text-slate-500 dark:text-[#94A3B8] shrink-0">
+                      {item.label}
+                    </span>
+                    {item.href ? (
+                      <a
+                        href={item.href}
+                        className="font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline sm:text-right break-all"
+                      >
+                        {item.value}
+                      </a>
+                    ) : (
+                      <span className="font-semibold text-slate-900 dark:text-[#F8FAFC] sm:text-right">
+                        {item.value}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('kvkk')}
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-800 dark:text-[#F8FAFC] transition-colors cursor-pointer"
+                >
+                  KVKK ({CURRENT_KVKK_VERSION})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('terms')}
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-800 dark:text-[#F8FAFC] transition-colors cursor-pointer"
+                >
+                  Kullanım Koşulları
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('privacy')}
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-800 dark:text-[#F8FAFC] transition-colors cursor-pointer"
+                >
+                  Gizlilik Politikası
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Footer Actions */}
+        {requireScrollConfirm ? (
+          <div className="px-4 py-3 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0D101D] space-y-2 shrink-0">
+            {!hasReachedBottom && (
+              <p
+                data-testid="signup-kvkk-scroll-hint"
+                className="flex items-center justify-center gap-1 text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]"
+              >
+                <ChevronDown className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]" aria-hidden="true" />
+                <span>Onaylamak için metnin sonuna kadar kaydır.</span>
+              </p>
+            )}
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[46px] px-4 rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer shrink-0"
+              >
+                Kapat
+              </button>
+              <button
+                type="button"
+                disabled={!hasReachedBottom}
+                data-testid="signup-kvkk-accept-btn"
+                onClick={() => {
+                  onConfirmRead?.();
+                  onClose();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <Check className="w-4 h-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                <span>Okudum, Anladım</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="px-4 py-3 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0D101D] flex items-center justify-end shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full min-h-[44px] px-4 rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              Kapat
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

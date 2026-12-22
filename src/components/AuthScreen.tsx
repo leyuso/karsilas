@@ -13,9 +13,7 @@ import {
   Loader2,
   Lock,
   Mail,
-  ShieldCheck,
   User,
-  X,
 } from 'lucide-react';
 import type { Gender } from '../types/radar';
 import {
@@ -29,8 +27,18 @@ import {
   validateFullName,
   type AuthSession,
 } from '../services/authService';
-import { LEGAL_HUB_URLS, SUPPORT_EMAIL } from '../services/complianceService';
+import {
+  CURRENT_KVKK_VERSION,
+  EXPLICIT_CONSENT_LABEL,
+  SIGNUP_CONSENT_ERROR_MESSAGE,
+} from '../constants/legal';
 import { copyTextToClipboard, isInAppBrowserUserAgent } from '../utils/inAppBrowser';
+import {
+  clearPendingOAuthConsents,
+  savePendingOAuthConsents,
+  type PublicLegalTab,
+} from '../utils/legalConsent';
+import { LegalHubModal } from './LegalHubModal';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
   hasTurkishEmailCharacters,
@@ -254,9 +262,11 @@ export function AuthScreen({
   const [birthYear, setBirthYear] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPw, setShowSignupPw] = useState(false);
-  const [kvkkAccepted, setKvkkAccepted] = useState(false);
-  const [kvkkModalOpen, setKvkkModalOpen] = useState(false);
-  const [copiedLegalLink, setCopiedLegalLink] = useState(false);
+  const [noticeConsentAccepted, setNoticeConsentAccepted] = useState(false);
+  const [kvkkNoticeRead, setKvkkNoticeRead] = useState(false);
+  const [explicitConsentAccepted, setExplicitConsentAccepted] = useState(false);
+  const [kvkkConfirmModalOpen, setKvkkConfirmModalOpen] = useState(false);
+  const [publicLegalModalTab, setPublicLegalModalTab] = useState<PublicLegalTab | null>(null);
   const [signupInfo, setSignupInfo] = useState<string | null>(null);
 
   // Cloudflare Turnstile state
@@ -476,8 +486,8 @@ export function AuthScreen({
       return;
     }
 
-    if (!kvkkAccepted) {
-      setError('Devam etmek için KVKK Aydınlatma Metni onayını işaretle.');
+    if (!noticeConsentAccepted || !explicitConsentAccepted) {
+      setError(SIGNUP_CONSENT_ERROR_MESSAGE);
       return;
     }
 
@@ -527,10 +537,22 @@ export function AuthScreen({
     setError(null);
     setResetSuccess(null);
     setSignupInfo(null);
+
+    if (mode === 'signup') {
+      if (!noticeConsentAccepted || !explicitConsentAccepted) {
+        setError(SIGNUP_CONSENT_ERROR_MESSAGE);
+        return;
+      }
+      savePendingOAuthConsents(CURRENT_KVKK_VERSION);
+    }
+
     setGoogleLoading(true);
 
     const res = await signInWithSupabaseGoogle(mode);
     if (!res.ok) {
+      if (mode === 'signup') {
+        clearPendingOAuthConsents();
+      }
       setGoogleLoading(false);
       setError(translateAuthError(res.error));
       return;
@@ -542,8 +564,15 @@ export function AuthScreen({
     }
   };
 
+  const consentsAccepted = noticeConsentAccepted && explicitConsentAccepted;
+  const isTurnstileSatisfied = !TURNSTILE_SITE_KEY || Boolean(captchaToken);
   const isSignupDisabled =
-    submitting || googleLoading || birthDateStatus.isUnderage || birthDateStatus.isFuture;
+    submitting ||
+    googleLoading ||
+    birthDateStatus.isUnderage ||
+    birthDateStatus.isFuture ||
+    !consentsAccepted ||
+    !isTurnstileSatisfied;
 
   const handleCopyCurrentLink = async () => {
     const targetUrl = typeof window !== 'undefined' ? window.location.href : '';
@@ -1121,44 +1150,77 @@ export function AuthScreen({
                   )}
                 </div>
 
-                {/* 6. KVKK ve 18+ Onayı (Tapping checkbox or link opens in-app scrollable modal) */}
-                <label
-                  htmlFor="signup-kvkk-checkbox"
-                  className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
-                >
-                  <input
-                    id="signup-kvkk-checkbox"
-                    data-testid="signup-kvkk-checkbox"
-                    type="checkbox"
-                    checked={kvkkAccepted}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setCopiedLegalLink(false);
-                        setKvkkModalOpen(true);
-                        return;
-                      }
-                      setKvkkAccepted(false);
-                      setError(null);
-                    }}
-                    className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
-                  />
-                  <span className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
-                    <button
-                      type="button"
-                      data-testid="signup-kvkk-open-btn"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setCopiedLegalLink(false);
-                        setKvkkModalOpen(true);
+                {/* 6. İki Ayrı Yasal Onay Kutucuğu (Aydınlatma + Koşullar + Yaş ve Açık Rıza) */}
+                <div className="space-y-2" data-testid="signup-consents-group">
+                  <label
+                    htmlFor="signup-kvkk-checkbox"
+                    className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
+                  >
+                    <input
+                      id="signup-kvkk-checkbox"
+                      data-testid="signup-kvkk-checkbox"
+                      type="checkbox"
+                      checked={noticeConsentAccepted}
+                      onChange={(e) => {
+                        if (e.target.checked && !kvkkNoticeRead) {
+                          setKvkkConfirmModalOpen(true);
+                          return;
+                        }
+                        setNoticeConsentAccepted(e.target.checked);
+                        setError(null);
                       }}
-                      className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
-                    >
-                      KVKK Aydınlatma Metni
-                    </button>
-                    &apos;ni okudum, 18 yaşından büyüğüm ve onaylıyorum.
-                  </span>
-                </label>
+                      className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
+                    />
+                    <span className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+                      <button
+                        type="button"
+                        data-testid="signup-kvkk-open-btn"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setKvkkConfirmModalOpen(true);
+                        }}
+                        className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
+                      >
+                        KVKK Aydınlatma Metni&apos;ni
+                      </button>{' '}
+                      ve{' '}
+                      <button
+                        type="button"
+                        data-testid="signup-terms-open-btn"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setPublicLegalModalTab('terms');
+                        }}
+                        className="inline font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 hover:text-cyan-800 dark:hover:text-[#7CF0FF] cursor-pointer"
+                      >
+                        Kullanım Koşulları&apos;nı
+                      </button>{' '}
+                      okudum; 18 yaşından büyük olduğumu beyan ediyorum.
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="signup-explicit-consent-checkbox"
+                    className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
+                  >
+                    <input
+                      id="signup-explicit-consent-checkbox"
+                      data-testid="signup-explicit-consent-checkbox"
+                      type="checkbox"
+                      checked={explicitConsentAccepted}
+                      onChange={(e) => {
+                        setExplicitConsentAccepted(e.target.checked);
+                        setError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
+                    />
+                    <span className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+                      {EXPLICIT_CONSENT_LABEL}
+                    </span>
+                  </label>
+                </div>
 
                 {renderTurnstileSection('turnstile-signup')}
 
@@ -1436,180 +1498,65 @@ export function AuthScreen({
               </form>
             )}
           </div>
+          {/* Public Legal & 5651 Künye Footer (Accessible Without Logging In) */}
+          <footer
+            data-testid="auth-legal-footer"
+            className="mt-4 pt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] text-slate-500 dark:text-[#94A3B8]"
+          >
+            <button
+              type="button"
+              data-testid="auth-footer-kvkk-btn"
+              onClick={() => setPublicLegalModalTab('kvkk')}
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors cursor-pointer"
+            >
+              KVKK Aydınlatma Metni
+            </button>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <button
+              type="button"
+              data-testid="auth-footer-terms-btn"
+              onClick={() => setPublicLegalModalTab('terms')}
+              className="hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors cursor-pointer"
+            >
+              Kullanım Koşulları
+            </button>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <button
+              type="button"
+              data-testid="auth-footer-imprint-btn"
+              onClick={() => setPublicLegalModalTab('imprint')}
+              className="font-semibold text-slate-600 dark:text-[#CBD5E1] hover:text-cyan-700 dark:hover:text-[#00E5FF] underline-offset-2 hover:underline transition-colors cursor-pointer"
+            >
+              Künye &amp; İletişim
+            </button>
+          </footer>
         </div>
       </div>
 
-      {/* In-App Scrollable KVKK Disclosure Modal (Sign Up Only) */}
-      {kvkkModalOpen && tab === 'signup' && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="signup-kvkk-modal-title"
-          data-testid="signup-kvkk-modal"
-          onClick={() => setKvkkModalOpen(false)}
-          className="fixed inset-0 z-[100] bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[420px] max-h-[85dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200/90 dark:border-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.55)] flex flex-col overflow-hidden animate-toast-enter pb-[env(safe-area-inset-bottom)]"
-          >
-            {/* Mobile drag handle */}
-            <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
-              <span className="w-10 h-1 rounded-full bg-slate-300 dark:bg-white/20" aria-hidden="true" />
-            </div>
+      {/* Sign-Up KVKK Disclosure Modal (Scroll-to-bottom confirmation) */}
+      <LegalHubModal
+        open={kvkkConfirmModalOpen && tab === 'signup'}
+        initialTab="kvkk"
+        requireScrollConfirm={true}
+        onClose={() => setKvkkConfirmModalOpen(false)}
+        onConfirmRead={() => {
+          setKvkkNoticeRead(true);
+          setNoticeConsentAccepted(true);
+          setError(null);
+        }}
+      />
 
-            {/* Header */}
-            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2.5 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-[#10B981]/14 border border-emerald-200 dark:border-[#10B981]/30 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-[#10B981]" strokeWidth={2.1} />
-                </div>
-                <h2
-                  id="signup-kvkk-modal-title"
-                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
-                >
-                  KVKK Aydınlatma Metni
-                </h2>
-              </div>
-              <button
-                type="button"
-                data-testid="signup-kvkk-close-btn"
-                onClick={() => setKvkkModalOpen(false)}
-                aria-label="Kapat"
-                className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/12 text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" strokeWidth={2.2} />
-              </button>
-            </div>
-
-            {/* Scrollable Legal Content */}
-            <div
-              data-testid="signup-kvkk-scroll-body"
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-3 text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed"
-            >
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  1. Veri Sorumlusu ve Kapsam
-                </h3>
-                <p>
-                  6698 sayılı Kişisel Verilerin Korunması Kanunu (&ldquo;KVKK&rdquo;) uyarınca,
-                  Karşılaş platformunda paylaştığın kişisel veriler yalnızca 18 yaş ve üzeri
-                  kullanıcılar için güvenli sosyalleşme deneyimi sunmak amacıyla işlenir.
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  2. İşlenen Veriler ve Veri Minimizasyonu
-                </h3>
-                <p>
-                  T.C. kimlik numarası, kimlik fotoğrafı veya biyometrik yüz verisi toplanmaz.
-                  Yalnızca e-posta adresin, ad/takma adın, 18+ doğrulaması için doğum tarihin,
-                  cinsiyet tercihin ve isteğe bağlı profil bilgilerin işlenir.
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  3. Aktif Oturum Konumu ve 10 Dakikalık Sohbet İmhası
-                </h3>
-                <p>
-                  Konum bilgin yalnızca Radar görünürlüğünü açık tuttuğun süre boyunca yakın
-                  çevre eşleştirme amacıyla işlenir, harita üzerinde tam konumun gösterilmez ve
-                  görünürlüğü kapattığında sıfırlanır. Sohbet içerikleri 10 dakika sonunda
-                  otomatik olarak silinir.
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  4. Saklama, Güvenlik ve 5651 Yükümlülükleri
-                </h3>
-                <p>
-                  Verilerin şifreli AB (Frankfurt) altyapısında korunur. 5651 sayılı Kanun gereği
-                  zorunlu teknik erişim/trafik kayıtları (mesaj içeriği hariç) yasal süresi
-                  boyunca izole ortamda muhafaza edilir.
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  5. KVKK Madde 11 Kapsamındaki Hakların
-                </h3>
-                <p>
-                  Verilerine erişim, düzeltme, hesabını dondurma veya kalıcı olarak silme
-                  haklarını uygulama içindeki Ayarlar ekranından veya{' '}
-                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{SUPPORT_EMAIL}</strong>{' '}
-                  adresinden her zaman kullanabilirsin.
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-2">
-                <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  6. Resmi Yasal Metin ve Hukuk Merkezi
-                </h3>
-                <p>
-                  KVKK Aydınlatma Metni, Kullanım Koşulları ve Gizlilik Politikası metinlerinin
-                  güncel tam sürümüne Karşılaş hukuk adresinden ulaşabilirsin:
-                </p>
-                <div className="rounded-xl bg-white dark:bg-[#070913] border border-slate-200/80 dark:border-white/10 px-3 py-2 flex items-center justify-between gap-2">
-                  <span
-                    data-testid="signup-kvkk-legal-link"
-                    className="text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF] truncate select-all"
-                  >
-                    {LEGAL_HUB_URLS.kvkk}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="signup-kvkk-copy-legal-btn"
-                    onClick={async () => {
-                      await copyTextToClipboard(LEGAL_HUB_URLS.kvkk);
-                      setCopiedLegalLink(true);
-                    }}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-700 dark:text-[#F8FAFC] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                  >
-                    {copiedLegalLink ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-500" strokeWidth={2.4} />
-                        <span>Kopyalandı</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" strokeWidth={2.1} />
-                        <span>Kopyala</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Sticky Footer Actions */}
-            <div className="px-4 py-3 border-t border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0D101D] flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setKvkkModalOpen(false)}
-                className="min-h-[46px] px-4 rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer shrink-0"
-              >
-                Kapat
-              </button>
-              <button
-                type="button"
-                data-testid="signup-kvkk-accept-btn"
-                onClick={() => {
-                  setKvkkAccepted(true);
-                  setError(null);
-                  setKvkkModalOpen(false);
-                }}
-                className="flex-1 min-h-[46px] px-4 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-              >
-                <Check className="w-4 h-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
-                <span>Kabul Ediyorum</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Public Legal / Terms / Privacy / 5651 Künye Modal */}
+      <LegalHubModal
+        open={publicLegalModalTab !== null}
+        initialTab={publicLegalModalTab ?? 'kvkk'}
+        requireScrollConfirm={false}
+        onClose={() => setPublicLegalModalTab(null)}
+      />
     </div>
   );
 }

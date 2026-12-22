@@ -11,6 +11,11 @@
  */
 
 import type { Gender } from '../types/radar';
+import {
+  LEGAL_EMAIL,
+  LEGAL_HUB_BASE_URL as CENTRAL_LEGAL_HUB_BASE_URL,
+  LEGAL_HUB_URLS as CENTRAL_LEGAL_HUB_URLS,
+} from '../constants/legal';
 
 export interface AbstractAvatarOption {
   id: string;
@@ -37,18 +42,12 @@ export const SELECTIVE_VISIBILITY_STORAGE_KEY = 'karsilas_selective_visibility_v
 
 export const DEFAULT_BETA_INVITE_CODE = 'KARSILAS2026';
 
-export const OFFICIAL_WEB_URL = 'https://karsilas.vercel.app';
-export const SUPPORT_EMAIL = 'karsilasapp@gmail.com';
+export const OFFICIAL_WEB_URL = CENTRAL_LEGAL_HUB_BASE_URL;
+export const SUPPORT_EMAIL = LEGAL_EMAIL;
 
-export const LEGAL_HUB_BASE_URL = OFFICIAL_WEB_URL;
+export const LEGAL_HUB_BASE_URL = CENTRAL_LEGAL_HUB_BASE_URL;
 
-export const LEGAL_HUB_URLS = {
-  base: LEGAL_HUB_BASE_URL,
-  kvkk: `${LEGAL_HUB_BASE_URL}/#kvkk`,
-  privacy5651: `${LEGAL_HUB_BASE_URL}/#gizlilik`,
-  terms: `${LEGAL_HUB_BASE_URL}/#kosullar`,
-  imprint: `${LEGAL_HUB_BASE_URL}/#kunye`,
-} as const;
+export const LEGAL_HUB_URLS = CENTRAL_LEGAL_HUB_URLS;
 
 export const OFFICIAL_SOCIAL_LINKS = [
   {

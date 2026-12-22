@@ -39,6 +39,13 @@ import {
   type FeedbackRecord,
   type FeedbackTopicId,
 } from '../services/complianceService';
+import {
+  CHAT_RETENTION_DAYS,
+  CURRENT_KVKK_VERSION,
+  KUNYE_FIELDS,
+  KVKK_SECTIONS,
+  KVKK_VERSION_BADGE,
+} from '../constants/legal';
 import { playNotificationChime } from '../services/notificationSoundService';
 import { translateAuthError } from '../utils/authErrors';
 import { SafetyPillarsCard } from './TrustGuardModals';
@@ -63,7 +70,7 @@ export {
   type ProfileSettingsModalId,
 };
 
-type LegalHubTab = 'policy5651' | 'imprint';
+type LegalHubTab = 'kvkk' | 'policy5651' | 'imprint';
 
 interface ProfileSettingsModalsProps {
   activeModal: ProfileSettingsModalId;
@@ -876,14 +883,15 @@ export function ProfileSettingsModals({
 
           {activeModal === 'privacy' && (
             <div className="space-y-3.5">
-              {/* 2 Clean Legal Tabs (KVKK lives exclusively on Sign Up) */}
+              {/* 3 Clean Legal Tabs: KVKK v1.1, 5651 & Güvenlik, Künye & İletişim */}
               <div
                 role="tablist"
                 aria-label="Yasal bilgi sekmeleri"
-                className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
+                className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-[#070913] border border-slate-200/80 dark:border-white/10"
               >
                 {(
                   [
+                    { id: 'kvkk', label: `KVKK (${CURRENT_KVKK_VERSION})` },
                     { id: 'policy5651', label: '5651 & Güvenlik' },
                     { id: 'imprint', label: 'Künye & İletişim' },
                   ] as const
@@ -897,7 +905,7 @@ export function ProfileSettingsModals({
                       aria-selected={active}
                       data-testid={`legal-tab-${tab.id}`}
                       onClick={() => setLegalTab(tab.id)}
-                      className={`min-h-[34px] px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none transform-gpu ${
+                      className={`min-h-[34px] px-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-none transform-gpu truncate ${
                         active
                           ? 'bg-neon-gradient text-white'
                           : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]'
@@ -909,6 +917,63 @@ export function ProfileSettingsModals({
                 })}
               </div>
 
+              {legalTab === 'kvkk' && (
+                <div data-testid="legal-kvkk-content" className="space-y-2.5 text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                      KVKK Aydınlatma Metni
+                    </span>
+                    <span className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
+                      {KVKK_VERSION_BADGE}
+                    </span>
+                  </div>
+                  {KVKK_SECTIONS.map((section) => (
+                    <div
+                      key={section.id}
+                      className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3 space-y-1.5"
+                    >
+                      <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                        {section.heading}
+                      </h3>
+                      {section.hasLegalHubLink ? (
+                        <p>
+                          Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası ve Künye
+                          bilgilerinin güncel sürümüne her zaman{' '}
+                          <a
+                            href={LEGAL_HUB_URLS.kvkk}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-cyan-700 dark:text-[#00E5FF] underline underline-offset-2 break-all"
+                          >
+                            {LEGAL_HUB_URLS.kvkk}
+                          </a>{' '}
+                          adresinden ulaşabilirsin.
+                        </p>
+                      ) : (
+                        <p>{section.body}</p>
+                      )}
+                      {section.bullets && section.bullets.length > 0 && (
+                        <ul className="space-y-1 pt-0.5">
+                          {section.bullets.map((bullet) => (
+                            <li key={bullet.label} className="flex items-start gap-1.5">
+                              <span className="text-cyan-600 dark:text-[#00E5FF] font-bold shrink-0" aria-hidden="true">
+                                •
+                              </span>
+                              <span>
+                                <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                                  {bullet.label}
+                                </strong>{' '}
+                                {bullet.text}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {legalTab === 'policy5651' && (
                 <div data-testid="legal-5651-content" className="space-y-2.5">
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 flex items-start gap-3">
@@ -917,14 +982,16 @@ export function ProfileSettingsModals({
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        10 dk Sohbet Silme vs. 2 Yıllık İzole 5651 Trafik Logları
+                        Sohbet Kapanışı ve {CHAT_RETENTION_DAYS} Günlük Saklama Politikası
                       </h3>
                       <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Sohbet mesaj içerikleri 10 dakika sonunda otomatik silinir. Buna karşılık
-                        5651 sayılı Kanun ve 7590 sayılı düzenlemeler gereği zorunlu olan teknik
-                        trafik kayıtları (IP adresi, kaynak/hedef port, zaman damgası ve SHA-256
-                        hash bütünlüğü — mesaj içeriği hariç) izole güvenlik ortamında{' '}
-                        <strong className="text-slate-900 dark:text-[#F8FAFC]">2 yıl</strong> boyunca saklanır.
+                        Aktif sohbetler süre bitiminde (varsayılan 10 dakika; karşılıklı uzatmada ek
+                        süre sonunda) yazışmaya kapanır. Kapanan sohbetlere ait mesajlar,
+                        şikayet/güvenlik incelemesine konu olan kayıtlar hariç olmak üzere{' '}
+                        <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                          {CHAT_RETENTION_DAYS} gün
+                        </strong>{' '}
+                        içinde sistemden silinir veya anonimleştirilir.
                       </p>
                     </div>
                   </div>
@@ -947,6 +1014,16 @@ export function ProfileSettingsModals({
                   </div>
 
                   <div className="space-y-2 pt-0.5">
+                    <a
+                      href={LEGAL_HUB_URLS.kvkk}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="legal-ext-kvkk"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 dark:bg-[#10B981]/10 dark:hover:bg-[#10B981]/18 dark:border-[#10B981]/30 text-xs font-semibold dark:text-[#34D399] flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span>KVKK Aydınlatma Metni ({CURRENT_KVKK_VERSION})</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                    </a>
                     <a
                       href={LEGAL_HUB_URLS.privacy5651}
                       target="_blank"
@@ -976,21 +1053,28 @@ export function ProfileSettingsModals({
                   <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.09] p-3.5 space-y-2.5 text-[11px] text-slate-600 dark:text-[#CBD5E1]">
                     <div className="flex items-center gap-2 text-slate-900 dark:text-[#F8FAFC] font-bold text-xs mb-1">
                       <Building2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" />
-                      <span>Künye ve İletişim</span>
+                      <span>Künye &amp; İletişim</span>
                     </div>
-                    {[
-                      ['Platform', 'Karşılaş'],
-                      ['Web', OFFICIAL_WEB_URL],
-                      ['İletişim & Destek', SUPPORT_EMAIL],
-                      ['Acil Kaldırma Süresi', 'Usule uygun ihbarlarda en geç 2–4 saat'],
-                      ['Yaş Sınırı', 'Yalnızca 18 yaş ve üzeri'],
-                    ].map(([label, val]) => (
+                    {KUNYE_FIELDS.map((item) => (
                       <div
-                        key={label}
-                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 py-1.5 border-b border-slate-200/75 dark:border-white/[0.06] last:border-b-0"
+                        key={item.label}
+                        className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-0.5 py-1.5 border-b border-slate-200/75 dark:border-white/[0.06] last:border-b-0"
                       >
-                        <span className="text-slate-500 dark:text-[#94A3B8]">{label}</span>
-                        <span className="font-semibold text-slate-900 dark:text-[#F8FAFC] sm:text-right">{val}</span>
+                        <span className="text-slate-500 dark:text-[#94A3B8] shrink-0">
+                          {item.label}
+                        </span>
+                        {item.href ? (
+                          <a
+                            href={item.href}
+                            className="font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline sm:text-right break-all"
+                          >
+                            {item.value}
+                          </a>
+                        ) : (
+                          <span className="font-semibold text-slate-900 dark:text-[#F8FAFC] sm:text-right">
+                            {item.value}
+                          </span>
+                        )}
                       </div>
                     ))}
                   </div>

@@ -1,0 +1,776 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Çocuk Güvenliği Standartları (CSAE / CSAM) — Karşılaş</title>
+    <meta
+      name="description"
+      content="Karşılaş Çocuk Güvenliği Standartları: CSAE ve CSAM'a karşı mutlak sıfır tolerans, kesin 18+ yaş politikası, kritik öncelikli şikayet incelemesi, BTK/Emniyet/NCMEC bildirim taahhüdü ve Çocuk Güvenliği İletişim Noktası."
+    />
+    <link rel="canonical" href="https://karsilas.vercel.app/cocuk-guvenligi.html" />
+    <meta name="theme-color" content="#0b0d17" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      :root {
+        --bg: #0b0d17;
+        --card: #14182b;
+        --card-soft: #101426;
+        --border: rgba(255, 255, 255, 0.09);
+        --border-accent: rgba(0, 229, 255, 0.28);
+        --text: #e8ecf7;
+        --muted: #a5b0cc;
+        --cyan: #00e5ff;
+        --pink: #ec4899;
+        --rose: #fb7185;
+        --emerald: #34d399;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background-color: var(--bg);
+        color-scheme: dark;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.08), transparent 36%),
+          radial-gradient(circle at 88% 12%, rgba(236, 72, 153, 0.07), transparent 38%);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        font-size: 15.5px;
+        line-height: 1.74;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      a {
+        color: var(--cyan);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Sticky Top Navigation */
+      .top-nav {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: rgba(11, 13, 23, 0.9);
+        -webkit-backdrop-filter: saturate(170%) blur(14px);
+        backdrop-filter: saturate(170%) blur(14px);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .top-nav-inner {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 12px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 14px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+        text-decoration: none;
+        order: 1;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand img {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        display: block;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        order: 2;
+      }
+
+      .nav-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 11px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+        border: 1px solid transparent;
+        transition:
+          color 0.16s ease,
+          background-color 0.16s ease,
+          border-color 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .nav-link:hover {
+        color: #ffffff;
+        background: rgba(255, 255, 255, 0.06);
+        text-decoration: none;
+      }
+
+      .nav-link[aria-current='page'] {
+        color: #ffffff;
+        background: rgba(0, 229, 255, 0.12);
+        border-color: rgba(0, 229, 255, 0.35);
+      }
+
+      .nav-cta {
+        display: inline-flex;
+        align-items: center;
+        padding: 7px 14px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #ffffff;
+        background: linear-gradient(90deg, #0284c7 0%, #7c3aed 52%, #ec4899 100%);
+        box-shadow: 0 4px 16px rgba(0, 229, 255, 0.22);
+        white-space: nowrap;
+        transition: filter 0.16s ease;
+        order: 3;
+      }
+
+      .nav-cta:hover {
+        filter: brightness(1.1);
+        text-decoration: none;
+      }
+
+      /* Main Layout */
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 28px 18px 64px;
+      }
+
+      .hero-card {
+        position: relative;
+        overflow: hidden;
+        background: var(--card);
+        border: 1px solid rgba(251, 113, 133, 0.38);
+        border-radius: 20px;
+        padding: 28px 24px;
+        margin-bottom: 22px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+      }
+
+      .hero-card::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 3px;
+        background: linear-gradient(90deg, var(--rose), #ec4899, var(--cyan));
+      }
+
+      .eyebrow {
+        display: inline-block;
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--rose);
+        margin-bottom: 8px;
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-size: clamp(24px, 4vw, 32px);
+        line-height: 1.24;
+        letter-spacing: -0.02em;
+        color: #ffffff;
+      }
+
+      .lead {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+      }
+
+      .meta-item {
+        background: var(--card-soft);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 10px 13px;
+      }
+
+      .meta-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-bottom: 2px;
+      }
+
+      .meta-value {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #ffffff;
+        word-break: break-word;
+      }
+
+      /* Table of Contents */
+      .toc-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 20px 22px;
+        margin-bottom: 22px;
+      }
+
+      .toc-title {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #ffffff;
+      }
+
+      .toc-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 8px 16px;
+      }
+
+      .toc-list a {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 10px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease;
+      }
+
+      .toc-list a:hover {
+        background: rgba(0, 229, 255, 0.08);
+        border-color: rgba(0, 229, 255, 0.3);
+        text-decoration: none;
+      }
+
+      .toc-num {
+        color: var(--cyan);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+
+      /* Content Sections */
+      section.legal-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 24px 24px;
+        margin-bottom: 18px;
+        scroll-margin-top: 96px;
+      }
+
+      section.legal-card.critical-card {
+        border-color: rgba(251, 113, 133, 0.42);
+        box-shadow: 0 12px 34px rgba(251, 113, 133, 0.08);
+      }
+
+      h2 {
+        margin: 0 0 14px;
+        font-size: 20px;
+        line-height: 1.32;
+        color: #ffffff;
+        letter-spacing: -0.015em;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      h3 {
+        margin: 20px 0 8px;
+        font-size: 16px;
+        line-height: 1.38;
+        color: #f3f6ff;
+      }
+
+      p {
+        margin: 0 0 12px;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      ul,
+      ol {
+        margin: 8px 0 14px;
+        padding-left: 22px;
+      }
+
+      li {
+        margin-bottom: 7px;
+      }
+
+      li:last-child {
+        margin-bottom: 0;
+      }
+
+      strong {
+        color: #ffffff;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: rgba(251, 113, 133, 0.14);
+        border: 1px solid rgba(251, 113, 133, 0.35);
+        color: #fecdd3;
+      }
+
+      /* Callouts */
+      .callout {
+        border-radius: 14px;
+        padding: 15px 17px;
+        margin: 14px 0;
+        border: 1px solid var(--border);
+        background: var(--card-soft);
+      }
+
+      .callout-danger {
+        border-color: rgba(251, 113, 133, 0.45);
+        background: rgba(244, 63, 94, 0.09);
+      }
+
+      .callout-cyan {
+        border-color: rgba(0, 229, 255, 0.32);
+        background: rgba(0, 229, 255, 0.07);
+      }
+
+      .callout-emerald {
+        border-color: rgba(52, 211, 153, 0.34);
+        background: rgba(16, 185, 129, 0.08);
+      }
+
+      .callout-title {
+        display: block;
+        font-size: 14px;
+        font-weight: 700;
+        color: #ffffff;
+        margin-bottom: 6px;
+      }
+
+      footer {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 20px 18px 44px;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+      }
+
+      @media (max-width: 640px) {
+        .top-nav-inner {
+          padding: 10px 14px;
+          gap: 8px 10px;
+        }
+
+        .nav-cta {
+          order: 2;
+          padding: 6px 12px;
+          font-size: 12.5px;
+        }
+
+        .nav-links {
+          order: 3;
+          width: 100%;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .nav-link {
+          padding: 5px 9px;
+          font-size: 12px;
+        }
+
+        .meta-grid {
+          grid-template-columns: 1fr;
+        }
+
+        main {
+          padding: 18px 14px 48px;
+        }
+
+        .hero-card,
+        section.legal-card,
+        .toc-card {
+          padding: 20px 16px;
+          border-radius: 16px;
+        }
+
+        section.legal-card {
+          scroll-margin-top: 118px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a href="/" class="brand" aria-label="Karşılaş ana sayfasına dön">
+          <img src="/logo.png" alt="Karşılaş logosu" width="32" height="32" />
+          <span>Karşılaş</span>
+        </a>
+        <nav class="nav-links" aria-label="Yasal sayfalar menüsü">
+          <a href="/gizlilik.html" class="nav-link">Gizlilik Politikası</a>
+          <a href="/kosullar.html" class="nav-link">Kullanım Koşulları</a>
+          <a href="/kvkk.html" class="nav-link">KVKK</a>
+          <a href="/cocuk-guvenligi.html" class="nav-link" aria-current="page">Çocuk Güvenliği</a>
+        </nav>
+        <a href="/" class="nav-cta">Uygulamaya Dön</a>
+      </div>
+    </header>
+
+    <main>
+      <article>
+        <div class="hero-card">
+          <span class="eyebrow"><span lang="en">Google Play Child Safety Standards</span> Uyumlu Politika</span>
+          <h1>Çocuk Güvenliği Standartları (CSAE / CSAM)</h1>
+          <p class="lead">
+            Karşılaş Uygulama Yönetimi, çocukların cinsel istismarı ve sömürüsüne (CSAE — Child
+            Sexual Abuse and Exploitation) ve çocuk cinsel istismarı materyallerine (CSAM — Child
+            Sexual Abuse Material) karşı mutlak sıfır tolerans uygular. Bu sayfa; 18+ yaş sınırımızı,
+            uygulama içi acil bildirim ve moderasyon süreçlerimizi, yetkili makamlara (BTK, Emniyet
+            Siber Suçlarla Mücadele ve NCMEC) raporlama taahhüdümüzü ve Çocuk Güvenliği İletişim
+            Noktamızı açıklar.
+          </p>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <span class="meta-label">Platform Yönetimi</span>
+              <span class="meta-value">Karşılaş Uygulama Yönetimi</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label" lang="en">Child Safety Point of Contact</span>
+              <span class="meta-value">
+                <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a>
+              </span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Platform Adresi</span>
+              <span class="meta-value">https://karsilas.vercel.app</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Son Güncelleme</span>
+              <span class="meta-value">22.12.2026</span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="toc-card" aria-label="İçindekiler">
+          <h2 class="toc-title" style="border: none; padding: 0; font-size: 15px">İçindekiler</h2>
+          <ol class="toc-list">
+            <li>
+              <a href="#sifir-tolerans"
+                ><span class="toc-num">1.</span><span>CSAE ve CSAM'a Mutlak Sıfır Tolerans</span></a
+              >
+            </li>
+            <li>
+              <a href="#yas-dogrulama"
+                ><span class="toc-num">2.</span><span>Kesin 18+ Yaş Politikası ve Doğrulama</span></a
+              >
+            </li>
+            <li>
+              <a href="#sikayet-ve-oncelik"
+                ><span class="toc-num">3.</span><span>Uygulama İçi Şikayet ve Kritik Öncelik</span></a
+              >
+            </li>
+            <li>
+              <a href="#mudahale-ve-bildirim"
+                ><span class="toc-num">4.</span><span>İçerik Kaldırma, Delil Koruma ve Resmi Bildirim</span></a
+              >
+            </li>
+            <li>
+              <a href="#onleyici-tedbirler"
+                ><span class="toc-num">5.</span><span>Güvenlik Tasarımı ve Önleyici Tedbirler</span></a
+              >
+            </li>
+            <li>
+              <a href="#iletisim-noktasi"
+                ><span class="toc-num">6.</span><span>Özel Çocuk Güvenliği İletişim Noktası</span></a
+              >
+            </li>
+          </ol>
+        </nav>
+
+        <section id="sifir-tolerans" class="legal-card critical-card">
+          <h2>1. Çocukların Cinsel İstismarı ve Sömürüsüne (CSAE / CSAM) Mutlak Sıfır Tolerans</h2>
+          <div class="callout callout-danger">
+            <span class="callout-title">Kesin Yasak ve Sıfır Tolerans İlkesi</span>
+            <p>
+              Karşılaş'ta <strong>çocukların cinsel istismarı ve sömürüsü (CSAE — Child Sexual
+              Abuse and Exploitation)</strong> ile <strong>çocuk cinsel istismarı materyali (CSAM —
+              Child Sexual Abuse Material)</strong> kapsamındaki her türlü içerik, davranış, ima,
+              bağlantı paylaşımı veya teşebbüs kesinlikle yasaktır ve istisnasız olarak
+              <strong>mutlak sıfır tolerans</strong> politikasına tabidir.
+            </p>
+          </div>
+          <p>
+            Bu kapsamda aşağıda sayılanlar dahil olmak üzere reşit olmayan bireylere (18 yaş altı)
+            zarar verebilecek hiçbir eyleme izin verilmez:
+          </p>
+          <ul>
+            <li>
+              Reşit olmayan bireyleri tasvir eden veya ima eden her türlü cinsel içerikli fotoğraf,
+              görsel, metin veya dijital materyalin (CSAM) yüklenmesi, paylaşılması, talep edilmesi
+              ya da dağıtımına aracılık edilmesi;
+            </li>
+            <li>
+              18 yaşından küçük bireylerle cinsel amaçlı iletişim kurulması, kandırma/yönlendirme
+              (grooming), cinsel içerikli şantaj (sextortion) veya istismar teşebbüsü (CSAE);
+            </li>
+            <li>
+              Çocuklara yönelik istismarı öven, normalleştiren, teşvik eden veya harici platformlara
+              yönlendiren herhangi bir profil metni, durum notu veya mesaj paylaşımı;
+            </li>
+            <li>
+              18 yaş altı bireylerin fotoğraflarının profil görseli olarak izinsiz veya yanıltıcı
+              biçimde kullanılması.
+            </li>
+          </ul>
+        </section>
+
+        <section id="yas-dogrulama" class="legal-card">
+          <h2>2. Kesin 18+ Yaş Politikası, Kayıt ve Veritabanı Yaş Doğrulaması</h2>
+          <p>
+            Karşılaş <strong>münhasıran 18 yaşını eksiksiz doldurmuş yetişkinlere</strong> yönelik
+            bir sosyal etkileşim platformudur. 18 yaşından küçük bireylerin platforma kayıt olması,
+            profil oluşturması veya herhangi bir özellikten yararlanması kesinlikle yasaktır.
+          </p>
+          <ul>
+            <li>
+              <strong>Kayıt Sırasında Zorunlu Yaş Kontrolü:</strong> Hesap oluşturma ve profil
+              tamamlama sürecinde her kullanıcıdan doğum tarihini beyan etmesi ve 18 yaşından büyük
+              olduğunu açıkça onaylaması zorunlu tutulur.
+            </li>
+            <li>
+              <strong>Veritabanı Düzeyinde Doğrulama:</strong> Yaş sınırı yalnızca kullanıcı
+              arayüzünde değil, doğrudan sunucu ve veritabanı kısıtlamalarıyla da teknik olarak
+              doğrulanır; 18 yaşından küçük doğum tarihiyle profil kaydı veya güncellemesi sistem
+              tarafından reddedilir.
+            </li>
+            <li>
+              <strong>Reşit Olmayan Hesap Şüphesi Hâlinde Derhal Müdahale:</strong> Yanıltıcı doğum
+              tarihi beyanıyla sisteme girdiği fark edilen veya diğer kullanıcılarca 18 yaş altı
+              olduğu bildirilen tüm hesaplar inceleme beklenmeksizin askıya alınır, doğrulama
+              sonucunda kalıcı olarak kapatılır ve ilişkili kişisel veriler yasal saklama/bildirim
+              yükümlülükleri saklı kalmak üzere silinir.
+            </li>
+          </ul>
+        </section>
+
+        <section id="sikayet-ve-oncelik" class="legal-card">
+          <h2>3. Uygulama İçi "Şikayet Et" Mekanizması ve Kritik (<code>critical</code>) Öncelikli İnceleme</h2>
+          <p>
+            Topluluğumuzun her üyesi, şüpheli veya zararlı davranışları saniyeler içinde bildirebilecek
+            erişilebilir güvenlik araçlarına sahiptir:
+          </p>
+          <ul>
+            <li>
+              <strong>Her Ekranda "Şikayet Et" ve "Engelle":</strong> Kullanıcılar; keşif kartları,
+              karşılaşma istekleri ve sohbet odası içinden diledikleri an <strong>"Şikayet Et"</strong>,
+              <strong>"Uygunsuz Fotoğraf Bildir"</strong> veya <strong>"Engelle"</strong>
+              seçeneklerini kullanabilir. Engelleme işlemi anında geçerli olur ve tüm iletişimi
+              keser.
+            </li>
+            <li>
+              <strong>Otomatik Kritik (<code>critical</code>) Önceliklendirme:</strong> Çocuk
+              güvenliği, 18 yaş altı kullanıcı şüphesi veya CSAE/CSAM kategorisiyle iletilen her
+              şikayet, moderasyon kuyruğumuzda otomatik olarak <strong>kritik (<code>critical</code>)
+              öncelik</strong> etiketiyle en üst sıraya alınır.
+            </li>
+            <li>
+              <strong>İnceleme Süresi Taahhüdü:</strong> Platforma iletilen tüm topluluk şikayetleri
+              <strong>en geç 24 saat içinde</strong> incelenir; <code>critical</code> öncelikli
+              çocuk güvenliği ve CSAE/CSAM bildirimleri ise <strong>derhal (aciliyet sırasıyla,
+              gecikmeksizin)</strong> yetkili inceleme ekibimiz tarafından değerlendirilir.
+            </li>
+          </ul>
+        </section>
+
+        <section id="mudahale-ve-bildirim" class="legal-card critical-card">
+          <h2>4. Tespit Hâlinde Derhal Kaldırma, Delil Koruma ve Resmi Makamlara Bildirim Taahhüdü</h2>
+          <p>
+            Çocuk güvenliğini tehdit eden veya CSAE/CSAM şüphesi barındıran bir içerik ya da hesap
+            tespit edildiğinde Karşılaş Uygulama Yönetimi aşağıdaki 4 aşamalı acil müdahale
+            protokolünü eksiksiz olarak uygular:
+          </p>
+          <ol>
+            <li>
+              <strong>Derhal İçerik Kaldırma:</strong> İhlal içeren tüm profil fotoğrafları, metinler
+              ve mesajlar tespit edildiği anda sistemden kaldırılır ve tüm kullanıcıların erişimine
+              kapatılır.
+            </li>
+            <li>
+              <strong>Kalıcı Hesap Yasaklama:</strong> İhlali gerçekleştiren kullanıcının hesabı
+              derhal ve kalıcı olarak yasaklanır; ilgili hesap bilgileri ve teknik tanımlayıcılarla
+              yeniden kayıt girişimleri engellenir.
+            </li>
+            <li>
+              <strong>Güvenli Delil Koruma:</strong> Adli soruşturma ve kovuşturmalara destek olmak
+              amacıyla, ilgili hesaba, zaman damgalarına, mesaj/şikayet kayıtlarına ve teknik
+              erişim bilgilerine ilişkin zorunlu deliller hukuka uygun ve erişimi kısıtlı güvenlik
+              ortamında muhafaza edilir.
+            </li>
+            <li>
+              <strong>Yetkili Ulusal ve Uluslararası Makamlara Bildirim Taahhüdü:</strong> Tespit
+              edilen tüm CSAE/CSAM vakaları ve reşit olmayanlara yönelik suç şüphesi taşıyan
+              girişimler gecikmeksizin aşağıdaki yetkili mercilere raporlanır:
+              <ul>
+                <li>
+                  <strong>Bilgi Teknolojileri ve İletişim Kurumu (BTK)</strong> — İnternet Bilgi
+                  İhbar Merkezi;
+                </li>
+                <li>
+                  <strong>Emniyet Genel Müdürlüğü Siber Suçlarla Mücadele Daire Başkanlığı</strong> ve
+                  yetkili Cumhuriyet Başsavcılıkları;
+                </li>
+                <li>
+                  <strong>NCMEC (National Center for Missing &amp; Exploited Children)</strong> —
+                  Uluslararası çocuk istismarı bildirim mekanizması (CyberTipline) ve yürürlükteki
+                  uluslararası iş birliği kanalları.
+                </li>
+              </ul>
+            </li>
+          </ol>
+        </section>
+
+        <section id="onleyici-tedbirler" class="legal-card">
+          <h2>5. Çocuk Güvenliğini Destekleyen Platform Tasarımı ve Önleyici Tedbirler</h2>
+          <p>
+            Karşılaş, kötüye kullanımı en baştan zorlaştıran ve kullanıcı mahremiyetini koruyan
+            mimari önlemlerle geliştirilmiştir:
+          </p>
+          <ul>
+            <li>
+              <strong>Kesin Konum Gizliliği:</strong> Haritada nokta atışı konum paylaşımı yoktur;
+              konum verisi yalnızca görünürlük açıkken ~111 metre düzeyine yuvarlanarak işlenir ve
+              mahalle/sokak bilgisi ifşa edilmez.
+            </li>
+            <li>
+              <strong>Gerçek Profil Fotoğrafı ve Hız Sınırları:</strong> Karşılaşma isteği
+              gönderebilmek için gerçek fotoğraf zorunluluğu, istek/mesaj hız sınırları (rate-limit)
+              ve Cloudflare Turnstile bot koruması uygulanır.
+            </li>
+            <li>
+              <strong>Süreli Sohbet ve Anında Kontrol:</strong> 10 dakikalık süreli sohbet yapısı ve
+              her ekranda erişilebilen tek dokunuşla engelleme/şikayet kontrolleri, istenmeyen veya
+              zararlı etkileşimlerin anında kesilmesini sağlar.
+            </li>
+          </ul>
+          <p>
+            Genel topluluk güvenliği ve moderasyon ilkelerimiz için
+            <a href="/kosullar.html#topluluk-kurallari">Kullanım Koşulları — Topluluk Kuralları</a>
+            ve <a href="/gizlilik.html">Gizlilik Politikası</a> sayfalarımızı da inceleyebilirsiniz.
+          </p>
+        </section>
+
+        <section id="iletisim-noktasi" class="legal-card">
+          <h2>6. Özel Çocuk Güvenliği İletişim Noktası (Child Safety Point of Contact)</h2>
+          <p>
+            Çocuk güvenliği, 18 yaş altı hesap şüphesi veya CSAE/CSAM kapsamındaki her türlü acil
+            bildirim, kolluk/kurum yazışması ve soru için doğrudan özel iletişim noktamıza
+            ulaşabilirsiniz:
+          </p>
+
+          <div class="callout callout-cyan">
+            <span class="callout-title">Çocuk Güvenliği İletişim Noktası (Child Safety Point of Contact)</span>
+            <p>
+              <strong>Sorumlu Birim:</strong> Karşılaş Uygulama Yönetimi — Çocuk Güvenliği Ekibi<br />
+              <strong>Öncelikli E-posta:</strong>
+              <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a><br />
+              <strong>Önerilen Konu Satırı:</strong> "Çocuk Güvenliği / CSAE Acil Bildirim"<br />
+              <strong>Platform:</strong> <a href="https://karsilas.vercel.app">https://karsilas.vercel.app</a><br />
+              <strong>Son Güncelleme:</strong> 22.12.2026
+            </p>
+          </div>
+
+          <div class="callout callout-emerald">
+            <span class="callout-title">Acil Tehlike Hâlinde Resmi Başvuru Hatları</span>
+            <p>
+              Bir çocuğun veya bireyin acil fiziksel tehlike altında olduğunu düşünüyorsanız lütfen
+              vakit kaybetmeden yerel acil yardım ve kolluk birimleriyle iletişime geçin:
+              Türkiye'de <strong>112 Acil Çağrı Merkezi</strong>, <strong>Alo 183 Sosyal Destek
+              Hattı</strong>, <strong>BTK İnternet Bilgi İhbar Merkezi (ihbarweb.org.tr)</strong> ve
+              <strong>Emniyet Genel Müdürlüğü Siber Suçlarla Mücadele</strong> birimleri 7/24
+              hizmet vermektedir.
+            </p>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer>
+      <span>© 2026 Karşılaş Uygulama Yönetimi · Son güncelleme: 22.12.2026</span>
+      <div class="footer-links">
+        <a href="/gizlilik.html">Gizlilik Politikası</a>
+        <a href="/kosullar.html">Kullanım Koşulları</a>
+        <a href="/kvkk.html">KVKK</a>
+        <a href="/cocuk-guvenligi.html">Çocuk Güvenliği</a>
+        <a href="/">Uygulamaya Dön</a>
+      </div>
+    </footer>
+  </body>
+</html>

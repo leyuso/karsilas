@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>KVKK Aydınlatma Metni ve 5651 Künye — Karşılaş</title>
+    <meta
+      name="description"
+      content="Karşılaş 6698 Sayılı Kişisel Verilerin Korunması Kanunu (KVKK) Aydınlatma Metni, 5651 Sayılı Kanun künyesi, hukuki sebepler, saklama süreleri ve Madde 11 başvuru hakları."
+    />
+    <link rel="canonical" href="https://karsilas.vercel.app/kvkk.html" />
+    <meta name="theme-color" content="#0b0d17" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      :root {
+        --bg: #0b0d17;
+        --card: #14182b;
+        --card-soft: #101426;
+        --border: rgba(255, 255, 255, 0.09);
+        --border-accent: rgba(0, 229, 255, 0.28);
+        --text: #e8ecf7;
+        --muted: #a5b0cc;
+        --cyan: #00e5ff;
+        --pink: #ec4899;
+        --emerald: #34d399;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background-color: var(--bg);
+        color-scheme: dark;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.08), transparent 36%),
+          radial-gradient(circle at 88% 12%, rgba(236, 72, 153, 0.07), transparent 38%);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        font-size: 15.5px;
+        line-height: 1.74;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      a {
+        color: var(--cyan);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Sticky Top Navigation */
+      .top-nav {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: rgba(11, 13, 23, 0.9);
+        -webkit-backdrop-filter: saturate(170%) blur(14px);
+        backdrop-filter: saturate(170%) blur(14px);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .top-nav-inner {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 12px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 14px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+        text-decoration: none;
+        order: 1;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand img {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        display: block;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        order: 2;
+      }
+
+      .nav-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 11px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+        border: 1px solid transparent;
+        transition:
+          color 0.16s ease,
+          background-color 0.16s ease,
+          border-color 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .nav-link:hover {
+        color: #ffffff;
+        background: rgba(255, 255, 255, 0.06);
+        text-decoration: none;
+      }
+
+      .nav-link[aria-current='page'] {
+        color: #ffffff;
+        background: rgba(0, 229, 255, 0.12);
+        border-color: rgba(0, 229, 255, 0.35);
+      }
+
+      .nav-cta {
+        display: inline-flex;
+        align-items: center;
+        padding: 7px 14px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #ffffff;
+        background: linear-gradient(90deg, #0284c7 0%, #7c3aed 52%, #ec4899 100%);
+        box-shadow: 0 4px 16px rgba(0, 229, 255, 0.22);
+        white-space: nowrap;
+        transition: filter 0.16s ease;
+        order: 3;
+      }
+
+      .nav-cta:hover {
+        filter: brightness(1.1);
+        text-decoration: none;
+      }
+
+      /* Main Layout */
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 28px 18px 64px;
+      }
+
+      .hero-card {
+        position: relative;
+        overflow: hidden;
+        background: var(--card);
+        border: 1px solid var(--border-accent);
+        border-radius: 20px;
+        padding: 28px 24px;
+        margin-bottom: 22px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+      }
+
+      .hero-card::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 3px;
+        background: linear-gradient(90deg, var(--cyan), #8b5cf6, var(--pink));
+      }
+
+      .eyebrow {
+        display: inline-block;
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--cyan);
+        margin-bottom: 8px;
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-size: clamp(24px, 4vw, 32px);
+        line-height: 1.24;
+        letter-spacing: -0.02em;
+        color: #ffffff;
+      }
+
+      .lead {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+      }
+
+      .meta-item {
+        background: var(--card-soft);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 10px 13px;
+      }
+
+      .meta-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-bottom: 2px;
+      }
+
+      .meta-value {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #ffffff;
+        word-break: break-word;
+      }
+
+      /* Table of Contents */
+      .toc-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 20px 22px;
+        margin-bottom: 22px;
+      }
+
+      .toc-title {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #ffffff;
+      }
+
+      .toc-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 8px 16px;
+      }
+
+      .toc-list a {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 10px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease;
+      }
+
+      .toc-list a:hover {
+        background: rgba(0, 229, 255, 0.08);
+        border-color: rgba(0, 229, 255, 0.3);
+        text-decoration: none;
+      }
+
+      .toc-num {
+        color: var(--cyan);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+
+      /* Content Sections */
+      section.legal-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 24px 24px;
+        margin-bottom: 18px;
+        scroll-margin-top: 96px;
+      }
+
+      h2 {
+        margin: 0 0 14px;
+        font-size: 20px;
+        line-height: 1.32;
+        color: #ffffff;
+        letter-spacing: -0.015em;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      h3 {
+        margin: 20px 0 8px;
+        font-size: 16px;
+        line-height: 1.38;
+        color: #f3f6ff;
+      }
+
+      p {
+        margin: 0 0 12px;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      ul,
+      ol {
+        margin: 8px 0 14px;
+        padding-left: 22px;
+      }
+
+      li {
+        margin-bottom: 7px;
+      }
+
+      li:last-child {
+        margin-bottom: 0;
+      }
+
+      strong {
+        color: #ffffff;
+      }
+
+      /* Callouts */
+      .callout {
+        border-radius: 14px;
+        padding: 15px 17px;
+        margin: 14px 0;
+        border: 1px solid var(--border);
+        background: var(--card-soft);
+      }
+
+      .callout-emerald {
+        border-color: rgba(52, 211, 153, 0.35);
+        background: rgba(16, 185, 129, 0.08);
+      }
+
+      .callout-cyan {
+        border-color: rgba(0, 229, 255, 0.32);
+        background: rgba(0, 229, 255, 0.07);
+      }
+
+      .callout-title {
+        display: block;
+        font-size: 14px;
+        font-weight: 700;
+        color: #ffffff;
+        margin-bottom: 6px;
+      }
+
+      /* Responsive Table */
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        margin: 14px 0;
+      }
+
+      table {
+        width: 100%;
+        min-width: 560px;
+        border-collapse: collapse;
+        background: var(--card-soft);
+        font-size: 14px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      th {
+        background: rgba(255, 255, 255, 0.04);
+        color: #ffffff;
+        font-size: 12.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      .rights-list {
+        list-style: none;
+        padding-left: 0;
+        margin: 12px 0;
+      }
+
+      .rights-list li {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 9px 12px;
+        margin-bottom: 8px;
+        border-radius: 12px;
+        background: var(--card-soft);
+        border: 1px solid var(--border);
+      }
+
+      .right-letter {
+        color: var(--cyan);
+        font-weight: 800;
+        flex-shrink: 0;
+        min-width: 24px;
+      }
+
+      footer {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 20px 18px 44px;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+      }
+
+      @media (max-width: 640px) {
+        .top-nav-inner {
+          padding: 10px 14px;
+          gap: 8px 10px;
+        }
+
+        .nav-cta {
+          order: 2;
+          padding: 6px 12px;
+          font-size: 12.5px;
+        }
+
+        .nav-links {
+          order: 3;
+          width: 100%;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .nav-link {
+          padding: 5px 9px;
+          font-size: 12px;
+        }
+
+        .meta-grid {
+          grid-template-columns: 1fr;
+        }
+
+        main {
+          padding: 18px 14px 48px;
+        }
+
+        .hero-card,
+        section.legal-card,
+        .toc-card {
+          padding: 20px 16px;
+          border-radius: 16px;
+        }
+
+        section.legal-card {
+          scroll-margin-top: 118px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a href="/" class="brand" aria-label="Karşılaş ana sayfasına dön">
+          <img src="/logo.png" alt="Karşılaş logosu" width="32" height="32" />
+          <span>Karşılaş</span>
+        </a>
+        <nav class="nav-links" aria-label="Yasal sayfalar menüsü">
+          <a href="/gizlilik.html" class="nav-link">Gizlilik Politikası</a>
+          <a href="/kosullar.html" class="nav-link">Kullanım Koşulları</a>
+          <a href="/kvkk.html" class="nav-link" aria-current="page">KVKK</a>
+          <a href="/cocuk-guvenligi.html" class="nav-link">Çocuk Güvenliği</a>
+        </nav>
+        <a href="/" class="nav-cta">Uygulamaya Dön</a>
+      </div>
+    </header>
+
+    <main>
+      <article>
+        <div class="hero-card">
+          <span class="eyebrow">6698 Sayılı KVKK ve 5651 Sayılı Kanun</span>
+          <h1>KVKK Aydınlatma Metni ve 5651 Künye</h1>
+          <p class="lead">
+            İşbu Aydınlatma Metni; 6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") Madde 10
+            ile Aydınlatma Yükümlülüğünün Yerine Getirilmesinde Uyulacak Usul ve Esaslar Hakkında
+            Tebliğ ve 5651 sayılı İnternet Ortamında Yapılan Yayınların Düzenlenmesi Hakkında Kanun
+            hükümleri uyarınca, Karşılaş kullanıcılarını şeffaf biçimde bilgilendirmek amacıyla
+            hazırlanmıştır.
+          </p>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <span class="meta-label">Veri Sorumlusu</span>
+              <span class="meta-value">Karşılaş Uygulama Yönetimi</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Başvuru ve İletişim</span>
+              <span class="meta-value">
+                <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a>
+              </span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Platform Adresi</span>
+              <span class="meta-value">https://karsilas.vercel.app</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Son Güncelleme</span>
+              <span class="meta-value">22.12.2026</span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="toc-card" aria-label="İçindekiler">
+          <h2 class="toc-title" style="border: none; padding: 0; font-size: 15px">İçindekiler</h2>
+          <ol class="toc-list">
+            <li>
+              <a href="#kunye-veri-sorumlusu"
+                ><span class="toc-num">1.</span><span>5651 Künye ve Veri Sorumlusu Bilgileri</span></a
+              >
+            </li>
+            <li>
+              <a href="#veri-kategorileri"
+                ><span class="toc-num">2.</span><span>İşlenen Kişisel Veri Kategorileri</span></a
+              >
+            </li>
+            <li>
+              <a href="#hukuki-sebepler"
+                ><span class="toc-num">3.</span><span>KVKK Madde 5 Hukuki Sebepler Tablosu</span></a
+              >
+            </li>
+            <li>
+              <a href="#veri-aktarimi"
+                ><span class="toc-num">4.</span><span>Yurt İçi ve Yurt Dışı Veri Aktarımı (m.8-9)</span></a
+              >
+            </li>
+            <li>
+              <a href="#saklama-sureleri"
+                ><span class="toc-num">5.</span><span>Kişisel Veri Saklama Süreleri Tablosu</span></a
+              >
+            </li>
+            <li>
+              <a href="#madde-11-haklar"
+                ><span class="toc-num">6.</span><span>KVKK Madde 11 Kapsamındaki Haklarınız</span></a
+              >
+            </li>
+            <li>
+              <a href="#basvuru-ve-5651"
+                ><span class="toc-num">7.</span><span>Başvuru Usulü ve 5651 İçerik Kaldırma</span></a
+              >
+            </li>
+          </ol>
+        </nav>
+
+        <section id="kunye-veri-sorumlusu" class="legal-card">
+          <h2>1. 5651 Sayılı Kanun Künyesi ve Veri Sorumlusu Bilgileri</h2>
+          <p>
+            5651 sayılı Kanun ve 6698 sayılı KVKK kapsamında platformumuza ait künye ve veri
+            sorumlusu bilgileri aşağıdaki tabloda açıkça sunulmaktadır:
+          </p>
+          <div class="table-wrap" role="region" aria-label="5651 Künye ve Veri Sorumlusu tablosu" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bilgi Başlığı</th>
+                  <th>Açıklama</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Uygulama / Platform Adı</strong></td>
+                  <td>Karşılaş</td>
+                </tr>
+                <tr>
+                  <td><strong>Erişim Adresi (Web ve PWA)</strong></td>
+                  <td><a href="https://karsilas.vercel.app">https://karsilas.vercel.app</a></td>
+                </tr>
+                <tr>
+                  <td><strong>Veri Sorumlusu / Yönetici</strong></td>
+                  <td>Karşılaş Uygulama Yönetimi</td>
+                </tr>
+                <tr>
+                  <td><strong>İletişim ve Yasal Bildirim E-postası</strong></td>
+                  <td><a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a></td>
+                </tr>
+                <tr>
+                  <td><strong>Hizmet Niteliği / Hukuki Statü</strong></td>
+                  <td>Yer Sağlayıcı / Sosyal Etkileşim Platformu</td>
+                </tr>
+                <tr>
+                  <td><strong>Son Güncelleme Tarihi</strong></td>
+                  <td>22.12.2026</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Karşılaş, kullanıcıların kendi oluşturdukları profil ve mesaj içeriklerini paylaşmalarına
+            ortam sağlayan 5651 sayılı Kanun anlamında bir yer sağlayıcı ve sosyal etkileşim
+            platformudur.
+          </p>
+        </section>
+
+        <section id="veri-kategorileri" class="legal-card">
+          <h2>2. İşlenen Kişisel Veri Kategorileri</h2>
+          <p>
+            Karşılaş hizmetlerinin sunulması sırasında yalnızca amaçla bağlantılı, sınırlı ve ölçülü
+            aşağıdaki kişisel veri kategorileri elektronik ortamda otomatik veya kısmen otomatik
+            yollarla işlenmektedir:
+          </p>
+          <ul>
+            <li>
+              <strong>Kimlik Verisi:</strong> Ad/görünen isim, 18 yaşından büyük olunduğunun tespiti
+              ve yaş hesaplaması için doğum tarihi, cinsiyet bilgisi.
+            </li>
+            <li>
+              <strong>İletişim Verisi:</strong> Hesap oluşturma, doğrulama, şifre yenileme ve yasal
+              bilgilendirmeler için kullanılan e-posta adresi ile isteğe bağlı anlık bildirim abonelik
+              anahtarı (push token).
+            </li>
+            <li>
+              <strong>Profil ve Görsel İçerik Verisi:</strong> Kullanıcı tarafından yüklenen profil
+              fotoğrafları, isteğe bağlı kısa durum notu (bio), sosyalleşme/buluşma niyeti seçimi,
+              şehir bilgisi ve keşif tercihleri.
+            </li>
+            <li>
+              <strong>Yaklaşık Konum Verisi:</strong> Yalnızca kullanıcı görünürlük modunu açtığında
+              ve cihaz konum izni verdiğinde işlenen, hassas koordinat içermeyen ~111 metre düzeyine
+              yuvarlanmış yaklaşık konum bilgisi.
+            </li>
+            <li>
+              <strong>Etkileşim ve İletişim İçeriği Verisi:</strong> Karşılaşma istekleri, eşleşme
+              kayıtları, 10 dakikalık süreli sohbet odasında gönderilen yazılı mesajlar, buz kırıcı
+              oyun tercihleri, engelleme/sessize alma kayıtları ve şikayet bildirimleri.
+            </li>
+            <li>
+              <strong>İşlem Güvenliği Verisi:</strong> Oturum açma/kapama zaman damgaları, hız sınırı
+              (rate-limit) sayaçları, bot koruma (Cloudflare Turnstile) doğrulama sinyalleri, temel
+              tarayıcı/cihaz teknik bilgileri ve kişisel tanımlayıcılardan arındırılmış hata günlükleri.
+            </li>
+          </ul>
+
+          <div class="callout callout-emerald">
+            <span class="callout-title">Özel Nitelikli Kişisel Veri İşlenmemektedir (KVKK Madde 6)</span>
+            <p>
+              Karşılaş Uygulama Yönetimi; 6698 sayılı KVKK'nın 6. maddesinde tanımlanan ırk, etnik
+              köken, siyasi düşünce, felsefi inanç, din, mezhep veya diğer inançlar, kılık ve kıyafet,
+              dernek/vakıf/sendika üyeliği, sağlık, cinsel hayat, ceza mahkûmiyeti ve güvenlik
+              tedbirleriyle ilgili veriler ile biyometrik ve genetik verileri
+              <strong>kesinlikle talep etmez, toplamaz ve işlemez</strong>. Kullanıcıların da profil
+              metinlerinde veya mesajlarında bu nitelikte hassas kişisel verileri paylaşmamaları
+              önerilir.
+            </p>
+          </div>
+        </section>
+
+        <section id="hukuki-sebepler" class="legal-card">
+          <h2>3. Kişisel Verilerin İşlenme Amaçları ve Hukuki Sebepleri (KVKK Madde 5)</h2>
+          <p>
+            Kişisel verileriniz, 6698 sayılı KVKK'nın 5. maddesinde öngörülen işleme şartlarına
+            dayanılarak aşağıdaki eşleştirme tablosu doğrultusunda işlenmektedir:
+          </p>
+
+          <div class="table-wrap" role="region" aria-label="KVKK Madde 5 hukuki sebepler tablosu" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th>KVKK Hukuki Sebebi</th>
+                  <th>İşlenen Veri Kategorileri</th>
+                  <th>İşlenme Amaçları</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>KVKK m.5/2-c</strong><br />
+                    Sözleşmenin kurulması veya ifasıyla doğrudan doğruya ilgili olması
+                  </td>
+                  <td>Kimlik, e-posta, profil fotoğrafları, durum notu, şehir/tercihler, eşleşme ve 10 dakikalık sohbet mesajları</td>
+                  <td>Üyelik sözleşmesinin kurulması, hesap ve profil yönetimi, keşif ve eşleşme akışının çalıştırılması, 10 dakikalık sohbet ve buz kırıcı özelliklerin sunulması.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>KVKK m.5/2-ç</strong><br />
+                    Veri sorumlusunun hukuki yükümlülüğünü yerine getirebilmesi için zorunlu olması
+                  </td>
+                  <td>Doğum tarihi (18+ doğrulaması), onay zaman damgaları, 5651 kapsamındaki zorunlu kayıtlar ve resmi başvuru verileri</td>
+                  <td>18 yaş altı kullanımın önlenmesi, KVKK ve 5651 sayılı Kanun yükümlülüklerinin yerine getirilmesi, yetkili adli ve idari makam taleplerinin yanıtlanması.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>KVKK m.5/2-e</strong><br />
+                    Bir hakkın tesisi, kullanılması veya korunması için zorunlu olması
+                  </td>
+                  <td>Şikayet kayıtları, engelleme kayıtları, uyuşmazlığa konu ilgili sohbet/hesap delil kayıtları</td>
+                  <td>Taciz, tehdit, dolandırıcılık, sahte hesap ve topluluk kuralı ihlallerinin incelenmesi, hak savunusu ve olası yargı süreçlerinde delil muhafazası.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>KVKK m.5/2-f</strong><br />
+                    Veri sorumlusunun meşru menfaatleri için zorunlu olması (ilgili kişinin temel hak ve özgürlüklerine zarar vermemek kaydıyla)
+                  </td>
+                  <td>İşlem güvenliği verileri, hız sınırı (rate-limit) sayaçları, bot doğrulama sinyalleri, anonim teknik hata kayıtları</td>
+                  <td>Platform ve hesap güvenliğinin sağlanması, kaba kuvvet/spam/bot saldırılarının engellenmesi, teknik hataların tespiti ve performansın korunması.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>KVKK m.5/1</strong><br />
+                    İlgili kişinin açık rızası
+                  </td>
+                  <td>Yaklaşık konum verisi (~111m yuvarlanmış), anlık bildirim (push) abonelik anahtarı ve yurt dışı bulut altyapı aktarımı</td>
+                  <td>Görünür moddayken yakın çevre eşleştirmesinin sağlanması, yeni eşleşme/mesaj bildirimlerinin cihazınıza iletilmesi ve teknik bulut altyapısının kullanılması.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p>
+            Açık rızanıza (<strong>KVKK m.5/1</strong>) dayalı olarak işlenen yaklaşık konum ve anlık
+            bildirim izinlerinizi dilediğiniz zaman uygulama ayarlarından veya cihaz/tarayıcı izin
+            menüsünden geri alabilirsiniz; rızanın geri alınması, geri alma öncesinde rızaya dayalı
+            olarak yapılmış veri işleme faaliyetlerinin hukuka uygunluğunu etkilemez.
+          </p>
+        </section>
+
+        <section id="veri-aktarimi" class="legal-card">
+          <h2>4. Kişisel Verilerin Yurt İçi ve Yurt Dışına Aktarılması (KVKK Madde 8 ve 9)</h2>
+          <p>
+            Karşılaş Uygulama Yönetimi, kişisel verilerinizi <strong>asla ticari amaçla satmaz</strong>
+            veya üçüncü taraf reklam ağlarıyla paylaşmaz. Kişisel verileriniz yalnızca hizmetin
+            teknik olarak yürütülmesi ve yasal yükümlülüklerin ifası amacıyla, KVKK Madde 8 ve Madde 9
+            çerçevesinde aşağıdaki alıcı gruplarıyla paylaşılabilir:
+          </p>
+          <h3>4.1. Yurt Dışı Teknik Altyapı Sağlayıcıları (KVKK Madde 9)</h3>
+          <ul>
+            <li>
+              <strong>Supabase (Avrupa Birliği — Frankfurt, Almanya):</strong> Uygulamanın ana
+              PostgreSQL veritabanı, kimlik doğrulama, gerçek zamanlı sohbet ve profil fotoğrafı
+              depolama altyapısı Avrupa Birliği veri koruma standartlarına tabi Frankfurt bölgesinde
+              barındırılmaktadır.
+            </li>
+            <li>
+              <strong>Vercel:</strong> Web ve PWA uygulamasının güvenli HTTPS bağlantısıyla
+              barındırılması ve hızlı içerik dağıtımı (CDN) amacıyla kullanılmaktadır.
+            </li>
+            <li>
+              <strong>Cloudflare (Turnstile):</strong> Giriş, kayıt ve şifre sıfırlama işlemlerinde
+              otomatik bot ve kötüye kullanım saldırılarını önlemek amacıyla ağ güvenliği katmanı
+              olarak kullanılmaktadır.
+            </li>
+            <li>
+              <strong>Google OAuth (İsteğe Bağlı):</strong> Yalnızca kullanıcının "Google ile Devam Et"
+              yöntemini kendi iradesiyle seçmesi hâlinde temel hesap doğrulaması için iletişim kurulur.
+            </li>
+            <li>
+              <strong>Sentry (Aktif Olması Hâlinde — Yalnızca Anonim):</strong> Uygulama çökmelerini ve
+              teknik hataları gidermek için yalnızca kişisel tanımlayıcılardan (e-posta, mesaj, token
+              vb.) arındırılmış anonim hata izleme verileri işlenir.
+            </li>
+          </ul>
+
+          <h3>4.2. Yurt İçi Yasal Aktarım (KVKK Madde 8)</h3>
+          <p>
+            Yürürlükteki kanunlardan doğan hukuki yükümlülükler kapsamında veya adli/idari bir
+            soruşturma/kovuşturma gereği bağlayıcı resmi talep iletilmesi hâlinde, yalnızca talep
+            kapsamıyla sınırlı veriler yetkili mahkemeler, Cumhuriyet Başsavcılıkları, BTK, Kişisel
+            Verileri Koruma Kurumu ve kolluk birimleri gibi kanunen yetkili kamu kurum ve
+            kuruluşlarıyla paylaşılabilir.
+          </p>
+        </section>
+
+        <section id="saklama-sureleri" class="legal-card">
+          <h2>5. Kişisel Verilerin Saklama Süreleri ve İmha Esasları</h2>
+          <p>
+            Kişisel verileriniz, işlenme amaçlarının gerektirdiği süre boyunca ve ilgili mevzuatta
+            öngörülen yasal saklama süreleri çerçevesinde muhafaza edilir; saklama süresi sona eren
+            veriler silinir, yok edilir veya anonimleştirilir:
+          </p>
+          <div class="table-wrap" role="region" aria-label="Kişisel veri saklama süreleri tablosu" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th>Veri Grubu</th>
+                  <th>Azami Saklama Süresi</th>
+                  <th>Süre Sonu İşlemi</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Profil Bilgileri ve Fotoğraflar</strong></td>
+                  <td>Hesap silinene kadar</td>
+                  <td>Kalıcı hesap silme talebinde derhal geri döndürülemez şekilde silinir.</td>
+                </tr>
+                <tr>
+                  <td><strong>Yaklaşık Konum Kaydı (~111m)</strong></td>
+                  <td>Aktif görünürlük süresince / 30–60 dakika</td>
+                  <td>Görünürlük kapatıldığında veya hareketsizlik süresi dolduğunda temizlenir.</td>
+                </tr>
+                <tr>
+                  <td><strong>Kapanan veya Silinen Sohbetler</strong></td>
+                  <td>En geç 30 gün</td>
+                  <td>30 gün sonunda kalıcı olarak silinir veya anonimleştirilir.</td>
+                </tr>
+                <tr>
+                  <td><strong>Hız Sınırı (Rate-Limit) Kayıtları</strong></td>
+                  <td>1–6 saat</td>
+                  <td>Güvenlik penceresi tamamlandığında otomatik olarak sıfırlanır/silinir.</td>
+                </tr>
+                <tr>
+                  <td><strong>5651 Kayıtları ve Şikayet Delilleri</strong></td>
+                  <td>Yasal saklama ve zamanaşımı süresi boyunca</td>
+                  <td>İlgili mevzuat süresi veya hukuki süreç kesinleştiğinde kalıcı olarak imha edilir.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Hesabınızı dilediğiniz an nasıl kalıcı olarak silebileceğinize ilişkin adım adım kılavuz
+            için <a href="/gizlilik.html#hesap-silme">Gizlilik Politikası — Hesap Silme</a> bölümünü
+            inceleyebilirsiniz.
+          </p>
+        </section>
+
+        <section id="madde-11-haklar" class="legal-card">
+          <h2>6. İlgili Kişi Olarak Haklarınız (KVKK Madde 11)</h2>
+          <p>
+            6698 sayılı Kişisel Verilerin Korunması Kanunu'nun 11. maddesi uyarınca, Karşılaş
+            Uygulama Yönetimi'ne başvurarak kendinizle ilgili olarak aşağıdaki hakların tamamını
+            kullanabilirsiniz:
+          </p>
+          <ul class="rights-list">
+            <li>
+              <span class="right-letter">a)</span>
+              <span>Kişisel verilerinizin işlenip işlenmediğini öğrenme,</span>
+            </li>
+            <li>
+              <span class="right-letter">b)</span>
+              <span>Kişisel verileriniz işlenmişse buna ilişkin bilgi talep etme,</span>
+            </li>
+            <li>
+              <span class="right-letter">c)</span>
+              <span>Kişisel verilerinizin işlenme amacını ve bunların amacına uygun kullanılıp kullanılmadığını öğrenme,</span>
+            </li>
+            <li>
+              <span class="right-letter">ç)</span>
+              <span>Yurt içinde veya yurt dışında kişisel verilerinizin aktarıldığı üçüncü kişileri bilme,</span>
+            </li>
+            <li>
+              <span class="right-letter">d)</span>
+              <span>Kişisel verilerinizin eksik veya yanlış işlenmiş olması hâlinde bunların düzeltilmesini isteme,</span>
+            </li>
+            <li>
+              <span class="right-letter">e)</span>
+              <span>KVKK'nın 7. maddesinde öngörülen şartlar çerçevesinde kişisel verilerinizin silinmesini veya yok edilmesini isteme,</span>
+            </li>
+            <li>
+              <span class="right-letter">f)</span>
+              <span>(d) ve (e) bentleri uyarınca yapılan işlemlerin, kişisel verilerinizin aktarıldığı üçüncü kişilere bildirilmesini isteme,</span>
+            </li>
+            <li>
+              <span class="right-letter">g)</span>
+              <span>İşlenen verilerinizin münhasıran otomatik sistemler vasıtasıyla analiz edilmesi suretiyle aleyhinize bir sonucun ortaya çıkmasına itiraz etme,</span>
+            </li>
+            <li>
+              <span class="right-letter">ğ)</span>
+              <span>Kişisel verilerinizin kanuna aykırı olarak işlenmesi sebebiyle zarara uğramanız hâlinde zararın giderilmesini talep etme.</span>
+            </li>
+          </ul>
+        </section>
+
+        <section id="basvuru-ve-5651" class="legal-card">
+          <h2>7. Veri Sorumlusuna Başvuru Usulü ve 5651 İçerik Kaldırma Bildirimi</h2>
+          <h3>7.1. KVKK Madde 11 Başvuru Yöntemi (30 Gün İçinde Ücretsiz)</h3>
+          <p>
+            Yukarıda sayılan haklarınıza ilişkin taleplerinizi; <em>Veri Sorumlusuna Başvuru Usul ve
+            Esasları Hakkında Tebliğ</em>'e uygun olarak kimliğinizi doğrulamaya elverişli
+            bilgileriniz (ad-soyad, sistemde kayıtlı e-posta adresiniz ve açık talep konusunuz) ile
+            birlikte <strong><a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a></strong>
+            adresine e-posta göndererek iletebilirsiniz.
+          </p>
+          <p>
+            Başvurularınız, talebin niteliğine göre en kısa sürede ve <strong>en geç 30 (otuz) gün
+            içinde ücretsiz</strong> olarak sonuçlandırılır ve sonucu elektronik ortamda tarafınıza
+            bildirilir. İşlemin ayrıca bir maliyet gerektirmesi hâlinde yalnızca Kişisel Verileri
+            Koruma Kurulu tarafından belirlenen tarife esas alınabilir.
+          </p>
+
+          <h3>7.2. 5651 Sayılı Kanun Kapsamında İçerik Kaldırma (Uyar-Kaldır) Bildirimi</h3>
+          <p>
+            Karşılaş üzerinde yer alan herhangi bir profil, fotoğraf veya kullanıcı içeriğinin kişilik
+            haklarınızı, fikri mülkiyet haklarınızı veya yürürlükteki mevzuatı ihlal ettiğini
+            düşünüyorsanız; ilgili profil/olay bilgisi ve hukuki gerekçenizle birlikte
+            <strong><a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a></strong>
+            adresine <strong>"5651 İçerik Kaldırma Bildirimi"</strong> konu başlığıyla başvurabilirsiniz.
+            Bildirimleriniz <strong>en geç 24 saat içinde</strong> incelenir; hukuka aykırılık
+            tespit edilen içerikler derhal erişimden kaldırılır ve ilgili hesap hakkında gerekli
+            yaptırım uygulanır.
+          </p>
+
+          <div class="callout callout-cyan">
+            <span class="callout-title">KVKK ve 5651 İletişim Kanalları</span>
+            <p>
+              <strong>Veri Sorumlusu / Yer Sağlayıcı:</strong> Karşılaş Uygulama Yönetimi<br />
+              <strong>E-posta:</strong>
+              <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a><br />
+              <strong>Web:</strong> <a href="https://karsilas.vercel.app">https://karsilas.vercel.app</a><br />
+              <strong>Son Güncelleme:</strong> 22.12.2026
+            </p>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer>
+      <span>© 2026 Karşılaş Uygulama Yönetimi · Son güncelleme: 22.12.2026</span>
+      <div class="footer-links">
+        <a href="/gizlilik.html">Gizlilik Politikası</a>
+        <a href="/kosullar.html">Kullanım Koşulları</a>
+        <a href="/kvkk.html">KVKK</a>
+        <a href="/cocuk-guvenligi.html">Çocuk Güvenliği</a>
+        <a href="/">Uygulamaya Dön</a>
+      </div>
+    </footer>
+  </body>
+</html>

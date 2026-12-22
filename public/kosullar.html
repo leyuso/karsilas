@@ -1,0 +1,862 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Kullanım Koşulları ve Topluluk Kuralları — Karşılaş</title>
+    <meta
+      name="description"
+      content="Karşılaş Kullanım Koşulları, 18+ yaş şartı, 10 dakikalık sohbet kuralları, sıfır toleranslı topluluk güvenliği (24 saat içinde inceleme), buluşma güvenliği ve yasal hükümler."
+    />
+    <link rel="canonical" href="https://karsilas.vercel.app/kosullar.html" />
+    <meta name="theme-color" content="#0b0d17" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      :root {
+        --bg: #0b0d17;
+        --card: #14182b;
+        --card-soft: #101426;
+        --border: rgba(255, 255, 255, 0.09);
+        --border-accent: rgba(0, 229, 255, 0.28);
+        --text: #e8ecf7;
+        --muted: #a5b0cc;
+        --cyan: #00e5ff;
+        --pink: #ec4899;
+        --rose: #fb7185;
+        --amber: #fbbf24;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background-color: var(--bg);
+        color-scheme: dark;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.08), transparent 36%),
+          radial-gradient(circle at 88% 12%, rgba(236, 72, 153, 0.07), transparent 38%);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        font-size: 15.5px;
+        line-height: 1.74;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      a {
+        color: var(--cyan);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Sticky Top Navigation */
+      .top-nav {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: rgba(11, 13, 23, 0.9);
+        -webkit-backdrop-filter: saturate(170%) blur(14px);
+        backdrop-filter: saturate(170%) blur(14px);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .top-nav-inner {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 12px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 14px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+        text-decoration: none;
+        order: 1;
+      }
+
+      .brand:hover {
+        text-decoration: none;
+      }
+
+      .brand img {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        display: block;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+
+      .nav-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        order: 2;
+      }
+
+      .nav-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 11px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+        border: 1px solid transparent;
+        transition:
+          color 0.16s ease,
+          background-color 0.16s ease,
+          border-color 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .nav-link:hover {
+        color: #ffffff;
+        background: rgba(255, 255, 255, 0.06);
+        text-decoration: none;
+      }
+
+      .nav-link[aria-current='page'] {
+        color: #ffffff;
+        background: rgba(0, 229, 255, 0.12);
+        border-color: rgba(0, 229, 255, 0.35);
+      }
+
+      .nav-cta {
+        display: inline-flex;
+        align-items: center;
+        padding: 7px 14px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #ffffff;
+        background: linear-gradient(90deg, #0284c7 0%, #7c3aed 52%, #ec4899 100%);
+        box-shadow: 0 4px 16px rgba(0, 229, 255, 0.22);
+        white-space: nowrap;
+        transition: filter 0.16s ease;
+        order: 3;
+      }
+
+      .nav-cta:hover {
+        filter: brightness(1.1);
+        text-decoration: none;
+      }
+
+      /* Main Layout */
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 28px 18px 64px;
+      }
+
+      .hero-card {
+        position: relative;
+        overflow: hidden;
+        background: var(--card);
+        border: 1px solid var(--border-accent);
+        border-radius: 20px;
+        padding: 28px 24px;
+        margin-bottom: 22px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+      }
+
+      .hero-card::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 3px;
+        background: linear-gradient(90deg, var(--cyan), #8b5cf6, var(--pink));
+      }
+
+      .eyebrow {
+        display: inline-block;
+        font-size: 11.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--cyan);
+        margin-bottom: 8px;
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-size: clamp(24px, 4vw, 32px);
+        line-height: 1.24;
+        letter-spacing: -0.02em;
+        color: #ffffff;
+      }
+
+      .lead {
+        margin: 0 0 18px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+      }
+
+      .meta-item {
+        background: var(--card-soft);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 10px 13px;
+      }
+
+      .meta-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-bottom: 2px;
+      }
+
+      .meta-value {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #ffffff;
+        word-break: break-word;
+      }
+
+      /* Table of Contents */
+      .toc-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 20px 22px;
+        margin-bottom: 22px;
+      }
+
+      .toc-title {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #ffffff;
+      }
+
+      .toc-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 8px 16px;
+      }
+
+      .toc-list a {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 10px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        transition:
+          border-color 0.16s ease,
+          background-color 0.16s ease;
+      }
+
+      .toc-list a:hover {
+        background: rgba(0, 229, 255, 0.08);
+        border-color: rgba(0, 229, 255, 0.3);
+        text-decoration: none;
+      }
+
+      .toc-num {
+        color: var(--cyan);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+
+      /* Content Sections */
+      section.legal-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 24px 24px;
+        margin-bottom: 18px;
+        scroll-margin-top: 96px;
+      }
+
+      section.legal-card.zero-tolerance {
+        border-color: rgba(251, 113, 133, 0.42);
+        box-shadow: 0 12px 34px rgba(251, 113, 133, 0.08);
+      }
+
+      h2 {
+        margin: 0 0 14px;
+        font-size: 20px;
+        line-height: 1.32;
+        color: #ffffff;
+        letter-spacing: -0.015em;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      h3 {
+        margin: 20px 0 8px;
+        font-size: 16px;
+        line-height: 1.38;
+        color: #f3f6ff;
+      }
+
+      p {
+        margin: 0 0 12px;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      ul,
+      ol {
+        margin: 8px 0 14px;
+        padding-left: 22px;
+      }
+
+      li {
+        margin-bottom: 7px;
+      }
+
+      li:last-child {
+        margin-bottom: 0;
+      }
+
+      strong {
+        color: #ffffff;
+      }
+
+      /* Callouts */
+      .callout {
+        border-radius: 14px;
+        padding: 15px 17px;
+        margin: 14px 0;
+        border: 1px solid var(--border);
+        background: var(--card-soft);
+      }
+
+      .callout-danger {
+        border-color: rgba(251, 113, 133, 0.42);
+        background: rgba(244, 63, 94, 0.09);
+      }
+
+      .callout-amber {
+        border-color: rgba(251, 191, 36, 0.36);
+        background: rgba(245, 158, 11, 0.08);
+      }
+
+      .callout-cyan {
+        border-color: rgba(0, 229, 255, 0.32);
+        background: rgba(0, 229, 255, 0.07);
+      }
+
+      .callout-title {
+        display: block;
+        font-size: 14px;
+        font-weight: 700;
+        color: #ffffff;
+        margin-bottom: 6px;
+      }
+
+      footer {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 20px 18px 44px;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+      }
+
+      @media (max-width: 640px) {
+        .top-nav-inner {
+          padding: 10px 14px;
+          gap: 8px 10px;
+        }
+
+        .nav-cta {
+          order: 2;
+          padding: 6px 12px;
+          font-size: 12.5px;
+        }
+
+        .nav-links {
+          order: 3;
+          width: 100%;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .nav-link {
+          padding: 5px 9px;
+          font-size: 12px;
+        }
+
+        .meta-grid {
+          grid-template-columns: 1fr;
+        }
+
+        main {
+          padding: 18px 14px 48px;
+        }
+
+        .hero-card,
+        section.legal-card,
+        .toc-card {
+          padding: 20px 16px;
+          border-radius: 16px;
+        }
+
+        section.legal-card {
+          scroll-margin-top: 118px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a href="/" class="brand" aria-label="Karşılaş ana sayfasına dön">
+          <img src="/logo.png" alt="Karşılaş logosu" width="32" height="32" />
+          <span>Karşılaş</span>
+        </a>
+        <nav class="nav-links" aria-label="Yasal sayfalar menüsü">
+          <a href="/gizlilik.html" class="nav-link">Gizlilik Politikası</a>
+          <a href="/kosullar.html" class="nav-link" aria-current="page">Kullanım Koşulları</a>
+          <a href="/kvkk.html" class="nav-link">KVKK</a>
+          <a href="/cocuk-guvenligi.html" class="nav-link">Çocuk Güvenliği</a>
+        </nav>
+        <a href="/" class="nav-cta">Uygulamaya Dön</a>
+      </div>
+    </header>
+
+    <main>
+      <article>
+        <div class="hero-card">
+          <span class="eyebrow">Kullanıcı Sözleşmesi ve Topluluk Güvenliği</span>
+          <h1>Kullanım Koşulları ve Topluluk Kuralları</h1>
+          <p class="lead">
+            Bu Kullanım Koşulları; Karşılaş Uygulama Yönetimi tarafından sunulan web ve iOS/Android
+            PWA hizmetlerinin kullanım şartlarını, kesin 18+ yaş sınırını, 10 dakikalık anlık sohbet
+            işleyişini, sıfır toleranslı topluluk kurallarını, gerçek hayatta buluşma güvenlik
+            uyarılarını ve tarafların hukuki sorumluluklarını düzenler.
+          </p>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <span class="meta-label">Hizmet Sağlayıcı</span>
+              <span class="meta-value">Karşılaş Uygulama Yönetimi</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">İletişim ve Bildirim</span>
+              <span class="meta-value">
+                <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a>
+              </span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Platform Adresi</span>
+              <span class="meta-value">https://karsilas.vercel.app</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Son Güncelleme</span>
+              <span class="meta-value">22.12.2026</span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="toc-card" aria-label="İçindekiler">
+          <h2 class="toc-title" style="border: none; padding: 0; font-size: 15px">İçindekiler</h2>
+          <ol class="toc-list">
+            <li>
+              <a href="#taraflar-kapsam"
+                ><span class="toc-num">1.</span><span>Taraflar, Kabul ve Hizmetin Kapsamı</span></a
+              >
+            </li>
+            <li>
+              <a href="#yas-hesap"
+                ><span class="toc-num">2.</span><span>Kesin 18+ Yaş Şartı ve Gerçek Hesap Kuralı</span></a
+              >
+            </li>
+            <li>
+              <a href="#isleyis"
+                ><span class="toc-num">3.</span><span>10 Dakikalık Sohbet ve Konum Tabanlı İşleyiş</span></a
+              >
+            </li>
+            <li>
+              <a href="#topluluk-kurallari"
+                ><span class="toc-num">4.</span><span>Topluluk Kuralları ve Sıfır Tolerans</span></a
+              >
+            </li>
+            <li>
+              <a href="#bulusma-guvenligi"
+                ><span class="toc-num">5.</span><span>Gerçek Hayatta Buluşma Güvenliği ve Sorumluluk</span></a
+              >
+            </li>
+            <li>
+              <a href="#fikri-mulkiyet"
+                ><span class="toc-num">6.</span><span>Fikri Mülkiyet ve İçerik Hakları</span></a
+              >
+            </li>
+            <li>
+              <a href="#hesap-feshi"
+                ><span class="toc-num">7.</span><span>Hesabın Askıya Alınması ve Feshi</span></a
+              >
+            </li>
+            <li>
+              <a href="#hukuk-iletisim"
+                ><span class="toc-num">8.</span><span>Değişiklikler, Türk Hukuku ve İletişim</span></a
+              >
+            </li>
+          </ol>
+        </nav>
+
+        <section id="taraflar-kapsam" class="legal-card">
+          <h2>1. Taraflar, Kabul ve Hizmetin Kapsamı</h2>
+          <p>
+            İşbu Kullanım Koşulları ve Topluluk Kuralları ("Koşullar"),
+            <strong>Karşılaş Uygulama Yönetimi</strong> ("Karşılaş") ile
+            <strong>https://karsilas.vercel.app</strong> üzerinden web veya iOS/Android PWA
+            uygulamasına erişen ve hesap oluşturan gerçek kişi kullanıcı ("Kullanıcı") arasında
+            bağlayıcı bir hukuki sözleşme niteliğindedir.
+          </p>
+          <p>
+            Hesap oluşturarak, uygulamaya giriş yaparak veya herhangi bir özelliği kullanarak işbu
+            Koşulları, <a href="/gizlilik.html">Gizlilik Politikası</a>'nı,
+            <a href="/kvkk.html">KVKK Aydınlatma Metni</a>'ni ve
+            <a href="/cocuk-guvenligi.html">Çocuk Güvenliği Standartları</a>'nı okuyup anladığınızı
+            ve bunlara uymayı taahhüt ettiğinizi beyan edersiniz. Bu Koşulları kabul etmiyorsanız
+            uygulamayı kullanmamalı ve mevcut bir hesabınız varsa derhal silmelisiniz.
+          </p>
+        </section>
+
+        <section id="yas-hesap" class="legal-card">
+          <h2>2. Kesin 18+ Yaş Şartı ve Tekil / Gerçek Fotoğraf Hesap Kuralı</h2>
+          <h3>2.1. Kesin 18+ Yaş Zorunluluğu</h3>
+          <p>
+            Karşılaş <strong>yalnızca 18 yaşını eksiksiz olarak doldurmuş yetişkinlere</strong>
+            yönelik bir platformdur. Kayıt sırasında 18 yaşından büyük olduğunuzu ve doğum tarihinizi
+            doğru beyan ettiğinizi taahhüt edersiniz. 18 yaşından küçük kişilerin hesap açması,
+            başkasının hesabını kullanması veya yaşını olduğundan büyük göstermesi kesinlikle
+            yasaktır. Yaş konusunda yanıltıcı beyanda bulunulduğunun tespiti hâlinde hesap herhangi
+            bir ihtara gerek olmaksızın derhal kalıcı olarak kapatılır.
+          </p>
+
+          <h3>2.2. Tekil Hesap ve Hesap Güvenliği</h3>
+          <ul>
+            <li>
+              Her kullanıcı yalnızca <strong>tek bir aktif Karşılaş hesabı</strong> açabilir.
+              Engellemeleri aşmak, hız sınırlarını atlatmak veya diğer kullanıcıları yanıltmak
+              amacıyla birden fazla hesap oluşturmak yasaktır.
+            </li>
+            <li>
+              Hesap giriş bilgilerinizin (e-posta, şifre ve bağlı OAuth oturumu) gizliliğini korumak
+              sizin sorumluluğunuzdadır. Hesabınız üzerinden gerçekleştirilen tüm işlemlerden bizzat
+              sorumlu sayılırsınız.
+            </li>
+            <li>
+              Hesabınızı üçüncü kişilere devredemez, satamaz, kiralayamaz veya ortak kullanıma
+              açamazsınız.
+            </li>
+          </ul>
+
+          <h3>2.3. Gerçek Profil Fotoğrafı Şartı</h3>
+          <p>
+            Güvenli ve şeffaf bir topluluk oluşturmak amacıyla, diğer kullanıcılara karşılaşma
+            isteği gönderebilmek ve keşif deneyimine katılabilmek için hesabınızda
+            <strong>size ait en az bir gerçek, güncel ve ayırt edilebilir profil fotoğrafı</strong>
+            bulunması zorunludur. Başka kişilere ait izinsiz fotoğraflar, ünlü/model görselleri,
+            yapay zeka ile üretilmiş sahte insan portreleri, yalnızca nesne/metin/QR kod içeren
+            yanıltıcı görseller veya müstehcen fotoğraflar yüklenemez.
+          </p>
+        </section>
+
+        <section id="isleyis" class="legal-card">
+          <h2>3. 10 Dakikalık Sohbet ve Konum Tabanlı Tanışma İşleyişi</h2>
+          <p>
+            Karşılaş, gerçek zamanlı ve ana odaklı tanışma deneyimi sunmak üzere aşağıdaki temel
+            kurallar çerçevesinde çalışır:
+          </p>
+          <ul>
+            <li>
+              <strong>Görünürlük ve Yaklaşık Konum:</strong> Yakın çevrenizdeki kullanıcıları keşfetmek
+              için uygulama içinden "Görünür" durumunu açmanız ve konum izni vermeniz gerekir. Konum
+              bilginiz yaklaşık 111 metre düzeyine yuvarlanarak işlenir; diğer kullanıcılara kesin
+              harita noktanız, mahalleniz veya sokak adresiniz asla gösterilmez. İsterseniz gizlilik
+              ayarlarınızdan Türkiye geneli akışta görünürlüğünüzü yönetebilirsiniz.
+            </li>
+            <li>
+              <strong>Karşılıklı Onay ile Eşleşme:</strong> İki kullanıcı arasında iletişim kanalı
+              yalnızca gönderilen karşılaşma isteğinin karşı tarafça kabul edilmesi veya karşılıklı
+              onay oluşmasıyla açılır.
+            </li>
+            <li>
+              <strong>10 Dakikalık Anlık Sohbet Süresi:</strong> Eşleşme sonrasında taraflar sohbet
+              odasına girdiğinde <strong>10 dakikalık geri sayım</strong> başlar. Amaç, sonsuz ve
+              sonuçsuz mesajlaşmalar yerine o ana odaklanan, samimi ve hızlı bir tanışma sunmaktır.
+              Sohbet odasında yer alan isteğe bağlı buz kırıcı mini oyunlar da bu süre zarfında
+              kullanılabilir.
+            </li>
+            <li>
+              <strong>Süre Sonu ve Sohbet Kapanışı:</strong> 10 dakikalık süre dolduğunda veya
+              taraflardan biri sohbeti sonlandırdığında mesajlaşma otomatik olarak kapanır. Karşılaş;
+              belirli sayıda eşleşme, karşılıklı beğeni veya kesintisiz sohbet garantisi vermez.
+            </li>
+          </ul>
+        </section>
+
+        <section id="topluluk-kurallari" class="legal-card zero-tolerance">
+          <h2>4. Topluluk Kuralları ve Sıfır Tolerans Politikası</h2>
+          <div class="callout callout-danger">
+            <span class="callout-title">Sıfır Tolerans Taahhüdü (Apple App Store Guideline 1.2 Uyumlu)</span>
+            <p>
+              Karşılaş'ta <strong>sakıncalı içeriklere ve istismarcı kullanıcılara karşı kesin
+              sıfır tolerans</strong> uygulanır. Her kullanıcı, herhangi bir profili, fotoğrafı veya
+              mesajı uygulama içinden <strong>dilediği an tek dokunuşla engelleyebilir ve şikayet
+              edebilir</strong>. Bildirilen tüm şikayetler Karşılaş Uygulama Yönetimi tarafından
+              <strong>en geç 24 saat içinde</strong> incelenir; kuralları ihlal eden içerikler derhal
+              kaldırılır ve ihlalde bulunan kullanıcının hesabı <strong>kalıcı olarak yasaklanır</strong>.
+            </p>
+          </div>
+
+          <h3>4.1. Kesinlikle Yasaklanan İçerik ve Davranışlar</h3>
+          <p>Aşağıdaki davranış ve içeriklerden herhangi birini gerçekleştirmek hesabın derhal ve kalıcı olarak kapatılması sebebidir:</p>
+          <ul>
+            <li>
+              <strong>Taciz, Zorbalık ve Tehdit:</strong> Hakaret, küfür, aşağılama, ısrarlı rahatsız
+              etme (stalking), şantaj, tehdit, fiziksel veya psikolojik şiddet iması ve rıza dışı
+              cinsel içerikli yaklaşım;
+            </li>
+            <li>
+              <strong>Nefret Söylemi ve Ayrımcılık:</strong> Irk, etnik köken, milliyet, din, inanç,
+              cinsiyet, cinsel yönelim, yaş veya engellilik temelinde nefret söylemi, düşmanlık
+              üretme veya şiddeti övme;
+            </li>
+            <li>
+              <strong>Müstehcenlik ve Uygunsuz Görseller:</strong> Çıplaklık, pornografik veya cinsel
+              açıdan açık fotoğraflar, müstehcen mesajlar, fuhuş veya yetişkin içerik yönlendirmeleri;
+            </li>
+            <li>
+              <strong>Spam ve Otomasyon:</strong> Toplu veya tekrarlayıcı mesaj gönderimi, reklam,
+              ticari tanıtım, başka platformlara/kanallara spam yönlendirmesi, bot, script veya
+              izinsiz otomasyon araçları kullanımı;
+            </li>
+            <li>
+              <strong>Sahte Profil ve Kimlik Taklidi:</strong> Başka bir kişiyi taklit etme
+              (catfishing), üçüncü kişilere ait fotoğrafları izinsiz yükleme, yaş veya kimlik
+              bilgilerinde kasıtlı yanıltma;
+            </li>
+            <li>
+              <strong>Dolandırıcılık ve IBAN / Para Talebi:</strong> Her ne sebep veya hikâyeyle
+              olursa olsun diğer kullanıcılardan para, borç, bağış, kripto varlık, hediye kartı veya
+              <strong>IBAN / banka hesap numarası talep etme</strong>, oltalama (phishing) bağlantısı
+              paylaşma veya yasa dışı bahis/yatırım yönlendirmesi yapma;
+            </li>
+            <li>
+              <strong>Çocukların Cinsel İstismarı ve Sömürüsü (CSAE / CSAM):</strong> 18 yaş altı
+              bireyleri hedef alan, istismar eden veya sömüren her türlü içerik, ima veya girişim
+              kesinlikle yasaktır. Bu kapsamda tespit edilen hesaplar derhal kalıcı olarak kapatılır
+              ve ilgili delil kayıtları yetkili ulusal adli makamlara ve uluslararası bildirim
+              mercilerine raporlanır. Ayrıntılar için
+              <a href="/cocuk-guvenligi.html">Çocuk Güvenliği Standartları</a> sayfamızı inceleyin.
+            </li>
+          </ul>
+
+          <h3>4.2. Uygulama İçi Engelleme, Şikayet ve 24 Saat İçinde Müdahale</h3>
+          <ul>
+            <li>
+              <strong>Anında Engelleme:</strong> Keşif kartlarından, karşılaşma isteklerinden veya
+              sohbet odasından bir kullanıcıyı engellediğinizde o kişi profilinizi göremez, size
+              yeniden istek veya mesaj gönderemez ve mevcut eşleşme derhal sonlandırılır.
+            </li>
+            <li>
+              <strong>Şikayet ve Uygunsuz Fotoğraf Bildirimi:</strong> Kural ihlali gördüğünüz profil
+              veya mesajları uygulama içindeki <em>Şikayet Et</em> / <em>Uygunsuz Fotoğraf Bildir</em>
+              menüsünden ya da doğrudan
+              <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a> adresinden bize
+              bildirebilirsiniz.
+            </li>
+            <li>
+              <strong>24 Saatlik İnceleme ve Yaptırım:</strong> Gelen tüm şikayetler en geç
+              <strong>24 saat içinde</strong> moderasyon ekibimizce incelenir. İhlal tespitinde
+              sakıncalı içerik sistemden kaldırılır, ilgili kullanıcı kalıcı olarak yasaklanır ve
+              tekrar kayıt girişimleri teknik önlemlerle engellenir.
+            </li>
+          </ul>
+        </section>
+
+        <section id="bulusma-guvenligi" class="legal-card">
+          <h2>5. Gerçek Hayatta Buluşma Güvenlik Uyarısı ve Sorumluluk Sınırları</h2>
+          <div class="callout callout-amber">
+            <span class="callout-title">Yüz Yüze Buluşma Güvenlik Uyarısı</span>
+            <p>
+              Karşılaş, kullanıcıların çevrim içi ilk tanışmasını kolaylaştıran bir dijital platformdur;
+              kullanıcıların adli sicil kayıtlarını, kimlik belgelerini veya çevrim dışı davranışlarını
+              doğrulamaz. İnternet üzerinden tanıştığınız kişilerle gerçek hayatta buluşmaya karar
+              verirseniz kendi kişisel güvenliğinizden bizzat sorumlusunuz.
+            </p>
+            <ul>
+              <li>
+                İlk buluşmaları mutlaka <strong>gündüz saatlerinde, kalabalık ve halka açık</strong>
+                mekanlarda gerçekleştirin;
+              </li>
+              <li>
+                Buluşma yerini, saatini ve görüştüğünüz kişi hakkında temel bilgileri mutlaka
+                güvendiğiniz bir arkadaşınız veya aile bireyinizle paylaşın;
+              </li>
+              <li>
+                Buluşmaya kendi ulaşım aracınızla veya toplu taşıma/güvenilir taksi ile gidip dönün;
+                tanımadığınız bir kişinin aracına binmeyin;
+              </li>
+              <li>
+                Yiyecek ve içeceğinizi asla gözetimsiz bırakmayın;
+              </li>
+              <li>
+                Ev adresinizi, iş yerinizi, finansal bilgilerinizi veya IBAN/şifre gibi kişisel
+                verilerinizi paylaşmayın;
+              </li>
+              <li>
+                Kendinizi baskı altında veya güvensiz hissettiğiniz anda buluşmayı sonlandırın ve acil
+                bir tehlike hâlinde derhal <strong>112 Acil Çağrı Merkezi</strong>'ni arayın.
+              </li>
+            </ul>
+          </div>
+
+          <h3>Sorumluluk Sınırları</h3>
+          <p>
+            Karşılaş hizmeti, yürürlükteki mevzuatın izin verdiği en geniş ölçüde "olduğu gibi" ve
+            "mevcut olduğu şekliyle" sunulmaktadır. Karşılaş Uygulama Yönetimi; kullanıcıların
+            platform içinde veya gerçek hayatta gerçekleştirdiği fiillerden, beyanlarının
+            doğruluğundan, kullanıcılar arasındaki iletişim veya buluşmalardan doğabilecek maddi,
+            manevi veya bedensel zararlardan sorumlu tutulamaz.
+          </p>
+          <p>
+            İnternet bağlantı sorunları, mobil cihaz/tarayıcı uyumsuzlukları, üçüncü taraf altyapı
+            kesintileri, bakım çalışmaları veya mücbir sebep hâllerinden kaynaklanan geçici erişim
+            aksaklıkları nedeniyle hizmet kesintisizliği taahhüdü verilmemektedir.
+          </p>
+        </section>
+
+        <section id="fikri-mulkiyet" class="legal-card">
+          <h2>6. Fikri Mülkiyet Hakları ve Kullanıcı İçeriği</h2>
+          <p>
+            Karşılaş adı, logosu, görsel kimliği, arayüz tasarımları, metinleri, kaynak kodları,
+            veritabanı kurgusu ve tüm yazılım bileşenleri üzerindeki fikri ve sınai mülkiyet hakları
+            <strong>Karşılaş Uygulama Yönetimi</strong>'ne aittir. Yazılı izin alınmaksızın bu
+            unsurların kopyalanması, çoğaltılması, değiştirilmesi, tersine mühendisliğe tabi
+            tutulması, otomatik araçlarla taranması (scraping) veya ticari amaçla kullanılması
+            yasaktır.
+          </p>
+          <p>
+            Profilinize yüklediğiniz fotoğraflar ve yazdığınız durum notları üzerindeki haklar size
+            aittir. Ancak bu içerikleri platforma yükleyerek; bunların hukuka ve üçüncü kişilerin
+            haklarına aykırı olmadığını beyan eder ve yalnızca Karşılaş hizmetinin işletilmesi,
+            diğer kullanıcılara gösterilmesi ve güvenlik moderasyonunun yürütülmesi amacıyla sınırlı,
+            devredilemez, ücretsiz ve hesabınızı sildiğinizde sona erecek bir kullanım izni verirsiniz.
+          </p>
+        </section>
+
+        <section id="hesap-feshi" class="legal-card">
+          <h2>7. Hesabın Askıya Alınması, Feshi ve Silinmesi</h2>
+          <p>
+            Karşılaş Uygulama Yönetimi; işbu Koşulların veya Topluluk Kurallarının ihlal edilmesi,
+            diğer kullanıcıların güvenliğinin tehlikeye atılması, 18 yaş altı kullanım şüphesi,
+            dolandırıcılık/spam faaliyeti veya yetkili mercilerin talebi hâlinde herhangi bir ön
+            bildirimde bulunmaksızın hesabınızı geçici olarak askıya alabilir veya kalıcı olarak
+            feshedebilir.
+          </p>
+          <p>
+            Siz de dilediğiniz zaman hiçbir sebep göstermeksizin uygulama içinde
+            <strong>Ayarlar → Hesabı Kalıcı Olarak Sil</strong> adımını kullanarak veya
+            <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a> adresine başvurarak
+            hesabınızı kalıcı olarak sonlandırabilirsiniz. Hesap silme süreci ve verilerin
+            kaldırılma süreleri hakkında ayrıntılar
+            <a href="/gizlilik.html#hesap-silme">Gizlilik Politikası — Hesap Silme</a> bölümünde
+            açıklanmıştır.
+          </p>
+        </section>
+
+        <section id="hukuk-iletisim" class="legal-card">
+          <h2>8. Koşullarda Değişiklik, Uygulanacak Hukuk ve İletişim</h2>
+          <p>
+            Karşılaş Uygulama Yönetimi; yeni özellikler, güvenlik standartları veya yasal
+            düzenlemeler doğrultusunda işbu Kullanım Koşulları'nı güncelleyebilir. Güncellenen metin
+            bu sayfada yeni "Son Güncelleme" tarihi ile yayımlandığı anda yürürlüğe girer. Esaslı
+            değişikliklerde kullanıcılara uygulama içi duyuru veya e-posta ile bilgilendirme yapılır;
+            değişiklik sonrasında uygulamayı kullanmaya devam etmeniz güncel Koşulları kabul
+            ettiğiniz anlamına gelir.
+          </p>
+          <p>
+            İşbu Koşulların herhangi bir hükmünün yetkili bir mahkeme tarafından geçersiz veya
+            uygulanamaz bulunması, kalan hükümlerin geçerliliğini etkilemez. İşbu Kullanım Koşulları
+            ve bunlardan doğabilecek her türlü uyuşmazlık <strong>Türkiye Cumhuriyeti hukukuna</strong>
+            tabidir ve uyuşmazlıkların çözümünde Türk mahkemeleri ile icra daireleri yetkilidir.
+          </p>
+          <div class="callout callout-cyan">
+            <span class="callout-title">İletişim ve Destek</span>
+            <p>
+              <strong>Hizmet Sağlayıcı:</strong> Karşılaş Uygulama Yönetimi<br />
+              <strong>E-posta (Destek, Şikayet ve Yasal Bildirimler):</strong>
+              <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a><br />
+              <strong>Platform:</strong> <a href="https://karsilas.vercel.app">https://karsilas.vercel.app</a><br />
+              <strong>Son Güncelleme:</strong> 22.12.2026
+            </p>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer>
+      <span>© 2026 Karşılaş Uygulama Yönetimi · Son güncelleme: 22.12.2026</span>
+      <div class="footer-links">
+        <a href="/gizlilik.html">Gizlilik Politikası</a>
+        <a href="/kosullar.html">Kullanım Koşulları</a>
+        <a href="/kvkk.html">KVKK</a>
+        <a href="/cocuk-guvenligi.html">Çocuk Güvenliği</a>
+        <a href="/">Uygulamaya Dön</a>
+      </div>
+    </footer>
+  </body>
+</html>

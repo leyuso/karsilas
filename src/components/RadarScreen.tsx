@@ -45,15 +45,8 @@ import {
 } from '../services/cardSwipePhysics';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
-import {
-  fetchLiveCommunityStatsRpc,
-  fetchNationwideProfilesCountRpc,
-} from '../services/appConfigService';
-import {
-  DEFAULT_NATIONWIDE_DISABLED_MESSAGE,
-  formatLiveCommunityStatsPill,
-  type LiveCommunityStats,
-} from '../utils/appConfig';
+import { fetchNationwideProfilesCountRpc } from '../services/appConfigService';
+import { DEFAULT_NATIONWIDE_DISABLED_MESSAGE } from '../utils/appConfig';
 import { trackEvent } from '../utils/attribution';
 import { shareInviteLink } from '../utils/inviteShare';
 import { normalizeTurkishCityName } from '../constants/turkishCities';
@@ -368,21 +361,7 @@ export function RadarScreen({
   );
   const [cardMenuSubmitting, setCardMenuSubmitting] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [liveStats, setLiveStats] = useState<LiveCommunityStats | null>(null);
   const [nationwideProfilesCount, setNationwideProfilesCount] = useState<number | null>(null);
-
-  // Fetch real community stats once on radar mount (fail-silent; pill only renders above thresholds)
-  useEffect(() => {
-    let active = true;
-    void fetchLiveCommunityStatsRpc().then((stats) => {
-      if (active && stats) {
-        setLiveStats(stats);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   // Fetch active nationwide user count when proximity empty state is shown
   useEffect(() => {
@@ -406,7 +385,6 @@ export function RadarScreen({
     };
   }, [isVisible, locationPermissionDenied, radarScope, topCard, nationwideFeedEnabled]);
 
-  const communityStatsPill = formatLiveCommunityStatsPill(liveStats);
   const nationwideDisabledNotice =
     maintenanceMessage?.trim() || DEFAULT_NATIONWIDE_DISABLED_MESSAGE;
 
@@ -944,21 +922,6 @@ export function RadarScreen({
             );
           })}
         </div>
-
-        {communityStatsPill && (
-          <div className="flex justify-center mb-1.5 shrink-0">
-            <span
-              data-testid="radar-community-stats-pill"
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/85 dark:bg-[#101426]/90 border border-slate-200/80 dark:border-white/10 text-[10.5px] font-medium text-slate-600 dark:text-[#CBD5E1] tabular-nums"
-            >
-              <span
-                aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0"
-              />
-              <span>{communityStatsPill}</span>
-            </span>
-          </div>
-        )}
 
         {/* State 1: Visibility OFF — clear friendly Turkish banner preventing "nobody here" confusion */}
         {!isVisible ? (

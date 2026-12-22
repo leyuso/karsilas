@@ -385,11 +385,11 @@
     flex: 1 1 0%;
     min-height: 0;
     max-height: 100%;
-    /* Scope tabs have mb-1.5 (6px) -> 6px + 7px = 13px clean top clearance */
-    padding-top: 7px;
-    /* Compensates iOS bottom-nav safe-area height vs content wrapper padding to maintain an exact ~18px gap above the bottom nav */
+    /* Scope tabs have mb-1.5 (6px) -> 6px + 5px = 11px crisp top clearance */
+    padding-top: 5px;
+    /* Compensates iOS bottom-nav safe-area height vs content wrapper padding to maintain a balanced 9px gap above the bottom nav divider */
     padding-bottom: calc(
-      12px +
+      3px +
       max(10px, calc(env(safe-area-inset-bottom, 0px) - 6px)) -
       max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px))
     );
@@ -402,22 +402,22 @@
     max-height: 100%;
   }
 
-  /* Standalone Home Screen iOS PWA: preserve crisp ~18px–20px gap above bottom nav across taller safe-area insets */
+  /* Standalone Home Screen iOS PWA: maintain balanced 10px gap above bottom nav divider and 11px top clearance */
   @media (display-mode: standalone) {
     .ios-radar-stage {
-      padding-top: 8px;
+      padding-top: 5px;
       padding-bottom: calc(
-        14px +
+        4px +
         max(10px, calc(env(safe-area-inset-bottom, 0px) - 6px)) -
         max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px))
       );
     }
   }
 
-  /* iPad / >=640px where bottom nav is static in normal flex flow (sm:static + sm:pb-0) */
+  /* iPad / >=640px where bottom nav is static in normal flex flow (sm:static + sm:pb-0); main pb-2 (8px) + 2px = 10px */
   @media (min-width: 640px) {
     .ios-radar-stage {
-      padding-bottom: 10px;
+      padding-bottom: 2px;
     }
   }
 }

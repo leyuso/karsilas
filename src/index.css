@@ -765,5 +765,185 @@
   }
 }
 
+/* Top Smart Install Banner & iOS Animated 2-Step Install Guide (GPU-accelerated) */
+@keyframes top-install-slide-down {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes top-install-slide-up {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
+@keyframes top-install-dropdown-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes top-install-cta-sheen {
+  0%,
+  62% {
+    transform: translate3d(-140%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.55;
+  }
+  92% {
+    transform: translate3d(220%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes top-install-arrow-down-bounce {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 8px, 0);
+  }
+}
+
+@keyframes top-install-arrow-upleft-bounce {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-6px, -7px, 0);
+  }
+}
+
+@keyframes top-install-share-pulse-ring {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.15;
+  }
+}
+
+@keyframes top-install-row-tap-ripple {
+  0%,
+  45% {
+    transform: translate(-50%, -50%) scale(0.25);
+    opacity: 0;
+  }
+  60% {
+    opacity: 0.48;
+  }
+  92% {
+    transform: translate(-50%, -50%) scale(2.1);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.1);
+    opacity: 0;
+  }
+}
+
+.top-install-banner-enter {
+  animation: top-install-slide-down 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.top-install-banner-exit {
+  animation: top-install-slide-up 220ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.top-install-dropdown-enter {
+  animation: top-install-dropdown-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.top-install-guide-card {
+  animation: top-install-dropdown-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.top-install-cta-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: -4px auto -4px -20%;
+  width: 46%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.65),
+    transparent
+  );
+  pointer-events: none;
+  animation: top-install-cta-sheen 3.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.top-install-arrow-down {
+  animation: top-install-arrow-down-bounce 1.25s ease-in-out infinite;
+  will-change: transform;
+}
+
+.top-install-arrow-upleft {
+  animation: top-install-arrow-upleft-bounce 1.25s ease-in-out infinite;
+  will-change: transform;
+}
+
+.top-install-share-pulse {
+  animation: top-install-share-pulse-ring 1.65s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.top-install-row-ripple {
+  animation: top-install-row-tap-ripple 2.4s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-install-banner-enter,
+  .top-install-banner-exit,
+  .top-install-dropdown-enter,
+  .top-install-guide-card,
+  .top-install-arrow-down,
+  .top-install-arrow-upleft,
+  .top-install-share-pulse,
+  .top-install-row-ripple {
+    animation: none;
+    transform: none;
+  }
+
+  .top-install-cta-shimmer::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+
 
 

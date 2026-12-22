@@ -11,55 +11,27 @@ import {
   saveDismissedTimestamp,
   type PWAInstallBannerMode,
 } from '../services/pwaInstallService';
-import { trackEvent } from '../utils/attribution';
+import {
+  getDeferredInstallPrompt,
+  hasPWAInstalledEventFired,
+  initPWAInstallCapture,
+  subscribePWAInstall,
+  triggerNativePWAInstall,
+  type BeforeInstallPromptEvent,
+} from '../utils/pwaInstall';
 
-export interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
-
-/**
- * Module-level singleton capture so `beforeinstallprompt` is never missed even
- * when it fires on initial page load before the user opens the Profile tab.
- */
-let capturedDeferredPrompt: BeforeInstallPromptEvent | null = null;
-let capturedAppInstalled = false;
-let globalListenersAttached = false;
-const promptSubscribers = new Set<() => void>();
-
-function notifyPromptSubscribers() {
-  for (const listener of promptSubscribers) {
-    listener();
-  }
-}
+export type { BeforeInstallPromptEvent };
 
 export function initPWAInstallPromptListener(): void {
-  if (typeof window === 'undefined' || globalListenersAttached) return;
-  globalListenersAttached = true;
-
-  window.addEventListener('beforeinstallprompt', (event: Event) => {
-    event.preventDefault();
-    capturedDeferredPrompt = event as BeforeInstallPromptEvent;
-    notifyPromptSubscribers();
-  });
-
-  window.addEventListener('appinstalled', () => {
-    capturedAppInstalled = true;
-    capturedDeferredPrompt = null;
-    trackEvent('pwa_installed');
-    notifyPromptSubscribers();
-  });
+  initPWAInstallCapture();
 }
 
-// Attach early on client module evaluation so initial beforeinstallprompt is captured immediately.
-initPWAInstallPromptListener();
-
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
-    () => capturedDeferredPrompt
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    getDeferredInstallPrompt()
   );
   const [isInstalled, setIsInstalled] = useState<boolean>(() => {
-    if (capturedAppInstalled) return true;
+    if (hasPWAInstalledEventFired()) return true;
     if (typeof window === 'undefined') return false;
     return isStandaloneDisplayMode({
       matchMediaStandalone: window.matchMedia?.('(display-mode: standalone)').matches,
@@ -88,12 +60,12 @@ export function usePWAInstall() {
   const [isDelayElapsed, setIsDelayElapsed] = useState(false);
 
   useEffect(() => {
-    initPWAInstallPromptListener();
+    initPWAInstallCapture();
 
     const mediaQuery = window.matchMedia?.('(display-mode: standalone)');
     const syncEnvironment = () => {
       setIsInstalled(
-        capturedAppInstalled ||
+        hasPWAInstalledEventFired() ||
           isStandaloneDisplayMode({
             matchMediaStandalone: mediaQuery?.matches,
             navigatorStandalone: (window.navigator as unknown as { standalone?: boolean })
@@ -109,19 +81,17 @@ export function usePWAInstall() {
           window.innerWidth
         )
       );
-      setDeferredPrompt(capturedDeferredPrompt);
+      setDeferredPrompt(getDeferredInstallPrompt());
     };
 
     syncEnvironment();
 
-    const handleGlobalUpdate = () => {
-      setDeferredPrompt(capturedDeferredPrompt);
-      if (capturedAppInstalled) {
+    const unsubscribe = subscribePWAInstall(() => {
+      setDeferredPrompt(getDeferredInstallPrompt());
+      if (hasPWAInstalledEventFired()) {
         setIsInstalled(true);
       }
-    };
-
-    promptSubscribers.add(handleGlobalUpdate);
+    });
 
     const delayTimer = window.setTimeout(() => {
       setIsDelayElapsed(true);
@@ -132,7 +102,7 @@ export function usePWAInstall() {
 
     return () => {
       window.clearTimeout(delayTimer);
-      promptSubscribers.delete(handleGlobalUpdate);
+      unsubscribe();
       window.removeEventListener('resize', syncEnvironment);
       mediaQuery?.removeEventListener?.('change', syncEnvironment);
     };
@@ -144,26 +114,18 @@ export function usePWAInstall() {
   }, []);
 
   const triggerInstall = useCallback(async (): Promise<boolean> => {
-    const promptEvent = deferredPrompt ?? capturedDeferredPrompt;
-    if (!promptEvent) return false;
-    try {
-      await promptEvent.prompt();
-      const { outcome } = await promptEvent.userChoice;
-      capturedDeferredPrompt = null;
-      setDeferredPrompt(null);
-      notifyPromptSubscribers();
-      if (outcome === 'accepted') {
-        capturedAppInstalled = true;
-        setIsInstalled(true);
-        return true;
-      }
+    const outcome = await triggerNativePWAInstall();
+    setDeferredPrompt(getDeferredInstallPrompt());
+    if (outcome === 'accepted') {
+      setIsInstalled(true);
+      return true;
+    }
+    if (outcome === 'dismissed') {
       saveDismissedTimestamp(Date.now());
       setIsDismissed(true);
-      return false;
-    } catch {
-      return false;
     }
-  }, [deferredPrompt]);
+    return false;
+  }, []);
 
   const bannerMode: PWAInstallBannerMode = resolveInstallBannerMode({
     isInstalled,

@@ -58,7 +58,6 @@ import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { IntentIcon } from './IntentIcon';
 import type { ManagedPhotoItem, PhotoChangeOptions } from './ProfilePhotoUploader';
 import { UserAvatar } from './UserAvatar';
-import { PWAInstallBanner } from './PWAInstallBanner';
 import type {
   BlockedUserSummary,
   NotificationPrefs,
@@ -1613,9 +1612,6 @@ export function ProfileScreen({
               <span>Davet Et</span>
             </button>
           </div>
-
-          {/* Localized Turkish Animated "Ana Ekrana Ekle" Prompt — directly below Share ("Paylaş") */}
-          <PWAInstallBanner variant="inline" />
         </section>
 
         {/* Sign-Out Button followed by Compact Social Icon Row */}

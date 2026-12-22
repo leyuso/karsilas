@@ -12,7 +12,11 @@ export type FunnelEventName =
   | 'first_message_sent'
   | 'notification_prompted'
   | 'notification_granted'
-  | 'pwa_installed';
+  | 'pwa_installed'
+  | 'install_banner_shown'
+  | 'install_cta_clicked'
+  | 'install_accepted'
+  | 'install_dismissed';
 
 export interface StoredAttribution {
   utm_source: string | null;

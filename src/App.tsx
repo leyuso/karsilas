@@ -235,14 +235,13 @@ import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { InAppBrowserBanner } from './components/InAppBrowserBanner';
-import { initPWAInstallPromptListener } from './hooks/usePWAInstall';
+import { TopInstallBanner } from './components/TopInstallBanner';
 import {
   captureFirstTouchAttribution,
   recordSignupAttributionOnce,
   trackEvent,
 } from './utils/attribution';
 
-initPWAInstallPromptListener();
 captureFirstTouchAttribution();
 import {
   PUSH_OPT_IN_DISMISSED_SESSION_KEY,
@@ -5112,6 +5111,7 @@ export default function App() {
       <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#F5F7FA] dark:bg-[#070913] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
         <InAppBrowserBanner />
+        <TopInstallBanner isSplashActive={showLaunchSplash} />
 
         <TopNotificationBanner
           banner={topBanner}

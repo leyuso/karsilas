@@ -4,8 +4,10 @@ import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { initSentry } from './lib/sentry';
 import { attachGlobalErrorTelemetryListeners } from './services/errorTelemetryService';
+import { initPWAInstallCapture } from './utils/pwaInstall';
 import './index.css';
 
+initPWAInstallCapture();
 initSentry();
 attachGlobalErrorTelemetryListeners();
 

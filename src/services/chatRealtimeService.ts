@@ -388,7 +388,7 @@ type ComparableMatchRow = {
   unreadCount?: number;
   status?: string | null;
   timerStartedAt?: number | null;
-  expiresAt?: number;
+  expiresAt?: number | null;
   extendedOnce?: boolean;
   extensionRequestedBy?: string | null;
   chatTheme?: string;
@@ -406,7 +406,7 @@ function areMatchRowsEquivalent<T extends ComparableMatchRow>(a: T, b: T): boole
     (a.unreadCount ?? 0) === (b.unreadCount ?? 0) &&
     (a.status ?? 'active') === (b.status ?? 'active') &&
     (a.timerStartedAt ?? null) === (b.timerStartedAt ?? null) &&
-    (a.expiresAt ?? 0) === (b.expiresAt ?? 0) &&
+    (a.expiresAt ?? null) === (b.expiresAt ?? null) &&
     Boolean(a.extendedOnce) === Boolean(b.extendedOnce) &&
     (a.extensionRequestedBy ?? null) === (b.extensionRequestedBy ?? null) &&
     (a.chatTheme ?? 'default') === (b.chatTheme ?? 'default') &&

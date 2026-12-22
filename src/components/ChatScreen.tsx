@@ -3340,10 +3340,13 @@ export function ChatScreen({
         ) : (
           <div data-testid="chat-list-container" className="w-full">
             {matches.map((match, index) => {
-              const isWaitingStart = !match.timerStartedAt;
+              const isWaitingStart =
+                !match.timerStartedAt ||
+                typeof match.expiresAt !== 'number' ||
+                !Number.isFinite(match.expiresAt);
               const remainingMs = isWaitingStart
                 ? 10 * 60 * 1000
-                : Math.max(0, match.expiresAt - now);
+                : Math.max(0, (match.expiresAt ?? now) - now);
               const urgentListTimer = !isWaitingStart && isWithinLastFiveMinutes(remainingMs);
               const lastMsg = match.messages[match.messages.length - 1];
               const unreadCount = resolveChatListUnreadCount(match, currentUserId);

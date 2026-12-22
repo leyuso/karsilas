@@ -31,7 +31,12 @@ export function computeRemainingChatSeconds(params: {
   timerStartedAt?: number | null;
   nowMs?: number;
 }): { remainingSeconds: number; isWaiting: boolean } {
-  if (!params.timerStartedAt || !Number.isFinite(params.timerStartedAt)) {
+  if (
+    !params.timerStartedAt ||
+    !Number.isFinite(params.timerStartedAt) ||
+    params.expiresAt === null ||
+    params.expiresAt === undefined
+  ) {
     return {
       remainingSeconds: STANDARD_CHAT_DURATION_SECONDS,
       isWaiting: true,

@@ -14,6 +14,7 @@ import {
   getDistanceBandLabel,
   normalizeDistanceBand,
 } from './radarDiscoveryService';
+import { isMatchThreadTimerExpired } from '../utils/acceptMeetupFlow';
 
 export const VISIBILITY_PERSIST_STORAGE_KEY = 'karsilas_visibility_active_v1';
 export const VISIBILITY_UNTIL_STORAGE_KEY = 'karsilas_visibility_until_v1';
@@ -292,6 +293,9 @@ export function clampMatchToEphemeralWindow(
   match: MatchThread,
   now = Date.now()
 ): MatchThread {
+  if (typeof match.expiresAt !== 'number' || !Number.isFinite(match.expiresAt)) {
+    return match;
+  }
   const maxAllowedExpiry = now + (match.extendedOnce ? MATCH_TTL_MS * 2 : MATCH_TTL_MS);
   if (match.expiresAt <= maxAllowedExpiry) {
     return match;
@@ -311,10 +315,7 @@ export function purgeExpiredMatches(
   const purgedMatchIds: string[] = [];
 
   for (const match of matches) {
-    const isExplicitlyExpired = match.status === 'expired';
-    const isTimerExpired = Boolean(match.timerStartedAt) && match.expiresAt <= now;
-
-    if (isExplicitlyExpired || isTimerExpired) {
+    if (isMatchThreadTimerExpired(match, now)) {
       if (preserveOpenMatchId && match.id === preserveOpenMatchId) {
         activeMatches.push(
           match.status === 'expired' ? match : { ...match, status: 'expired' }

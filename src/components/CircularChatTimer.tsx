@@ -9,7 +9,7 @@ import {
 
 export interface CircularChatTimerProps {
   matchId: string;
-  expiresAt: number;
+  expiresAt: number | null;
   timerStartedAt?: number | null;
   phase: ChatTimerPhase;
   onClick?: () => void;
@@ -49,7 +49,7 @@ export const CircularChatTimer = memo(function CircularChatTimer({
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    if (!timerStartedAt || phase === 'expired') {
+    if (!timerStartedAt || expiresAt == null || phase === 'expired') {
       return () => {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };

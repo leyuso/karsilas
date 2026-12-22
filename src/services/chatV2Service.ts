@@ -110,7 +110,11 @@ export function evaluateChatTimerState(
     };
   }
 
-  if (!match.timerStartedAt) {
+  if (
+    !match.timerStartedAt ||
+    typeof match.expiresAt !== 'number' ||
+    !Number.isFinite(match.expiresAt)
+  ) {
     return {
       phase: 'waiting_for_partner',
       remainingMs: 10 * 60 * 1000,

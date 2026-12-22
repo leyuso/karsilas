@@ -84,6 +84,7 @@ import {
   removeProfileFromUndoStack,
 } from './utils/radarUndoStack';
 import {
+  acceptMeetupRequestRpc,
   blockAndReportUserInSupabase,
   blockMeetupRequestsFromUserRpc,
   blockUserInSupabase,
@@ -133,6 +134,12 @@ import {
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
 import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
+import {
+  buildChatRouteUrl,
+  ensureAcceptedMatchInList,
+  isMatchThreadTimerExpired,
+  parseNullableTimestampMs,
+} from './utils/acceptMeetupFlow';
 import {
   isEndedMatchErrorText,
   shouldSendOnlinePresenceHeartbeat,
@@ -238,7 +245,6 @@ import {
   dedupeAndPrependNotification,
   deleteNotificationInSupabase,
   enrichSingleNotificationRow,
-  ensureMatchOnAcceptRequest,
   fetchNotificationsFromSupabase,
   filterNotificationsExcludingBlocked,
   getCountdownWarningThreshold,
@@ -2233,7 +2239,8 @@ export default function App() {
                     joinRes.timerStartedAt !== undefined
                       ? joinRes.timerStartedAt
                       : m.timerStartedAt,
-                  expiresAt: joinRes.expiresAt ?? m.expiresAt,
+                  expiresAt:
+                    joinRes.expiresAt !== undefined ? joinRes.expiresAt : m.expiresAt,
                   extendedOnce:
                     joinRes.extendedOnce !== undefined ? joinRes.extendedOnce : m.extendedOnce,
                   extensionRequestedBy:
@@ -2939,16 +2946,8 @@ export default function App() {
 
         const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
 
-        const parsedTimerStart =
-          row.timer_started_at === null
-            ? null
-            : row.timer_started_at && Number.isFinite(Date.parse(row.timer_started_at))
-              ? Date.parse(row.timer_started_at)
-              : undefined;
-        const parsedExpires =
-          row.expires_at && Number.isFinite(Date.parse(row.expires_at))
-            ? Date.parse(row.expires_at)
-            : undefined;
+        const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
+        const parsedExpires = parseNullableTimestampMs(row.expires_at);
 
         setMatches((prev) =>
           prev.map((m) =>
@@ -3200,7 +3199,14 @@ export default function App() {
 
       for (const match of matchesRef.current) {
         // Don't warn on chats whose server timer hasn't started yet or already ended
-        if (match.status === 'expired' || !match.timerStartedAt) continue;
+        if (
+          match.status === 'expired' ||
+          !match.timerStartedAt ||
+          typeof match.expiresAt !== 'number' ||
+          !Number.isFinite(match.expiresAt)
+        ) {
+          continue;
+        }
         const remainingMs = match.expiresAt - tick;
         const threshold = getCountdownWarningThreshold(remainingMs);
         if (threshold !== null) {
@@ -3874,17 +3880,17 @@ export default function App() {
     try {
       const requesterId = notification.actorId;
       if (!requesterId) {
-        await respondToMeetupRequestInSupabase(notification.id, 'accepted');
-        setNotifications((prev) =>
-          prev.map((item) =>
-            item.id === notification.id ? { ...item, status: 'accepted', isRead: true } : item
-          )
-        );
+        showToast('İstek kabul edilemedi.', 4200, 'warning');
         return;
       }
 
-      const matchRes = await ensureMatchOnAcceptRequest(user.id, requesterId);
-      await respondToMeetupRequestInSupabase(notification.id, 'accepted');
+      const acceptRes = await acceptMeetupRequestRpc(requesterId, notification.id);
+      if (!acceptRes.ok || !acceptRes.matchId) {
+        showToast(acceptRes.error || 'İstek kabul edilemedi.', 4200, 'warning');
+        return;
+      }
+
+      const matchId = acceptRes.matchId;
 
       setNotifications((prev) =>
         prev.map((item) =>
@@ -3893,45 +3899,90 @@ export default function App() {
                 ...item,
                 status: 'accepted',
                 isRead: true,
-                referenceId: matchRes.matchId ?? item.referenceId,
+                referenceId: matchId,
               }
             : item
         )
       );
 
-      const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
-      void createNotificationInSupabase({
-        userId: requesterId,
-        actorId: user.id,
-        type: 'match',
-        title: 'Eşleştiniz ✨',
-        body: `${myName} tanışma isteğini kabul etti ✨ 10 dakikalık sohbet başladı.`,
-        status: 'info',
-        referenceId: matchRes.matchId ?? null,
-      });
+      // Optional non-blocking in-app notification for the requester (only after RPC success)
+      try {
+        const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
+        void createNotificationInSupabase({
+          userId: requesterId,
+          actorId: user.id,
+          type: 'match',
+          title: 'Eşleştiniz ✨',
+          body: `${myName} tanışma isteğini kabul etti ✨ 10 dakikalık sohbet başladı.`,
+          status: 'info',
+          referenceId: matchId,
+        }).catch(() => {});
+      } catch {
+        // Non-blocking: never prevent opening the confirmed chat room
+      }
       // Web Push for new matches is dispatched server-side by DB trigger `trg_queue_new_match_notification`
       // (do NOT fire a duplicate frontend push request here).
 
-      const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
-      if (freshMatches) {
-        setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
-        const targetMatch =
-          freshMatches.find(
-            (m) => (matchRes.matchId && m.id === matchRes.matchId) || m.profileId === requesterId
-          ) ?? null;
-        if (targetMatch) {
-          setActiveTab('chat');
-          setActiveMatchId(targetMatch.id);
-          showToast(`${targetMatch.displayName} ile eşleştin ✨ 10 dakikalık sohbet başladı.`);
-          return;
+      const [freshMatches, freshNotifications] = await Promise.all([
+        fetchActiveMatchesFromSupabase(user.id),
+        fetchNotificationsFromSupabase(user.id),
+      ]);
+
+      if (freshNotifications) {
+        const filteredNotifs = filterNotificationsExcludingBlocked(
+          freshNotifications,
+          blockedPeerIdsRef.current
+        );
+        setNotifications(filteredNotifs);
+      }
+
+      const matchedProfile = profiles.find((p) => p.id === requesterId);
+      const fallbackAvatar =
+        notification.actorAvatarUrl ??
+        matchedProfile?.photos?.[0]?.src ??
+        getDefaultAvatarForGender(notification.actorGender ?? matchedProfile?.gender).src;
+      const fallbackName =
+        notification.actorName?.trim() ||
+        matchedProfile?.firstName?.trim() ||
+        'Kullanıcı';
+
+      const matchSeed = {
+        matchId,
+        profileId: requesterId,
+        displayName: fallbackName,
+        avatarSrc: fallbackAvatar,
+        peerGender: notification.actorGender ?? matchedProfile?.gender,
+        peerAvatarId: notification.actorAvatarId ?? matchedProfile?.avatarId ?? null,
+        intent: matchedProfile?.intent ?? 'coffee',
+        quotedLiveNote: matchedProfile?.liveNote ?? '',
+      };
+
+      const targetFromFresh = freshMatches?.find((m) => m.id === matchId) ?? null;
+
+      setMatches((prev) => {
+        const merged = freshMatches ? mergeMatchesPreservingMessages(prev, freshMatches) : prev;
+        return ensureAcceptedMatchInList(merged, matchSeed);
+      });
+
+      setExpiredPurgedMatchName(null);
+      setActiveTab('chat');
+      setActiveMatchId(matchId);
+
+      if (typeof window !== 'undefined') {
+        try {
+          const nextUrl = buildChatRouteUrl(window.location.href, matchId);
+          window.history.replaceState(window.history.state, '', nextUrl);
+        } catch {
+          // ignore history sync errors
         }
       }
 
-      setActiveTab('chat');
-      if (matchRes.matchId) {
-        setActiveMatchId(matchRes.matchId);
-      }
-      showToast('Tanışma isteği kabul edildi ✨ Sohbet açıldı.');
+      const resolvedName = targetFromFresh?.displayName || fallbackName;
+      showToast(
+        resolvedName && resolvedName !== 'Kullanıcı'
+          ? `${resolvedName} ile eşleştin ✨ Sohbet açıldı.`
+          : 'Tanışma isteği kabul edildi ✨ Sohbet açıldı.'
+      );
     } finally {
       acceptingNotifIdsRef.current.delete(notification.id);
     }
@@ -4065,10 +4116,7 @@ export default function App() {
       return { ok: false, error: 'Aktif sohbet bulunamadı.' };
     }
 
-    if (
-      targetMatch.status === 'expired' ||
-      (Boolean(targetMatch.timerStartedAt) && targetMatch.expiresAt <= ts)
-    ) {
+    if (isMatchThreadTimerExpired(targetMatch, ts)) {
       setMatches((prev) =>
         prev.map((m) => (m.id === matchId ? { ...m, status: 'expired' } : m))
       );
@@ -4172,6 +4220,8 @@ export default function App() {
       !targetMatch.timerStartedAt ||
       targetMatch.extendedOnce ||
       targetMatch.status === 'expired' ||
+      typeof targetMatch.expiresAt !== 'number' ||
+      !Number.isFinite(targetMatch.expiresAt) ||
       targetMatch.expiresAt <= Date.now()
     ) {
       return;
@@ -4188,7 +4238,7 @@ export default function App() {
           ? m
           : {
               ...m,
-              ...(res.expiresAt ? { expiresAt: res.expiresAt } : {}),
+              ...(res.expiresAt !== undefined ? { expiresAt: res.expiresAt } : {}),
               ...(res.extendedOnce !== undefined ? { extendedOnce: res.extendedOnce } : {}),
               ...(res.extensionRequestedBy !== undefined
                 ? { extensionRequestedBy: res.extensionRequestedBy }

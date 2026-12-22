@@ -33,6 +33,12 @@ import {
   resolveMeetupRequestRejectedMessage,
 } from '../utils/meetupRequestProtection';
 import {
+  isMatchRowActive,
+  parseAcceptMeetupResponse,
+  parseNullableTimestampMs,
+  type AcceptMeetupRpcResult,
+} from '../utils/acceptMeetupFlow';
+import {
   collectRadarProfileIdsNeedingEnrichment,
   computeAdultAgeFromBirthDate,
   isBlindZoneError,
@@ -2029,6 +2035,36 @@ async function selectRowsWithMissingColumnFallback<T>(
   return { rows: null, error: { message: `${table} sorgulanamadı.` } };
 }
 
+/**
+ * Hardened server RPC: `accept_meetup_request({ p_sender_id, p_notification_id })`
+ * Exclusively handles accepting meetup requests, reopening previously expired matches,
+ * updating notification/request state under RLS, and returning `{ success, match_id, message }`.
+ */
+export async function acceptMeetupRequestRpc(
+  senderId: string,
+  notificationId?: string | null
+): Promise<AcceptMeetupRpcResult> {
+  const senderUuid = toSupabaseUuid(senderId);
+  if (!senderUuid) {
+    return { ok: false, error: 'İstek kabul edilemedi.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('accept_meetup_request', {
+      p_sender_id: senderUuid,
+      p_notification_id: notificationId ?? null,
+    });
+    if (error) {
+      console.error('[Karşılaş Supabase] accept_meetup_request RPC error:', error.message);
+    }
+    return parseAcceptMeetupResponse(data, error);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error && err.message ? err.message : 'İstek kabul edilemedi.',
+    };
+  }
+}
+
 export async function fetchActiveMatchesFromSupabase(
   currentUserId: string
 ): Promise<MatchThread[] | null> {
@@ -2036,9 +2072,11 @@ export async function fetchActiveMatchesFromSupabase(
   if (!supabaseUserId) return null;
   try {
     type RawMatchRow = {
-      id: string;
-      user_a: string;
-      user_b: string;
+      id?: string | null;
+      match_id?: string | null;
+      user_a?: string | null;
+      user_b?: string | null;
+      other_user_id?: string | null;
       created_at?: string | null;
       expires_at?: string | null;
       timer_started_at?: string | null;
@@ -2052,63 +2090,58 @@ export async function fetchActiveMatchesFromSupabase(
       deleted_by_b_at?: string | null;
     };
 
-    const { rows: matchRows, error } = await selectRowsWithMissingColumnFallback<RawMatchRow>(
-      'matches',
-      [
-        'id',
-        'user_a',
-        'user_b',
-        'created_at',
-        'expires_at',
-        'timer_started_at',
-        'status',
-        'extended_once',
-        'extension_requested_by',
-        'chat_theme_a',
-        'chat_theme_b',
-        'deleted_by_a_at',
-        'deleted_by_b_at',
-        'chat_theme',
-      ],
-      (cols) =>
-        supabase
-          .from('matches')
-          .select(cols)
-          .order('created_at', { ascending: false })
-    );
+    let matchRows: RawMatchRow[] | null = null;
+    const rpcRes = await supabase.rpc('get_my_active_matches');
 
-    if (error || !Array.isArray(matchRows)) return null;
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      matchRows = rpcRes.data as RawMatchRow[];
+    } else {
+      const { rows: fallbackRows, error: fallbackError } =
+        await selectRowsWithMissingColumnFallback<RawMatchRow>(
+          'matches',
+          [
+            'id',
+            'user_a',
+            'user_b',
+            'created_at',
+            'expires_at',
+            'timer_started_at',
+            'status',
+            'extended_once',
+            'extension_requested_by',
+            'chat_theme_a',
+            'chat_theme_b',
+            'deleted_by_a_at',
+            'deleted_by_b_at',
+            'chat_theme',
+          ],
+          (cols) =>
+            supabase
+              .from('matches')
+              .select(cols)
+              .order('created_at', { ascending: false })
+        );
+      if (fallbackError || !Array.isArray(fallbackRows)) return null;
+      matchRows = fallbackRows;
+    }
 
     const nowMs = Date.now();
-    const myMatches = matchRows.filter((row) => {
-      const isUserA = row.user_a === supabaseUserId;
-      const isUserB = row.user_b === supabaseUserId;
-      if (!isUserA && !isUserB) return false;
-      // Exclude chats soft-deleted by the signed-in caller or explicitly expired
-      if (isUserA && row.deleted_by_a_at) return false;
-      if (isUserB && row.deleted_by_b_at) return false;
-      if (row.status === 'expired') return false;
-      // Keep matches whose timer hasn't started yet (timer_started_at === null) OR haven't expired
-      if (!row.timer_started_at) return true;
-      if (!row.expires_at) return true;
-      const exp = Date.parse(row.expires_at);
-      return !Number.isFinite(exp) || exp > nowMs;
-    });
+    const myMatches = matchRows.filter((row) => isMatchRowActive(row, supabaseUserId, nowMs));
 
     if (myMatches.length === 0) return [];
 
-    const peerIds = Array.from(
-      new Set(
-        myMatches.map((row) =>
-          row.user_a === supabaseUserId ? String(row.user_b) : String(row.user_a)
-        )
-      )
-    );
+    const resolveRowMatchId = (row: RawMatchRow): string => String(row.match_id ?? row.id ?? '');
+    const resolveRowPeerId = (row: RawMatchRow): string => {
+      if (row.other_user_id) return String(row.other_user_id);
+      return row.user_a === supabaseUserId ? String(row.user_b ?? '') : String(row.user_a ?? '');
+    };
+
+    const peerIds = Array.from(new Set(myMatches.map(resolveRowPeerId).filter(Boolean)));
 
     // Strictly use hardened `get_public_profiles` RPC (never direct `.from('profiles').select` for other users)
     const peerMap = await fetchPublicProfilesRpc(peerIds);
 
-    const matchIds = myMatches.map((row) => String(row.id));
+    const matchIds = myMatches.map(resolveRowMatchId).filter(Boolean);
     const messagesByMatch = new Map<string, ChatMessage[]>();
 
     if (matchIds.length > 0) {
@@ -2181,21 +2214,22 @@ export async function fetchActiveMatchesFromSupabase(
     }
 
     return myMatches.map((row) => {
-      const matchId = String(row.id);
-      const isUserA = row.user_a === supabaseUserId;
-      const peerId = isUserA ? String(row.user_b) : String(row.user_a);
+      const matchId = resolveRowMatchId(row);
+      const isUserA = row.user_a ? row.user_a === supabaseUserId : true;
+      const peerId = resolveRowPeerId(row);
       const peer = peerMap.get(peerId);
       const peerGender = normalizeGender(peer?.gender);
       const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
-      const timerStartedMs =
-        row.timer_started_at === null
-          ? null
-          : row.timer_started_at
-            ? Date.parse(row.timer_started_at)
-            : undefined;
-      const expiresMs = row.expires_at ? Date.parse(row.expires_at) : createdMs + MATCH_TTL_MS;
+      const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
+      // Preserve `expires_at === null` explicitly as `null` (reopened/waiting match is ACTIVE)
+      const parsedExpires = parseNullableTimestampMs(row.expires_at);
       const matchMessages = messagesByMatch.get(matchId) ?? [];
-      const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
+      const myThemeRaw =
+        row.user_a || row.user_b
+          ? isUserA
+            ? (row.chat_theme_a ?? row.chat_theme)
+            : (row.chat_theme_b ?? row.chat_theme)
+          : (row.chat_theme ?? row.chat_theme_a ?? row.chat_theme_b);
       const resolvedTheme = normalizeChatThemeKey(myThemeRaw ?? 'default');
 
       const peerPresetAvatar =
@@ -2217,13 +2251,8 @@ export async function fetchActiveMatchesFromSupabase(
         intent: normalizeIntent(peer?.category),
         quotedLiveNote: peer?.status_note || peer?.bio || '',
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
-        timerStartedAt:
-          timerStartedMs === null
-            ? null
-            : typeof timerStartedMs === 'number' && Number.isFinite(timerStartedMs)
-              ? timerStartedMs
-              : undefined,
-        expiresAt: Number.isFinite(expiresMs) ? expiresMs : Date.now() + MATCH_TTL_MS,
+        timerStartedAt: parsedTimerStart === undefined ? null : parsedTimerStart,
+        expiresAt: parsedExpires === undefined ? null : parsedExpires,
         status: row.status ? String(row.status) : 'active',
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
@@ -2249,7 +2278,7 @@ export interface SingleMatchStatusSnapshot {
   deletedByMe?: boolean;
   status?: string;
   timerStartedAt?: number | null;
-  expiresAt?: number;
+  expiresAt?: number | null;
   extendedOnce?: boolean;
   extensionRequestedBy?: string | null;
   chatTheme?: ChatThemeKey;
@@ -2314,16 +2343,8 @@ export async function fetchSingleMatchStatusFromSupabase(
     const isUserB = row.user_b === supabaseUserId;
     const deletedByMe =
       (isUserA && Boolean(row.deleted_by_a_at)) || (isUserB && Boolean(row.deleted_by_b_at));
-    const parsedTimerStart =
-      row.timer_started_at === null
-        ? null
-        : row.timer_started_at && Number.isFinite(Date.parse(row.timer_started_at))
-          ? Date.parse(row.timer_started_at)
-          : undefined;
-    const parsedExpires =
-      row.expires_at && Number.isFinite(Date.parse(row.expires_at))
-        ? Date.parse(row.expires_at)
-        : undefined;
+    const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
+    const parsedExpires = parseNullableTimestampMs(row.expires_at);
     const myThemeRaw = isUserA ? row.chat_theme_a : isUserB ? row.chat_theme_b : undefined;
 
     return {
@@ -2391,23 +2412,13 @@ export async function joinMatchChatRpc(matchId: string): Promise<JoinMatchChatRe
       return { ok: true };
     }
 
-    const startedMs =
-      row.timer_started_at === null
-        ? null
-        : row.timer_started_at
-          ? Date.parse(row.timer_started_at)
-          : undefined;
-    const expiresMs = row.expires_at ? Date.parse(row.expires_at) : NaN;
+    const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
+    const parsedExpires = parseNullableTimestampMs(row.expires_at);
 
     return {
       ok: true,
-      timerStartedAt:
-        startedMs === null
-          ? null
-          : typeof startedMs === 'number' && Number.isFinite(startedMs)
-            ? startedMs
-            : undefined,
-      expiresAt: Number.isFinite(expiresMs) ? expiresMs : undefined,
+      timerStartedAt: parsedTimerStart,
+      expiresAt: parsedExpires,
       extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
       extensionRequestedBy:
         row.extension_requested_by !== undefined
@@ -2456,12 +2467,12 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
       | null
       | undefined;
 
-    const expiresMs = row?.expires_at ? Date.parse(row.expires_at) : NaN;
+    const parsedExpires = parseNullableTimestampMs(row?.expires_at);
 
     return {
       ok: true,
       extended: Boolean(row?.extended || row?.extended_once),
-      expiresAt: Number.isFinite(expiresMs) ? expiresMs : undefined,
+      expiresAt: parsedExpires,
       extendedOnce: typeof row?.extended_once === 'boolean' ? row.extended_once : undefined,
       extensionRequestedBy:
         row?.extension_requested_by !== undefined

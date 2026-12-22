@@ -1108,7 +1108,21 @@ export function ChatScreen({
     matchId: activeMatch?.id ?? null,
     currentUserId,
     isChatLocked,
+    fallbackIsUserA: activeMatch?.isCurrentUserA ?? null,
   });
+
+  const latestPartnerMessageAt = useMemo(() => {
+    if (!activeMatch?.messages?.length) return null;
+    let latest: number | null = null;
+    for (const msg of activeMatch.messages) {
+      if (msg.senderId !== currentUserId && !msg.isDeleted && Number.isFinite(msg.createdAt)) {
+        if (latest === null || msg.createdAt > latest) {
+          latest = msg.createdAt;
+        }
+      }
+    }
+    return latest;
+  }, [activeMatch?.messages, currentUserId]);
 
   const handleSendMiniGameMessage = useCallback(
     async (text: string) => {
@@ -2179,6 +2193,9 @@ export function ChatScreen({
           {!isChatLocked && miniGames.activeWaitingGame && (
             <ChatMiniGamePinnedBanner
               game={miniGames.activeWaitingGame}
+              currentUserId={currentUserId}
+              partnerId={activeMatch.profileId}
+              matchUserAId={miniGames.userAId}
               isUserA={miniGames.isUserA}
               cancelling={miniGames.cancelling}
               onOpen={() => miniGames.openSpecificGame(miniGames.activeWaitingGame!.id)}
@@ -2983,7 +3000,10 @@ export function ChatScreen({
           <ChatMiniGamesSheet
             controller={miniGames}
             currentUserId={currentUserId}
+            partnerId={activeMatch.profileId}
             partnerDisplayName={activeDisplayName}
+            latestPartnerMessageAt={latestPartnerMessageAt}
+            onPartnerQuestionArrived={onNotify}
             onSendIcebreakerMessage={handleSendMiniGameMessage}
             onWriteCustomQuestion={handleWriteCustomMiniGameQuestion}
           />

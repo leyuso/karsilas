@@ -1,6 +1,7 @@
 /**
- * Pure state, payload parsing, anti-cheat submission tracking, and icebreaker
- * reward helpers for the 2-player "Buz Kırıcı Oyunlar" chat mini-games.
+ * Pure state, payload parsing, anti-cheat submission tracking, First-to-3 RPS
+ * scoreboard/round feedback, and loser auto-close helpers for the 2-player
+ * "Buz Kırıcı Oyunlar" chat mini-games.
  */
 
 export type ChatGameType = 'rps' | 'vibe_match' | 'first_impression';
@@ -10,7 +11,7 @@ export type VibeAnswer = 'a' | 'b';
 export type FirstImpressionChoice = '0' | '1' | '2';
 
 export type ChatGameMovePayload =
-  | { choice: RpsChoice }
+  | { choice: RpsChoice; round_no: number }
   | { answers: [VibeAnswer, VibeAnswer, VibeAnswer] }
   | { choice: FirstImpressionChoice };
 
@@ -42,7 +43,7 @@ export const CHAT_GAME_CATALOG: readonly ChatGameCatalogItem[] = [
   {
     type: 'rps',
     title: 'Taş · Kağıt · Makas',
-    subtitle: '10 sn · Kazanan yenilene soru sorar',
+    subtitle: "3'te biter · Kazanan yenilene soru sorar",
     emoji: '🪨',
   },
   {
@@ -83,6 +84,56 @@ export function getRpsOptionMeta(choice: unknown): { emoji: string; label: strin
   if (choice === 'rock') return { emoji: '🪨', label: 'Taş' };
   if (choice === 'paper') return { emoji: '📄', label: 'Kağıt' };
   if (choice === 'scissors') return { emoji: '✂️', label: 'Makas' };
+  return null;
+}
+
+export function formatRpsChoiceLabel(choice: RpsChoice | null): string {
+  const meta = getRpsOptionMeta(choice);
+  return meta ? `${meta.emoji} ${meta.label}` : '—';
+}
+
+/**
+ * Resolves `user_a` ID reliably from `game.result.user_a`, `game.config.user_a`,
+ * or the fetched `matches.user_a` fallback.
+ */
+export function resolveEffectiveUserAId(
+  game: Pick<ChatGameRecord, 'config' | 'result'> | null | undefined,
+  matchUserAId: string | null
+): string | null {
+  const res = game?.result && typeof game.result === 'object' ? game.result : null;
+  if (typeof res?.user_a === 'string' && res.user_a.trim()) return res.user_a.trim();
+  const cfg = game?.config && typeof game.config === 'object' ? game.config : null;
+  if (typeof cfg?.user_a === 'string' && cfg.user_a.trim()) return cfg.user_a.trim();
+  if (typeof matchUserAId === 'string' && matchUserAId.trim()) return matchUserAId.trim();
+  return null;
+}
+
+/**
+ * Resolves whether `currentUserId` is `user_a` cleanly using:
+ * `result.user_a`, `config.user_a`, `matchUserAId`, or `user_b` complement.
+ */
+export function resolveIsUserA(
+  game: Pick<ChatGameRecord, 'config' | 'result'> | null | undefined,
+  currentUserId: string,
+  matchUserAId: string | null,
+  fallbackIsUserA?: boolean | null
+): boolean | null {
+  if (!currentUserId) return null;
+  const effectiveUserA = resolveEffectiveUserAId(game, matchUserAId);
+  if (effectiveUserA) {
+    return effectiveUserA === currentUserId;
+  }
+  const res = game?.result && typeof game.result === 'object' ? game.result : null;
+  if (typeof res?.user_b === 'string' && res.user_b.trim()) {
+    return res.user_b.trim() !== currentUserId;
+  }
+  const cfg = game?.config && typeof game.config === 'object' ? game.config : null;
+  if (typeof cfg?.user_b === 'string' && cfg.user_b.trim()) {
+    return cfg.user_b.trim() !== currentUserId;
+  }
+  if (typeof fallbackIsUserA === 'boolean') {
+    return fallbackIsUserA;
+  }
   return null;
 }
 
@@ -143,55 +194,253 @@ export function findActiveWaitingGame(
   return games.find((g) => g.status === 'waiting') ?? null;
 }
 
+export interface ParsedRpsLastRound {
+  round: number;
+  draw: boolean;
+  winnerId: string | null;
+  myChoice: RpsChoice | null;
+  partnerChoice: RpsChoice | null;
+}
+
 export interface ParsedRpsReveal {
   isDraw: boolean;
   myChoice: RpsChoice | null;
   partnerChoice: RpsChoice | null;
   aChoice: RpsChoice | null;
   bChoice: RpsChoice | null;
+  myScore: number;
+  partnerScore: number;
+  scoreA: number;
+  scoreB: number;
+  targetWins: number;
+  lastRound: ParsedRpsLastRound | null;
 }
 
 function normalizeRpsChoice(raw: unknown): RpsChoice | null {
-  if (raw === 'rock' || raw === 'paper' || raw === 'scissors') return raw;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'rock' || normalized === 'paper' || normalized === 'scissors') {
+      return normalized;
+    }
+  }
   if (raw && typeof raw === 'object' && 'choice' in raw) {
     return normalizeRpsChoice((raw as { choice?: unknown }).choice);
   }
   return null;
 }
 
+function readRecord(raw: unknown): Record<string, unknown> | null {
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : null;
+}
+
+function readNonNegativeInt(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.floor(raw);
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number.parseInt(raw.trim(), 10);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+function resolveOtherUserId(
+  currentUserId: string,
+  explicitPartnerId: string | null | undefined,
+  res: Record<string, unknown> | null,
+  movesMap: Record<string, unknown> | null,
+  scoresMap: Record<string, unknown> | null
+): string | null {
+  if (typeof explicitPartnerId === 'string' && explicitPartnerId.trim()) {
+    return explicitPartnerId.trim();
+  }
+  const userA = typeof res?.user_a === 'string' && res.user_a.trim() ? res.user_a.trim() : null;
+  const userB = typeof res?.user_b === 'string' && res.user_b.trim() ? res.user_b.trim() : null;
+  if (userA && userA !== currentUserId) return userA;
+  if (userB && userB !== currentUserId) return userB;
+
+  if (movesMap) {
+    const otherKey = Object.keys(movesMap).find((k) => k && k !== currentUserId);
+    if (otherKey) return otherKey;
+  }
+  if (scoresMap) {
+    const otherKey = Object.keys(scoresMap).find((k) => k && k !== currentUserId);
+    if (otherKey) return otherKey;
+  }
+  return null;
+}
+
+export interface ParseRpsResultContext {
+  currentUserId: string;
+  partnerId?: string | null;
+  isUserA: boolean | null;
+  matchUserAId?: string | null;
+}
+
 export function parseRpsResult(
-  game: Pick<ChatGameRecord, 'status' | 'result'>,
-  isUserA: boolean | null
+  game: Pick<ChatGameRecord, 'status' | 'round_no' | 'config' | 'result'>,
+  contextOrIsUserA: boolean | null | ParseRpsResultContext
 ): ParsedRpsReveal {
-  const res = game.result && typeof game.result === 'object' ? game.result : null;
-  const lastRound =
-    res && res.last_round && typeof res.last_round === 'object'
-      ? (res.last_round as Record<string, unknown>)
-      : null;
+  const ctx: ParseRpsResultContext =
+    typeof contextOrIsUserA === 'object' && contextOrIsUserA !== null
+      ? contextOrIsUserA
+      : { currentUserId: '', partnerId: null, isUserA: contextOrIsUserA, matchUserAId: null };
+
+  const res = readRecord(game.result);
+  const cfg = readRecord(game.config);
+  const lastRoundRaw = readRecord(res?.last_round);
+
+  const effectiveIsUserA = ctx.currentUserId
+    ? (resolveIsUserA(game, ctx.currentUserId, ctx.matchUserAId ?? null, ctx.isUserA) ??
+      ctx.isUserA)
+    : ctx.isUserA;
+
+  const movesMap = readRecord(res?.moves);
+  const lastRoundMovesMap = readRecord(lastRoundRaw?.moves);
+  const scoresMap = readRecord(res?.scores);
+
+  const partnerId = ctx.currentUserId
+    ? resolveOtherUserId(
+        ctx.currentUserId,
+        ctx.partnerId,
+        res,
+        movesMap ?? lastRoundMovesMap,
+        scoresMap
+      )
+    : (ctx.partnerId ?? null);
 
   const aChoice =
-    normalizeRpsChoice(res?.a_choice) ??
     normalizeRpsChoice(res?.move_a) ??
+    normalizeRpsChoice(res?.a_choice) ??
     normalizeRpsChoice(res?.a) ??
     normalizeRpsChoice(res?.user_a_choice) ??
-    normalizeRpsChoice(lastRound?.a_choice) ??
-    normalizeRpsChoice(lastRound?.a) ??
+    normalizeRpsChoice(lastRoundRaw?.move_a) ??
+    normalizeRpsChoice(lastRoundRaw?.a_choice) ??
+    normalizeRpsChoice(lastRoundRaw?.a) ??
     null;
 
   const bChoice =
-    normalizeRpsChoice(res?.b_choice) ??
     normalizeRpsChoice(res?.move_b) ??
+    normalizeRpsChoice(res?.b_choice) ??
     normalizeRpsChoice(res?.b) ??
     normalizeRpsChoice(res?.user_b_choice) ??
-    normalizeRpsChoice(lastRound?.b_choice) ??
-    normalizeRpsChoice(lastRound?.b) ??
+    normalizeRpsChoice(lastRoundRaw?.move_b) ??
+    normalizeRpsChoice(lastRoundRaw?.b_choice) ??
+    normalizeRpsChoice(lastRoundRaw?.b) ??
     null;
 
-  const isDraw = Boolean(res?.draw === true);
-  const myChoice = isUserA === true ? aChoice : isUserA === false ? bChoice : null;
-  const partnerChoice = isUserA === true ? bChoice : isUserA === false ? aChoice : null;
+  const myChoice =
+    (ctx.currentUserId ? normalizeRpsChoice(movesMap?.[ctx.currentUserId]) : null) ??
+    (ctx.currentUserId ? normalizeRpsChoice(lastRoundMovesMap?.[ctx.currentUserId]) : null) ??
+    (effectiveIsUserA === true ? aChoice : effectiveIsUserA === false ? bChoice : null);
 
-  return { isDraw, myChoice, partnerChoice, aChoice, bChoice };
+  const partnerChoice =
+    (partnerId ? normalizeRpsChoice(movesMap?.[partnerId]) : null) ??
+    (partnerId ? normalizeRpsChoice(lastRoundMovesMap?.[partnerId]) : null) ??
+    (effectiveIsUserA === true ? bChoice : effectiveIsUserA === false ? aChoice : null);
+
+  const scoreA = readNonNegativeInt(res?.score_a) ?? 0;
+  const scoreB = readNonNegativeInt(res?.score_b) ?? 0;
+
+  const myScore =
+    (ctx.currentUserId ? readNonNegativeInt(scoresMap?.[ctx.currentUserId]) : null) ??
+    (effectiveIsUserA === true ? scoreA : effectiveIsUserA === false ? scoreB : 0);
+
+  const partnerScore =
+    (partnerId ? readNonNegativeInt(scoresMap?.[partnerId]) : null) ??
+    (effectiveIsUserA === true ? scoreB : effectiveIsUserA === false ? scoreA : 0);
+
+  const targetWinsRaw =
+    readNonNegativeInt(res?.target_wins) ?? readNonNegativeInt(cfg?.target_wins);
+  const targetWins = targetWinsRaw && targetWinsRaw > 0 ? targetWinsRaw : 3;
+
+  let lastRound: ParsedRpsLastRound | null = null;
+  if (lastRoundRaw) {
+    const lrAChoice =
+      normalizeRpsChoice(lastRoundRaw.move_a) ??
+      normalizeRpsChoice(lastRoundRaw.a_choice) ??
+      normalizeRpsChoice(lastRoundRaw.a) ??
+      aChoice;
+    const lrBChoice =
+      normalizeRpsChoice(lastRoundRaw.move_b) ??
+      normalizeRpsChoice(lastRoundRaw.b_choice) ??
+      normalizeRpsChoice(lastRoundRaw.b) ??
+      bChoice;
+
+    const lrMyChoice =
+      (ctx.currentUserId ? normalizeRpsChoice(lastRoundMovesMap?.[ctx.currentUserId]) : null) ??
+      (effectiveIsUserA === true ? lrAChoice : effectiveIsUserA === false ? lrBChoice : null);
+
+    const lrPartnerChoice =
+      (partnerId ? normalizeRpsChoice(lastRoundMovesMap?.[partnerId]) : null) ??
+      (effectiveIsUserA === true ? lrBChoice : effectiveIsUserA === false ? lrAChoice : null);
+
+    const lrRound =
+      readNonNegativeInt(lastRoundRaw.round) ?? Math.max(1, (game.round_no || 2) - 1);
+    const lrWinnerId =
+      typeof lastRoundRaw.winner_id === 'string' && lastRoundRaw.winner_id.trim()
+        ? lastRoundRaw.winner_id.trim()
+        : null;
+    const lrDraw = Boolean(lastRoundRaw.draw === true || (!lrWinnerId && lrMyChoice && lrMyChoice === lrPartnerChoice));
+
+    lastRound = {
+      round: lrRound,
+      draw: lrDraw,
+      winnerId: lrWinnerId,
+      myChoice: lrMyChoice,
+      partnerChoice: lrPartnerChoice,
+    };
+  }
+
+  const isDraw = Boolean(res?.draw === true || lastRound?.draw === true);
+
+  return {
+    isDraw,
+    myChoice,
+    partnerChoice,
+    aChoice,
+    bChoice,
+    myScore,
+    partnerScore,
+    scoreA,
+    scoreB,
+    targetWins,
+    lastRound,
+  };
+}
+
+export interface ShouldAutoCloseLoserSheetParams {
+  isSheetOpen: boolean;
+  focusedGame: Pick<ChatGameRecord, 'id' | 'status' | 'winner_id' | 'completed_at'> | null;
+  currentUserId: string;
+  latestPartnerMessageAt: number | null;
+  alreadyAutoClosedGameId: string | null;
+}
+
+/**
+ * Returns true when the loser has a completed game sheet open and a new partner
+ * message (the winner's icebreaker question) arrives at or after `completed_at - 2000ms`.
+ */
+export function shouldAutoCloseLoserSheet({
+  isSheetOpen,
+  focusedGame,
+  currentUserId,
+  latestPartnerMessageAt,
+  alreadyAutoClosedGameId,
+}: ShouldAutoCloseLoserSheetParams): boolean {
+  if (!isSheetOpen || !focusedGame || !currentUserId) return false;
+  if (focusedGame.status !== 'completed') return false;
+  if (!focusedGame.winner_id || focusedGame.winner_id === currentUserId) return false;
+  if (!focusedGame.completed_at) return false;
+  if (latestPartnerMessageAt === null || !Number.isFinite(latestPartnerMessageAt)) return false;
+  if (alreadyAutoClosedGameId === focusedGame.id) return false;
+
+  const completedAtMs = Date.parse(focusedGame.completed_at);
+  if (!Number.isFinite(completedAtMs)) return false;
+
+  return latestPartnerMessageAt >= completedAtMs - 2000;
 }
 
 export interface VibeQuestion {
@@ -337,18 +586,17 @@ export function parseFirstImpressionConfig(
   config: Record<string, unknown> | null
 ): ParsedFirstImpressionConfig {
   const cfg = config && typeof config === 'object' ? config : {};
-  const subjectId = typeof cfg.subject_id === 'string' && cfg.subject_id.trim()
-    ? cfg.subject_id.trim()
-    : null;
+  const subjectId =
+    typeof cfg.subject_id === 'string' && cfg.subject_id.trim() ? cfg.subject_id.trim() : null;
   const promptRaw = cfg.prompt ?? cfg.question ?? cfg.q;
   const prompt =
     typeof promptRaw === 'string' && promptRaw.trim()
       ? promptRaw.trim()
       : 'Hangisi seni daha iyi anlatır?';
   const rawOptions = Array.isArray(cfg.options) ? cfg.options : [];
-  const options = rawOptions.slice(0, 3).map((opt, idx) =>
-    readOptionLabel(opt, `Seçenek ${idx + 1}`)
-  );
+  const options = rawOptions
+    .slice(0, 3)
+    .map((opt, idx) => readOptionLabel(opt, `Seçenek ${idx + 1}`));
   return { subjectId, prompt, options };
 }
 
@@ -396,11 +644,28 @@ export function parseFirstImpressionResult(
     parseOptionIndex(res.partner_guess) ??
     null;
 
+  const movesMap = readRecord(res.moves);
+  if ((realIndex === null || guessIndex === null) && movesMap && cfg.subjectId) {
+    if (realIndex === null) {
+      realIndex = parseOptionIndex(movesMap[cfg.subjectId]);
+    }
+    if (guessIndex === null) {
+      const otherKey = Object.keys(movesMap).find((k) => k && k !== cfg.subjectId);
+      if (otherKey) {
+        guessIndex = parseOptionIndex(movesMap[otherKey]);
+      }
+    }
+  }
+
   if (realIndex === null || guessIndex === null) {
-    const aIdx = parseOptionIndex(res.a_choice ?? res.move_a ?? res.a);
-    const bIdx = parseOptionIndex(res.b_choice ?? res.move_b ?? res.b);
-    if (cfg.subjectId && userAId) {
-      const subjectIsA = cfg.subjectId === userAId;
+    const aIdx = parseOptionIndex(res.move_a ?? res.a_choice ?? res.a);
+    const bIdx = parseOptionIndex(res.move_b ?? res.b_choice ?? res.b);
+    const effectiveUserA =
+      (typeof res.user_a === 'string' && res.user_a.trim() ? res.user_a.trim() : null) ??
+      (typeof config?.user_a === 'string' && config.user_a.trim() ? config.user_a.trim() : null) ??
+      userAId;
+    if (cfg.subjectId && effectiveUserA) {
+      const subjectIsA = cfg.subjectId === effectiveUserA;
       if (realIndex === null) realIndex = subjectIsA ? aIdx : bIdx;
       if (guessIndex === null) guessIndex = subjectIsA ? bIdx : aIdx;
     }

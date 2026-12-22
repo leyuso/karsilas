@@ -16,6 +16,7 @@ import {
   RPS_OPTIONS,
   WINNER_ICEBREAKER_QUESTIONS,
   findActiveWaitingGame,
+  formatRpsChoiceLabel,
   getGameCatalogItem,
   getRpsOptionMeta,
   parseFirstImpressionConfig,
@@ -23,12 +24,16 @@ import {
   parseRpsResult,
   parseVibeQuestions,
   parseVibeResult,
+  resolveEffectiveUserAId,
   resolveGameSubmissionState,
+  resolveIsUserA,
+  shouldAutoCloseLoserSheet,
   upsertChatGameInList,
   type ChatGameMovePayload,
   type ChatGameRecord,
   type ChatGameType,
   type FirstImpressionChoice,
+  type RpsChoice,
   type VibeAnswer,
 } from '../utils/chatMiniGamesLogic';
 
@@ -36,6 +41,7 @@ export interface UseChatMiniGamesParams {
   matchId: string | null;
   currentUserId: string;
   isChatLocked: boolean;
+  fallbackIsUserA?: boolean | null;
 }
 
 export interface ChatMiniGamesController {
@@ -66,6 +72,7 @@ export function useChatMiniGames({
   matchId,
   currentUserId,
   isChatLocked,
+  fallbackIsUserA = null,
 }: UseChatMiniGamesParams): ChatMiniGamesController {
   const [games, setGames] = useState<ChatGameRecord[]>([]);
   const [userAId, setUserAId] = useState<string | null>(null);
@@ -163,11 +170,6 @@ export function useChatMiniGames({
     }
   }, [isChatLocked, isSheetOpen]);
 
-  const isUserA = useMemo(() => {
-    if (!userAId || !currentUserId) return null;
-    return currentUserId === userAId;
-  }, [userAId, currentUserId]);
-
   const activeWaitingGame = useMemo(() => findActiveWaitingGame(games), [games]);
 
   const focusedGame = useMemo(() => {
@@ -178,10 +180,21 @@ export function useChatMiniGames({
     return activeWaitingGame;
   }, [games, focusedGameId, activeWaitingGame]);
 
+  const isUserA = useMemo(() => {
+    const referenceGame = focusedGame ?? activeWaitingGame ?? games[0] ?? null;
+    return resolveIsUserA(referenceGame, currentUserId, userAId, fallbackIsUserA);
+  }, [focusedGame, activeWaitingGame, games, currentUserId, userAId, fallbackIsUserA]);
+
   const hasUnansweredWaitingGame = useMemo(() => {
     if (!activeWaitingGame || isChatLocked) return false;
-    return resolveGameSubmissionState(activeWaitingGame, isUserA).needsMyAction;
-  }, [activeWaitingGame, isUserA, isChatLocked]);
+    const waitingIsUserA = resolveIsUserA(
+      activeWaitingGame,
+      currentUserId,
+      userAId,
+      fallbackIsUserA
+    );
+    return resolveGameSubmissionState(activeWaitingGame, waitingIsUserA).needsMyAction;
+  }, [activeWaitingGame, currentUserId, userAId, fallbackIsUserA, isChatLocked]);
 
   const openLauncherOrActiveGame = useCallback(() => {
     if (isChatLocked) return;
@@ -395,6 +408,9 @@ export const ChatMiniGamesHeaderButton = memo(function ChatMiniGamesHeaderButton
 
 interface ChatMiniGamePinnedBannerProps {
   game: ChatGameRecord;
+  currentUserId: string;
+  partnerId: string | null;
+  matchUserAId: string | null;
   isUserA: boolean | null;
   cancelling: boolean;
   onOpen: () => void;
@@ -403,22 +419,41 @@ interface ChatMiniGamePinnedBannerProps {
 
 export const ChatMiniGamePinnedBanner = memo(function ChatMiniGamePinnedBanner({
   game,
+  currentUserId,
+  partnerId,
+  matchUserAId,
   isUserA,
   cancelling,
   onOpen,
   onCancel,
 }: ChatMiniGamePinnedBannerProps) {
   const catalog = getGameCatalogItem(game.game_type);
-  const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
-  const rpsInfo = game.game_type === 'rps' ? parseRpsResult(game, isUserA) : null;
+  const effectiveIsUserA = resolveIsUserA(game, currentUserId, matchUserAId, isUserA);
+  const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, effectiveIsUserA);
+  const rpsInfo =
+    game.game_type === 'rps'
+      ? parseRpsResult(game, {
+          currentUserId,
+          partnerId,
+          isUserA: effectiveIsUserA,
+          matchUserAId,
+        })
+      : null;
+
+  const rpsScorePrefix =
+    rpsInfo && (rpsInfo.myScore > 0 || rpsInfo.partnerScore > 0 || game.round_no > 1)
+      ? `Skor ${rpsInfo.myScore}-${rpsInfo.partnerScore} · Tur ${game.round_no} · `
+      : '';
 
   const statusLine = mySubmitted
-    ? 'Seçimin kilitlendi · Karşı taraf bekleniyor'
-    : rpsInfo?.isDraw
-      ? `Berabere! (Tur ${game.round_no}) Tekrar seçin`
+    ? `${rpsScorePrefix}Seçimin kilitlendi · Karşı taraf bekleniyor`
+    : rpsInfo?.lastRound?.draw
+      ? `${rpsScorePrefix}Berabere! Tekrar seçin`
       : partnerSubmitted
-        ? 'Karşı taraf seçimini yaptı · Sıra sende!'
-        : 'Aktif oyun daveti · Hemen katıl!';
+        ? `${rpsScorePrefix}Karşı taraf seçimini yaptı · Sıra sende!`
+        : rpsScorePrefix
+          ? `${rpsScorePrefix}Hamleni seç!`
+          : 'Aktif oyun daveti · Hemen katıl!';
 
   return (
     <div
@@ -473,7 +508,10 @@ export const ChatMiniGamePinnedBanner = memo(function ChatMiniGamePinnedBanner({
 interface ChatMiniGamesSheetProps {
   controller: ChatMiniGamesController;
   currentUserId: string;
+  partnerId: string | null;
   partnerDisplayName: string;
+  latestPartnerMessageAt: number | null;
+  onPartnerQuestionArrived?: (toastMessage: string) => void;
   onSendIcebreakerMessage: (text: string) => Promise<void>;
   onWriteCustomQuestion: () => void;
 }
@@ -481,7 +519,10 @@ interface ChatMiniGamesSheetProps {
 export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
   controller,
   currentUserId,
+  partnerId,
   partnerDisplayName,
+  latestPartnerMessageAt,
+  onPartnerQuestionArrived,
   onSendIcebreakerMessage,
   onWriteCustomQuestion,
 }: ChatMiniGamesSheetProps) {
@@ -500,16 +541,45 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
     cancelGame,
   } = controller;
 
-  // Local multi-step selection for 3 Soruda Uyum Testi
+  // Local multi-step selection for 3 Soruda Uyum Testi & optimistic RPS round tap state
   const [vibeStep, setVibeStep] = useState(0);
   const [vibeAnswers, setVibeAnswers] = useState<VibeAnswer[]>([]);
+  const [localRpsChoice, setLocalRpsChoice] = useState<RpsChoice | null>(null);
   const [sendingQuestion, setSendingQuestion] = useState<string | null>(null);
+  const autoClosedGameIdRef = useRef<string | null>(null);
 
+  // Reset local selection state whenever the focused game or round_no changes
   useEffect(() => {
     setVibeStep(0);
     setVibeAnswers([]);
+    setLocalRpsChoice(null);
     setSendingQuestion(null);
   }, [focusedGame?.id, focusedGame?.round_no]);
+
+  // Auto-close the loser's completed game sheet as soon as the winner's question arrives in chat
+  useEffect(() => {
+    if (
+      shouldAutoCloseLoserSheet({
+        isSheetOpen,
+        focusedGame,
+        currentUserId,
+        latestPartnerMessageAt,
+        alreadyAutoClosedGameId: autoClosedGameIdRef.current,
+      })
+    ) {
+      autoClosedGameIdRef.current = focusedGame!.id;
+      closeSheet();
+      onPartnerQuestionArrived?.(`${partnerDisplayName} sorusunu sordu! 💬`);
+    }
+  }, [
+    isSheetOpen,
+    focusedGame,
+    currentUserId,
+    latestPartnerMessageAt,
+    closeSheet,
+    onPartnerQuestionArrived,
+    partnerDisplayName,
+  ]);
 
   if (!isSheetOpen) return null;
 
@@ -574,19 +644,61 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
     </div>
   );
 
+  const renderOutcomeBanner = (iWon: boolean, scoreText?: string) => (
+    <div
+      data-testid={iWon ? 'chat-minigame-win-banner' : 'chat-minigame-loss-banner'}
+      className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-2.5 ${
+        iWon
+          ? 'bg-emerald-50/95 dark:bg-emerald-500/15 border-emerald-300 dark:border-emerald-400/45'
+          : 'bg-rose-50/95 dark:bg-rose-500/15 border-rose-300 dark:border-rose-400/45'
+      }`}
+    >
+      <p
+        className={`text-[15px] font-extrabold tracking-tight ${
+          iWon ? 'text-emerald-800 dark:text-emerald-200' : 'text-rose-800 dark:text-rose-200'
+        }`}
+      >
+        {iWon ? '🏆 Kazandın!' : '😅 Kaybettin!'}
+      </p>
+      {scoreText && (
+        <span
+          className={`px-2.5 py-1 rounded-full text-xs font-extrabold tabular-nums shrink-0 ${
+            iWon
+              ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border border-emerald-400/35'
+              : 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border border-rose-400/35'
+          }`}
+        >
+          {scoreText}
+        </span>
+      )}
+    </div>
+  );
+
   const renderRpsBody = (game: ChatGameRecord) => {
-    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
-    const parsed = parseRpsResult(game, isUserA);
+    const effectiveIsUserA = resolveIsUserA(game, currentUserId, userAId, isUserA);
+    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, effectiveIsUserA);
+    const parsed = parseRpsResult(game, {
+      currentUserId,
+      partnerId,
+      isUserA: effectiveIsUserA,
+      matchUserAId: userAId,
+    });
     const myMeta = getRpsOptionMeta(parsed.myChoice);
     const partnerMeta = getRpsOptionMeta(parsed.partnerChoice);
 
     if (game.status === 'completed') {
       const iWon = Boolean(game.winner_id && game.winner_id === currentUserId);
+      const finalScoreText = `${parsed.myScore} - ${parsed.partnerScore}`;
+
       return (
         <div className="space-y-3.5">
+          {renderOutcomeBanner(iWon, finalScoreText)}
+
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 p-3 text-center">
-              <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">Sen</p>
+              <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8]">
+                Sen (Son Tur)
+              </p>
               <p className="text-2xl mt-1" aria-hidden="true">
                 {myMeta?.emoji ?? '❔'}
               </p>
@@ -596,7 +708,7 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
             </div>
             <div className="rounded-2xl bg-slate-50 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 p-3 text-center">
               <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] truncate">
-                {partnerDisplayName}
+                {partnerDisplayName} (Son Tur)
               </p>
               <p className="text-2xl mt-1" aria-hidden="true">
                 {partnerMeta?.emoji ?? '❔'}
@@ -608,41 +720,94 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
           </div>
 
           {iWon ? (
-            renderWinnerRewardBlock('Kazandın! Şimdi soru sırası sende')
+            <>
+              {renderWinnerRewardBlock('Soru sırası sende — birini seç veya yaz')}
+              <button
+                type="button"
+                onClick={showLauncher}
+                className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+              >
+                Yeni Oyun Seç
+              </button>
+            </>
           ) : (
-            <div className="rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 px-3.5 py-3 text-center">
-              <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
-                Soru hakkı karşı tarafta — bakalım ne soracak 👀
-              </p>
-            </div>
+            <>
+              <div
+                data-testid="chat-minigame-loser-waiting-note"
+                className="rounded-2xl bg-rose-50/70 dark:bg-white/[0.05] border border-rose-200/70 dark:border-white/10 px-3.5 py-3 text-center"
+              >
+                <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] leading-relaxed">
+                  {partnerDisplayName} sorusunu seçiyor — gönderdiğinde sohbet ekranı otomatik
+                  açılacak 👀
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="chat-minigame-return-chat-btn"
+                onClick={closeSheet}
+                className="w-full min-h-[44px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-xs font-bold cursor-pointer"
+              >
+                Sohbete Dön
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={showLauncher}
-            className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
-          >
-            Yeni Oyun Seç
-          </button>
         </div>
       );
     }
 
+    const lastRound = parsed.lastRound;
+    const lastRoundMyText = formatRpsChoiceLabel(lastRound?.myChoice ?? null);
+    const lastRoundPartnerText = formatRpsChoiceLabel(lastRound?.partnerChoice ?? null);
+    const lastRoundIWon = Boolean(lastRound?.winnerId && lastRound.winnerId === currentUserId);
+
+    const handlePickRps = (choice: RpsChoice) => {
+      if (submitting) return;
+      setLocalRpsChoice(choice);
+      void submitMove(game.id, { choice, round_no: game.round_no });
+    };
+
     return (
       <div className="space-y-3.5">
-        {parsed.isDraw && (
+        {/* Live First-to-3 Scoreboard */}
+        <div
+          data-testid="chat-minigame-rps-scoreboard"
+          className="rounded-2xl bg-slate-50/95 dark:bg-white/[0.04] border border-slate-200/90 dark:border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-1.5 min-w-0 text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+            <span className="shrink-0">Sen</span>
+            <span className="px-2 py-0.5 rounded-lg bg-cyan-500/15 text-cyan-700 dark:text-[#00E5FF] tabular-nums font-extrabold">
+              {parsed.myScore}
+            </span>
+            <span className="text-slate-400 dark:text-[#64748B]">—</span>
+            <span className="px-2 py-0.5 rounded-lg bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 tabular-nums font-extrabold">
+              {parsed.partnerScore}
+            </span>
+            <span className="truncate">{partnerDisplayName}</span>
+          </div>
+          <span className="px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-white/[0.08] text-[10.5px] font-semibold text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap shrink-0 tabular-nums">
+            {parsed.targetWins}&apos;te biter · Tur {game.round_no}
+          </span>
+        </div>
+
+        {/* Previous Round Color-Coded Feedback Strip */}
+        {lastRound && (
           <div
-            data-testid="chat-minigame-rps-draw-banner"
-            className="rounded-2xl bg-amber-50 dark:bg-amber-500/14 border border-amber-300/80 dark:border-amber-400/40 px-3 py-2.5 text-center space-y-1"
+            data-testid="chat-minigame-rps-last-round-strip"
+            className={`rounded-2xl border px-3 py-2.5 text-center ${
+              lastRound.draw
+                ? 'bg-amber-50 dark:bg-amber-500/14 border-amber-300/80 dark:border-amber-400/40 text-amber-800 dark:text-amber-200'
+                : lastRoundIWon
+                  ? 'bg-emerald-50 dark:bg-emerald-500/14 border-emerald-300/80 dark:border-emerald-400/40 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-rose-50 dark:bg-rose-500/14 border-rose-300/80 dark:border-rose-400/40 text-rose-800 dark:text-rose-200'
+            }`}
           >
-            <p className="text-xs font-bold text-amber-800 dark:text-amber-200">
-              Berabere! (Tur {game.round_no}) Tekrar seçin
+            <p className="text-[11.5px] font-bold leading-snug">
+              {lastRound.draw
+                ? `Tur ${lastRound.round}: Berabere! (${lastRoundMyText} vs ${lastRoundPartnerText})`
+                : lastRoundIWon
+                  ? `Tur ${lastRound.round}'i sen aldın! (Sen: ${lastRoundMyText} · Karşı taraf: ${lastRoundPartnerText})`
+                  : `Tur ${lastRound.round}'i ${partnerDisplayName} aldı (Sen: ${lastRoundMyText} · ${partnerDisplayName}: ${lastRoundPartnerText})`}
             </p>
-            {myMeta && partnerMeta && (
-              <p className="text-[11px] font-medium text-amber-700/90 dark:text-amber-200/80">
-                Önceki tur: {myMeta.emoji} {myMeta.label} vs {partnerMeta.emoji} {partnerMeta.label}
-              </p>
-            )}
           </div>
         )}
 
@@ -661,23 +826,30 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-2.5">
-            {RPS_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                disabled={submitting}
-                data-testid={`chat-minigame-rps-${opt.id}`}
-                onClick={() => void submitMove(game.id, { choice: opt.id })}
-                className="min-h-[88px] rounded-2xl bg-slate-50 hover:bg-cyan-50/90 active:scale-[0.98] dark:bg-white/[0.05] dark:hover:bg-[#00E5FF]/14 border border-slate-200 dark:border-white/12 hover:border-cyan-400 dark:hover:border-[#00E5FF]/55 flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-              >
-                <span className="text-3xl leading-none" aria-hidden="true">
-                  {opt.emoji}
-                </span>
-                <span className="text-xs font-bold text-slate-800 dark:text-[#F8FAFC]">
-                  {opt.label}
-                </span>
-              </button>
-            ))}
+            {RPS_OPTIONS.map((opt) => {
+              const isPicked = localRpsChoice === opt.id && submitting;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={submitting}
+                  data-testid={`chat-minigame-rps-${opt.id}`}
+                  onClick={() => handlePickRps(opt.id)}
+                  className={`min-h-[88px] rounded-2xl active:scale-[0.98] border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 ${
+                    isPicked
+                      ? 'bg-cyan-50 dark:bg-[#00E5FF]/18 border-cyan-400 dark:border-[#00E5FF]/65'
+                      : 'bg-slate-50 hover:bg-cyan-50/90 dark:bg-white/[0.05] dark:hover:bg-[#00E5FF]/14 border-slate-200 dark:border-white/12 hover:border-cyan-400 dark:hover:border-[#00E5FF]/55'
+                  }`}
+                >
+                  <span className="text-3xl leading-none" aria-hidden="true">
+                    {opt.emoji}
+                  </span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-[#F8FAFC]">
+                    {opt.label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -685,11 +857,12 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
   };
 
   const renderVibeMatchBody = (game: ChatGameRecord) => {
-    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
+    const effectiveIsUserA = resolveIsUserA(game, currentUserId, userAId, isUserA);
+    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, effectiveIsUserA);
     const questions = parseVibeQuestions(game.config);
 
     if (game.status === 'completed') {
-      const parsed = parseVibeResult(game.config, game.result, isUserA);
+      const parsed = parseVibeResult(game.config, game.result, effectiveIsUserA);
       return (
         <div className="space-y-3.5">
           <div className="flex flex-col items-center justify-center py-1">
@@ -870,16 +1043,26 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
   };
 
   const renderFirstImpressionBody = (game: ChatGameRecord) => {
-    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, isUserA);
+    const effectiveIsUserA = resolveIsUserA(game, currentUserId, userAId, isUserA);
+    const effectiveUserAId = resolveEffectiveUserAId(game, userAId);
+    const { mySubmitted, partnerSubmitted } = resolveGameSubmissionState(game, effectiveIsUserA);
     const cfg = parseFirstImpressionConfig(game.config);
     const isSubject = Boolean(cfg.subjectId && cfg.subjectId === currentUserId);
 
     if (game.status === 'completed') {
-      const parsed = parseFirstImpressionResult(game.config, game.result, userAId, game.winner_id);
+      const parsed = parseFirstImpressionResult(
+        game.config,
+        game.result,
+        effectiveUserAId,
+        game.winner_id
+      );
       const iWon = Boolean(game.winner_id && game.winner_id === currentUserId);
+      const iLost = Boolean(game.winner_id && game.winner_id !== currentUserId);
 
       return (
         <div className="space-y-3.5">
+          {game.winner_id && renderOutcomeBanner(iWon)}
+
           <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC] text-center">
             {cfg.prompt}
           </p>
@@ -920,24 +1103,52 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
           </div>
 
           {iWon ? (
-            renderWinnerRewardBlock('Kazandın! Şimdi soru sırası sende')
+            <>
+              {renderWinnerRewardBlock('Soru sırası sende — birini seç veya yaz')}
+              <button
+                type="button"
+                onClick={showLauncher}
+                className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+              >
+                Yeni Oyun Seç
+              </button>
+            </>
+          ) : iLost ? (
+            <>
+              <div
+                data-testid="chat-minigame-loser-waiting-note"
+                className="rounded-2xl bg-rose-50/70 dark:bg-white/[0.05] border border-rose-200/70 dark:border-white/10 px-3.5 py-3 text-center"
+              >
+                <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] leading-relaxed">
+                  {partnerDisplayName} sorusunu seçiyor — gönderdiğinde sohbet ekranı otomatik
+                  açılacak 👀
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="chat-minigame-return-chat-btn"
+                onClick={closeSheet}
+                className="w-full min-h-[44px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden text-white text-xs font-bold cursor-pointer"
+              >
+                Sohbete Dön
+              </button>
+            </>
           ) : (
-            <div className="rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 px-3.5 py-3 text-center">
-              <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
-                {game.winner_id
-                  ? 'Soru hakkı karşı tarafta — bakalım ne soracak 👀'
-                  : 'Tahmin tutmadı — gizemini korudun ✨'}
-              </p>
-            </div>
+            <>
+              <div className="rounded-2xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/80 dark:border-white/10 px-3.5 py-3 text-center">
+                <p className="text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
+                  Tahmin tutmadı — gizemini korudun ✨
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={showLauncher}
+                className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
+              >
+                Yeni Oyun Seç
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={showLauncher}
-            className="w-full min-h-[40px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/12 text-xs font-bold text-slate-700 dark:text-[#CBD5E1] cursor-pointer"
-          >
-            Yeni Oyun Seç
-          </button>
         </div>
       );
     }

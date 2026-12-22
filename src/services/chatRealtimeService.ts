@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../types/radar';
+import { mergeMatchTimerFields } from '../utils/acceptMeetupFlow';
 
 export const GLOBAL_PRESENCE_CHANNEL_NAME = 'kar-presence-global';
 export const ONLINE_RECENCY_WINDOW_MS = 60_000;
@@ -241,7 +242,16 @@ export function reconcileOptimisticMessage(
  * match refreshes NEVER wipe out chat history.
  */
 export function mergeMatchesPreservingMessages<
-  T extends { id: string; messages: ChatMessage[]; unreadCount?: number }
+  T extends {
+    id: string;
+    messages: ChatMessage[];
+    unreadCount?: number;
+    status?: string | null;
+    timerStartedAt?: number | null;
+    expiresAt?: number | null;
+    extendedOnce?: boolean;
+    extensionRequestedBy?: string | null;
+  }
 >(prevMatches: readonly T[], freshMatches: readonly T[]): T[] {
   const prevById = new Map(prevMatches.map((m) => [m.id, m]));
   return freshMatches.map((fresh) => {
@@ -252,8 +262,28 @@ export function mergeMatchesPreservingMessages<
         messages: mergeChatMessages([], fresh.messages),
       };
     }
+
+    const mergedTimer = mergeMatchTimerFields(prev, fresh);
+    const timerPatch: Partial<T> = {};
+    if ('status' in prev || 'status' in fresh) {
+      timerPatch.status = mergedTimer.status;
+    }
+    if ('timerStartedAt' in prev || 'timerStartedAt' in fresh) {
+      timerPatch.timerStartedAt = mergedTimer.timerStartedAt;
+    }
+    if ('expiresAt' in prev || 'expiresAt' in fresh) {
+      timerPatch.expiresAt = mergedTimer.expiresAt;
+    }
+    if ('extendedOnce' in prev || 'extendedOnce' in fresh) {
+      timerPatch.extendedOnce = mergedTimer.extendedOnce;
+    }
+    if ('extensionRequestedBy' in prev || 'extensionRequestedBy' in fresh) {
+      timerPatch.extensionRequestedBy = mergedTimer.extensionRequestedBy;
+    }
+
     return {
       ...fresh,
+      ...timerPatch,
       messages: mergeChatMessages(prev.messages, fresh.messages),
     };
   });

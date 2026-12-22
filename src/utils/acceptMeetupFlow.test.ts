@@ -302,3 +302,84 @@ test('chat timer, purge, clamp, and circular countdown treat expiresAt: null as 
   assert.equal(countdown.isWaiting, true);
   assert.equal(countdown.remainingSeconds, 600);
 });
+
+test('parseNullableTimestampMs parses Postgres space-separated timestamps with +00 offset', () => {
+  const parsed = parseNullableTimestampMs('2026-12-22 12:00:00.123456+00');
+  assert.equal(parsed, Date.parse('2026-12-22T12:00:00.123456+00:00'));
+});
+
+test('parseJoinMatchChatPayload parses full join_match_chat response and rejects ok: false', async () => {
+  const { parseJoinMatchChatPayload } = await import('./acceptMeetupFlow');
+
+  const okRes = parseJoinMatchChatPayload(
+    {
+      ok: true,
+      both_joined: true,
+      user_a_joined_at: '2026-12-22T12:00:00.000Z',
+      user_b_joined_at: '2026-12-22T12:00:36.000Z',
+      timer_started_at: '2026-12-22T12:00:36.000Z',
+      expires_at: '2026-12-22T12:10:36.000Z',
+      extended_once: false,
+      extension_requested_by: null,
+    },
+    null
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.bothJoined, true);
+  assert.equal(okRes.timerStartedAt, Date.parse('2026-12-22T12:00:36.000Z'));
+  assert.equal(okRes.expiresAt, Date.parse('2026-12-22T12:10:36.000Z'));
+  assert.equal(okRes.userAJoinedAt, Date.parse('2026-12-22T12:00:00.000Z'));
+  assert.equal(okRes.userBJoinedAt, Date.parse('2026-12-22T12:00:36.000Z'));
+
+  const failRes = parseJoinMatchChatPayload(
+    { ok: false, message: 'Sohbet bulunamadı.' },
+    null
+  );
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.error, 'Sohbet bulunamadı.');
+  assert.equal(failRes.timerStartedAt, undefined);
+});
+
+test('mergeMatchTimerFields never overwrites non-null timerStartedAt with null/undefined on stale refresh', async () => {
+  const { mergeMatchTimerFields } = await import('./acceptMeetupFlow');
+
+  const startedAt = Date.parse('2026-12-22T12:00:36.000Z');
+  const expiresAt = Date.parse('2026-12-22T12:10:36.000Z');
+  const extendedExpiresAt = Date.parse('2026-12-22T12:20:36.000Z');
+
+  // Racing stale list refresh returns timer_started_at: null / undefined after join_match_chat started timer
+  const afterStaleNull = mergeMatchTimerFields(
+    { status: 'active', timerStartedAt: startedAt, expiresAt, extendedOnce: false, extensionRequestedBy: null },
+    { status: 'active', timerStartedAt: null, expiresAt: null, extendedOnce: false, extensionRequestedBy: null }
+  );
+  assert.equal(afterStaleNull.timerStartedAt, startedAt);
+  assert.equal(afterStaleNull.expiresAt, expiresAt);
+
+  const afterStaleUndefined = mergeMatchTimerFields(
+    { status: 'active', timerStartedAt: startedAt, expiresAt, extendedOnce: false, extensionRequestedBy: 'u-a' },
+    { status: 'active', timerStartedAt: undefined, expiresAt: undefined }
+  );
+  assert.equal(afterStaleUndefined.timerStartedAt, startedAt);
+  assert.equal(afterStaleUndefined.expiresAt, expiresAt);
+  assert.equal(afterStaleUndefined.extensionRequestedBy, 'u-a');
+
+  // Legitimate server update (e.g., +10 min extension) updates expiresAt and extendedOnce
+  const afterExtend = mergeMatchTimerFields(
+    { status: 'active', timerStartedAt: startedAt, expiresAt, extendedOnce: false, extensionRequestedBy: 'u-a' },
+    { status: 'active', timerStartedAt: startedAt, expiresAt: extendedExpiresAt, extendedOnce: true, extensionRequestedBy: null }
+  );
+  assert.equal(afterExtend.timerStartedAt, startedAt);
+  assert.equal(afterExtend.expiresAt, extendedExpiresAt);
+  assert.equal(afterExtend.extendedOnce, true);
+  assert.equal(afterExtend.extensionRequestedBy, null);
+
+  // Reopened match (expired -> active) resets cleanly to waiting state (null)
+  const afterReopen = mergeMatchTimerFields(
+    { status: 'expired', timerStartedAt: startedAt, expiresAt, extendedOnce: true, extensionRequestedBy: 'u-a' },
+    { status: 'active', timerStartedAt: null, expiresAt: null, extendedOnce: false, extensionRequestedBy: null }
+  );
+  assert.equal(afterReopen.status, 'active');
+  assert.equal(afterReopen.timerStartedAt, null);
+  assert.equal(afterReopen.expiresAt, null);
+  assert.equal(afterReopen.extendedOnce, false);
+});

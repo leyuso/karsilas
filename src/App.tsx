@@ -138,6 +138,7 @@ import {
   buildChatRouteUrl,
   ensureAcceptedMatchInList,
   isMatchThreadTimerExpired,
+  mergeMatchTimerFields,
   parseNullableTimestampMs,
 } from './utils/acceptMeetupFlow';
 import {
@@ -2078,24 +2079,26 @@ export default function App() {
                 return { ...m, status: 'expired', messages: nextMessages };
               }
 
+              const mergedTimer = matchSnap?.found
+                ? mergeMatchTimerFields(m, {
+                    status: matchSnap.status,
+                    timerStartedAt: matchSnap.timerStartedAt,
+                    expiresAt: matchSnap.expiresAt,
+                    extendedOnce: matchSnap.extendedOnce,
+                    extensionRequestedBy: matchSnap.extensionRequestedBy,
+                  })
+                : null;
+
               return {
                 ...m,
                 messages: nextMessages,
-                ...(matchSnap?.found
+                ...(matchSnap?.found && mergedTimer
                   ? {
-                      ...(matchSnap.status ? { status: matchSnap.status } : {}),
-                      ...(matchSnap.timerStartedAt !== undefined
-                        ? { timerStartedAt: matchSnap.timerStartedAt }
-                        : {}),
-                      ...(matchSnap.expiresAt !== undefined
-                        ? { expiresAt: matchSnap.expiresAt }
-                        : {}),
-                      ...(matchSnap.extendedOnce !== undefined
-                        ? { extendedOnce: matchSnap.extendedOnce }
-                        : {}),
-                      ...(matchSnap.extensionRequestedBy !== undefined
-                        ? { extensionRequestedBy: matchSnap.extensionRequestedBy }
-                        : {}),
+                      status: mergedTimer.status ?? m.status,
+                      timerStartedAt: mergedTimer.timerStartedAt,
+                      expiresAt: mergedTimer.expiresAt ?? null,
+                      extendedOnce: mergedTimer.extendedOnce,
+                      extensionRequestedBy: mergedTimer.extensionRequestedBy,
                       ...(matchSnap.chatTheme !== undefined
                         ? { chatTheme: matchSnap.chatTheme }
                         : {}),
@@ -2221,37 +2224,46 @@ export default function App() {
     const matchCreatedAt = activeMatch?.createdAt ?? Date.now();
 
     let cancelled = false;
-    void Promise.all([
-      joinMatchChatRpc(activeMatchId),
-      fetchMatchMessagesFromSupabase(activeMatchId, matchCreatedAt),
-    ]).then(([joinRes, loaded]) => {
-      if (cancelled) return;
+
+    // Apply join_match_chat immediately upon resolution (do not block on message history fetch)
+    void joinMatchChatRpc(activeMatchId).then((joinRes) => {
+      if (cancelled || !joinRes.ok) return;
       setMatches((prev) =>
         prev.map((m) => {
           if (m.id !== activeMatchId) return m;
+          const mergedTimer = mergeMatchTimerFields(m, {
+            timerStartedAt: joinRes.timerStartedAt,
+            expiresAt: joinRes.expiresAt,
+            extendedOnce: joinRes.extendedOnce,
+            extensionRequestedBy: joinRes.extensionRequestedBy,
+          });
           return {
             ...m,
-            ...(loaded ? { messages: mergeChatMessages(m.messages, loaded) } : {}),
             unreadCount: 0,
-            ...(joinRes.ok
-              ? {
-                  timerStartedAt:
-                    joinRes.timerStartedAt !== undefined
-                      ? joinRes.timerStartedAt
-                      : m.timerStartedAt,
-                  expiresAt:
-                    joinRes.expiresAt !== undefined ? joinRes.expiresAt : m.expiresAt,
-                  extendedOnce:
-                    joinRes.extendedOnce !== undefined ? joinRes.extendedOnce : m.extendedOnce,
-                  extensionRequestedBy:
-                    joinRes.extensionRequestedBy !== undefined
-                      ? joinRes.extensionRequestedBy
-                      : m.extensionRequestedBy,
-                }
-              : {}),
+            timerStartedAt: mergedTimer.timerStartedAt,
+            expiresAt: mergedTimer.expiresAt ?? null,
+            extendedOnce: mergedTimer.extendedOnce,
+            extensionRequestedBy: mergedTimer.extensionRequestedBy,
           };
         })
       );
+    });
+
+    void fetchMatchMessagesFromSupabase(activeMatchId, matchCreatedAt).then((loaded) => {
+      if (cancelled) return;
+      if (loaded) {
+        setMatches((prev) =>
+          prev.map((m) =>
+            m.id !== activeMatchId
+              ? m
+              : {
+                  ...m,
+                  messages: mergeChatMessages(m.messages, loaded),
+                  unreadCount: 0,
+                }
+          )
+        );
+      }
       if (
         activeTabRef.current === 'chat' &&
         (typeof document === 'undefined' || document.visibilityState === 'visible')
@@ -2950,33 +2962,34 @@ export default function App() {
         const parsedExpires = parseNullableTimestampMs(row.expires_at);
 
         setMatches((prev) =>
-          prev.map((m) =>
-            m.id !== row.id
-              ? m
-              : {
-                  ...m,
-                  ...(row.status !== undefined && row.status !== null
-                    ? { status: String(row.status) }
-                    : {}),
-                  ...(parsedTimerStart !== undefined ? { timerStartedAt: parsedTimerStart } : {}),
-                  ...(parsedExpires !== undefined ? { expiresAt: parsedExpires } : {}),
-                  ...(typeof row.extended_once === 'boolean'
-                    ? { extendedOnce: row.extended_once }
-                    : {}),
-                  ...(row.extension_requested_by !== undefined
-                    ? { extensionRequestedBy: row.extension_requested_by }
-                    : {}),
-                  ...(myThemeRaw !== undefined
-                    ? { chatTheme: normalizeChatThemeKey(myThemeRaw) }
-                    : {}),
-                  ...(row.chat_theme_a !== undefined
-                    ? { chatThemeA: normalizeChatThemeKey(row.chat_theme_a) }
-                    : {}),
-                  ...(row.chat_theme_b !== undefined
-                    ? { chatThemeB: normalizeChatThemeKey(row.chat_theme_b) }
-                    : {}),
-                }
-          )
+          prev.map((m) => {
+            if (m.id !== row.id) return m;
+            const mergedTimer = mergeMatchTimerFields(m, {
+              status: row.status !== undefined && row.status !== null ? String(row.status) : undefined,
+              timerStartedAt: parsedTimerStart,
+              expiresAt: parsedExpires,
+              extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
+              extensionRequestedBy:
+                row.extension_requested_by !== undefined ? row.extension_requested_by : undefined,
+            });
+            return {
+              ...m,
+              status: mergedTimer.status ?? m.status,
+              timerStartedAt: mergedTimer.timerStartedAt,
+              expiresAt: mergedTimer.expiresAt ?? null,
+              extendedOnce: mergedTimer.extendedOnce,
+              extensionRequestedBy: mergedTimer.extensionRequestedBy,
+              ...(myThemeRaw !== undefined
+                ? { chatTheme: normalizeChatThemeKey(myThemeRaw) }
+                : {}),
+              ...(row.chat_theme_a !== undefined
+                ? { chatThemeA: normalizeChatThemeKey(row.chat_theme_a) }
+                : {}),
+              ...(row.chat_theme_b !== undefined
+                ? { chatThemeB: normalizeChatThemeKey(row.chat_theme_b) }
+                : {}),
+            };
+          })
         );
       }
     );
@@ -5154,7 +5167,6 @@ export default function App() {
                       setMatches((prev) =>
                         prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
                       );
-                      void handleRefreshMatchesListRef.current();
                     } else {
                       setMatches((prev) => purgeExpiredMatches(prev, Date.now()).activeMatches);
                     }

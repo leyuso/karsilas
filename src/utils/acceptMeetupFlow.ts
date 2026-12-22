@@ -60,9 +60,9 @@ export function parseAcceptMeetupResponse(
 }
 
 /**
- * Parses a nullable server timestamp column (`expires_at`, `timer_started_at`):
+ * Parses a nullable server timestamp column (`expires_at`, `timer_started_at`, `user_*_joined_at`):
  * - `null` (or empty string) -> `null` (never coerced through `new Date(null)` = 1970)
- * - valid ISO string / finite number -> epoch ms
+ * - valid ISO / Postgres timestamp string or finite number -> epoch ms
  * - `undefined` or unparseable value -> `undefined`
  */
 export function parseNullableTimestampMs(value: unknown): number | null | undefined {
@@ -74,10 +74,199 @@ export function parseNullableTimestampMs(value: unknown): number | null | undefi
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (!trimmed) return null;
-    const parsed = Date.parse(trimmed);
+    let parsed = Date.parse(trimmed);
+    if (!Number.isFinite(parsed)) {
+      // Normalize Postgres text format (`YYYY-MM-DD HH:MM:SS.sss+00`) for Safari/WebKit compatibility
+      const normalized = trimmed
+        .replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/, '$1T$2')
+        .replace(/([+-]\d{2})$/, '$1:00');
+      parsed = Date.parse(normalized);
+    }
     return Number.isFinite(parsed) ? parsed : undefined;
   }
   return undefined;
+}
+
+export interface ParsedJoinMatchChatPayload {
+  ok: boolean;
+  bothJoined?: boolean;
+  userAJoinedAt?: number | null;
+  userBJoinedAt?: number | null;
+  timerStartedAt?: number | null;
+  expiresAt?: number | null;
+  extendedOnce?: boolean;
+  extensionRequestedBy?: string | null;
+  error?: string;
+}
+
+/**
+ * Parses the server response from `public.join_match_chat(p_match_id)`:
+ * `{ ok, both_joined, user_a_joined_at, user_b_joined_at, timer_started_at, expires_at, extended_once, extension_requested_by }`.
+ * Respects application-level `ok: false` so failed payloads never overwrite active timer state.
+ */
+export function parseJoinMatchChatPayload(
+  data: unknown,
+  error: { message?: string | null } | null | undefined
+): ParsedJoinMatchChatPayload {
+  if (error) {
+    return {
+      ok: false,
+      error: error.message?.trim() || 'Sohbete katılınamadı.',
+    };
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | {
+        ok?: unknown;
+        both_joined?: unknown;
+        user_a_joined_at?: unknown;
+        user_b_joined_at?: unknown;
+        timer_started_at?: unknown;
+        expires_at?: unknown;
+        extended_once?: unknown;
+        extension_requested_by?: unknown;
+        message?: unknown;
+        error?: unknown;
+      }
+    | null
+    | undefined;
+
+  if (!row || typeof row !== 'object') {
+    return { ok: true };
+  }
+
+  if (row.ok === false) {
+    const errMsg =
+      (typeof row.message === 'string' && row.message.trim()) ||
+      (typeof row.error === 'string' && row.error.trim()) ||
+      'Sohbete katılınamadı.';
+    return { ok: false, error: errMsg };
+  }
+
+  const parsedUserAJoined = parseNullableTimestampMs(row.user_a_joined_at);
+  const parsedUserBJoined = parseNullableTimestampMs(row.user_b_joined_at);
+  const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
+  const parsedExpires = parseNullableTimestampMs(row.expires_at);
+
+  return {
+    ok: true,
+    bothJoined: typeof row.both_joined === 'boolean' ? row.both_joined : undefined,
+    userAJoinedAt: parsedUserAJoined,
+    userBJoinedAt: parsedUserBJoined,
+    timerStartedAt: parsedTimerStart,
+    expiresAt: parsedExpires,
+    extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
+    extensionRequestedBy:
+      row.extension_requested_by !== undefined
+        ? row.extension_requested_by
+          ? String(row.extension_requested_by)
+          : null
+        : undefined,
+  };
+}
+
+export interface MatchTimerFields {
+  status?: string | null;
+  timerStartedAt?: number | null;
+  expiresAt?: number | null;
+  extendedOnce?: boolean;
+  extensionRequestedBy?: string | null;
+}
+
+function isPositiveTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * Monotonic merge for active match timer fields:
+ * - If a previously expired match is reopened (`prev.status === 'expired'` -> `incoming.status !== 'expired'`),
+ *   accepts the incoming reset state cleanly (including `timerStartedAt: null`, `expiresAt: null`).
+ * - Otherwise, an already non-null `prev.timerStartedAt` is NEVER overwritten by `null` or `undefined`
+ *   from a stale list refresh, racing `get_my_active_matches()`, or partial Realtime payload.
+ */
+export function mergeMatchTimerFields(
+  prev: MatchTimerFields,
+  incoming: MatchTimerFields
+): MatchTimerFields {
+  const isReopenedFromExpired =
+    prev.status === 'expired' &&
+    incoming.status !== undefined &&
+    incoming.status !== 'expired';
+
+  if (isReopenedFromExpired) {
+    return {
+      status: incoming.status,
+      timerStartedAt: incoming.timerStartedAt !== undefined ? incoming.timerStartedAt : null,
+      expiresAt: incoming.expiresAt !== undefined ? incoming.expiresAt : null,
+      extendedOnce: Boolean(incoming.extendedOnce),
+      extensionRequestedBy:
+        incoming.extensionRequestedBy !== undefined ? incoming.extensionRequestedBy : null,
+    };
+  }
+
+  const prevTimer = prev.timerStartedAt;
+  const incomingTimer = incoming.timerStartedAt;
+  const prevExpires = prev.expiresAt;
+  const incomingExpires = incoming.expiresAt;
+
+  const prevHasTimer = isPositiveTimestamp(prevTimer);
+  const incomingHasTimer = isPositiveTimestamp(incomingTimer);
+  const prevHasExpires = isPositiveTimestamp(prevExpires);
+  const incomingHasExpires = isPositiveTimestamp(incomingExpires);
+
+  const nextStatus =
+    incoming.status !== undefined && incoming.status !== null ? incoming.status : prev.status;
+
+  // Guard: once timerStartedAt is populated on an active match, never revert to null/undefined
+  const nextTimerStartedAt = incomingHasTimer
+    ? incomingTimer
+    : prevHasTimer
+      ? prevTimer
+      : incomingTimer !== undefined
+        ? incomingTimer
+        : prevTimer;
+
+  // Guard: when preserving prev.timerStartedAt over a stale null/undefined refresh, also preserve expiresAt
+  let nextExpiresAt: number | null | undefined;
+  if (incomingHasTimer) {
+    nextExpiresAt = incomingHasExpires
+      ? incomingExpires
+      : prevHasExpires
+        ? prevExpires
+        : incomingExpires !== undefined
+          ? incomingExpires
+          : prevExpires;
+  } else if (prevHasTimer) {
+    if (incomingHasExpires && (!prevHasExpires || incomingExpires > prevExpires)) {
+      nextExpiresAt = incomingExpires;
+    } else {
+      nextExpiresAt = prevHasExpires ? prevExpires : incomingExpires;
+    }
+  } else {
+    nextExpiresAt = incomingExpires !== undefined ? incomingExpires : prevExpires;
+  }
+
+  const nextExtendedOnce =
+    prev.extendedOnce || incoming.extendedOnce
+      ? true
+      : incoming.extendedOnce !== undefined
+        ? incoming.extendedOnce
+        : prev.extendedOnce;
+
+  const nextExtensionRequestedBy =
+    prevHasTimer && !incomingHasTimer
+      ? prev.extensionRequestedBy
+      : incoming.extensionRequestedBy !== undefined
+        ? incoming.extensionRequestedBy
+        : prev.extensionRequestedBy;
+
+  return {
+    status: nextStatus,
+    timerStartedAt: nextTimerStartedAt,
+    expiresAt: nextExpiresAt,
+    extendedOnce: nextExtendedOnce,
+    extensionRequestedBy: nextExtensionRequestedBy,
+  };
 }
 
 export interface RawActiveMatchCandidate {

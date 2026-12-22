@@ -150,6 +150,40 @@ test('mergeMatchesPreservingMessages never collapses existing thread history to 
   assert.equal(merged[0].messages[2].isRead, true);
 });
 
+test('mergeMatchesPreservingMessages preserves non-null timerStartedAt and expiresAt against stale null/undefined refreshes', () => {
+  const startedAt = Date.parse('2026-12-22T12:00:36.000Z');
+  const expiresAt = Date.parse('2026-12-22T12:10:36.000Z');
+
+  const prevMatches = [
+    {
+      id: 'match-race',
+      status: 'active',
+      timerStartedAt: startedAt,
+      expiresAt,
+      extendedOnce: false,
+      extensionRequestedBy: null,
+      messages: [msg({ id: 'm1', text: 'Selam', createdAt: startedAt + 1000 })],
+    },
+  ];
+
+  // Stale list refresh resolved ~0.5s after join_match_chat with timer_started_at: null / undefined
+  const staleFreshMatches = [
+    {
+      id: 'match-race',
+      status: 'active',
+      timerStartedAt: null as number | null,
+      expiresAt: null as number | null,
+      extendedOnce: false,
+      extensionRequestedBy: null,
+      messages: [msg({ id: 'm1', text: 'Selam', createdAt: startedAt + 1000 })],
+    },
+  ];
+
+  const merged = mergeMatchesPreservingMessages(prevMatches, staleFreshMatches);
+  assert.equal(merged[0].timerStartedAt, startedAt);
+  assert.equal(merged[0].expiresAt, expiresAt);
+});
+
 test('mergeRealtimeMessageRow merges edited text, pinned toggle, and soft-deleted state cleanly', () => {
   const base: ChatMessage[] = [
     msg({

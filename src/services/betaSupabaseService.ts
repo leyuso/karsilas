@@ -35,6 +35,7 @@ import {
 import {
   isMatchRowActive,
   parseAcceptMeetupResponse,
+  parseJoinMatchChatPayload,
   parseNullableTimestampMs,
   type AcceptMeetupRpcResult,
 } from '../utils/acceptMeetupFlow';
@@ -2080,6 +2081,9 @@ export async function fetchActiveMatchesFromSupabase(
       created_at?: string | null;
       expires_at?: string | null;
       timer_started_at?: string | null;
+      user_a_joined_at?: string | null;
+      user_b_joined_at?: string | null;
+      both_joined?: boolean | null;
       status?: string | null;
       extended_once?: boolean | null;
       extension_requested_by?: string | null;
@@ -2251,7 +2255,7 @@ export async function fetchActiveMatchesFromSupabase(
         intent: normalizeIntent(peer?.category),
         quotedLiveNote: peer?.status_note || peer?.bio || '',
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
-        timerStartedAt: parsedTimerStart === undefined ? null : parsedTimerStart,
+        timerStartedAt: parsedTimerStart,
         expiresAt: parsedExpires === undefined ? null : parsedExpires,
         status: row.status ? String(row.status) : 'active',
         extendedOnce: Boolean(row.extended_once),
@@ -2375,6 +2379,9 @@ export async function fetchSingleMatchStatusFromSupabase(
 
 export interface JoinMatchChatResult {
   ok: boolean;
+  bothJoined?: boolean;
+  userAJoinedAt?: number | null;
+  userBJoinedAt?: number | null;
   timerStartedAt?: number | null;
   expiresAt?: number | null;
   extendedOnce?: boolean;
@@ -2395,38 +2402,9 @@ export async function joinMatchChatRpc(matchId: string): Promise<JoinMatchChatRe
 
     if (error) {
       console.error('[Karşılaş Supabase] join_match_chat RPC error:', error.message);
-      return { ok: false, error: error.message };
     }
 
-    const row = (Array.isArray(data) ? data[0] : data) as
-      | {
-          timer_started_at?: string | null;
-          expires_at?: string | null;
-          extended_once?: boolean | null;
-          extension_requested_by?: string | null;
-        }
-      | null
-      | undefined;
-
-    if (!row || typeof row !== 'object') {
-      return { ok: true };
-    }
-
-    const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
-    const parsedExpires = parseNullableTimestampMs(row.expires_at);
-
-    return {
-      ok: true,
-      timerStartedAt: parsedTimerStart,
-      expiresAt: parsedExpires,
-      extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
-      extensionRequestedBy:
-        row.extension_requested_by !== undefined
-          ? row.extension_requested_by
-            ? String(row.extension_requested_by)
-            : null
-          : undefined,
-    };
+    return parseJoinMatchChatPayload(data, error);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Sohbete katılınamadı.' };
   }

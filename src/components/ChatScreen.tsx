@@ -48,14 +48,12 @@ import type {
   MatchThread,
   NearbyProfileRecord,
 } from '../types/radar';
-import { formatChatCountdown } from '../services/radarService';
 import { SCAM_SAFETY_WARNING_TEXT } from '../services/trustSafetyService';
 import { checkProfanityOrAbuse } from '../services/complianceService';
 import {
   CHAT_LAST_5_MIN_WARNING_TEXT,
   CHAT_REPORT_REASONS,
   CHAT_SAFETY_REMINDERS,
-  isWithinLastFiveMinutes,
   type ChatReportReasonId,
   type SafetyReminderIconKey,
 } from '../services/chatSafetyService';
@@ -86,6 +84,7 @@ import { UserAvatar } from './UserAvatar';
 import { PhotoAuthorBadge } from './PhotoAuthorBadge';
 import { SwipeableMessageRow } from './SwipeableMessageRow';
 import { CircularChatTimer } from './CircularChatTimer';
+import { CircularCountdownRing } from './CircularCountdownRing';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { supabase } from '../lib/supabase';
 import {
@@ -662,9 +661,7 @@ interface SwipeableChatListItemProps {
   match: MatchThread;
   peerDisplayName: string;
   unreadCount: number;
-  isWaitingStart: boolean;
-  remainingMs: number;
-  urgentListTimer: boolean;
+  nowMs: number;
   suspended: boolean;
   partnerOnline: boolean;
   lastMsg?: ChatMessage;
@@ -679,9 +676,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
   match,
   peerDisplayName,
   unreadCount,
-  isWaitingStart,
-  remainingMs,
-  urgentListTimer,
+  nowMs,
   suspended,
   partnerOnline,
   lastMsg,
@@ -817,7 +812,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             }
             onSelectMatch(match.id);
           }}
-          className="flex-1 min-w-0 flex items-center text-left cursor-pointer rounded-lg select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80"
+          className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer rounded-lg select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80"
         >
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
@@ -826,19 +821,6 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
                 className="text-[14.5px] leading-tight font-semibold text-slate-900 dark:text-[#F8FAFC] truncate"
               >
                 {peerDisplayName}
-              </span>
-              <span
-                data-testid={`chat-list-timer-${match.id}`}
-                data-waiting={isWaitingStart ? 'true' : 'false'}
-                className={`text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
-                  isWaitingStart
-                    ? 'text-slate-500 dark:text-[#94A3B8]'
-                    : urgentListTimer
-                      ? 'text-amber-600 dark:text-[#FBBF24]'
-                      : 'text-cyan-600 dark:text-[#00E5FF]'
-                }`}
-              >
-                {isWaitingStart ? 'Başlamadı · 10 dk' : formatChatCountdown(remainingMs)}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 mt-1 min-h-[20px]">
@@ -867,6 +849,14 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               )}
             </div>
           </div>
+
+          <CircularCountdownRing
+            timerStartedAt={match.timerStartedAt}
+            expiresAt={match.expiresAt}
+            nowMs={nowMs}
+            status={match.status}
+            testId={`chat-list-timer-${match.id}`}
+          />
         </button>
 
         {/* Circular delete icon button with balanced hit target & preventDefault + stopPropagation */}
@@ -989,6 +979,28 @@ export function ChatScreen({
     userId: string;
     preview: InitialUserProfilePreview;
   } | null>(null);
+
+  // Single shared 1-second clock driving all circular timers in the "Sohbetler" chat list
+  const [listNow, setListNow] = useState<number>(() => Math.max(now, Date.now()));
+  const hasListMatches = matches.length > 0;
+  useEffect(() => {
+    if (activeMatchId || !hasListMatches || typeof window === 'undefined') return;
+    const syncListNow = () => setListNow(Date.now());
+    syncListNow();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncListNow();
+      }
+    };
+
+    const intervalId = window.setInterval(syncListNow, 1000);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [activeMatchId, hasListMatches]);
 
   const profileById = useMemo(
     () => new Map(profiles.map((profile) => [profile.id, profile])),
@@ -3340,14 +3352,6 @@ export function ChatScreen({
         ) : (
           <div data-testid="chat-list-container" className="w-full">
             {matches.map((match, index) => {
-              const isWaitingStart =
-                !match.timerStartedAt ||
-                typeof match.expiresAt !== 'number' ||
-                !Number.isFinite(match.expiresAt);
-              const remainingMs = isWaitingStart
-                ? 10 * 60 * 1000
-                : Math.max(0, (match.expiresAt ?? now) - now);
-              const urgentListTimer = !isWaitingStart && isWithinLastFiveMinutes(remainingMs);
               const lastMsg = match.messages[match.messages.length - 1];
               const unreadCount = resolveChatListUnreadCount(match, currentUserId);
               const peer = profileById.get(match.profileId);
@@ -3358,7 +3362,7 @@ export function ChatScreen({
                 onlineUserIds,
                 isOnlineFlag: match.partnerIsOnline,
                 lastSeenAt: match.partnerLastSeenAt,
-                nowMs: now,
+                nowMs: listNow,
               });
 
               return (
@@ -3367,9 +3371,7 @@ export function ChatScreen({
                     match={match}
                     peerDisplayName={peerDisplayName}
                     unreadCount={unreadCount}
-                    isWaitingStart={isWaitingStart}
-                    remainingMs={remainingMs}
-                    urgentListTimer={urgentListTimer}
+                    nowMs={listNow}
                     suspended={suspended}
                     partnerOnline={partnerOnline}
                     lastMsg={lastMsg}

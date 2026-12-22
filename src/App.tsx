@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bell, MessageCircle, Radio, X } from 'lucide-react';
+import { AlertTriangle, Bell, Camera, MessageCircle, Radio, X } from 'lucide-react';
 import {
   INTENT_OPTIONS,
   type AccountGateState,
@@ -130,9 +130,15 @@ import {
   unmuteMeetupRequesterInSupabase,
   updateMyCityDistrictRpc,
   updateRadarScopeInSupabase,
+  updateShowInNationwideInSupabase,
   updateUserLocationRpc,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
+import {
+  hasRealProfilePhoto,
+  isPhotoRequiredMeetupError,
+  stripLegacyBoilerplateNote,
+} from './utils/radarCardHelpers';
 import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
 import {
   buildChatRouteUrl,
@@ -221,9 +227,16 @@ import {
 import { ReportSheet } from './components/ReportSheet';
 import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator } from './components/PWAInstallBanner';
+import { InAppBrowserBanner } from './components/InAppBrowserBanner';
 import { initPWAInstallPromptListener } from './hooks/usePWAInstall';
+import {
+  captureFirstTouchAttribution,
+  recordSignupAttributionOnce,
+  trackEvent,
+} from './utils/attribution';
 
 initPWAInstallPromptListener();
+captureFirstTouchAttribution();
 import {
   PUSH_OPT_IN_DISMISSED_SESSION_KEY,
   PushOptInModal,
@@ -333,7 +346,7 @@ function userProfileFromSession(session: AuthSession): CurrentUserProfile {
       objectPosition: 'center 20%',
     })),
     intent: session.category ?? 'coffee',
-    liveNote: session.statusNote || 'Şu an yakın çevrede sohbete açığım.',
+    liveNote: stripLegacyBoilerplateNote(session.statusNote),
     isVerified: true,
     onboardingCompleted: !session.isNewAccount,
     locationPermissionGranted: true,
@@ -419,6 +432,9 @@ export default function App() {
   const totalUnreadBadgeCountRef = useRef<number>(0);
   const [showPushOptInModal, setShowPushOptInModal] = useState<boolean>(false);
   const [pushSyncVersion, setPushSyncVersion] = useState<number>(0);
+  const [photoRequiredPromptOpen, setPhotoRequiredPromptOpen] = useState<boolean>(false);
+  const [autoOpenPhotoUpload, setAutoOpenPhotoUpload] = useState<boolean>(false);
+  const [savingShowInNationwide, setSavingShowInNationwide] = useState<boolean>(false);
 
   const [matches, setMatches] = useState<MatchThread[]>([]);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
@@ -601,6 +617,12 @@ export default function App() {
     accountGateState,
     user.onboardingCompleted,
   ]);
+
+  // First-touch attribution recording once per authenticated user (non-blocking)
+  useEffect(() => {
+    if (!isAuthenticated || !authSession?.userId) return;
+    recordSignupAttributionOnce(authSession.userId);
+  }, [isAuthenticated, authSession?.userId]);
 
   // Multi-device Web Push sync (iOS PWA + Android Chrome simultaneously)
   useEffect(() => {
@@ -964,6 +986,10 @@ export default function App() {
           liveNote: dbBio,
           selectedAvatarId: effectivePreset?.id ?? null,
           photos: nextPhotos,
+          showInNationwide:
+            typeof profileRow.show_in_nationwide === 'boolean'
+              ? profileRow.show_in_nationwide
+              : true,
           onboardingCompleted: resolvedOnboardingCompleted,
           kvkkVersion: resolvedKvkkVersion,
           kvkkAcceptedAt: resolvedKvkkAcceptedAt,
@@ -3492,6 +3518,7 @@ export default function App() {
         scopeOverride: 'turkey',
         categoryOverride: 'all',
       });
+      trackEvent('signup_completed');
     }
     setActiveTab('radar');
   };
@@ -3833,9 +3860,44 @@ export default function App() {
     }
   };
 
+  const handleToggleShowInNationwide = async (next: boolean) => {
+    if (!isAuthenticated || !userRef.current.id || savingShowInNationwide) return;
+    const prevValue = userRef.current.showInNationwide !== false;
+    setSavingShowInNationwide(true);
+    setUser((prev) => {
+      const updated = { ...prev, showInNationwide: next };
+      userRef.current = updated;
+      return updated;
+    });
+    try {
+      const res = await updateShowInNationwideInSupabase(userRef.current.id, next);
+      if (!res.ok) {
+        setUser((prev) => {
+          const rolledBack = { ...prev, showInNationwide: prevValue };
+          userRef.current = rolledBack;
+          return rolledBack;
+        });
+        showToast(res.error || 'Ayar güncellenemedi. Lütfen tekrar dene.', 4200, 'warning');
+        return;
+      }
+      showToast(
+        next
+          ? 'Türkiye genelinde görünürlük açıldı.'
+          : 'Yalnızca yakın çevrendeki aramalarda görüneceksin.'
+      );
+    } finally {
+      setSavingShowInNationwide(false);
+    }
+  };
+
   const handleWave = async (profileId: string) => {
     if (!isAuthenticated) {
       setWavedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
+      return;
+    }
+
+    if (!hasRealProfilePhoto(userRef.current)) {
+      setPhotoRequiredPromptOpen(true);
       return;
     }
 
@@ -3845,6 +3907,10 @@ export default function App() {
     if (!res.ok || res.limitReached || res.rejectedByTarget) {
       setWavedIds((prev) => prev.filter((id) => id !== profileId));
       const trimmedServerErr = res.error?.trim();
+      if (isPhotoRequiredMeetupError(trimmedServerErr)) {
+        setPhotoRequiredPromptOpen(true);
+        return;
+      }
       showToast(
         trimmedServerErr ||
           (res.rejectedByTarget
@@ -3860,7 +3926,12 @@ export default function App() {
 
     setWavedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
 
+    if (!res.alreadySent) {
+      trackEvent('first_request_sent');
+    }
+
     if (res.matched) {
+      trackEvent('first_match');
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([40, 30, 60]);
       }
@@ -3903,6 +3974,7 @@ export default function App() {
         return;
       }
 
+      trackEvent('first_match');
       const matchId = acceptRes.matchId;
 
       setNotifications((prev) =>
@@ -4197,6 +4269,8 @@ export default function App() {
       showToast(errText);
       return { ok: false, error: errText };
     }
+
+    trackEvent('first_message_sent');
 
     const finalId = sent.id ?? `msg_out_${ts}`;
     const deliveredAt = sent.deliveredAt ?? new Date().toISOString();
@@ -5002,6 +5076,7 @@ export default function App() {
 
       <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#F5F7FA] dark:bg-[#070913] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
+        <InAppBrowserBanner />
 
         <TopNotificationBanner
           banner={topBanner}
@@ -5134,6 +5209,8 @@ export default function App() {
                   onReportProfile={(profile) => handleReportRadarProfile(profile)}
                   onBlockProfile={(profile) => handleBlockRadarProfile(profile)}
                   onReportInappropriatePhoto={(profile) => handleReportInappropriatePhoto(profile)}
+                  hasCurrentUserRealPhoto={!isAuthenticated || hasRealProfilePhoto(user)}
+                  onRequireRealPhoto={() => setPhotoRequiredPromptOpen(true)}
                   onDismissProximityToast={() => setProximityToast(null)}
                   onClickProximityToast={() => {
                     handleSelectIntentFilter('all');
@@ -5218,6 +5295,10 @@ export default function App() {
                   user={user}
                   accountEmail={authSession.email}
                   retapSignal={profileRetapSeq}
+                  autoOpenPhotoUpload={autoOpenPhotoUpload}
+                  onAutoOpenPhotoUploadHandled={() => setAutoOpenPhotoUpload(false)}
+                  savingShowInNationwide={savingShowInNationwide}
+                  onToggleShowInNationwide={(next) => void handleToggleShowInNationwide(next)}
                   hasPassword={hasPassword}
                   onPasswordUpdated={refreshAccountStatus}
                   blockedUsers={blockedUsersSummary}
@@ -5433,6 +5514,59 @@ export default function App() {
                 }}
                 onDismiss={() => setShowPushOptInModal(false)}
               />
+            )}
+
+            {photoRequiredPromptOpen && (
+              <div
+                data-testid="photo-required-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="photo-required-modal-title"
+                className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+                onClick={() => setPhotoRequiredPromptOpen(false)}
+              >
+                <div
+                  className="w-full max-w-[340px] rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/80 dark:border-white/12 shadow-[0_24px_60px_rgba(0,0,0,0.45)] p-5 text-center space-y-4"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center">
+                    <Camera className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2
+                      id="photo-required-modal-title"
+                      className="text-base font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug"
+                    >
+                      Gerçek fotoğraf gerekli
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                      Tanışma isteği göndermek için en az 1 gerçek fotoğraf eklemelisin
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-2 pt-1">
+                    <button
+                      type="button"
+                      data-testid="photo-required-add-btn"
+                      onClick={() => {
+                        setPhotoRequiredPromptOpen(false);
+                        setAutoOpenPhotoUpload(true);
+                        setActiveTab('profile');
+                      }}
+                      className="w-full min-h-[44px] rounded-2xl bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] text-[#070913] text-sm font-bold shadow-sm active:scale-[0.98] transition-transform cursor-pointer"
+                    >
+                      Fotoğraf Ekle
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="photo-required-cancel-btn"
+                      onClick={() => setPhotoRequiredPromptOpen(false)}
+                      className="w-full min-h-[40px] rounded-2xl bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-[#94A3B8] text-xs font-semibold hover:bg-slate-200/70 dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
+                    >
+                      Vazgeç
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
           </>
         )}

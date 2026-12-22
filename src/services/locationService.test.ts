@@ -81,32 +81,40 @@ describe('locationService — Nominatim 3-level Turkish extraction & GPS throttl
     });
   });
 
-  it('formats current-user header chip label as neighborhood || district || city || Konum Aktif', () => {
+  it('formats current-user header chip label as city ONLY or Konum Aktif (never neighborhood or district)', () => {
     assert.equal(
       parseDistrictFromNominatim({
         province: 'İstanbul',
         town: 'Kadıköy',
         suburb: 'Moda Mahallesi',
       }),
-      'Moda'
+      'İstanbul'
     );
     assert.equal(
       parseDistrictFromNominatim({ town: 'Beşiktaş İlçesi', province: 'İstanbul' }),
-      'Beşiktaş'
+      'İstanbul'
     );
     assert.equal(
       parseDistrictFromNominatim({ city_district: 'Karaköy', province: 'İstanbul' }),
-      'Karaköy'
+      'İstanbul'
     );
     assert.equal(parseDistrictFromNominatim({ province: 'İstanbul' }), 'İstanbul');
     assert.equal(parseDistrictFromNominatim(undefined), 'Konum Aktif');
     assert.equal(
       formatCurrentUserLocationLabel({
-        neighborhood: null,
+        neighborhood: 'Gündoğdu Mahallesi',
         district: 'Akdeniz İlçesi',
         city: 'Mersin İli',
       }),
-      'Akdeniz'
+      'Mersin'
+    );
+    assert.equal(
+      formatCurrentUserLocationLabel({
+        neighborhood: 'Moda',
+        district: 'Kadıköy',
+        city: null,
+      }),
+      'Konum Aktif'
     );
   });
 

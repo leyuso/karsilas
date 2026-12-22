@@ -11,6 +11,7 @@ import {
   saveDismissedTimestamp,
   type PWAInstallBannerMode,
 } from '../services/pwaInstallService';
+import { trackEvent } from '../utils/attribution';
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -45,6 +46,7 @@ export function initPWAInstallPromptListener(): void {
   window.addEventListener('appinstalled', () => {
     capturedAppInstalled = true;
     capturedDeferredPrompt = null;
+    trackEvent('pwa_installed');
     notifyPromptSubscribers();
   });
 }

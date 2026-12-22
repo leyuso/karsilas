@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  Globe,
   HelpCircle,
   KeyRound,
   Monitor,
@@ -65,6 +66,9 @@ export interface ProfileSettingsViewProps {
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
   onPasswordUpdated?: () => Promise<void> | void;
+  showInNationwide?: boolean;
+  savingShowInNationwide?: boolean;
+  onToggleShowInNationwide?: (next: boolean) => Promise<void> | void;
   onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
   onNotify: (message: string) => void;
 }
@@ -92,6 +96,9 @@ export function ProfileSettingsView({
   onOpenEditProfile,
   onUpdateCity,
   onPasswordUpdated,
+  showInNationwide = true,
+  savingShowInNationwide = false,
+  onToggleShowInNationwide,
   onDeactivateAccount,
   onNotify,
 }: ProfileSettingsViewProps) {
@@ -157,6 +164,44 @@ export function ProfileSettingsView({
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
             </button>
+
+            {/* Nationwide Visibility Toggle ("Türkiye genelinde görün") */}
+            <div className="w-full min-h-[60px] px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
+                  <Globe className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC] block">
+                    Türkiye genelinde görün
+                  </span>
+                  <span className="text-[11px] leading-snug text-slate-500 dark:text-[#94A3B8] block">
+                    Kapatırsan yalnızca yakın çevrendeki aramalarda görünürsün.
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showInNationwide}
+                aria-label="Türkiye genelinde görün"
+                data-testid="profile-nationwide-toggle"
+                disabled={savingShowInNationwide || !onToggleShowInNationwide}
+                onClick={() => void onToggleShowInNationwide?.(!showInNationwide)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70 ${
+                  showInNationwide
+                    ? 'bg-cyan-500 dark:bg-[#00E5FF] border-cyan-500 dark:border-[#00E5FF]'
+                    : 'bg-slate-200 dark:bg-white/15 border-slate-300 dark:border-white/15'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-4 w-4 rounded-full bg-white dark:bg-[#070913] shadow-sm transition-transform ${
+                    showInNationwide ? 'translate-x-5.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
 
             {/* Blocked Users & Meetup Request Restrictions ("Engellenenler") */}
             <button

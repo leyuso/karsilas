@@ -40,6 +40,7 @@ import { LegalHubModal } from './LegalHubModal';
 import { type CroppedPhotoResult, PhotoCropperModal } from './PhotoCropperModal';
 import { UserAvatar } from './UserAvatar';
 import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
+import { stripLegacyBoilerplateNote } from '../utils/radarCardHelpers';
 import {
   EXPLICIT_CONSENT_LABEL,
   SIGNUP_CONSENT_ERROR_MESSAGE,
@@ -72,8 +73,8 @@ export function OnboardingFlow({
   const [pendingCropSource, setPendingCropSource] = useState<File | Blob | string | null>(null);
   const [selectedPhotoOriginal, setSelectedPhotoOriginal] = useState<File | null>(null);
   const [intent, setIntent] = useState<IntentId>(initialUser.intent);
-  const [liveNote, setLiveNote] = useState(
-    initialUser.liveNote || 'Şu an yakın çevrede sohbete açığım.'
+  const [liveNote, setLiveNote] = useState(() =>
+    stripLegacyBoilerplateNote(initialUser.liveNote)
   );
   const [noticeConsentAccepted, setNoticeConsentAccepted] = useState(false);
   const [kvkkNoticeRead, setKvkkNoticeRead] = useState(false);

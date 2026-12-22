@@ -178,6 +178,7 @@ export interface CurrentUserProfile {
   kvkkVersion?: string | null;
   kvkkAcceptedAt?: string | null;
   explicitConsentAt?: string | null;
+  showInNationwide?: boolean;
 }
 
 export interface NearbyProfileRecord {

@@ -379,6 +379,47 @@
     padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
     padding-bottom: 13px;
   }
+
+  /* iOS-only Radar card breathing room (Safari & Standalone PWA) — Android & Desktop untouched */
+  .ios-radar-stage {
+    flex: 1 1 0%;
+    min-height: 0;
+    max-height: 100%;
+    /* Scope tabs have mb-1.5 (6px) -> 6px + 7px = 13px clean top clearance */
+    padding-top: 7px;
+    /* Compensates iOS bottom-nav safe-area height vs content wrapper padding to maintain an exact ~18px gap above the bottom nav */
+    padding-bottom: calc(
+      12px +
+      max(10px, calc(env(safe-area-inset-bottom, 0px) - 6px)) -
+      max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px))
+    );
+  }
+
+  .ios-radar-card {
+    flex: 1 1 0%;
+    min-height: 0;
+    height: 100%;
+    max-height: 100%;
+  }
+
+  /* Standalone Home Screen iOS PWA: preserve crisp ~18px–20px gap above bottom nav across taller safe-area insets */
+  @media (display-mode: standalone) {
+    .ios-radar-stage {
+      padding-top: 8px;
+      padding-bottom: calc(
+        14px +
+        max(10px, calc(env(safe-area-inset-bottom, 0px) - 6px)) -
+        max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px))
+      );
+    }
+  }
+
+  /* iPad / >=640px where bottom nav is static in normal flex flow (sm:static + sm:pb-0) */
+  @media (min-width: 640px) {
+    .ios-radar-stage {
+      padding-bottom: 10px;
+    }
+  }
 }
 
 .safe-area-inset {

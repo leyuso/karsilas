@@ -37,53 +37,29 @@ function cleanCardCity(raw?: string | null): string | null {
   return normalizeTurkishCityName(clean) ?? clean;
 }
 
-function cleanCardDistrict(raw?: string | null): string | null {
-  const clean = sanitizeRawLocationSegment(raw);
-  if (!clean) return null;
-  const stripped = clean
-    .replace(/\s+(İlçesi|Ilcesi|District|Belediyesi|Municipality)$/iu, '')
-    .trim();
-  return sanitizeRawLocationSegment(stripped);
-}
-
-function cleanCardNeighborhood(raw?: string | null): string | null {
-  const clean = sanitizeRawLocationSegment(raw);
-  if (!clean) return null;
-  const stripped = clean
-    .replace(/\s+(Mahallesi|Mah\.|Mah)$/iu, '')
-    .trim();
-  return sanitizeRawLocationSegment(stripped);
-}
-
 /**
- * Resolves the top-right profile modal city pill label purely from RPC profile fields
- * (zero per-card geocoding calls). Prefers normalized `city`, falls back to `district`
- * only when `city` is empty, and returns `null` when both are empty or generic.
+ * Resolves the profile city pill label purely from RPC profile fields
+ * (zero per-card geocoding calls). Shows ONLY normalized `city` — never district or neighborhood.
  */
 export function resolveRadarCardCityLabel(profile: {
   city?: string | null;
   district?: string | null;
 }): string | null {
-  const city = cleanCardCity(profile.city);
-  if (city) return city;
-
-  const district = cleanCardDistrict(profile.district);
-  if (district) return district;
-
-  return null;
+  return cleanCardCity(profile.city);
 }
 
 /**
- * Resolves the dynamic top-right Radar Profile Card badge based strictly on active scope:
- * - `turkey` (Türkiye Geneli): `city` ONLY (returns `null` if `city` is empty — no fallback).
- * - `near_5km` (Yakın Çevrede): `district`, falling back to `city` only if `district` is empty.
- * - `near_500m` (Çok Yakında): `neighborhood`, falling back to `district`, then `city`.
+ * Resolves the top-right Radar Profile Card badge while strictly protecting privacy:
+ * - NEVER renders `district` or `neighborhood` in any scope.
+ * - `turkey`: shows `city` ONLY.
+ * - `near_5km` / `near_500m`: shows approximate distance label (if provided) or `city` ONLY.
  */
 export function resolveRadarCardScopeLocationLabel(
   profile: {
     city?: string | null;
     district?: string | null;
     neighborhood?: string | null;
+    distanceLabel?: string | null;
   },
   scope: RadarScope
 ): string | null {
@@ -92,13 +68,11 @@ export function resolveRadarCardScopeLocationLabel(
     return city;
   }
 
-  const district = cleanCardDistrict(profile.district);
-  if (scope === 'near_5km') {
-    return district ?? city;
+  const distance = sanitizeRawLocationSegment(profile.distanceLabel);
+  if (distance) {
+    return distance;
   }
-
-  const neighborhood = cleanCardNeighborhood(profile.neighborhood);
-  return neighborhood ?? district ?? city;
+  return city;
 }
 
 /**
@@ -241,9 +215,30 @@ export function resolveProfileOccupation(
  */
 export const PROFILE_CARD_PROFESSION_SUFFIX_PHRASE = '';
 
+const LEGACY_BOILERPLATE_STATUS_NOTES = new Set([
+  'şu an yakın çevrede sohbete açığım.',
+  'şu an yakın çevrede sohbete açığım',
+  'şu an yakın çevrede aktif.',
+  'şu an yakın çevrede aktif',
+]);
+
+/**
+ * Strips legacy default boilerplate status notes so new profiles or forms stay clean
+ * unless the user wrote a real custom note.
+ */
+export function stripLegacyBoilerplateNote(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (LEGACY_BOILERPLATE_STATUS_NOTES.has(trimmed.toLocaleLowerCase('tr-TR'))) {
+    return '';
+  }
+  return trimmed;
+}
+
 /**
  * Wraps a non-empty custom instant note in double quotes (avoiding duplicate outer quotes).
- * Returns `null` when empty, whitespace-only, or nullish so UI can omit cleanly.
+ * Returns `null` when empty, whitespace-only, nullish, or legacy boilerplate so UI omits cleanly.
  */
 export function formatQuotedInstantNote(raw?: string | null): string | null {
   if (typeof raw !== 'string') return null;
@@ -257,7 +252,71 @@ export function formatQuotedInstantNote(raw?: string | null): string | null {
       : trimmed;
 
   if (!unwrapped) return null;
+  if (LEGACY_BOILERPLATE_STATUS_NOTES.has(unwrapped.toLocaleLowerCase('tr-TR'))) {
+    return null;
+  }
   return `"${unwrapped}"`;
+}
+
+/**
+ * Returns true only if a URL points to a real uploaded storage photo
+ * (`/storage/v1/object/`) and does NOT start with `preset:`.
+ */
+export function isRealUploadedPhotoUrl(url?: string | null): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.toLowerCase().startsWith('preset:')) return false;
+  return trimmed.includes('/storage/v1/object/');
+}
+
+/**
+ * Returns true only if the profile has at least one real uploaded photo in
+ * `photos` or `avatar_url` / `avatarUrl`.
+ */
+export function hasRealProfilePhoto(
+  profile?: {
+    photos?: ReadonlyArray<string | { src?: string | null }> | null;
+    avatar_url?: string | null;
+    avatarUrl?: string | null;
+  } | null
+): boolean {
+  if (!profile || typeof profile !== 'object') return false;
+
+  if (isRealUploadedPhotoUrl(profile.avatar_url) || isRealUploadedPhotoUrl(profile.avatarUrl)) {
+    return true;
+  }
+
+  if (Array.isArray(profile.photos)) {
+    for (const item of profile.photos) {
+      const candidate = typeof item === 'string' ? item : item?.src;
+      if (isRealUploadedPhotoUrl(candidate)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Detects backend `send_meetup_request` photo-required validation errors so the UI
+ * can open the friendly "Fotoğraf Ekle" prompt instead of a raw error toast.
+ */
+export function isPhotoRequiredMeetupError(message?: string | null): boolean {
+  if (typeof message !== 'string') return false;
+  const lower = message.trim().toLocaleLowerCase('tr-TR');
+  if (!lower) return false;
+  const mentionsPhoto = lower.includes('fotoğraf') || lower.includes('fotograf') || lower.includes('photo');
+  const mentionsRequirement =
+    lower.includes('gerçek') ||
+    lower.includes('gercek') ||
+    lower.includes('ekle') ||
+    lower.includes('gerek') ||
+    lower.includes('required') ||
+    lower.includes('upload') ||
+    lower.includes('en az 1');
+  return mentionsPhoto && mentionsRequirement;
 }
 
 export interface ProfileCardSubtitleRow {

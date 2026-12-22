@@ -661,6 +661,34 @@ export async function updateMyCityDistrictRpc(params: {
 }
 
 /**
+ * Updates `profiles.show_in_nationwide` for the authenticated user.
+ */
+export async function updateShowInNationwideInSupabase(
+  userId: string,
+  showInNationwide: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const supabaseUserId = toSupabaseUuid(userId);
+  if (!supabaseUserId) {
+    return { ok: false, error: 'Kullanıcı oturumu doğrulanamadı.' };
+  }
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({ show_in_nationwide: showInNationwide })
+      .eq('id', supabaseUserId);
+
+    if (error) {
+      console.error('[Karşılaş Supabase] updateShowInNationwide error:', error.message);
+      return { ok: false, error: 'Görünürlük ayarı kaydedilemedi. Lütfen tekrar dene.' };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] updateShowInNationwide exception:', err);
+    return { ok: false, error: 'Bağlantı hatası oluştu. Lütfen tekrar dene.' };
+  }
+}
+
+/**
  * Pure parser for `check_my_account_status` RPC payload.
  */
 export function parseAccountStatusRpcResult(raw: unknown): AccountStatusResult | null {

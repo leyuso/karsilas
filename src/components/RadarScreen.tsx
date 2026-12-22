@@ -43,6 +43,8 @@ import {
 } from '../services/cardSwipePhysics';
 import { resolveAvatarUrl } from '../services/avatarUrlService';
 import { type NearbyCountPermissionState } from '../services/radarDiscoveryService';
+import { trackEvent } from '../utils/attribution';
+import { normalizeTurkishCityName } from '../constants/turkishCities';
 import {
   buildProfileCardSubtitleRow,
   resolveDiscoveryCardPhotos,
@@ -288,6 +290,8 @@ interface RadarScreenProps {
   onReportProfile?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   onBlockProfile?: (profile: DiscoveryCardProfile) => Promise<void> | void;
   onReportInappropriatePhoto?: (profile: DiscoveryCardProfile) => Promise<void> | void;
+  hasCurrentUserRealPhoto?: boolean;
+  onRequireRealPhoto?: () => void;
   onDismissProximityToast: () => void;
   onClickProximityToast: () => void;
 }
@@ -322,6 +326,8 @@ export function RadarScreen({
   onReportProfile,
   onBlockProfile,
   onReportInappropriatePhoto,
+  hasCurrentUserRealPhoto = true,
+  onRequireRealPhoto,
   onDismissProximityToast,
   onClickProximityToast,
 }: RadarScreenProps) {
@@ -365,6 +371,19 @@ export function RadarScreen({
   const cardWidthRef = useRef(360);
   const exitTimerRef = useRef<number | null>(null);
   const actionLockRef = useRef(false);
+  const hasTrackedFirstCardRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      !hasTrackedFirstCardRef.current &&
+      isVisible &&
+      (radarScope === 'turkey' || !locationPermissionDenied) &&
+      Boolean(topCard?.id)
+    ) {
+      hasTrackedFirstCardRef.current = true;
+      trackEvent('first_card_viewed');
+    }
+  }, [isVisible, radarScope, locationPermissionDenied, topCard?.id]);
 
   useEffect(() => {
     setActivePhotoIndex(0);
@@ -417,7 +436,7 @@ export function RadarScreen({
 
   const shortLocationLabel = isLocating
     ? 'Konum...'
-    : (liveLocationLabel.split(',')[0]?.trim() || 'Konum Aktif');
+    : (normalizeTurkishCityName(liveLocationLabel.split(',')[0]?.trim()) ?? 'Konum Aktif');
 
   const handleToggleVisibility = async () => {
     if (visibilityBusy) return;
@@ -435,6 +454,12 @@ export function RadarScreen({
 
   const triggerCardExit = (direction: 'left' | 'right') => {
     if (!topCard || exitDirection || actionLockRef.current) return;
+    if (direction === 'right' && !hasCurrentUserRealPhoto) {
+      setIsDragging(false);
+      setDragOffset({ x: 0, y: 0 });
+      onRequireRealPhoto?.();
+      return;
+    }
     const targetId = topCard.id;
 
     actionLockRef.current = true;
@@ -666,8 +691,7 @@ export function RadarScreen({
     ? resolveRadarCardScopeLocationLabel(
         {
           city: topCard.city,
-          district: topCard.district,
-          neighborhood: topCard.neighborhood,
+          distanceLabel: topCard.distanceLabel ?? topCard.formattedDistanceLabel,
         },
         radarScope
       )
@@ -1048,7 +1072,7 @@ export function RadarScreen({
           </div>
         ) : (
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
-          <div className="relative flex-1 min-h-0 flex flex-col">
+          <div className="ios-radar-stage relative flex-1 min-h-0 flex flex-col">
             <div className="relative flex-1 min-h-0 flex flex-col">
               {secondCard && (
                 <div
@@ -1087,7 +1111,7 @@ export function RadarScreen({
                 onPointerMove={handleCardPointerMove}
                 onPointerUp={handleCardPointerEnd}
                 onPointerCancel={handleCardPointerEnd}
-                className="relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
+                className="ios-radar-card relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
                 style={{
                   transform: `translate3d(${effectiveTranslateX}px, 0, 0) rotate(${effectiveRotateDeg}deg)`,
                   opacity: exitDirection === 'right' ? 0 : cardPhysics.opacity,
@@ -1239,9 +1263,7 @@ export function RadarScreen({
                       aria-label={
                         radarScope === 'turkey'
                           ? `Şehir: ${topLocationLabel}`
-                          : radarScope === 'near_5km'
-                            ? `İlçe: ${topLocationLabel}`
-                            : `Mahalle: ${topLocationLabel}`
+                          : `Konum: ${topLocationLabel}`
                       }
                       className="pointer-events-none inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0d17]/80 border border-white/15 shadow-none text-xs font-semibold text-[#F8FAFC] max-w-full"
                     >

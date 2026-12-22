@@ -206,6 +206,10 @@ interface ProfileScreenProps {
   onSelectIntentFilter?: (next: IntentFilter) => void;
   pushSyncVersion?: number;
   retapSignal?: number;
+  autoOpenPhotoUpload?: boolean;
+  onAutoOpenPhotoUploadHandled?: () => void;
+  savingShowInNationwide?: boolean;
+  onToggleShowInNationwide?: (next: boolean) => Promise<void> | void;
   hasPassword?: boolean;
   onPasswordUpdated?: () => Promise<void> | void;
   onChangeTheme: (next: ThemePreference) => void;
@@ -257,6 +261,10 @@ export function ProfileScreen({
   onSelectIntentFilter,
   pushSyncVersion = 0,
   retapSignal = 0,
+  autoOpenPhotoUpload = false,
+  onAutoOpenPhotoUploadHandled,
+  savingShowInNationwide = false,
+  onToggleShowInNationwide,
   hasPassword = true,
   onPasswordUpdated,
   onChangeTheme,
@@ -470,6 +478,10 @@ export function ProfileScreen({
         liveNote: hydratedBio,
         selectedAvatarId: effectivePresetAvatar?.id ?? null,
         photos: displayPhotos,
+        showInNationwide:
+          typeof row.show_in_nationwide === 'boolean'
+            ? row.show_in_nationwide
+            : (current.showInNationwide ?? true),
       });
 
       if (options?.populateEditForm && !editDirtyRef.current) {
@@ -499,24 +511,33 @@ export function ProfileScreen({
     void hydrateProfileFromSupabase({ populateEditForm: false });
   }, [user.id, hydrateProfileFromSupabase]);
 
-  const openEdit = () => {
-    const parsedBirth = parseIsoBirthDate(user.birthDate);
+  const openEdit = useCallback(() => {
+    const current = userSnapshotRef.current;
+    const parsedBirth = parseIsoBirthDate(current.birthDate);
     markEditDirty(false);
     setDiscardConfirmOpen(false);
-    setEditNickname(user.firstName);
+    setEditNickname(current.firstName);
     setEditBirthDay(parsedBirth.day);
     setEditBirthMonth(parsedBirth.month);
     setEditBirthYear(parsedBirth.year);
-    setEditGender(user.gender ?? '');
-    setEditOccupation(user.occupation ?? '');
-    setEditIntent(user.intent);
-    setEditLiveNote(user.liveNote);
-    setEditPhotos(extractValidEditablePhotos(user.photos, user.firstName));
-    setEditSelectedAvatarId(resolveInitialPresetAvatarId(user));
+    setEditGender(current.gender ?? '');
+    setEditOccupation(current.occupation ?? '');
+    setEditIntent(current.intent);
+    setEditLiveNote(current.liveNote);
+    setEditPhotos(extractValidEditablePhotos(current.photos, current.firstName));
+    setEditSelectedAvatarId(resolveInitialPresetAvatarId(current));
     setEditError(null);
     setEditing(true);
     void hydrateProfileFromSupabase({ populateEditForm: true });
-  };
+  }, [hydrateProfileFromSupabase, markEditDirty]);
+
+  useEffect(() => {
+    if (!autoOpenPhotoUpload) return;
+    setActiveModal(null);
+    setSettingsOpen(false);
+    openEdit();
+    onAutoOpenPhotoUploadHandled?.();
+  }, [autoOpenPhotoUpload, onAutoOpenPhotoUploadHandled, openEdit]);
 
   const handleRequestExitEdit = useCallback(() => {
     if (isEditDirty) {
@@ -1293,6 +1314,9 @@ export function ProfileScreen({
           onOpenEditProfile={openEdit}
           onUpdateCity={onUpdateCity}
           onPasswordUpdated={onPasswordUpdated}
+          showInNationwide={user.showInNationwide !== false}
+          savingShowInNationwide={savingShowInNationwide}
+          onToggleShowInNationwide={onToggleShowInNationwide}
           onDeactivateAccount={onDeactivateAccount}
           onNotify={onNotify}
         />

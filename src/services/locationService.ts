@@ -204,24 +204,20 @@ export function parseCityAndDistrictFromNominatim(
 
 /**
  * Formats the concise current-user header location chip label:
- * `neighborhood || district || city || 'Konum Aktif'`.
+ * ONLY broad `city` (e.g. "Mersin") or generic `'Konum Aktif'` — never neighborhood or district.
  */
 export function formatCurrentUserLocationLabel(loc: {
   neighborhood?: string | null;
   district?: string | null;
   city?: string | null;
 }): string {
-  const n = cleanNeighborhoodSegment(loc.neighborhood);
-  if (n) return n;
-  const d = cleanDistrictSegment(loc.district);
-  if (d) return d;
   const c = normalizeTurkishCityName(loc.city);
   if (c) return c;
   return 'Konum Aktif';
 }
 
 /**
- * Extracts a concise neighborhood/district/city name from OpenStreetMap Nominatim.
+ * Extracts a broad city name (or generic 'Konum Aktif') from OpenStreetMap Nominatim.
  */
 export function parseDistrictFromNominatim(address?: NominatimAddressPayload): string {
   return formatCurrentUserLocationLabel(parseCityAndDistrictFromNominatim(address));

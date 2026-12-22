@@ -517,11 +517,12 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     assert.equal(
       formatRadarDistanceLabel({
         distanceMeters: 150,
+        city: 'İstanbul',
         district: 'Moda',
         scope: 'near_500m',
         isOnline: true,
       }),
-      '~150 m · Moda'
+      '~150 m · İstanbul'
     );
     assert.equal(
       formatRadarDistanceLabel({ distanceMeters: 1840, scope: 'near_5km', isOnline: true }),
@@ -545,7 +546,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
         scope: 'turkey',
         isOnline: false,
       }),
-      'Kadıköy'
+      ''
     );
     assert.equal(
       formatRadarDistanceLabel({
@@ -677,7 +678,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
 
     assert.equal(queue[1].displayName, 'Kerem Demir');
     assert.equal(queue[1].isOnline, false);
-    assert.equal(queue[1].district, 'Çankaya');
+    assert.equal(queue[1].district, null);
     // In turkey scope, show city ONLY — never fall back to district when city is empty
     assert.equal(queue[1].formattedDistanceLabel, '');
 
@@ -811,9 +812,10 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       near500.map((p) => p.id),
       ['peer-within-500m', 'peer-passive-near']
     );
-    assert.equal(near500[0].formattedDistanceLabel, '~150 m · Kadıköy');
+    assert.equal(near500[0].formattedDistanceLabel, '~150 m · İstanbul');
     assert.equal(near500[1].isOnline, false);
-    assert.equal(near500[1].neighborhood, 'Moda');
+    assert.equal(near500[1].district, null);
+    assert.equal(near500[1].neighborhood, null);
 
     const near5k = mapNearbyUsersRpcRows(rows, {
       currentUserId: 'viewer-1',
@@ -823,7 +825,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       near5k.map((p) => p.id),
       ['peer-within-500m', 'peer-within-5km', 'peer-passive-near']
     );
-    assert.equal(near5k[1].formattedDistanceLabel, '1.8 km · Fenerbahçe');
+    assert.equal(near5k[1].formattedDistanceLabel, '1.8 km · İstanbul');
 
     const queue5k = getDiscoveryQueue(near5k, {
       user: dummyViewer,
@@ -841,7 +843,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       ['peer-within-500m', 'peer-within-5km', 'peer-passive-near']
     );
     assert.equal(queue5k[2].isOnline, false);
-    assert.equal(queue5k[2].neighborhood, 'Moda');
+    assert.equal(queue5k[2].district, null);
+    assert.equal(queue5k[2].neighborhood, null);
   });
 
   test('parses OSM Nominatim Turkish addresses and enforces 1 km / 30 min cache throttle', () => {

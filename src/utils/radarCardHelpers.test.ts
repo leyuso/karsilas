@@ -3,33 +3,38 @@ import { describe, it } from 'node:test';
 import {
   buildProfileCardSubtitleRow,
   formatQuotedInstantNote,
+  hasRealProfilePhoto,
+  isPhotoRequiredMeetupError,
+  isRealUploadedPhotoUrl,
   resolveDiscoveryCardPhotos,
   resolveProfileOccupation,
   resolveRadarCardCityLabel,
   resolveRadarCardScopeLocationLabel,
   resolveRadarGenderBadgeMeta,
   stepGalleryPhotoIndex,
+  stripLegacyBoilerplateNote,
 } from './radarCardHelpers';
 
 describe('radarCardHelpers — City pill, Scope location badge & Gender icon resolution', () => {
-  it('prefers normalized city, falls back to district when city is empty, and hides pill when both are empty/generic', () => {
+  it('shows normalized city ONLY and never falls back to district or generic labels', () => {
     assert.equal(resolveRadarCardCityLabel({ city: 'Mersin İli', district: 'Mezitli' }), 'Mersin');
     assert.equal(resolveRadarCardCityLabel({ city: 'istanbul', district: 'Kadıköy' }), 'İstanbul');
-    assert.equal(resolveRadarCardCityLabel({ city: '', district: 'Kadıköy' }), 'Kadıköy');
-    assert.equal(resolveRadarCardCityLabel({ city: 'Türkiye', district: 'Beşiktaş' }), 'Beşiktaş');
+    assert.equal(resolveRadarCardCityLabel({ city: '', district: 'Kadıköy' }), null);
+    assert.equal(resolveRadarCardCityLabel({ city: 'Türkiye', district: 'Beşiktaş' }), null);
     assert.equal(resolveRadarCardCityLabel({ city: null, district: null }), null);
     assert.equal(resolveRadarCardCityLabel({ city: 'Türkiye', district: '0 m' }), null);
     assert.equal(resolveRadarCardCityLabel({ city: 'NaN', district: 'null' }), null);
   });
 
-  it('resolves dynamic top-right Radar card badge strictly by active scope', () => {
+  it('resolves top-right Radar card badge strictly with city and/or approximate distance — never district or neighborhood', () => {
     const full = {
       city: 'Mersin İli',
       district: 'Akdeniz İlçesi',
       neighborhood: 'Gündoğdu Mahallesi',
+      distanceLabel: '~320 m · Mersin',
     };
 
-    // turkey -> city ONLY (never falls back to district or neighborhood)
+    // turkey -> city ONLY (never district or neighborhood)
     assert.equal(resolveRadarCardScopeLocationLabel(full, 'turkey'), 'Mersin');
     assert.equal(
       resolveRadarCardScopeLocationLabel(
@@ -46,42 +51,35 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
       null
     );
 
-    // near_5km -> district, fallback city only (never falls back to neighborhood)
-    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_5km'), 'Akdeniz');
+    // near_5km -> approximate distanceLabel or city ONLY (never district/neighborhood)
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_5km'), '~320 m · Mersin');
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: 'Mersin', district: null, neighborhood: 'Gündoğdu' },
+        { city: 'Mersin', district: 'Akdeniz', neighborhood: 'Gündoğdu' },
         'near_5km'
       ),
       'Mersin'
     );
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: null, district: null, neighborhood: 'Gündoğdu' },
+        { city: null, district: 'Akdeniz', neighborhood: 'Gündoğdu' },
         'near_5km'
       ),
       null
     );
 
-    // near_500m -> neighborhood, fallback district, fallback city
-    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_500m'), 'Gündoğdu');
+    // near_500m -> approximate distanceLabel or city ONLY (never neighborhood/district)
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_500m'), '~320 m · Mersin');
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: 'Mersin', district: 'Akdeniz', neighborhood: null },
-        'near_500m'
-      ),
-      'Akdeniz'
-    );
-    assert.equal(
-      resolveRadarCardScopeLocationLabel(
-        { city: 'Mersin', district: null, neighborhood: null },
+        { city: 'Mersin', district: 'Akdeniz', neighborhood: 'Gündoğdu' },
         'near_500m'
       ),
       'Mersin'
     );
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: null, district: null, neighborhood: null },
+        { city: null, district: 'Akdeniz', neighborhood: 'Gündoğdu' },
         'near_500m'
       ),
       null
@@ -224,6 +222,12 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
       }
     );
 
+    // Legacy default boilerplate notes are omitted cleanly
+    assert.equal(formatQuotedInstantNote('Şu an yakın çevrede sohbete açığım.'), null);
+    assert.equal(formatQuotedInstantNote('Şu an yakın çevrede aktif.'), null);
+    assert.equal(stripLegacyBoilerplateNote('Şu an yakın çevrede sohbete açığım.'), '');
+    assert.equal(stripLegacyBoilerplateNote('Kahve içmeye çıktım'), 'Kahve içmeye çıktım');
+
     // Suffix without profession is omitted cleanly; empty row yields hasAny: false
     assert.deepEqual(
       buildProfileCardSubtitleRow({
@@ -238,5 +242,42 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
         hasAny: false,
       }
     );
+  });
+
+  it('detects real uploaded storage photos vs preset avatars and matches photo-required meetup RPC errors', () => {
+    const storageUrl = 'https://xyz.supabase.co/storage/v1/object/public/avatars/u1/photo.jpg';
+    assert.equal(isRealUploadedPhotoUrl(storageUrl), true);
+    assert.equal(isRealUploadedPhotoUrl('preset:preset_man_1'), false);
+    assert.equal(isRealUploadedPhotoUrl('https://cdn.example.com/random.jpg'), false);
+    assert.equal(isRealUploadedPhotoUrl(''), false);
+    assert.equal(isRealUploadedPhotoUrl(null), false);
+
+    assert.equal(
+      hasRealProfilePhoto({
+        photos: [{ src: 'preset:preset_woman_1' }],
+      }),
+      false
+    );
+    assert.equal(
+      hasRealProfilePhoto({
+        photos: [{ src: 'preset:preset_woman_1' }, { src: storageUrl }],
+      }),
+      true
+    );
+    assert.equal(
+      hasRealProfilePhoto({
+        avatar_url: storageUrl,
+        photos: [],
+      }),
+      true
+    );
+    assert.equal(hasRealProfilePhoto(null), false);
+
+    assert.equal(
+      isPhotoRequiredMeetupError('Tanışma isteği göndermek için en az 1 gerçek fotoğraf eklemelisin'),
+      true
+    );
+    assert.equal(isPhotoRequiredMeetupError('Real profile photo required'), true);
+    assert.equal(isPhotoRequiredMeetupError('Günlük tanışma isteği limitine ulaştın.'), false);
   });
 });

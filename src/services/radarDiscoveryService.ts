@@ -77,6 +77,7 @@ export interface RawSupabaseProfileRow {
   kvkk_version?: string | null;
   kvkk_accepted_at?: string | null;
   explicit_consent_at?: string | null;
+  show_in_nationwide?: boolean | null;
 }
 
 export const DISTANCE_BAND_RANK: Record<DistanceBand, number> = {
@@ -230,18 +231,17 @@ export function formatRadarDistanceLabel(params: {
   fallbackBand?: DistanceBand;
   isOnline?: boolean;
 }): string {
-  const { distanceMeters, city, district, scope = 'turkey', isOnline } = params;
+  const { distanceMeters, city, scope = 'turkey', isOnline } = params;
   const cleanCity = normalizeTurkishCityName(city) || cleanNonGenericLocationLabel(city);
-  const cleanDistrict = cleanNonGenericLocationLabel(district);
 
-  // In Türkiye Geneli scope: show city -> else district -> else '' (NEVER "Türkiye", null, or "0 m")
+  // In Türkiye Geneli scope: show city ONLY (never district, neighborhood, "Türkiye", null, or "0 m")
   if (scope === 'turkey') {
-    return cleanCity || cleanDistrict || '';
+    return cleanCity || '';
   }
 
-  // Passive users never display raw 0 m / null / NaN — show district or city if available, else ''
+  // Passive users never display raw 0 m / null / NaN — show city if available, else ''
   if (isOnline === false) {
-    return cleanDistrict || cleanCity || '';
+    return cleanCity || '';
   }
 
   if (
@@ -257,11 +257,10 @@ export function formatRadarDistanceLabel(params: {
       const km = (distanceMeters / 1000).toFixed(1).replace(/\.0$/, '');
       distStr = `${km} km`;
     }
-    const locSuffix = cleanDistrict || cleanCity;
-    return locSuffix ? `${distStr} · ${locSuffix}` : distStr;
+    return cleanCity ? `${distStr} · ${cleanCity}` : distStr;
   }
 
-  return cleanDistrict || cleanCity || '';
+  return cleanCity || '';
 }
 
 export function isBlindZoneError(message?: string | null): boolean {
@@ -697,16 +696,13 @@ export function filterAndMapNearbyProfileRows(
       liveNote:
         (row.bio ?? '').trim() ||
         (row.status_note ?? '').trim() ||
-        'Şu an yakın çevrede aktif.',
+        '',
       isVerified: true,
       status: 'active',
       distanceBand: band,
       serverDistanceMeters: distanceBandToLegacyMeters(band),
       fromNearbyRpc: true,
-      areaLabel:
-        (row.location_name ?? '').trim() ||
-        (row.district ?? '').trim() ||
-        'Yakın Çevre',
+      areaLabel: normalizeTurkishCityName(row.city) || '',
       sessionExpiresAt: Number.isFinite(parsedVisibleUntil)
         ? parsedVisibleUntil
         : nowMs + PRESENCE_ACTIVE_WINDOW_MS,
@@ -978,9 +974,9 @@ export function mapNearbyUsersRpcRows(
         distanceMeters !== null ? Math.round(distanceMeters) : distanceBandToLegacyMeters(distanceBand),
       fromNearbyRpc: true,
       city: cityLabel || null,
-      district: districtLabel || null,
-      neighborhood: neighborhoodLabel || null,
-      areaLabel: neighborhoodLabel || districtLabel || cityLabel || '',
+      district: null,
+      neighborhood: null,
+      areaLabel: cityLabel || '',
       isOnline,
       lastSeenAt: recencyIso,
       hasChattedBefore,

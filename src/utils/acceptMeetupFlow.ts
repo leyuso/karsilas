@@ -215,7 +215,11 @@ export function mergeMatchTimerFields(
   const incomingHasExpires = isPositiveTimestamp(incomingExpires);
 
   const nextStatus =
-    incoming.status !== undefined && incoming.status !== null ? incoming.status : prev.status;
+    prev.status === 'ended' || incoming.status === 'ended'
+      ? 'ended'
+      : incoming.status !== undefined && incoming.status !== null
+        ? incoming.status
+        : prev.status;
 
   // Guard: once timerStartedAt is populated on an active match, never revert to null/undefined
   const nextTimerStartedAt = incomingHasTimer

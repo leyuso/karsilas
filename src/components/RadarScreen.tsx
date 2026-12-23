@@ -749,7 +749,7 @@ export function RadarScreen({
       {/* Top Bar: Crisp solid surface with 1px hairline border — zero shadows, glow, or backdrop-blur */}
       <header
         data-testid="radar-top-header"
-        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+8px)] pb-2 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
+        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+6px)] pb-1.5 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
       >
         <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
           {/* Left: Manual GPS Refresh Pill */}
@@ -786,17 +786,17 @@ export function RadarScreen({
 
           {/* Center: Prominent Centered Brand Logo */}
           <div className="justify-self-center flex items-center justify-center select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]">
-            <div className="w-[54px] h-[54px] aspect-square bg-transparent flex items-center justify-center shrink-0">
+            <div className="h-[72px] sm:h-[76px] w-auto bg-transparent flex items-center justify-center shrink-0">
               <img
                 src="/assets/aistudio/Designer_7002221c.png"
                 alt="Karşılaş"
-                width={54}
-                height={54}
+                width={76}
+                height={76}
                 loading="eager"
                 decoding="sync"
                 draggable={false}
                 data-testid="radar-center-logo"
-                className="w-full h-full aspect-square object-contain bg-transparent brightness-[0.88] contrast-[1.06] saturate-[0.94] drop-shadow-[0_1px_3px_rgba(15,23,42,0.22)] dark:brightness-100 dark:contrast-100 dark:saturate-100 dark:drop-shadow-[0_0_10px_rgba(0,229,255,0.28)] opacity-100 block pointer-events-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
+                className="h-full w-auto object-contain bg-transparent brightness-[0.88] contrast-[1.06] saturate-[0.94] drop-shadow-[0_1px_3px_rgba(15,23,42,0.22)] dark:brightness-100 dark:contrast-100 dark:saturate-100 dark:drop-shadow-[0_0_10px_rgba(0,229,255,0.28)] opacity-100 block pointer-events-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
               />
             </div>
           </div>

@@ -238,10 +238,14 @@ describe('matchChatLifecycle — separate Sohbeti Bitir (permanent lock) & Sohbe
     assert.equal(isMatchRowActive(endedRow, 'user-a', now), true);
   });
 
-  it('ensures General Information Card and receiver safety copy contain no private-photo warning or report call-to-action', () => {
-    assert.equal(CHAT_GENERAL_INFO_CARD_TITLE, 'Genel Bilgilendirme');
+  it('ensures General Information Card matches the exact Turkish copy and receiver safety copy omits private-photo warnings', () => {
+    assert.equal(CHAT_GENERAL_INFO_CARD_TITLE, 'Anlık ve Güvenli Sohbet');
+    assert.equal(
+      CHAT_PINNED_SYSTEM_SAFETY_NOTICE,
+      'İkiniz de sohbete katıldığında 10 dakikalık süre başlar; isterseniz tek seferlik +10 dakika uzatabilirsiniz. Kişisel bilgilerini paylaşırken dikkatli ol; sohbeti dilediğin zaman bitirebilir veya bildirebilirsin.'
+    );
+    assert.equal(isMatchChatEnded({ status: 'ended', endedAt: null }), true);
     assert.equal(/özel fotoğraf/i.test(CHAT_PINNED_SYSTEM_SAFETY_NOTICE), false);
-    assert.equal(/şikayet/i.test(CHAT_PINNED_SYSTEM_SAFETY_NOTICE), false);
     assert.equal(/özel fotoğraf/i.test(RECEIVER_WARNING_OFFPLATFORM), false);
   });
 });

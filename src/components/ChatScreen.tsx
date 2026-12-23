@@ -1006,7 +1006,9 @@ interface ChatScreenProps {
     theme: ChatThemeKey
   ) => Promise<{ ok: boolean; error?: string }>;
   onRequestExtension: (matchId: string) => Promise<void> | void;
-  onEndChat: (match: MatchThread) => Promise<void> | void;
+  onEndChat: (
+    match: MatchThread
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onDeleteChat?: (match: MatchThread) => Promise<void> | void;
   onReportUser?: (
     match: MatchThread,
@@ -1137,6 +1139,7 @@ export function ChatScreen({
   const [menuOpen, setMenuOpen] = useState(false);
   const [endChatModalOpen, setEndChatModalOpen] = useState(false);
   const [submittingEndChat, setSubmittingEndChat] = useState(false);
+  const [endChatError, setEndChatError] = useState<string | null>(null);
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [submittingBlock, setSubmittingBlock] = useState(false);
   const [requestingExtension, setRequestingExtension] = useState(false);
@@ -1673,6 +1676,7 @@ export function ChatScreen({
 
   const handleOpenEndChatModal = () => {
     setMenuOpen(false);
+    setEndChatError(null);
     setEndChatModalOpen(true);
   };
 
@@ -1685,8 +1689,13 @@ export function ChatScreen({
   const handleConfirmEndChat = async () => {
     if (!activeMatch || submittingEndChat) return;
     setSubmittingEndChat(true);
+    setEndChatError(null);
     try {
-      await onEndChat(activeMatch);
+      const result = await onEndChat(activeMatch);
+      if (result && result.ok === false) {
+        setEndChatError(result.error?.trim() || 'Sohbet bitirilemedi. Lütfen tekrar dene.');
+        return;
+      }
       setEndChatModalOpen(false);
     } finally {
       setSubmittingEndChat(false);
@@ -3325,9 +3334,14 @@ export function ChatScreen({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setEndChatModalOpen(false)}
+                  disabled={submittingEndChat}
+                  onClick={() => {
+                    if (submittingEndChat) return;
+                    setEndChatError(null);
+                    setEndChatModalOpen(false);
+                  }}
                   aria-label="Kapat"
-                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3338,11 +3352,25 @@ export function ChatScreen({
                   sohbetini bitirmek istediğine emin misin? Sohbet her iki taraf için de kalıcı olarak
                   kilitlenir ve yeni mesaj gönderilemez.
                 </p>
+                {endChatError && (
+                  <p
+                    role="alert"
+                    data-testid="chat-end-error-message"
+                    className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+                  >
+                    {endChatError}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setEndChatModalOpen(false)}
-                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
+                    disabled={submittingEndChat}
+                    onClick={() => {
+                      if (submittingEndChat) return;
+                      setEndChatError(null);
+                      setEndChatModalOpen(false);
+                    }}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     İptal
                   </button>
@@ -3350,10 +3378,14 @@ export function ChatScreen({
                     type="button"
                     data-testid="chat-end-confirm-btn"
                     disabled={submittingEndChat}
+                    aria-busy={submittingEndChat}
                     onClick={() => void handleConfirmEndChat()}
-                    className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                    className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                   >
-                    {submittingEndChat ? 'Bitiriliyor...' : 'Sohbeti Bitir'}
+                    {submittingEndChat && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" strokeWidth={2.3} />
+                    )}
+                    <span>{submittingEndChat ? 'Bitiriliyor...' : 'Sohbeti Bitir'}</span>
                   </button>
                 </div>
               </div>

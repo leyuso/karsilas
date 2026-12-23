@@ -37,10 +37,10 @@ export interface ChatSafetyMessageLike {
   isDeleted?: boolean;
 }
 
-export const CHAT_GENERAL_INFO_CARD_TITLE = 'Genel Bilgilendirme';
+export const CHAT_GENERAL_INFO_CARD_TITLE = 'Anlık ve Güvenli Sohbet';
 
 export const CHAT_PINNED_SYSTEM_SAFETY_NOTICE =
-  'Saygılı ve güvenli bir sohbet için kişisel veya finansal bilgilerini paylaşırken dikkatli ol. Sohbetler yalnızca metin tabanlıdır; rahatsız hissedersen menüden tek dokunuşla sohbeti bitirebilirsin.';
+  'İkiniz de sohbete katıldığında 10 dakikalık süre başlar; isterseniz tek seferlik +10 dakika uzatabilirsiniz. Kişisel bilgilerini paylaşırken dikkatli ol; sohbeti dilediğin zaman bitirebilir veya bildirebilirsin.';
 
 export const CHAT_HARD_BLOCK_ERROR =
   'Güvenlik nedeniyle sohbet içinde T.C. kimlik, IBAN, kart numarası ve harici link paylaşımı engellenmiştir.';

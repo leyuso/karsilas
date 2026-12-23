@@ -10,10 +10,12 @@ export type MatchLifecycleFields = Pick<
  * (`ended_at IS NOT NULL`). Treated independently of `status` / expiry timer logic.
  */
 export function isMatchChatEnded(
-  match?: Pick<MatchThread, 'endedAt'> | null
+  match?: Pick<MatchThread, 'endedAt' | 'status'> | null
 ): boolean {
   return Boolean(
-    match && typeof match.endedAt === 'number' && Number.isFinite(match.endedAt)
+    match &&
+      (match.status === 'ended' ||
+        (typeof match.endedAt === 'number' && Number.isFinite(match.endedAt)))
   );
 }
 

@@ -2589,14 +2589,17 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
 
 export interface EndMatchChatRpcResult {
   ok: boolean;
+  id?: string;
+  status?: string;
   endedBy?: string | null;
   endedAt?: number | null;
+  alreadyEnded?: boolean;
   error?: string;
 }
 
 /**
  * Permanently locks a match chat for both participants via `end_match_chat({ p_match_id })`.
- * Atomically sets `ended_by` and `ended_at` without touching the expiry timer status.
+ * Uses ONLY the `end_match_chat` RPC (never direct `matches.update`).
  */
 export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcResult> {
   if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
@@ -2605,27 +2608,50 @@ export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcR
       p_match_id: matchId,
     });
     if (error) {
+      console.error('end_match_chat failed:', error);
+      const rawMessage =
+        typeof error.message === 'string' && error.message.trim()
+          ? error.message.trim()
+          : extractTurkishRpcError(error, 'Sohbet bitirilemedi. Lütfen tekrar dene.');
       return {
         ok: false,
-        error: extractTurkishRpcError(error, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
+        error: rawMessage,
       };
     }
 
     const row = (Array.isArray(data) ? data[0] : data) as
-      | { ended_by?: string | null; ended_at?: string | null }
+      | {
+          id?: string | null;
+          status?: string | null;
+          ended_by?: string | null;
+          ended_at?: string | null;
+          already_ended?: boolean | null;
+        }
       | null
       | undefined;
 
     const parsedEndedAt = parseNullableTimestampMs(row?.ended_at);
     return {
       ok: true,
+      id: row?.id ? String(row.id) : matchId,
+      status: row?.status ? String(row.status) : 'ended',
       endedBy: row?.ended_by ? String(row.ended_by) : undefined,
       endedAt: parsedEndedAt ?? undefined,
+      alreadyEnded: Boolean(row?.already_ended),
     };
   } catch (err) {
+    console.error('end_match_chat failed:', err);
+    const rawMessage =
+      err &&
+      typeof err === 'object' &&
+      'message' in err &&
+      typeof (err as { message?: unknown }).message === 'string' &&
+      (err as { message: string }).message.trim()
+        ? (err as { message: string }).message.trim()
+        : extractTurkishRpcError(err, 'Sohbet bitirilemedi. Lütfen tekrar dene.');
     return {
       ok: false,
-      error: extractTurkishRpcError(err, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
+      error: rawMessage,
     };
   }
 }

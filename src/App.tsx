@@ -131,10 +131,10 @@ import {
   unmuteMeetupRequesterInSupabase,
   updateMyCityDistrictRpc,
   updateRadarScopeInSupabase,
-  updateShowInNationwideInSupabase,
   updateUserLocationRpc,
   updateUserProfileInSupabase,
 } from './services/betaSupabaseService';
+import { mergeProfilesPreservingViewedOrder } from './utils/radarCardOrder';
 import {
   hasRealProfilePhoto,
   isPhotoRequiredMeetupError,
@@ -447,7 +447,7 @@ export default function App() {
   const [pushSyncVersion, setPushSyncVersion] = useState<number>(0);
   const [photoRequiredPromptOpen, setPhotoRequiredPromptOpen] = useState<boolean>(false);
   const [autoOpenPhotoUpload, setAutoOpenPhotoUpload] = useState<boolean>(false);
-  const [savingShowInNationwide, setSavingShowInNationwide] = useState<boolean>(false);
+  const activeRadarCardIdRef = useRef<string | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig>(() => ({ ...DEFAULT_APP_CONFIG }));
   const appConfigRef = useRef<AppConfig>(appConfig);
   appConfigRef.current = appConfig;
@@ -1499,6 +1499,7 @@ export default function App() {
       syncOwnFirst?: boolean;
       forceLocationUpload?: boolean;
       force?: boolean;
+      resetOrder?: boolean;
       scopeOverride?: RadarScope;
       categoryOverride?: IntentFilter;
     }) => {
@@ -1588,12 +1589,21 @@ export default function App() {
           return;
         }
 
-        const nextProfiles =
+        const candidateProfiles =
           activeScope === 'turkey'
             ? shuffleNationwideBySubgroup(res.profiles, userRef.current.city)
             : res.profiles;
-        setProfiles(nextProfiles);
-        const visibleCount = nextProfiles.filter((p) => !blockedIdsRef.current.includes(p.id)).length;
+        setProfiles((prev) =>
+          mergeProfilesPreservingViewedOrder(
+            prev,
+            candidateProfiles,
+            activeRadarCardIdRef.current,
+            { resetOrder: options?.resetOrder }
+          )
+        );
+        const visibleCount = candidateProfiles.filter(
+          (p) => !blockedIdsRef.current.includes(p.id)
+        ).length;
         setNearbyActiveCount(visibleCount);
       })().finally(() => {
         requestHandle.finish();
@@ -1691,6 +1701,7 @@ export default function App() {
         setLocationPermissionDenied(false);
         await refreshNearbyProfiles({
           force: true,
+          resetOrder: true,
           syncOwnFirst: false,
           scopeOverride: 'turkey',
         });
@@ -1725,6 +1736,7 @@ export default function App() {
         if (isVisibleRef.current) {
           await refreshNearbyProfiles({
             force: true,
+            resetOrder: true,
             coords: posRes.coord,
             syncOwnFirst: true,
             scopeOverride: normalized,
@@ -1736,6 +1748,7 @@ export default function App() {
       if (isVisibleRef.current) {
         await refreshNearbyProfiles({
           force: true,
+          resetOrder: true,
           syncOwnFirst: true,
           scopeOverride: normalized,
         });
@@ -3420,6 +3433,8 @@ export default function App() {
     ]
   );
 
+  activeRadarCardIdRef.current = discoveryQueue[0]?.id ?? null;
+
   const showMixedGenderFallbackHint = useMemo(() => {
     if (discoveryQueue.length === 0) return false;
     if (user.gender !== 'male' && user.gender !== 'female') return false;
@@ -3953,36 +3968,6 @@ export default function App() {
     const uid = userRef.current.id || authSession?.userId;
     if (isAuthenticated && uid) {
       await undoLastPassInSupabase(uid, targetId);
-    }
-  };
-
-  const handleToggleShowInNationwide = async (next: boolean) => {
-    if (!isAuthenticated || !userRef.current.id || savingShowInNationwide) return;
-    const prevValue = userRef.current.showInNationwide !== false;
-    setSavingShowInNationwide(true);
-    setUser((prev) => {
-      const updated = { ...prev, showInNationwide: next };
-      userRef.current = updated;
-      return updated;
-    });
-    try {
-      const res = await updateShowInNationwideInSupabase(userRef.current.id, next);
-      if (!res.ok) {
-        setUser((prev) => {
-          const rolledBack = { ...prev, showInNationwide: prevValue };
-          userRef.current = rolledBack;
-          return rolledBack;
-        });
-        showToast(res.error || 'Ayar güncellenemedi. Lütfen tekrar dene.', 4200, 'warning');
-        return;
-      }
-      showToast(
-        next
-          ? 'Türkiye genelinde görünürlük açıldı.'
-          : 'Yalnızca yakın çevrendeki aramalarda görüneceksin.'
-      );
-    } finally {
-      setSavingShowInNationwide(false);
     }
   };
 
@@ -4568,17 +4553,22 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleEndChat = async (match: MatchThread) => {
+  const handleEndChat = async (
+    match: MatchThread
+  ): Promise<{ ok: boolean; error?: string }> => {
     const activeUid = authSession?.userId || user.id;
-    let endedBy = activeUid;
+    let endedBy: string | null = activeUid;
     let endedAt = Date.now();
+    let nextStatus: string = 'ended';
 
     if (isAuthenticated) {
       const res = await endMatchChatRpc(match.id);
       if (!res.ok) {
-        showToast(res.error ?? 'Sohbet bitirilemedi. Lütfen tekrar dene.');
-        return;
+        const errorMsg = res.error?.trim() || 'Sohbet bitirilemedi. Lütfen tekrar dene.';
+        showToast(errorMsg, 4500, 'warning');
+        return { ok: false, error: errorMsg };
       }
+      if (res.status) nextStatus = res.status;
       if (res.endedBy) endedBy = res.endedBy;
       if (typeof res.endedAt === 'number' && Number.isFinite(res.endedAt)) {
         endedAt = res.endedAt;
@@ -4591,13 +4581,15 @@ export default function App() {
         m.id === match.id
           ? {
               ...m,
-              endedBy: m.endedBy ?? endedBy,
-              endedAt: m.endedAt ?? endedAt,
+              status: nextStatus === 'ended' ? 'ended' : 'ended',
+              endedBy: endedBy ?? m.endedBy ?? null,
+              endedAt: endedAt ?? m.endedAt ?? Date.now(),
             }
           : m
       )
     );
     showToast('Sohbet bitirildi.');
+    return { ok: true };
   };
 
   const handleClearChatForUser = async (match: MatchThread) => {
@@ -5470,8 +5462,6 @@ export default function App() {
                   retapSignal={profileRetapSeq}
                   autoOpenPhotoUpload={autoOpenPhotoUpload}
                   onAutoOpenPhotoUploadHandled={() => setAutoOpenPhotoUpload(false)}
-                  savingShowInNationwide={savingShowInNationwide}
-                  onToggleShowInNationwide={(next) => void handleToggleShowInNationwide(next)}
                   hasPassword={hasPassword}
                   onPasswordUpdated={refreshAccountStatus}
                   blockedUsers={blockedUsersSummary}

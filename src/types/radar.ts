@@ -295,8 +295,8 @@ export interface MatchThread {
   timerStartedAt?: number | null;
   /** Server-controlled expiry timestamp (null for new/reopened matches until both users join) */
   expiresAt: number | null;
-  /** Server match status (e.g. 'active' | 'expired' when timer ends or partner deletes chat) */
-  status?: 'active' | 'expired' | string | null;
+  /** Server match status (e.g. 'active' | 'ended' | 'expired') */
+  status?: 'active' | 'ended' | 'expired' | string | null;
   /** True once the mutual +10 min extension has been used */
   extendedOnce?: boolean;
   /** UUID of the user who requested the +10 min extension (null if none pending) */

@@ -79,12 +79,12 @@ export function ProfilePhotoSetupScreen({
       {/* Compact Top Step Bar */}
       <header className="relative z-10 px-5 pt-[calc(env(safe-area-inset-top)+16px)] pb-2 shrink-0">
         <div className="flex items-center justify-between gap-2 min-h-[36px]">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-[9px] overflow-hidden flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="h-[44px] sm:h-[52px] w-auto rounded-[11px] overflow-hidden flex items-center justify-center shrink-0">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
-                className="w-full h-full object-cover scale-[1.03] block"
+                className="h-full w-auto object-contain block"
               />
             </div>
             <span

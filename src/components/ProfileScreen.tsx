@@ -208,8 +208,6 @@ interface ProfileScreenProps {
   retapSignal?: number;
   autoOpenPhotoUpload?: boolean;
   onAutoOpenPhotoUploadHandled?: () => void;
-  savingShowInNationwide?: boolean;
-  onToggleShowInNationwide?: (next: boolean) => Promise<void> | void;
   hasPassword?: boolean;
   onPasswordUpdated?: () => Promise<void> | void;
   onChangeTheme: (next: ThemePreference) => void;
@@ -263,8 +261,6 @@ export function ProfileScreen({
   retapSignal = 0,
   autoOpenPhotoUpload = false,
   onAutoOpenPhotoUploadHandled,
-  savingShowInNationwide = false,
-  onToggleShowInNationwide,
   hasPassword = true,
   onPasswordUpdated,
   onChangeTheme,
@@ -1331,9 +1327,6 @@ export function ProfileScreen({
           onOpenEditProfile={openEdit}
           onUpdateCity={onUpdateCity}
           onPasswordUpdated={onPasswordUpdated}
-          showInNationwide={user.showInNationwide !== false}
-          savingShowInNationwide={savingShowInNationwide}
-          onToggleShowInNationwide={onToggleShowInNationwide}
           onDeactivateAccount={onDeactivateAccount}
           onNotify={onNotify}
         />

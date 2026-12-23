@@ -238,12 +238,12 @@ export function OnboardingFlow({
               <span>Geri</span>
             </button>
           ) : (
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-[9px] overflow-hidden flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="h-[44px] sm:h-[52px] w-auto rounded-[11px] overflow-hidden flex items-center justify-center shrink-0">
                 <img
                   src="/logo.png"
                   alt="Karşılaş"
-                  className="w-full h-full object-cover scale-[1.03] block"
+                  className="h-full w-auto object-contain block"
                 />
               </div>
               <span className="font-brand-wordmark text-lg font-bold tracking-normal">Karşılaş</span>

@@ -124,15 +124,23 @@ export function applyMatchBlockStates<
 >(
   matches: readonly T[],
   blockStatesByMatchId: ReadonlyMap<string, MatchBlockStateRow>,
-  resolveFallbackAvatar?: (rawUrl?: string | null) => string | null
+  resolveFallbackAvatar?: (rawUrl?: string | null) => string | null,
+  options?: { authoritative?: boolean }
 ): { matches: T[]; changed: boolean } {
+  const authoritative = Boolean(options?.authoritative);
   let changed = false;
   const next = matches.map((match) => {
     const state = blockStatesByMatchId.get(match.id);
-    const nextBlockedByMe = state ? Boolean(state.blocked_by_me) : Boolean(match.blockedByMe);
+    const nextBlockedByMe = state
+      ? Boolean(state.blocked_by_me)
+      : authoritative
+        ? false
+        : Boolean(match.blockedByMe);
     const nextBlockedByOther = state
       ? Boolean(state.blocked_by_other)
-      : Boolean(match.blockedByOther);
+      : authoritative
+        ? false
+        : Boolean(match.blockedByOther);
 
     let nextDisplayName = match.displayName;
     if (state?.peer_display_name?.trim() && isGenericPeerName(match.displayName)) {

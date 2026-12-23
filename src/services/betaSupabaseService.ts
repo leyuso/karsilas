@@ -43,6 +43,10 @@ import {
   type MatchBlockStateRow,
 } from '../utils/matchChatLifecycle';
 import {
+  extractBlockedPeerIdsFromMatchBlockStates,
+  filterSelfOutOfBlockedUserRows,
+} from '../utils/userBlockRealtime';
+import {
   collectRadarProfileIdsNeedingEnrichment,
   computeAdultAgeFromBirthDate,
   isBlindZoneError,
@@ -2416,20 +2420,24 @@ export async function fetchActiveMatchesFromSupabase(
 }
 
 /**
- * Fetches per-match block states and fallback peer identity via `get_my_match_block_states()`.
- * Used on inbox load, chat open, and Realtime `matches` UPDATE so blocked peers never vanish
- * even when direct profile visibility is restricted by RLS.
+ * Fetches per-match block states and fallback peer identity via `get_my_match_block_states()`,
+ * returning an explicit `{ ok, map, error }` so callers can distinguish an authoritative empty
+ * list from an RPC error.
  */
-export async function fetchMyMatchBlockStatesRpc(): Promise<Map<string, MatchBlockStateRow>> {
+export async function fetchMyMatchBlockStatesDetailedRpc(): Promise<{
+  ok: boolean;
+  map: Map<string, MatchBlockStateRow>;
+  error?: string;
+}> {
   const result = new Map<string, MatchBlockStateRow>();
   try {
     const { data, error } = await supabase.rpc('get_my_match_block_states');
     if (error) {
-      console.error('get_my_match_block_states failed:', error);
-      return result;
+      console.error('[Karşılaş Supabase] get_my_match_block_states failed:', error);
+      return { ok: false, map: result, error: error.message };
     }
     if (!Array.isArray(data)) {
-      return result;
+      return { ok: true, map: result };
     }
     for (const raw of data as Array<Partial<MatchBlockStateRow>>) {
       const matchId = raw?.match_id ? String(raw.match_id) : '';
@@ -2449,11 +2457,25 @@ export async function fetchMyMatchBlockStatesRpc(): Promise<Map<string, MatchBlo
             : null,
       });
     }
-    return result;
+    return { ok: true, map: result };
   } catch (err) {
-    console.error('get_my_match_block_states exception:', err);
-    return result;
+    console.error('[Karşılaş Supabase] get_my_match_block_states exception:', err);
+    return {
+      ok: false,
+      map: result,
+      error: err instanceof Error ? err.message : 'Engel durumları yüklenemedi.',
+    };
   }
+}
+
+/**
+ * Fetches per-match block states and fallback peer identity via `get_my_match_block_states()`.
+ * Used on inbox load, chat open, and Realtime `matches` UPDATE so blocked peers never vanish
+ * even when direct profile visibility is restricted by RLS.
+ */
+export async function fetchMyMatchBlockStatesRpc(): Promise<Map<string, MatchBlockStateRow>> {
+  const res = await fetchMyMatchBlockStatesDetailedRpc();
+  return res.map;
 }
 
 export interface SingleMatchStatusSnapshot {
@@ -3151,35 +3173,53 @@ export async function markIncomingMessagesReadInSupabase(
 }
 
 /**
- * Hardened V2 Report RPC: `create_user_report({ p_reported_id, p_match_id, p_reason, p_details })`
+ * Standard Report RPC: `create_user_report({ p_reported_id, p_match_id, p_reason, p_details, p_also_block })`
  */
 export async function reportUserInSupabase(params: {
   reporterId?: string;
   targetId: string;
   matchId?: string | null;
   reason: string;
-  details?: string;
-}): Promise<{ ok: boolean; error?: string }> {
+  details?: string | null;
+  alsoBlock?: boolean;
+}): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const targetUuid = toSupabaseUuid(params.targetId);
   if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
 
   const cleanDetails = (params.details ?? '').trim().slice(0, 1000) || null;
+  const alsoBlock = Boolean(params.alsoBlock);
   try {
-    const { error } = await supabase.rpc('create_user_report', {
+    const { data, error } = await supabase.rpc('create_user_report', {
       p_reported_id: targetUuid,
       p_match_id: params.matchId ?? null,
       p_reason: params.reason,
       p_details: cleanDetails,
+      p_also_block: alsoBlock,
     });
     if (error) {
-      console.error('[Karşılaş Supabase] create_user_report RPC error:', error.message);
-      return { ok: false, error: error.message };
+      console.error('[Karşılaş Supabase] create_user_report RPC error:', error);
+      return { ok: false, error: error.message || 'Şikayet gönderilemedi.' };
     }
-    return { ok: true };
+    if (
+      data &&
+      typeof data === 'object' &&
+      'ok' in data &&
+      (data as { ok?: unknown }).ok === false
+    ) {
+      const rpcErr =
+        typeof (data as { error?: unknown }).error === 'string'
+          ? ((data as { error?: string }).error ?? '').trim()
+          : '';
+      const message = rpcErr || 'Şikayet gönderilemedi.';
+      console.error('[Karşılaş Supabase] create_user_report RPC rejected:', data);
+      return { ok: false, error: message };
+    }
+    return { ok: true, data };
   } catch (err) {
+    console.error('[Karşılaş Supabase] create_user_report exception:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Şikayet gönderilemedi.',
+      error: err instanceof Error && err.message ? err.message : 'Şikayet gönderilemedi.',
     };
   }
 }
@@ -3246,121 +3286,95 @@ export function buildBlockedUsersSummary(
 }
 
 /**
- * Hardened V2 Block: inserts into `public.user_blocks` (`blocker_id`, `blocked_id`),
- * removes active match, and immediately clears notifications from the blocked user.
+ * Standard Block RPC: `block_user({ p_target_user_id })`.
+ * Uses ONLY the single server-side RPC (no direct inserts into `user_blocks`/`blocks_reports`
+ * and no direct deletes on `matches`).
  */
 export async function blockUserInSupabase(params: {
-  reporterId: string;
+  reporterId?: string;
   targetId: string;
   matchId?: string;
-}): Promise<{ ok: boolean; error?: string }> {
-  const blockerUuid = toSupabaseUuid(params.reporterId);
-  const blockedUuid = toSupabaseUuid(params.targetId);
-  if (!blockerUuid || !blockedUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+}): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  const targetUuid = toSupabaseUuid(params.targetId);
+  if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
-    const { error: blockErr } = await supabase.from('user_blocks').upsert(
-      {
-        blocker_id: blockerUuid,
-        blocked_id: blockedUuid,
-      },
-      { onConflict: 'blocker_id,blocked_id' }
-    );
-
-    if (params.matchId) {
-      await supabase.from('matches').delete().eq('id', params.matchId);
-    } else {
-      await supabase
-        .from('matches')
-        .delete()
-        .eq('user_a', blockerUuid)
-        .eq('user_b', blockedUuid);
-      await supabase
-        .from('matches')
-        .delete()
-        .eq('user_a', blockedUuid)
-        .eq('user_b', blockerUuid);
+    const { data, error } = await supabase.rpc('block_user', {
+      p_target_user_id: targetUuid,
+    });
+    if (error) {
+      console.error('[Karşılaş Supabase] block_user RPC error:', error);
+      return { ok: false, error: error.message || 'Kullanıcı engellenemedi.' };
     }
-
-    // Immediately remove notifications in the blocker's inbox originating from the blocked user
-    try {
-      await supabase
-        .from('notifications')
-        .delete()
-        .eq('user_id', blockerUuid)
-        .eq('actor_id', blockedUuid);
-    } catch {
-      // ignore if table/RLS prevents direct delete; SECURITY DEFINER RPC below handles both directions
+    if (
+      data &&
+      typeof data === 'object' &&
+      'ok' in data &&
+      (data as { ok?: unknown }).ok === false
+    ) {
+      const rpcErr =
+        typeof (data as { error?: unknown }).error === 'string'
+          ? ((data as { error?: string }).error ?? '').trim()
+          : '';
+      const message = rpcErr || 'Kullanıcı engellenemedi.';
+      console.error('[Karşılaş Supabase] block_user RPC rejected:', data);
+      return { ok: false, error: message };
     }
-
-    // Best-effort SECURITY DEFINER RPC to clear bidirectional notifications on both accounts
-    try {
-      await supabase.rpc('cleanup_blocked_user_notifications', {
-        p_target_id: blockedUuid,
-      });
-    } catch {
-      // gracefully ignore if SQL RPC is not yet deployed
-    }
-
-    if (blockErr) {
-      console.error('[Karşılaş Supabase] user_blocks error:', blockErr.message);
-      return { ok: false, error: blockErr.message };
-    }
-    return { ok: true };
+    return { ok: true, data };
   } catch (err) {
+    console.error('[Karşılaş Supabase] block_user exception:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Kullanıcı engellenemedi.',
+      error: err instanceof Error && err.message ? err.message : 'Kullanıcı engellenemedi.',
     };
   }
 }
 
+/**
+ * Standard Unblock RPC: `unblock_user({ p_target_user_id })`.
+ * Uses ONLY the single server-side RPC (no direct deletes on `user_blocks`/`blocks_reports`).
+ */
 export async function unblockUserInSupabase(
-  blockerId: string,
+  _blockerId: string,
   blockedId: string
-): Promise<{ ok: boolean; error?: string }> {
-  const blockerUuid = toSupabaseUuid(blockerId);
-  const blockedUuid = toSupabaseUuid(blockedId);
-  if (!blockerUuid || !blockedUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  const targetUuid = toSupabaseUuid(blockedId);
+  if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
-    const { error } = await supabase
-      .from('user_blocks')
-      .delete()
-      .eq('blocker_id', blockerUuid)
-      .eq('blocked_id', blockedUuid);
-    if (error) return { ok: false, error: error.message };
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Engel kaldırılamadı.' };
-  }
-}
-
-export async function fetchBlockedUserIdsFromSupabase(userId: string): Promise<string[] | null> {
-  const supabaseUserId = toSupabaseUuid(userId);
-  if (!supabaseUserId) return null;
-  try {
-    const { data, error } = await supabase
-      .from('user_blocks')
-      .select('blocked_id')
-      .eq('blocker_id', supabaseUserId);
-
-    if (error || !Array.isArray(data)) return null;
-
-    const blockedSet = new Set<string>();
-    for (const row of data as Array<{ blocked_id?: string | null }>) {
-      const targetId = typeof row.blocked_id === 'string' ? row.blocked_id.trim() : '';
-      if (targetId) blockedSet.add(targetId);
+    const { data, error } = await supabase.rpc('unblock_user', {
+      p_target_user_id: targetUuid,
+    });
+    if (error) {
+      console.error('[Karşılaş Supabase] unblock_user RPC error:', error);
+      return { ok: false, error: error.message || 'Engel kaldırılamadı.' };
     }
-    return Array.from(blockedSet);
-  } catch {
-    return null;
+    if (
+      data &&
+      typeof data === 'object' &&
+      'ok' in data &&
+      (data as { ok?: unknown }).ok === false
+    ) {
+      const rpcErr =
+        typeof (data as { error?: unknown }).error === 'string'
+          ? ((data as { error?: string }).error ?? '').trim()
+          : '';
+      const message = rpcErr || 'Engel kaldırılamadı.';
+      console.error('[Karşılaş Supabase] unblock_user RPC rejected:', data);
+      return { ok: false, error: message };
+    }
+    return { ok: true, data };
+  } catch (err) {
+    console.error('[Karşılaş Supabase] unblock_user exception:', err);
+    return {
+      ok: false,
+      error: err instanceof Error && err.message ? err.message : 'Engel kaldırılamadı.',
+    };
   }
 }
 
 /**
- * Fetches all users blocked by the current user together with their real display names
- * and avatar URLs. Prefers the SECURITY DEFINER `get_my_blocked_users` RPC (which can
- * safely resolve names even when profiles RLS hides blocked rows) and falls back to
- * `user_blocks` + `fetchPublicProfilesRpc`.
+ * Fetches all users blocked by the current user ONLY via `get_my_blocked_users()` RPC.
+ * Never queries `blocks_reports` or `user_blocks` directly, and never returns rows where
+ * `blocked_id === currentUserId`.
  */
 export async function fetchBlockedUsersFromSupabase(
   userId: string
@@ -3368,85 +3382,58 @@ export async function fetchBlockedUsersFromSupabase(
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) return null;
 
-  // 1. Prefer SECURITY DEFINER RPC `get_my_blocked_users()`
   try {
     const { data: rpcData, error: rpcError } = await supabase.rpc('get_my_blocked_users');
-    if (!rpcError && Array.isArray(rpcData)) {
-      const seen = new Set<string>();
-      const records: BlockedUserRecord[] = [];
-      for (const row of rpcData as Array<{
+    if (rpcError) {
+      console.error('[Karşılaş Supabase] get_my_blocked_users RPC error:', rpcError);
+      return null;
+    }
+    if (!Array.isArray(rpcData)) {
+      return [];
+    }
+
+    const filtered = filterSelfOutOfBlockedUserRows(
+      rpcData as Array<{
         blocked_id?: string | null;
+        target_user_id?: string | null;
+        user_id?: string | null;
         display_name?: string | null;
         nickname?: string | null;
         full_name?: string | null;
         avatar_url?: string | null;
         created_at?: string | null;
-      }>) {
-        const id = typeof row.blocked_id === 'string' ? row.blocked_id.trim() : '';
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        records.push({
-          id,
-          displayName: resolveBlockedUserDisplayName(row),
-          avatarUrl: resolveAvatarUrl(row.avatar_url),
-          areaLabel: '',
-          createdAt: row.created_at ?? null,
-        });
-      }
-      return records;
-    }
-  } catch {
-    // fall through to direct table + public profile lookup
-  }
+      }>,
+      supabaseUserId
+    );
 
-  // 2. Fallback: query `user_blocks` + enrich via `fetchPublicProfilesRpc`
-  try {
-    const { data, error } = await supabase
-      .from('user_blocks')
-      .select('blocked_id, created_at')
-      .eq('blocker_id', supabaseUserId)
-      .order('created_at', { ascending: false });
-
-    if (error || !Array.isArray(data)) return null;
-
-    const orderedRows: Array<{ id: string; createdAt: string | null }> = [];
-    const seen = new Set<string>();
-    for (const row of data as Array<{ blocked_id?: string | null; created_at?: string | null }>) {
-      const targetId = typeof row.blocked_id === 'string' ? row.blocked_id.trim() : '';
-      if (!targetId || seen.has(targetId)) continue;
-      seen.add(targetId);
-      orderedRows.push({ id: targetId, createdAt: row.created_at ?? null });
-    }
-
-    if (orderedRows.length === 0) return [];
-
-    const profileMap = await fetchPublicProfilesRpc(orderedRows.map((r) => r.id));
-    return orderedRows.map(({ id, createdAt }) => {
-      const profile = profileMap.get(id) ?? null;
-      const photos = sanitizeProfilePhotoUrls(profile?.photos, profile?.avatar_url, 1);
-      return {
-        id,
-        displayName: resolveBlockedUserDisplayName(profile),
-        avatarUrl: resolveAvatarUrl(photos[0] ?? profile?.avatar_url),
-        areaLabel: '',
-        createdAt,
-      };
-    });
-  } catch {
+    return filtered.map(({ id, row }) => ({
+      id,
+      displayName: resolveBlockedUserDisplayName(row),
+      avatarUrl: resolveAvatarUrl(row.avatar_url),
+      areaLabel: '',
+      createdAt: row.created_at ?? null,
+    }));
+  } catch (err) {
+    console.error('[Karşılaş Supabase] get_my_blocked_users exception:', err);
     return null;
   }
 }
 
+export async function fetchBlockedUserIdsFromSupabase(userId: string): Promise<string[] | null> {
+  const records = await fetchBlockedUsersFromSupabase(userId);
+  if (!records) return null;
+  return records.map((rec) => rec.id);
+}
+
 /**
  * Fetches all peer user IDs that have a block relationship with the current user
- * in EITHER direction (`blocker_id = me` OR `blocked_id = me`) so notifications
- * never surface stale requests from/to blocked accounts.
+ * in EITHER direction via SECURITY DEFINER RPCs (`get_my_blocked_peer_ids`, with
+ * fallback to `get_my_blocked_users` + `get_my_match_block_states`).
  */
 export async function fetchAllBlockedPeerIdsFromSupabase(userId: string): Promise<string[]> {
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) return [];
 
-  // 1. Prefer SECURITY DEFINER RPC `get_my_blocked_peer_ids()`
   try {
     const { data: rpcData, error: rpcError } = await supabase.rpc('get_my_blocked_peer_ids');
     if (!rpcError && Array.isArray(rpcData)) {
@@ -3462,51 +3449,42 @@ export async function fetchAllBlockedPeerIdsFromSupabase(userId: string): Promis
       }
       return Array.from(peers);
     }
-  } catch {
-    // fall through
+  } catch (err) {
+    console.error('[Karşılaş Supabase] get_my_blocked_peer_ids exception:', err);
   }
 
-  // 2. Fallback: query `user_blocks` bidirectionally
-  try {
-    const { data, error } = await supabase
-      .from('user_blocks')
-      .select('blocker_id, blocked_id')
-      .or(`blocker_id.eq.${supabaseUserId},blocked_id.eq.${supabaseUserId}`);
-
-    if (error || !Array.isArray(data)) {
-      const oneWay = await fetchBlockedUserIdsFromSupabase(supabaseUserId);
-      return oneWay ?? [];
-    }
-
-    const peers = new Set<string>();
-    for (const row of data as Array<{ blocker_id?: string | null; blocked_id?: string | null }>) {
-      const blocker = typeof row.blocker_id === 'string' ? row.blocker_id.trim() : '';
-      const blocked = typeof row.blocked_id === 'string' ? row.blocked_id.trim() : '';
-      if (blocker && blocker !== supabaseUserId) peers.add(blocker);
-      if (blocked && blocked !== supabaseUserId) peers.add(blocked);
-    }
-    return Array.from(peers);
-  } catch {
-    return [];
+  const [myBlocked, blockStates] = await Promise.all([
+    fetchBlockedUsersFromSupabase(supabaseUserId),
+    fetchMyMatchBlockStatesRpc(),
+  ]);
+  const peers = new Set<string>();
+  for (const rec of myBlocked ?? []) {
+    if (rec.id && rec.id !== supabaseUserId) peers.add(rec.id);
   }
+  const fromMatches = extractBlockedPeerIdsFromMatchBlockStates(blockStates, supabaseUserId);
+  for (const peerId of fromMatches.allBlockedPeerIds) {
+    peers.add(peerId);
+  }
+  return Array.from(peers);
 }
 
+/**
+ * Unified Report + Block via single `create_user_report(..., p_also_block: true)` RPC.
+ */
 export async function blockAndReportUserInSupabase(params: {
-  reporterId: string;
+  reporterId?: string;
   targetId: string;
   reason: ReportCategoryId | string;
-  matchId?: string;
-}): Promise<void> {
-  await reportUserInSupabase({
+  details?: string | null;
+  matchId?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  return reportUserInSupabase({
     reporterId: params.reporterId,
     targetId: params.targetId,
     matchId: params.matchId ?? null,
     reason: params.reason,
-  });
-  await blockUserInSupabase({
-    reporterId: params.reporterId,
-    targetId: params.targetId,
-    matchId: params.matchId,
+    details: params.details ?? null,
+    alsoBlock: true,
   });
 }
 

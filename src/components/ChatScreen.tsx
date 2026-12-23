@@ -1028,9 +1028,15 @@ interface ChatScreenProps {
   onReportUser?: (
     match: MatchThread,
     reasonId: ChatReportReasonId,
-    note: string
-  ) => Promise<boolean | void> | boolean | void;
-  onBlockUser: (match: MatchThread) => Promise<void> | void;
+    note: string,
+    alsoBlock: boolean
+  ) => Promise<{ ok: boolean; error?: string } | boolean | void> | boolean | void;
+  onBlockUser: (
+    match: MatchThread
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
+  onUnblockUser?: (
+    profileId: string
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onNotify?: (message: string) => void;
   onGoToRadar: () => void;
   onRefreshMatches?: () => Promise<void> | void;
@@ -1066,6 +1072,7 @@ export function ChatScreen({
   onDeleteChat,
   onReportUser,
   onBlockUser,
+  onUnblockUser,
   onNotify,
   onGoToRadar,
   onRefreshMatches,
@@ -1101,8 +1108,11 @@ export function ChatScreen({
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState<ChatReportReasonId>('harassment');
   const [reportNote, setReportNote] = useState('');
+  const [reportAlsoBlock, setReportAlsoBlock] = useState(false);
   const [submittingReport, setSubmittingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+  const [blockError, setBlockError] = useState<string | null>(null);
+  const [submittingUnblock, setSubmittingUnblock] = useState(false);
   const [profileModalTarget, setProfileModalTarget] = useState<{
     userId: string;
     preview: InitialUserProfilePreview;
@@ -1735,6 +1745,7 @@ export function ChatScreen({
     setMenuOpen(false);
     setReportReason('harassment');
     setReportNote('');
+    setReportAlsoBlock(false);
     setReportError(null);
     setReportModalOpen(true);
   };
@@ -1744,13 +1755,23 @@ export function ChatScreen({
     setSubmittingReport(true);
     setReportError(null);
     try {
-      const ok = await onReportUser(activeMatch, reportReason, reportNote.trim());
-      if (ok === false) {
+      const result = await onReportUser(
+        activeMatch,
+        reportReason,
+        reportNote.trim(),
+        reportAlsoBlock
+      );
+      if (result === false) {
         setReportError('Şikayet gönderilemedi. Lütfen tekrar dene.');
+        return;
+      }
+      if (result && typeof result === 'object' && result.ok === false) {
+        setReportError(result.error?.trim() || 'Şikayet gönderilemedi. Lütfen tekrar dene.');
         return;
       }
       setReportModalOpen(false);
       setReportNote('');
+      setReportAlsoBlock(false);
     } finally {
       setSubmittingReport(false);
     }
@@ -1793,11 +1814,27 @@ export function ChatScreen({
   const handleConfirmBlock = async () => {
     if (!activeMatch || submittingBlock) return;
     setSubmittingBlock(true);
+    setBlockError(null);
     try {
-      await onBlockUser(activeMatch);
+      const result = await onBlockUser(activeMatch);
+      if (result && typeof result === 'object' && result.ok === false) {
+        setBlockError(result.error?.trim() || 'Kullanıcı engellenemedi. Lütfen tekrar dene.');
+        return;
+      }
       setBlockModalOpen(false);
     } finally {
       setSubmittingBlock(false);
+    }
+  };
+
+  const handleTriggerUnblock = async () => {
+    if (!activeMatch || !onUnblockUser || submittingUnblock) return;
+    setMenuOpen(false);
+    setSubmittingUnblock(true);
+    try {
+      await onUnblockUser(activeMatch.profileId);
+    } finally {
+      setSubmittingUnblock(false);
     }
   };
 
@@ -1824,7 +1861,9 @@ export function ChatScreen({
     setDismissedDraftWarningKey(null);
     setSafetyBannerExpanded(false);
     setReportModalOpen(false);
+    setReportAlsoBlock(false);
     setReportError(null);
+    setBlockError(null);
     setListDeleteError(null);
     setClearChatError(null);
     if (sentSafetyTimerRef.current !== null) {
@@ -2475,17 +2514,34 @@ export function ChatScreen({
                       <span>Bildir</span>
                     </button>
                   )}
-                  {!activeMatch.blockedByMe && (
+                  {!activeMatch.blockedByMe ? (
                     <button
                       type="button"
                       role="menuitem"
                       data-testid="chat-menu-block-btn"
-                      onClick={handleOpenBlockModal}
+                      onClick={() => {
+                        setBlockError(null);
+                        handleOpenBlockModal();
+                      }}
                       className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-red-600 dark:text-[#F87171] hover:bg-red-50 dark:hover:bg-[#EF4444]/15 transition-colors cursor-pointer"
                     >
                       <Ban className="w-4 h-4 text-red-600 dark:text-[#EF4444] shrink-0" strokeWidth={2} />
                       <span>Engelle</span>
                     </button>
+                  ) : (
+                    onUnblockUser && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="chat-menu-unblock-btn"
+                        disabled={submittingUnblock}
+                        onClick={() => void handleTriggerUnblock()}
+                        className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-cyan-700 dark:text-[#00E5FF] hover:bg-cyan-50 dark:hover:bg-[#00E5FF]/12 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <ShieldCheck className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
+                        <span>{submittingUnblock ? 'Kaldırılıyor...' : 'Engeli Kaldır'}</span>
+                      </button>
+                    )
                   )}
                 </div>
               )}
@@ -2984,17 +3040,30 @@ export function ChatScreen({
                   {readOnlyBanner.message}
                 </span>
               </div>
-              {onDeleteChat && (
-                <button
-                  type="button"
-                  data-testid="chat-readonly-delete-btn"
-                  onClick={handleOpenDeleteChatFromActiveMenu}
-                  className="min-h-[36px] px-3.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 dark:bg-white/[0.08] dark:hover:bg-[#EF4444]/18 dark:text-[#E2E8F0] dark:hover:text-[#F87171] border border-slate-200 dark:border-white/10 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
-                  <span>Sohbeti Sil</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {readOnlyBanner.reason === 'blocked_by_me' && onUnblockUser && (
+                  <button
+                    type="button"
+                    data-testid="chat-readonly-unblock-btn"
+                    disabled={submittingUnblock}
+                    onClick={() => void handleTriggerUnblock()}
+                    className="min-h-[36px] px-3.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 dark:bg-[#00E5FF]/14 dark:hover:bg-[#00E5FF]/22 dark:text-[#67E8F9] border border-cyan-200 dark:border-[#00E5FF]/30 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <span>{submittingUnblock ? 'Kaldırılıyor...' : 'Engeli Kaldır'}</span>
+                  </button>
+                )}
+                {onDeleteChat && (
+                  <button
+                    type="button"
+                    data-testid="chat-readonly-delete-btn"
+                    onClick={handleOpenDeleteChatFromActiveMenu}
+                    className="min-h-[36px] px-3.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 dark:bg-white/[0.08] dark:hover:bg-[#EF4444]/18 dark:text-[#E2E8F0] dark:hover:text-[#F87171] border border-slate-200 dark:border-white/10 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
+                    <span>Sohbeti Sil</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <>
@@ -3825,9 +3894,27 @@ export function ChatScreen({
                   className="w-full rounded-xl bg-slate-50 dark:bg-[#11162B] border border-slate-200 dark:border-white/12 px-3 py-2 text-xs text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
                 />
 
+                <label
+                  data-testid="chat-report-also-block-label"
+                  className="flex items-center gap-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 px-3 py-2.5 cursor-pointer select-none"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="chat-report-also-block-checkbox"
+                    checked={reportAlsoBlock}
+                    disabled={submittingReport}
+                    onChange={(e) => setReportAlsoBlock(e.target.checked)}
+                    className="w-4 h-4 rounded accent-[#EF4444] shrink-0 cursor-pointer"
+                  />
+                  <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                    Bu kullanıcıyı aynı zamanda engelle
+                  </span>
+                </label>
+
                 {reportError && (
                   <p
                     role="alert"
+                    data-testid="chat-report-error"
                     className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
                   >
                     {reportError}
@@ -3841,6 +3928,7 @@ export function ChatScreen({
                     onClick={() => {
                       if (submittingReport) return;
                       setReportError(null);
+                      setReportAlsoBlock(false);
                       setReportModalOpen(false);
                     }}
                     className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/10 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-50"
@@ -3854,7 +3942,11 @@ export function ChatScreen({
                     onClick={() => void handleConfirmReport()}
                     className="min-h-[44px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white transition-colors disabled:opacity-60 cursor-pointer"
                   >
-                    {submittingReport ? 'Gönderiliyor...' : 'Bildir'}
+                    {submittingReport
+                      ? 'Gönderiliyor...'
+                      : reportAlsoBlock
+                        ? 'Bildir ve Engelle'
+                        : 'Bildir'}
                   </button>
                 </div>
               </div>
@@ -3901,11 +3993,24 @@ export function ChatScreen({
                   mesajları okuyabilir veya sohbeti listenden silebilirsin.
                 </p>
 
+                {blockError && (
+                  <p
+                    role="alert"
+                    data-testid="chat-block-error"
+                    className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+                  >
+                    {blockError}
+                  </p>
+                )}
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     data-testid="chat-block-cancel-btn"
-                    onClick={() => setBlockModalOpen(false)}
+                    onClick={() => {
+                      setBlockError(null);
+                      setBlockModalOpen(false);
+                    }}
                     className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/10 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer"
                   >
                     İptal

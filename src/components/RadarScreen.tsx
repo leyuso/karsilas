@@ -293,8 +293,12 @@ interface RadarScreenProps {
     profile: DiscoveryCardProfile
   ) => Promise<{ ok: boolean; error?: string } | void>;
   onReportProfile?: (profile: DiscoveryCardProfile) => Promise<void> | void;
-  onBlockProfile?: (profile: DiscoveryCardProfile) => Promise<void> | void;
-  onReportInappropriatePhoto?: (profile: DiscoveryCardProfile) => Promise<void> | void;
+  onBlockProfile?: (
+    profile: DiscoveryCardProfile
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
+  onReportInappropriatePhoto?: (
+    profile: DiscoveryCardProfile
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   hasCurrentUserRealPhoto?: boolean;
   onRequireRealPhoto?: () => void;
   currentUserId?: string | null;
@@ -698,12 +702,14 @@ export function RadarScreen({
     setActionBusy(true);
     setCardMenuSubmitting(true);
     try {
-      if (onBlockProfile) {
-        await onBlockProfile(topCard);
-      } else if (onReportInappropriatePhoto) {
-        await onReportInappropriatePhoto(topCard);
+      const result = onBlockProfile
+        ? await onBlockProfile(topCard)
+        : onReportInappropriatePhoto
+          ? await onReportInappropriatePhoto(topCard)
+          : undefined;
+      if (!result || result.ok) {
+        setCardMenuMode(null);
       }
-      setCardMenuMode(null);
     } finally {
       setCardMenuSubmitting(false);
       actionLockRef.current = false;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bell, Camera, MessageCircle, Radio, X } from 'lucide-react';
 import {
   INTENT_OPTIONS,
+  REPORT_CATEGORIES,
   type AccountGateState,
   type AppNotification,
   type AppTab,
@@ -25,7 +26,6 @@ import {
   REPORT_CONFIRMATION_TOAST,
   detectScamOrOffPlatformContent,
   scanMessageForAnomaly,
-  submitProfileReport,
 } from './services/trustSafetyService';
 import {
   buildSessionFromSupabaseUser,
@@ -84,7 +84,6 @@ import {
 } from './utils/radarUndoStack';
 import {
   acceptMeetupRequestRpc,
-  blockAndReportUserInSupabase,
   blockMeetupRequestsFromUserRpc,
   blockUserInSupabase,
   buildBlockedUsersSummary,
@@ -103,7 +102,7 @@ import {
   fetchBlockedUsersFromSupabase,
   fetchMatchMessagesFromSupabase,
   fetchMutedMeetupRequestersFromSupabase,
-  fetchMyMatchBlockStatesRpc,
+  fetchMyMatchBlockStatesDetailedRpc,
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
   fetchSingleMatchStatusFromSupabase,
@@ -155,6 +154,12 @@ import {
   markMatchIdAutoOpened,
   shouldAutoOpenIncomingMatch,
 } from './utils/matchAutoOpen';
+import {
+  extractBlockedPeerIdsFromMatchBlockStates,
+  isBlockedMessageErrorText,
+  resolveUserBlockRealtimeEvent,
+  type UserBlockRealtimeRecord,
+} from './utils/userBlockRealtime';
 import { fetchAppConfigFromSupabase } from './services/appConfigService';
 import {
   DEFAULT_APP_CONFIG,
@@ -2048,17 +2053,70 @@ export default function App() {
     };
   }, [isVisible, isAuthenticated, authSession?.userId, radarScope, refreshNearbyProfiles]);
 
+  const syncBlockedUsersFromServer = useCallback(async (uid?: string | null) => {
+    const resolvedUid = toSupabaseUuid(uid || userRef.current.id || '');
+    if (!resolvedUid) return null;
+    const loadedBlockedUsers = await fetchBlockedUsersFromSupabase(resolvedUid);
+    if (!loadedBlockedUsers) return null;
+
+    const ids = loadedBlockedUsers.map((u) => u.id);
+    blockedIdsRef.current = ids;
+    setBlockedIds(ids);
+    setBlockedUserRecords((prev) => {
+      const next: Record<string, BlockedUserRecord> = {};
+      for (const rec of loadedBlockedUsers) {
+        const existing = prev[rec.id];
+        next[rec.id] = {
+          ...rec,
+          displayName:
+            rec.displayName !== 'Engellenen Kullanıcı'
+              ? rec.displayName
+              : (existing?.displayName ?? rec.displayName),
+          avatarUrl: rec.avatarUrl ?? existing?.avatarUrl ?? null,
+          areaLabel: rec.areaLabel || existing?.areaLabel || '',
+        };
+      }
+      return next;
+    });
+    return loadedBlockedUsers;
+  }, []);
+
+  const syncBlockedUsersFromServerRef = useRef(syncBlockedUsersFromServer);
+  syncBlockedUsersFromServerRef.current = syncBlockedUsersFromServer;
+
   const syncMatchBlockStates = useCallback(async () => {
-    const blockMap = await fetchMyMatchBlockStatesRpc();
-    if (blockMap.size === 0) return;
+    const res = await fetchMyMatchBlockStatesDetailedRpc();
+    if (!res.ok) return null;
+    const blockMap = res.map;
     setMatches((prev) => {
       const { matches: next, changed } = applyMatchBlockStates(
         prev,
         blockMap,
-        (raw) => findPresetAvatar(raw)?.src ?? resolveAvatarUrl(raw)
+        (raw) => findPresetAvatar(raw)?.src ?? resolveAvatarUrl(raw),
+        { authoritative: true }
       );
       return changed ? next : prev;
     });
+
+    const extracted = extractBlockedPeerIdsFromMatchBlockStates(blockMap, userRef.current.id);
+    if (extracted.allBlockedPeerIds.length > 0) {
+      const blockedSet = new Set(extracted.allBlockedPeerIds);
+      blockedPeerIdsRef.current = Array.from(
+        new Set([...blockedIdsRef.current, ...extracted.allBlockedPeerIds])
+      );
+      setProfiles((prev) => {
+        const next = prev.filter((p) => !blockedSet.has(p.id));
+        return next.length === prev.length ? prev : next;
+      });
+      setSkippedHistory((prev) => {
+        const next = prev.filter((p) => !blockedSet.has(p.id));
+        return next.length === prev.length ? prev : next;
+      });
+    } else {
+      blockedPeerIdsRef.current = [...blockedIdsRef.current];
+    }
+
+    return blockMap;
   }, []);
 
   const syncMatchBlockStatesRef = useRef(syncMatchBlockStates);
@@ -3325,6 +3383,88 @@ export default function App() {
       }
     );
 
+    // Global Realtime Block / Unblock lock on both devices (`public.user_blocks` INSERT & DELETE)
+    const handleUserBlocksRealtimeEvent = (
+      eventType: 'INSERT' | 'DELETE',
+      payload: { new?: unknown; old?: unknown }
+    ) => {
+      const resolved = resolveUserBlockRealtimeEvent({
+        eventType,
+        currentUserId: currentUid,
+        newRow: payload.new as UserBlockRealtimeRecord | undefined,
+        oldRow: payload.old as UserBlockRealtimeRecord | undefined,
+      });
+      if (!resolved.relevant) return;
+
+      if (eventType === 'INSERT') {
+        if (resolved.peerId) {
+          const peerId = resolved.peerId;
+          if (!blockedPeerIdsRef.current.includes(peerId)) {
+            blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, peerId];
+          }
+          setProfiles((prev) => prev.filter((p) => p.id !== peerId));
+          setSkippedHistory((prev) => removeProfileFromUndoStack(prev, peerId));
+          setPassedIds((prev) => removeIdFromUndoIds(prev, peerId));
+          setNotifications((prev) => filterNotificationsExcludingBlocked(prev, [peerId]));
+          setMatches((prev) =>
+            prev.map((m) => {
+              if (m.profileId !== peerId) return m;
+              if (resolved.direction === 'blocked_by_other') {
+                return { ...m, blockedByOther: true };
+              }
+              if (resolved.direction === 'blocked_by_me') {
+                return { ...m, blockedByMe: true };
+              }
+              return m;
+            })
+          );
+        }
+        void Promise.all([
+          syncMatchBlockStatesRef.current(),
+          syncBlockedUsersFromServerRef.current(currentUid),
+        ]);
+        return;
+      }
+
+      // eventType === 'DELETE' (unblock on either device)
+      if (resolved.peerId) {
+        const peerId = resolved.peerId;
+        setMatches((prev) =>
+          prev.map((m) => {
+            if (m.profileId !== peerId) return m;
+            if (resolved.direction === 'blocked_by_other') {
+              return { ...m, blockedByOther: false };
+            }
+            if (resolved.direction === 'blocked_by_me') {
+              return { ...m, blockedByMe: false };
+            }
+            return m;
+          })
+        );
+      }
+
+      void Promise.all([
+        syncMatchBlockStatesRef.current(),
+        syncBlockedUsersFromServerRef.current(currentUid),
+      ]).then(() => {
+        if (isVisibleRef.current) {
+          void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
+        }
+      });
+    };
+
+    channel.on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'user_blocks' },
+      (payload) => handleUserBlocksRealtimeEvent('INSERT', payload)
+    );
+
+    channel.on(
+      'postgres_changes',
+      { event: 'DELETE', schema: 'public', table: 'user_blocks' },
+      (payload) => handleUserBlocksRealtimeEvent('DELETE', payload)
+    );
+
     // Global Real-Time Notifications subscription (`public.notifications` INSERT for current user)
     channel.on(
       'postgres_changes',
@@ -4527,6 +4667,7 @@ export default function App() {
 
     if (!sent.ok) {
       const endedErr = isEndedMatchErrorText(sent.error);
+      const blockedErr = isBlockedMessageErrorText(sent.error);
       setMatches((prev) =>
         prev.map((match) =>
           match.id === matchId
@@ -4538,6 +4679,9 @@ export default function App() {
             : match
         )
       );
+      if (blockedErr || !endedErr) {
+        void syncMatchBlockStatesRef.current();
+      }
       const errText = endedErr
         ? 'Bu sohbet sona erdi.'
         : sent.error || 'Mesaj gönderilemedi. Bağlantını kontrol et.';
@@ -4831,30 +4975,6 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleReportChatUser = async (
-    match: MatchThread,
-    reasonId: ChatReportReasonId,
-    note: string
-  ): Promise<boolean> => {
-    const reasonLabel =
-      CHAT_REPORT_REASONS.find((item) => item.id === reasonId)?.label ?? reasonId;
-    if (isAuthenticated && user.id) {
-      const res = await reportUserInSupabase({
-        reporterId: user.id,
-        targetId: match.profileId,
-        matchId: match.id,
-        reason: reasonLabel,
-        details: note,
-      });
-      if (!res.ok) {
-        showToast(res.error ?? 'Şikayet gönderilemedi. Lütfen tekrar dene.');
-        return false;
-      }
-    }
-    showToast('Şikayetin alındı. Ekibimiz inceleyecektir.');
-    return true;
-  };
-
   const clearLocalNotificationsForBlockedUser = useCallback(
     (targetId: string, matchId?: string) => {
       const removedNotifIds = new Set<string>();
@@ -4876,112 +4996,212 @@ export default function App() {
     []
   );
 
-  const handleBlockChatUser = async (match: MatchThread) => {
-    const targetId = match.profileId;
-    const matchedProfile = profiles.find((p) => p.id === targetId);
-    const resolvedName =
-      match.displayName?.trim() || matchedProfile?.firstName?.trim() || 'Engellenen Kullanıcı';
-    const resolvedAvatar = match.avatarSrc ?? matchedProfile?.photos?.[0]?.src ?? null;
-    const resolvedArea = matchedProfile?.areaLabel ?? '';
+  const applyPostBlockLocalCleanup = useCallback(
+    (
+      targetId: string,
+      meta?: {
+        displayName?: string | null;
+        avatarUrl?: string | null;
+        areaLabel?: string | null;
+        matchId?: string | null;
+      }
+    ) => {
+      const matchedProfile = profiles.find((p) => p.id === targetId);
+      const matchedThread = matchesRef.current.find(
+        (m) => m.profileId === targetId || (meta?.matchId && m.id === meta.matchId)
+      );
+      const resolvedName =
+        meta?.displayName?.trim() ||
+        matchedThread?.displayName?.trim() ||
+        matchedProfile?.firstName?.trim() ||
+        'Engellenen Kullanıcı';
+      const resolvedAvatar =
+        meta?.avatarUrl ?? matchedThread?.avatarSrc ?? matchedProfile?.photos?.[0]?.src ?? null;
+      const resolvedArea = meta?.areaLabel?.trim() || matchedProfile?.areaLabel || '';
 
-    setBlockedUserRecords((prev) => ({
-      ...prev,
-      [targetId]: {
-        id: targetId,
-        displayName:
-          resolvedName !== 'Engellenen Kullanıcı'
-            ? resolvedName
-            : (prev[targetId]?.displayName ?? resolvedName),
-        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
-        areaLabel: resolvedArea || prev[targetId]?.areaLabel || '',
-      },
-    }));
-    if (!blockedIdsRef.current.includes(targetId)) {
-      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
+      setBlockedUserRecords((prev) => ({
+        ...prev,
+        [targetId]: {
+          id: targetId,
+          displayName:
+            resolvedName !== 'Engellenen Kullanıcı'
+              ? resolvedName
+              : (prev[targetId]?.displayName ?? resolvedName),
+          avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
+          areaLabel: resolvedArea || prev[targetId]?.areaLabel || '',
+        },
+      }));
+      if (!blockedIdsRef.current.includes(targetId)) {
+        blockedIdsRef.current = [...blockedIdsRef.current, targetId];
+      }
+      if (!blockedPeerIdsRef.current.includes(targetId)) {
+        blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
+      }
+      setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+      setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
+      setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
+      setProfiles((prev) => prev.filter((p) => p.id !== targetId));
+      // WhatsApp-style: keep blocked conversation visible in inbox & open chat with read-only banner
+      setMatches((prev) =>
+        prev.map((m) =>
+          m.profileId === targetId || (meta?.matchId && m.id === meta.matchId)
+            ? { ...m, blockedByMe: true }
+            : m
+        )
+      );
+      clearLocalNotificationsForBlockedUser(targetId, meta?.matchId ?? undefined);
+
+      if (isAuthenticated && userRef.current.id) {
+        void syncMatchBlockStatesRef.current();
+        void syncBlockedUsersFromServerRef.current(userRef.current.id);
+        if (isVisibleRef.current) {
+          void refreshNearbyActiveCount();
+        }
+      }
+    },
+    [clearLocalNotificationsForBlockedUser, isAuthenticated, profiles, refreshNearbyActiveCount]
+  );
+
+  const handleUnblockUser = async (
+    targetId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isAuthenticated && user.id) {
+      const res = await unblockUserInSupabase(user.id, targetId);
+      if (!res.ok) {
+        const errMsg = res.error || 'Engel kaldırılamadı. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
     }
-    if (!blockedPeerIdsRef.current.includes(targetId)) {
-      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
-    }
-    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
-    setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
-    setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
-    setProfiles((prev) => prev.filter((p) => p.id !== targetId));
-    // WhatsApp-style: keep blocked conversation visible in inbox & open chat with blocked status
+
+    blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== targetId);
+    blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter((item) => item !== targetId);
+    setBlockedIds((prev) => prev.filter((item) => item !== targetId));
+    setPassedIds((prev) => prev.filter((item) => item !== targetId));
+    setSkippedHistory((prev) => prev.filter((item) => item.id !== targetId));
+    setWavedIds((prev) => prev.filter((item) => item !== targetId));
+    setBlockedUserRecords((prev) => {
+      if (!(targetId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetId];
+      return next;
+    });
     setMatches((prev) =>
-      prev.map((m) =>
-        m.profileId === targetId || m.id === match.id ? { ...m, blockedByMe: true } : m
-      )
+      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: false } : m))
     );
-    clearLocalNotificationsForBlockedUser(targetId, match.id);
 
     if (isAuthenticated && user.id) {
-      await blockUserInSupabase({
+      await Promise.all([
+        syncMatchBlockStatesRef.current(),
+        syncBlockedUsersFromServerRef.current(user.id),
+      ]);
+      void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
+    }
+
+    showToast('Kullanıcının engeli kaldırıldı.');
+    return { ok: true };
+  };
+
+  const handleReportChatUser = async (
+    match: MatchThread,
+    reasonId: ChatReportReasonId,
+    note: string,
+    alsoBlock = false
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const reasonLabel =
+      CHAT_REPORT_REASONS.find((item) => item.id === reasonId)?.label ?? reasonId;
+    if (isAuthenticated && user.id) {
+      const res = await reportUserInSupabase({
+        reporterId: user.id,
+        targetId: match.profileId,
+        matchId: match.id,
+        reason: reasonLabel,
+        details: note || null,
+        alsoBlock,
+      });
+      if (!res.ok) {
+        const errMsg = res.error || 'Şikayet gönderilemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
+    }
+
+    if (alsoBlock) {
+      applyPostBlockLocalCleanup(match.profileId, {
+        displayName: match.displayName,
+        avatarUrl: match.avatarSrc ?? null,
+        matchId: match.id,
+      });
+      showToast('Şikayetin alındı ve kullanıcı engellendi.');
+    } else {
+      showToast('Şikayetin alındı. Ekibimiz inceleyecektir.');
+    }
+    return { ok: true };
+  };
+
+  const handleBlockChatUser = async (
+    match: MatchThread
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const targetId = match.profileId;
+    if (isAuthenticated && user.id) {
+      const res = await blockUserInSupabase({
         reporterId: user.id,
         targetId,
         matchId: match.id,
       });
-      void syncMatchBlockStatesRef.current();
-      if (isVisibleRef.current) {
-        void refreshNearbyActiveCount();
+      if (!res.ok) {
+        const errMsg = res.error || 'Kullanıcı engellenemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
       }
     }
 
+    applyPostBlockLocalCleanup(targetId, {
+      displayName: match.displayName,
+      avatarUrl: match.avatarSrc ?? null,
+      matchId: match.id,
+    });
     showToast('Kullanıcı engellendi.');
+    return { ok: true };
   };
 
-  const handleSubmitReport = async (category: ReportCategoryId) => {
-    if (!reportTarget) return;
+  const handleSubmitReport = async (
+    category: ReportCategoryId,
+    alsoBlock = false,
+    details?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!reportTarget) return { ok: false, error: 'Bildirilecek kullanıcı bulunamadı.' };
     const { id: targetId, name: targetName, matchId } = reportTarget;
-    const matchedProfile = profiles.find((p) => p.id === targetId);
-    const matchedThread = matches.find((m) => m.profileId === targetId);
-    const resolvedName =
-      targetName?.trim() ||
-      matchedProfile?.firstName?.trim() ||
-      matchedThread?.displayName?.trim() ||
-      'Engellenen Kullanıcı';
-    const resolvedAvatar =
-      matchedProfile?.photos?.[0]?.src ?? matchedThread?.avatarSrc ?? null;
-    const resolvedArea = matchedProfile?.areaLabel ?? '';
+    const reasonLabel =
+      REPORT_CATEGORIES.find((item) => item.id === category)?.label ?? category;
 
-    setBlockedUserRecords((prev) => ({
-      ...prev,
-      [targetId]: {
-        id: targetId,
-        displayName:
-          resolvedName !== 'Engellenen Kullanıcı'
-            ? resolvedName
-            : (prev[targetId]?.displayName ?? resolvedName),
-        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
-        areaLabel: resolvedArea || prev[targetId]?.areaLabel || '',
-      },
-    }));
-
-    const result = submitProfileReport(profiles, targetId, user.id, category);
-    setProfiles(result.profiles);
-    if (!blockedIdsRef.current.includes(targetId)) {
-      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
-    }
-    if (!blockedPeerIdsRef.current.includes(targetId)) {
-      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
-    }
-    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
-    setMatches((prev) =>
-      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: true } : m))
-    );
-    clearLocalNotificationsForBlockedUser(targetId, matchId);
-    setReportTarget(null);
-
-    if (isAuthenticated) {
-      await blockAndReportUserInSupabase({
+    if (isAuthenticated && user.id) {
+      const res = await reportUserInSupabase({
         reporterId: user.id,
         targetId,
-        reason: category,
-        matchId,
+        matchId: matchId ?? null,
+        reason: reasonLabel,
+        details: details?.trim() || null,
+        alsoBlock,
       });
-      void syncMatchBlockStatesRef.current();
+      if (!res.ok) {
+        const errMsg = res.error || 'Şikayet gönderilemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
     }
 
-    showToast(REPORT_CONFIRMATION_TOAST);
+    setReportTarget(null);
+    if (alsoBlock) {
+      applyPostBlockLocalCleanup(targetId, {
+        displayName: targetName,
+        matchId: matchId ?? null,
+      });
+      showToast(REPORT_CONFIRMATION_TOAST);
+    } else {
+      showToast('Şikayetin alındı. Ekibimiz inceleyecektir.');
+    }
+    return { ok: true };
   };
 
   const handleReportInappropriatePhoto = async (profile: {
@@ -4990,45 +5210,35 @@ export default function App() {
     firstName?: string;
     photos?: Array<{ src: string }>;
     areaLabel?: string;
-  }) => {
+  }): Promise<{ ok: boolean; error?: string }> => {
     const targetId = profile.id;
     const resolvedName =
       profile.displayName?.trim() || profile.firstName?.trim() || 'Engellenen Kullanıcı';
     const resolvedAvatar = profile.photos?.[0]?.src ?? null;
 
-    setBlockedUserRecords((prev) => ({
-      ...prev,
-      [targetId]: {
-        id: targetId,
-        displayName: resolvedName,
-        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
-        areaLabel: profile.areaLabel || prev[targetId]?.areaLabel || '',
-      },
-    }));
-    if (!blockedIdsRef.current.includes(targetId)) {
-      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
-    }
-    if (!blockedPeerIdsRef.current.includes(targetId)) {
-      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
-    }
-    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
-    setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
-    setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
-    setProfiles((prev) => prev.filter((p) => p.id !== targetId));
-    setMatches((prev) =>
-      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: true } : m))
-    );
-    clearLocalNotificationsForBlockedUser(targetId);
-
     if (isAuthenticated && user.id) {
-      await blockAndReportUserInSupabase({
+      const res = await reportUserInSupabase({
         reporterId: user.id,
         targetId,
+        matchId: null,
         reason: 'Uygunsuz profil fotoğrafı',
+        details: null,
+        alsoBlock: true,
       });
-      void syncMatchBlockStatesRef.current();
+      if (!res.ok) {
+        const errMsg = res.error || 'Şikayet gönderilemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
     }
+
+    applyPostBlockLocalCleanup(targetId, {
+      displayName: resolvedName,
+      avatarUrl: resolvedAvatar,
+      areaLabel: profile.areaLabel ?? '',
+    });
     showToast('Uygunsuz fotoğraf bildirildi ve kullanıcı engellendi.');
+    return { ok: true };
   };
 
   const handleBlockMeetupRequestsFromRadar = async (profile: {
@@ -5091,47 +5301,31 @@ export default function App() {
     firstName?: string;
     photos?: Array<{ src: string }>;
     areaLabel?: string;
-  }) => {
+  }): Promise<{ ok: boolean; error?: string }> => {
     const targetId = profile.id;
     const resolvedName =
       profile.displayName?.trim() || profile.firstName?.trim() || 'Engellenen Kullanıcı';
     const resolvedAvatar = profile.photos?.[0]?.src ?? null;
 
-    setBlockedUserRecords((prev) => ({
-      ...prev,
-      [targetId]: {
-        id: targetId,
-        displayName: resolvedName,
-        avatarUrl: resolvedAvatar ?? prev[targetId]?.avatarUrl ?? null,
-        areaLabel: profile.areaLabel || prev[targetId]?.areaLabel || '',
-      },
-    }));
-    if (!blockedIdsRef.current.includes(targetId)) {
-      blockedIdsRef.current = [...blockedIdsRef.current, targetId];
-    }
-    if (!blockedPeerIdsRef.current.includes(targetId)) {
-      blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
-    }
-    setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
-    setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
-    setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
-    setProfiles((prev) => prev.filter((p) => p.id !== targetId));
-    setMatches((prev) =>
-      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: true } : m))
-    );
-    clearLocalNotificationsForBlockedUser(targetId);
-
     if (isAuthenticated && user.id) {
-      await blockUserInSupabase({
+      const res = await blockUserInSupabase({
         reporterId: user.id,
         targetId,
       });
-      void syncMatchBlockStatesRef.current();
-      if (isVisibleRef.current) {
-        void refreshNearbyActiveCount();
+      if (!res.ok) {
+        const errMsg = res.error || 'Kullanıcı engellenemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
       }
     }
+
+    applyPostBlockLocalCleanup(targetId, {
+      displayName: resolvedName,
+      avatarUrl: resolvedAvatar,
+      areaLabel: profile.areaLabel ?? '',
+    });
     showToast('Kullanıcı engellendi.');
+    return { ok: true };
   };
 
   const handleUnmuteMeetupRequester = async (targetUserId: string) => {
@@ -5649,6 +5843,7 @@ export default function App() {
                   onDeleteChat={(match) => handleDeleteChatForUser(match)}
                   onReportUser={handleReportChatUser}
                   onBlockUser={handleBlockChatUser}
+                  onUnblockUser={(profileId) => handleUnblockUser(profileId)}
                   onNotify={showToast}
                   onGoToRadar={() => handleRequestTabSwitch('radar')}
                   onRefreshMatches={handleRefreshMatchesList}
@@ -5699,30 +5894,7 @@ export default function App() {
                   }}
                   onUnmuteMeetupRequester={(id) => handleUnmuteMeetupRequester(id)}
                   onUnblockUser={(id) => {
-                    blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== id);
-                    blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter(
-                      (item) => item !== id
-                    );
-                    setBlockedIds((prev) => prev.filter((item) => item !== id));
-                    setPassedIds((prev) => prev.filter((item) => item !== id));
-                    setSkippedHistory((prev) => prev.filter((item) => item.id !== id));
-                    setWavedIds((prev) => prev.filter((item) => item !== id));
-                    setBlockedUserRecords((prev) => {
-                      if (!(id in prev)) return prev;
-                      const next = { ...prev };
-                      delete next[id];
-                      return next;
-                    });
-                    setMatches((prev) =>
-                      prev.map((m) => (m.profileId === id ? { ...m, blockedByMe: false } : m))
-                    );
-                    if (isAuthenticated && user.id) {
-                      void unblockUserInSupabase(user.id, id).then(() => {
-                        void syncMatchBlockStatesRef.current();
-                        void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
-                      });
-                    }
-                    showToast('Kullanıcının engeli kaldırıldı.');
+                    void handleUnblockUser(id);
                   }}
                   onUpdateNotificationPrefs={(next) => {
                     setNotificationPrefs(next);
@@ -5882,7 +6054,9 @@ export default function App() {
             {reportTarget && (
               <ReportSheet
                 targetName={reportTarget.name}
-                onSubmit={(category) => handleSubmitReport(category)}
+                onSubmit={(category, alsoBlock, details) =>
+                  handleSubmitReport(category, alsoBlock, details)
+                }
                 onClose={() => setReportTarget(null)}
               />
             )}

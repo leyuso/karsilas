@@ -4,7 +4,11 @@ import { REPORT_CATEGORIES, type ReportCategoryId } from '../types/radar';
 
 interface ReportSheetProps {
   targetName: string;
-  onSubmit: (category: ReportCategoryId) => Promise<void> | void;
+  onSubmit: (
+    category: ReportCategoryId,
+    alsoBlock: boolean,
+    details?: string
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onClose: () => void;
 }
 
@@ -12,15 +16,22 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
   const [selectedCategory, setSelectedCategory] = useState<ReportCategoryId>(
     'underage_or_urgent_safety'
   );
+  const [details, setDetails] = useState('');
+  const [alsoBlock, setAlsoBlock] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const submitLockRef = useRef(false);
 
   const handleConfirmSubmit = async () => {
     if (submitLockRef.current || submitting) return;
     submitLockRef.current = true;
     setSubmitting(true);
+    setErrorMessage(null);
     try {
-      await onSubmit(selectedCategory);
+      const result = await onSubmit(selectedCategory, alsoBlock, details.trim());
+      if (result && result.ok === false) {
+        setErrorMessage(result.error?.trim() || 'Şikayet gönderilemedi. Lütfen tekrar dene.');
+      }
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -43,10 +54,12 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
             </div>
             <div>
               <h2 id="report-sheet-title" className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">
-                Bildir ve Engelle
+                {alsoBlock ? 'Bildir ve Engelle' : 'Kullanıcıyı Bildir'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                {targetName} anında engellenir ve sohbet kapatılır.
+                {alsoBlock
+                  ? `${targetName} bildirilir ve anında engellenir.`
+                  : `${targetName} hakkında bildirim gönder. Ekibimiz inceleyecektir.`}
               </p>
             </div>
           </div>
@@ -87,7 +100,10 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
                     name="report-category"
                     value={category.id}
                     checked={active}
-                    onChange={() => setSelectedCategory(category.id)}
+                    onChange={() => {
+                      setSelectedCategory(category.id);
+                      if (errorMessage) setErrorMessage(null);
+                    }}
                     className="mt-1 accent-[#EF4444]"
                   />
                   <div className="min-w-0">
@@ -108,6 +124,43 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
             );
           })}
         </fieldset>
+
+        <textarea
+          rows={2}
+          maxLength={280}
+          disabled={submitting}
+          value={details}
+          onChange={(e) => setDetails(e.target.value.slice(0, 280))}
+          placeholder="İstersen kısa bir açıklama ekle (isteğe bağlı)..."
+          className="mt-3 w-full rounded-xl bg-slate-50 dark:bg-[#070913]/80 border border-slate-200 dark:border-white/12 px-3 py-2 text-xs text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none disabled:opacity-60"
+        />
+
+        <label
+          data-testid="report-also-block-label"
+          className="mt-3 flex items-center gap-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 px-3 py-2.5 cursor-pointer select-none"
+        >
+          <input
+            type="checkbox"
+            data-testid="report-also-block-checkbox"
+            checked={alsoBlock}
+            disabled={submitting}
+            onChange={(e) => setAlsoBlock(e.target.checked)}
+            className="w-4 h-4 rounded accent-[#EF4444] shrink-0 cursor-pointer"
+          />
+          <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+            Bu kullanıcıyı aynı zamanda engelle
+          </span>
+        </label>
+
+        {errorMessage && (
+          <p
+            role="alert"
+            data-testid="report-sheet-error"
+            className="mt-3 rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+          >
+            {errorMessage}
+          </p>
+        )}
 
         <p className="mt-3 text-[11px] text-slate-500 dark:text-[#94A3B8] leading-relaxed">
           Acil güvenlik ve 18 yaş altı ihbarları öncelikli sıraya alınır ve en geç 2–4 saat içinde
@@ -130,7 +183,7 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
             onClick={() => void handleConfirmSubmit()}
             className="flex-1 min-h-[46px] rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
-            {submitting ? 'Gönderiliyor...' : 'Bildir ve Engelle'}
+            {submitting ? 'Gönderiliyor...' : alsoBlock ? 'Bildir ve Engelle' : 'Bildir'}
           </button>
         </div>
       </div>

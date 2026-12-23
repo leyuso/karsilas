@@ -2,12 +2,19 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ChatMessage, MatchThread } from '../types/radar';
 import {
+  applyMatchBlockStates,
   filterVisibleMessagesForUser,
   formatMatchEndedBannerText,
   getLatestVisibleMessage,
+  isMatchChatBlocked,
   isMatchChatEnded,
+  isMatchRowVisibleInInbox,
+  markExpiredMatchesInPlace,
   mergeMatchLifecycleFields,
+  resolveChatInboxStatusMeta,
+  resolveChatReadOnlyBanner,
   resolveMyClearedAtMs,
+  type MatchBlockStateRow,
 } from './matchChatLifecycle';
 import { resolveChatListUnreadCount } from '../services/chatV2Service';
 import {
@@ -18,7 +25,10 @@ import { isMatchRowActive } from './acceptMeetupFlow';
 import {
   CHAT_GENERAL_INFO_CARD_TITLE,
   CHAT_PINNED_SYSTEM_SAFETY_NOTICE,
+  CHAT_SAFETY_DETAIL_BULLETS,
+  CHAT_SAFETY_ROTATING_TIPS,
   RECEIVER_WARNING_OFFPLATFORM,
+  selectDeterministicSafetyTipForMatch,
 } from './chatSafetyGuard';
 
 function makeMsg(
@@ -179,18 +189,21 @@ describe('matchChatLifecycle — separate Sohbeti Bitir (permanent lock) & Sohbe
     );
   });
 
-  it('merges ended_by/ended_at and cleared_by_*_at monotonically across match refreshes', () => {
+  it('merges ended_by/ended_at, cleared_by_*_at, and block states monotonically across match refreshes', () => {
     const prev = makeMatch({
       endedBy: 'user-b',
       endedAt: 20_000,
       clearedByAAt: 15_000,
       clearedByBAt: null,
+      blockedByMe: true,
     });
     const staleFresh = makeMatch({
       endedBy: null,
       endedAt: null,
       clearedByAAt: 10_000,
       clearedByBAt: 18_000,
+      displayName: 'Kullanıcı',
+      blockedByMe: true,
     });
 
     const lifecycle = mergeMatchLifecycleFields(prev, staleFresh);
@@ -198,19 +211,22 @@ describe('matchChatLifecycle — separate Sohbeti Bitir (permanent lock) & Sohbe
     assert.equal(lifecycle.endedBy, 'user-b');
     assert.equal(lifecycle.clearedByAAt, 15_000);
     assert.equal(lifecycle.clearedByBAt, 18_000);
+    assert.equal(lifecycle.blockedByMe, true);
 
     const merged = mergeMatchesPreservingMessages([prev], [staleFresh]);
     assert.equal(merged[0].endedAt, 20_000);
     assert.equal(merged[0].endedBy, 'user-b');
     assert.equal(merged[0].clearedByAAt, 15_000);
     assert.equal(merged[0].clearedByBAt, 18_000);
+    // Preserves non-generic display name if peer profile vanishes after block
+    assert.equal(merged[0].displayName, 'Ayşe');
 
-    // Referential stability detects when ended_at changes
+    // Referential stability detects when ended_at or blockedByOther changes
     const activePrev = [makeMatch()];
-    const endedFresh = [makeMatch({ endedBy: 'user-b', endedAt: 30_000 })];
-    const updated = mergeMatchesPreservingMessagesIfChanged(activePrev, endedFresh);
+    const blockedFresh = [makeMatch({ blockedByOther: true })];
+    const updated = mergeMatchesPreservingMessagesIfChanged(activePrev, blockedFresh);
     assert.notEqual(updated, activePrev);
-    assert.equal(updated[0].endedAt, 30_000);
+    assert.equal(updated[0].blockedByOther, true);
   });
 
   it('keeps cleared and ended chats active in isMatchRowActive (cleared_by_*_at never permanently hides a match)', () => {
@@ -238,7 +254,248 @@ describe('matchChatLifecycle — separate Sohbeti Bitir (permanent lock) & Sohbe
     assert.equal(isMatchRowActive(endedRow, 'user-a', now), true);
   });
 
-  it('ensures General Information Card matches the exact Turkish copy and receiver safety copy omits private-photo warnings', () => {
+  it('keeps ended, expired, and blocked chats visible in WhatsApp-style inbox and excludes only rows deleted by caller', () => {
+    const endedRow = {
+      id: 'match-ended',
+      user_a: 'user-a',
+      user_b: 'user-b',
+      status: 'ended',
+      ended_at: '2026-12-23T10:03:00Z',
+      deleted_by_a_at: null,
+      deleted_by_b_at: null,
+    };
+    const expiredRow = {
+      id: 'match-expired',
+      user_a: 'user-a',
+      user_b: 'user-b',
+      status: 'expired',
+      expires_at: '2026-12-23T09:00:00Z',
+      deleted_by_a_at: null,
+      deleted_by_b_at: '2026-12-23T09:05:00Z',
+    };
+    const deletedByARow = {
+      ...expiredRow,
+      id: 'match-deleted-a',
+      deleted_by_a_at: '2026-12-23T09:10:00Z',
+    };
+
+    assert.equal(isMatchRowVisibleInInbox(endedRow, 'user-a'), true);
+    assert.equal(isMatchRowVisibleInInbox(expiredRow, 'user-a'), true);
+    // Deleted by B hides only for B, never for A
+    assert.equal(isMatchRowVisibleInInbox(expiredRow, 'user-b'), false);
+    assert.equal(isMatchRowVisibleInInbox(deletedByARow, 'user-a'), false);
+  });
+
+  it('marks expired chats in place without removing them from state', () => {
+    const now = 700_000;
+    const activeExpired = makeMatch({
+      id: 'm-exp',
+      status: 'active',
+      timerStartedAt: 100_000,
+      expiresAt: 650_000,
+    });
+    const stillActive = makeMatch({
+      id: 'm-live',
+      status: 'active',
+      timerStartedAt: 500_000,
+      expiresAt: 1_100_000,
+    });
+
+    const result = markExpiredMatchesInPlace([activeExpired, stillActive], now);
+    assert.equal(result.changed, true);
+    assert.equal(result.matches.length, 2);
+    assert.equal(result.matches[0].status, 'expired');
+    assert.equal(result.matches[1].status, 'active');
+
+    // Second pass is referentially stable
+    const second = markExpiredMatchesInPlace(result.matches, now);
+    assert.equal(second.changed, false);
+    assert.equal(second.matches, result.matches);
+  });
+
+  it('merges get_my_match_block_states with peer_display_name and peer_avatar_url fallbacks', () => {
+    const blockedMatch = makeMatch({
+      id: 'm-blocked',
+      displayName: 'Kullanıcı',
+      avatarSrc: '/avatars/avatar-neutral-1.svg',
+      blockedByMe: false,
+      blockedByOther: false,
+    });
+    const blockMap = new Map<string, MatchBlockStateRow>([
+      [
+        'm-blocked',
+        {
+          match_id: 'm-blocked',
+          peer_id: 'user-b',
+          blocked_by_me: false,
+          blocked_by_other: true,
+          peer_display_name: 'Deniz',
+          peer_avatar_url: 'https://cdn.example.com/deniz.jpg',
+        },
+      ],
+    ]);
+
+    const { matches, changed } = applyMatchBlockStates([blockedMatch], blockMap);
+    assert.equal(changed, true);
+    assert.equal(matches[0].blockedByOther, true);
+    assert.equal(matches[0].blockedByMe, false);
+    assert.equal(matches[0].displayName, 'Deniz');
+    assert.equal(matches[0].avatarSrc, 'https://cdn.example.com/deniz.jpg');
+    assert.equal(isMatchChatBlocked(matches[0]), true);
+  });
+
+  it('resolves WhatsApp-style read-only bottom banner in exact priority order and Turkish copy', () => {
+    const now = 900_000;
+
+    // Priority 1: blocked_by_other wins over everything else (even blocked_by_me, ended, expired)
+    const p1 = resolveChatReadOnlyBanner(
+      makeMatch({
+        blockedByOther: true,
+        blockedByMe: true,
+        status: 'ended',
+        endedBy: 'user-a',
+        endedAt: 100_000,
+        timerStartedAt: 10_000,
+        expiresAt: 20_000,
+      }),
+      'user-a',
+      now
+    );
+    assert.deepEqual(p1, {
+      reason: 'blocked_by_other',
+      message: 'Bu kişi seni engelledi. Artık mesaj gönderemezsin.',
+    });
+
+    // Priority 2: blocked_by_me wins over ended & expired
+    const p2 = resolveChatReadOnlyBanner(
+      makeMatch({
+        blockedByOther: false,
+        blockedByMe: true,
+        status: 'ended',
+        endedBy: 'user-b',
+        endedAt: 100_000,
+      }),
+      'user-a',
+      now
+    );
+    assert.deepEqual(p2, {
+      reason: 'blocked_by_me',
+      message: 'Bu kişiyi engelledin. Artık mesaj gönderemezsin.',
+    });
+
+    // Priority 3a: ended by other
+    const p3a = resolveChatReadOnlyBanner(
+      makeMatch({
+        status: 'ended',
+        endedBy: 'user-b',
+        endedAt: 100_000,
+      }),
+      'user-a',
+      now
+    );
+    assert.deepEqual(p3a, {
+      reason: 'ended_by_other',
+      message: 'Bu kişi sohbeti bitirdi. Artık mesaj gönderemezsin.',
+    });
+
+    // Priority 3b: ended by self
+    const p3b = resolveChatReadOnlyBanner(
+      makeMatch({
+        status: 'ended',
+        endedBy: 'user-a',
+        endedAt: 100_000,
+      }),
+      'user-a',
+      now
+    );
+    assert.deepEqual(p3b, {
+      reason: 'ended_by_me',
+      message: 'Sohbeti bitirdin. Eski mesajları okuyabilir veya sohbeti silebilirsin.',
+    });
+
+    // Priority 4: expired
+    const p4 = resolveChatReadOnlyBanner(
+      makeMatch({
+        status: 'expired',
+        timerStartedAt: 10_000,
+        expiresAt: 20_000,
+      }),
+      'user-a',
+      now
+    );
+    assert.deepEqual(p4, {
+      reason: 'expired',
+      message: 'Sohbet süresi doldu. Eski mesajları okuyabilir veya sohbeti silebilirsin.',
+    });
+
+    // Active non-blocked chat returns null
+    const active = resolveChatReadOnlyBanner(
+      makeMatch({
+        status: 'active',
+        timerStartedAt: 800_000,
+        expiresAt: 1_400_000,
+      }),
+      'user-a',
+      now
+    );
+    assert.equal(active, null);
+  });
+
+  it('resolves inbox muted status badges for blocked, ended, and expired conversations', () => {
+    const now = 900_000;
+    assert.equal(
+      resolveChatInboxStatusMeta(makeMatch({ blockedByOther: true }), now)?.badge,
+      'Engellendi'
+    );
+    assert.equal(
+      resolveChatInboxStatusMeta(makeMatch({ status: 'ended', endedAt: 100_000 }), now)?.badge,
+      'Sohbet sona erdi'
+    );
+    assert.equal(
+      resolveChatInboxStatusMeta(makeMatch({ status: 'expired' }), now)?.badge,
+      'Süre doldu'
+    );
+    assert.equal(
+      resolveChatInboxStatusMeta(makeMatch({ status: 'active', timerStartedAt: null, expiresAt: null }), now),
+      null
+    );
+  });
+
+  it('selects deterministic Shield safety tips without timer/extension mentions and exposes exact 3 Detay bullets', () => {
+    assert.equal(CHAT_SAFETY_ROTATING_TIPS.length, 4);
+    assert.equal(CHAT_SAFETY_DETAIL_BULLETS.length, 3);
+
+    for (const tip of CHAT_SAFETY_ROTATING_TIPS) {
+      assert.equal(/10\s*dakika|\+10|uzat/i.test(tip), false);
+    }
+
+    const firstPick = selectDeterministicSafetyTipForMatch('match-uuid-1234');
+    const secondPick = selectDeterministicSafetyTipForMatch('match-uuid-1234');
+    assert.equal(firstPick, secondPick);
+    assert.ok(CHAT_SAFETY_ROTATING_TIPS.includes(firstPick));
+
+    // Across many IDs, all 4 rotating tips are reachable
+    const seen = new Set<string>();
+    for (let i = 0; i < 64; i += 1) {
+      seen.add(selectDeterministicSafetyTipForMatch(`match-id-${i}`));
+    }
+    assert.equal(seen.size, 4);
+
+    assert.equal(
+      CHAT_SAFETY_DETAIL_BULLETS[0],
+      "Şantaja karşı: Uygulamada fotoğraf gönderimi kapalıdır; seni hızla WhatsApp, Instagram veya Telegram'a çekip görüntü isteyenlere itibar etme."
+    );
+    assert.equal(
+      CHAT_SAFETY_DETAIL_BULLETS[1],
+      'Dolandırıcılığa karşı: Para, IBAN, hediye kartı, yatırım linki veya SMS kodu isteyen kimseye yanıt verme.'
+    );
+    assert.equal(
+      CHAT_SAFETY_DETAIL_BULLETS[2],
+      'Gizliliğin için: Telefon, ev/iş adresi ve sosyal medya hesaplarını karşındakini tanımadan paylaşma.'
+    );
+  });
+
+  it('preserves legacy General Information Card exports and omits private-photo warnings', () => {
     assert.equal(CHAT_GENERAL_INFO_CARD_TITLE, 'Anlık ve Güvenli Sohbet');
     assert.equal(
       CHAT_PINNED_SYSTEM_SAFETY_NOTICE,
@@ -249,3 +506,4 @@ describe('matchChatLifecycle — separate Sohbeti Bitir (permanent lock) & Sohbe
     assert.equal(/özel fotoğraf/i.test(RECEIVER_WARNING_OFFPLATFORM), false);
   });
 });
+

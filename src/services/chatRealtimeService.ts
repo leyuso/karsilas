@@ -258,6 +258,10 @@ export function mergeMatchesPreservingMessages<
     endedAt?: number | null;
     clearedByAAt?: number | null;
     clearedByBAt?: number | null;
+    blockedByMe?: boolean;
+    blockedByOther?: boolean;
+    displayName?: string;
+    avatarSrc?: string;
   }
 >(prevMatches: readonly T[], freshMatches: readonly T[]): T[] {
   const prevById = new Map(prevMatches.map((m) => [m.id, m]));
@@ -308,11 +312,36 @@ export function mergeMatchesPreservingMessages<
     if ('clearedByBAt' in prev || 'clearedByBAt' in fresh) {
       lifecyclePatch.clearedByBAt = mergedLifecycle.clearedByBAt;
     }
+    if ('blockedByMe' in prev || 'blockedByMe' in fresh) {
+      lifecyclePatch.blockedByMe = mergedLifecycle.blockedByMe;
+    }
+    if ('blockedByOther' in prev || 'blockedByOther' in fresh) {
+      lifecyclePatch.blockedByOther = mergedLifecycle.blockedByOther;
+    }
+
+    const identityPatch: Partial<T> = {};
+    const freshNameLower = (fresh.displayName ?? '').trim().toLocaleLowerCase('tr-TR');
+    const prevNameTrimmed = (prev.displayName ?? '').trim();
+    if (
+      prevNameTrimmed &&
+      prevNameTrimmed.toLocaleLowerCase('tr-TR') !== 'kullanıcı' &&
+      (!freshNameLower || freshNameLower === 'kullanıcı')
+    ) {
+      identityPatch.displayName = prev.displayName;
+    }
+    if (
+      prev.avatarSrc &&
+      !prev.avatarSrc.includes('avatar-') &&
+      (!fresh.avatarSrc || fresh.avatarSrc.includes('avatar-'))
+    ) {
+      identityPatch.avatarSrc = prev.avatarSrc;
+    }
 
     return {
       ...fresh,
       ...timerPatch,
       ...lifecyclePatch,
+      ...identityPatch,
       messages: mergeChatMessages(prev.messages, fresh.messages),
     };
   });
@@ -456,6 +485,8 @@ type ComparableMatchRow = {
   endedAt?: number | null;
   clearedByAAt?: number | null;
   clearedByBAt?: number | null;
+  blockedByMe?: boolean;
+  blockedByOther?: boolean;
   chatTheme?: string;
   displayName?: string;
   avatarSrc?: string;
@@ -480,6 +511,8 @@ function areMatchRowsEquivalent<T extends ComparableMatchRow>(a: T, b: T): boole
     (a.endedAt ?? null) === (b.endedAt ?? null) &&
     (a.clearedByAAt ?? null) === (b.clearedByAAt ?? null) &&
     (a.clearedByBAt ?? null) === (b.clearedByBAt ?? null) &&
+    Boolean(a.blockedByMe) === Boolean(b.blockedByMe) &&
+    Boolean(a.blockedByOther) === Boolean(b.blockedByOther) &&
     (a.chatTheme ?? 'default') === (b.chatTheme ?? 'default') &&
     (a.displayName ?? '') === (b.displayName ?? '') &&
     (a.avatarSrc ?? '') === (b.avatarSrc ?? '') &&

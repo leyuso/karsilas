@@ -1,13 +1,42 @@
 import type { ChatMessage, MatchThread } from '../types/radar';
+import { isMatchThreadTimerExpired, type RawActiveMatchCandidate } from './acceptMeetupFlow';
 
 export type MatchLifecycleFields = Pick<
   MatchThread,
-  'userAId' | 'userBId' | 'isCurrentUserA' | 'endedBy' | 'endedAt' | 'clearedByAAt' | 'clearedByBAt'
+  | 'userAId'
+  | 'userBId'
+  | 'isCurrentUserA'
+  | 'endedBy'
+  | 'endedAt'
+  | 'clearedByAAt'
+  | 'clearedByBAt'
+  | 'blockedByMe'
+  | 'blockedByOther'
 >;
+
+export interface MatchBlockStateRow {
+  match_id: string;
+  peer_id: string;
+  blocked_by_me: boolean;
+  blocked_by_other: boolean;
+  peer_display_name: string | null;
+  peer_avatar_url: string | null;
+}
+
+export interface ChatReadOnlyBannerState {
+  reason: 'blocked_by_other' | 'blocked_by_me' | 'ended_by_other' | 'ended_by_me' | 'expired';
+  message: string;
+}
+
+export interface ChatInboxStatusMeta {
+  kind: 'blocked' | 'ended' | 'expired';
+  badge: string;
+  subtitle: string;
+}
 
 /**
  * Returns true when a match chat has been permanently locked via `end_match_chat`
- * (`ended_at IS NOT NULL`). Treated independently of `status` / expiry timer logic.
+ * (`status === 'ended'` or `ended_at IS NOT NULL`).
  */
 export function isMatchChatEnded(
   match?: Pick<MatchThread, 'endedAt' | 'status'> | null
@@ -17,6 +46,223 @@ export function isMatchChatEnded(
       (match.status === 'ended' ||
         (typeof match.endedAt === 'number' && Number.isFinite(match.endedAt)))
   );
+}
+
+/**
+ * Returns true when either participant has blocked the other on this match thread.
+ */
+export function isMatchChatBlocked(
+  match?: Pick<MatchThread, 'blockedByMe' | 'blockedByOther'> | null
+): boolean {
+  return Boolean(match && (match.blockedByOther === true || match.blockedByMe === true));
+}
+
+/**
+ * WhatsApp-style inbox visibility filter:
+ * - NEVER filters out `status = 'ended'`, `status = 'expired'`, `ended_at IS NOT NULL`, or blocked matches.
+ * - Excludes ONLY rows deleted by the current user (`deleted_by_a_at` when `user_a === currentUserId`,
+ *   `deleted_by_b_at` when `user_b === currentUserId`) or rows the user does not participate in.
+ */
+export function isMatchRowVisibleInInbox(
+  row: RawActiveMatchCandidate,
+  currentUserId: string
+): boolean {
+  const matchId = row.match_id ?? row.id;
+  if (!matchId || !currentUserId) return false;
+
+  const hasUserPair = Boolean(row.user_a || row.user_b);
+  const isUserA = row.user_a === currentUserId;
+  const isUserB = row.user_b === currentUserId;
+
+  if (hasUserPair) {
+    if (!isUserA && !isUserB) return false;
+    if (isUserA && row.deleted_by_a_at) return false;
+    if (isUserB && row.deleted_by_b_at) return false;
+    return true;
+  }
+
+  return Boolean(row.other_user_id);
+}
+
+/**
+ * Marks any timer-expired matches as `status: 'expired'` in place WITHOUT removing them
+ * from the inbox/local state (WhatsApp-style persistence until manual delete).
+ */
+export function markExpiredMatchesInPlace(
+  matches: MatchThread[],
+  nowMs: number = Date.now()
+): { matches: MatchThread[]; changed: boolean } {
+  let changed = false;
+  const next = matches.map((match) => {
+    if (
+      match.status !== 'ended' &&
+      match.status !== 'expired' &&
+      !isMatchChatEnded(match) &&
+      isMatchThreadTimerExpired(match, nowMs)
+    ) {
+      changed = true;
+      return { ...match, status: 'expired' as const };
+    }
+    return match;
+  });
+
+  return { matches: changed ? next : matches, changed };
+}
+
+function isGenericPeerName(name?: string | null): boolean {
+  const trimmed = (name ?? '').trim().toLocaleLowerCase('tr-TR');
+  return !trimmed || trimmed === 'kullanıcı' || trimmed === 'karşılaşma';
+}
+
+/**
+ * Merges `get_my_match_block_states()` rows into local matches by `match_id`,
+ * applying `peer_display_name` and `peer_avatar_url` as fallbacks whenever the direct
+ * profile fetch omits a blocked peer.
+ */
+export function applyMatchBlockStates<
+  T extends Pick<MatchThread, 'id' | 'displayName' | 'avatarSrc' | 'blockedByMe' | 'blockedByOther'>
+>(
+  matches: readonly T[],
+  blockStatesByMatchId: ReadonlyMap<string, MatchBlockStateRow>,
+  resolveFallbackAvatar?: (rawUrl?: string | null) => string | null
+): { matches: T[]; changed: boolean } {
+  let changed = false;
+  const next = matches.map((match) => {
+    const state = blockStatesByMatchId.get(match.id);
+    const nextBlockedByMe = state ? Boolean(state.blocked_by_me) : Boolean(match.blockedByMe);
+    const nextBlockedByOther = state
+      ? Boolean(state.blocked_by_other)
+      : Boolean(match.blockedByOther);
+
+    let nextDisplayName = match.displayName;
+    if (state?.peer_display_name?.trim() && isGenericPeerName(match.displayName)) {
+      nextDisplayName = state.peer_display_name.trim();
+    }
+
+    let nextAvatarSrc = match.avatarSrc;
+    if (state?.peer_avatar_url?.trim()) {
+      const candidate = resolveFallbackAvatar
+        ? resolveFallbackAvatar(state.peer_avatar_url)
+        : state.peer_avatar_url.trim();
+      if (candidate && (!match.avatarSrc || match.avatarSrc.includes('avatar-'))) {
+        nextAvatarSrc = candidate;
+      }
+    }
+
+    if (
+      Boolean(match.blockedByMe) === nextBlockedByMe &&
+      Boolean(match.blockedByOther) === nextBlockedByOther &&
+      match.displayName === nextDisplayName &&
+      match.avatarSrc === nextAvatarSrc
+    ) {
+      return match;
+    }
+
+    changed = true;
+    return {
+      ...match,
+      blockedByMe: nextBlockedByMe,
+      blockedByOther: nextBlockedByOther,
+      displayName: nextDisplayName,
+      avatarSrc: nextAvatarSrc,
+    };
+  });
+
+  return { matches: changed ? next : (matches as T[]), changed };
+}
+
+/**
+ * Resolves the WhatsApp-style read-only bottom system banner for a chat thread
+ * using the strict required priority order:
+ * 1. `blocked_by_other === true`
+ * 2. `blocked_by_me === true`
+ * 3. `status === 'ended' || Boolean(ended_at)` (other vs self)
+ * 4. `status === 'expired'` or timer expired
+ */
+export function resolveChatReadOnlyBanner(
+  match: Pick<
+    MatchThread,
+    'blockedByOther' | 'blockedByMe' | 'status' | 'endedAt' | 'endedBy' | 'timerStartedAt' | 'expiresAt'
+  > | null | undefined,
+  currentUserId?: string | null,
+  nowMs: number = Date.now()
+): ChatReadOnlyBannerState | null {
+  if (!match) return null;
+
+  if (match.blockedByOther === true) {
+    return {
+      reason: 'blocked_by_other',
+      message: 'Bu kişi seni engelledi. Artık mesaj gönderemezsin.',
+    };
+  }
+
+  if (match.blockedByMe === true) {
+    return {
+      reason: 'blocked_by_me',
+      message: 'Bu kişiyi engelledin. Artık mesaj gönderemezsin.',
+    };
+  }
+
+  if (isMatchChatEnded(match)) {
+    const endedBy = match.endedBy?.trim() || '';
+    const endedByOther = Boolean(endedBy && currentUserId && endedBy !== currentUserId);
+    if (endedByOther) {
+      return {
+        reason: 'ended_by_other',
+        message: 'Bu kişi sohbeti bitirdi. Artık mesaj gönderemezsin.',
+      };
+    }
+    return {
+      reason: 'ended_by_me',
+      message: 'Sohbeti bitirdin. Eski mesajları okuyabilir veya sohbeti silebilirsin.',
+    };
+  }
+
+  if (isMatchThreadTimerExpired(match, nowMs)) {
+    return {
+      reason: 'expired',
+      message: 'Sohbet süresi doldu. Eski mesajları okuyabilir veya sohbeti silebilirsin.',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Resolves subtle muted status badge & subtitle for ended, expired, or blocked inbox conversations.
+ */
+export function resolveChatInboxStatusMeta(
+  match: Pick<
+    MatchThread,
+    'blockedByOther' | 'blockedByMe' | 'status' | 'endedAt' | 'timerStartedAt' | 'expiresAt'
+  >,
+  nowMs: number = Date.now()
+): ChatInboxStatusMeta | null {
+  if (match.blockedByOther === true || match.blockedByMe === true) {
+    return {
+      kind: 'blocked',
+      badge: 'Engellendi',
+      subtitle: 'Engellendi',
+    };
+  }
+
+  if (isMatchChatEnded(match)) {
+    return {
+      kind: 'ended',
+      badge: 'Sohbet sona erdi',
+      subtitle: 'Sohbet sona erdi',
+    };
+  }
+
+  if (isMatchThreadTimerExpired(match, nowMs)) {
+    return {
+      kind: 'expired',
+      badge: 'Süre doldu',
+      subtitle: 'Süre doldu',
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -108,8 +354,8 @@ function maxTimestamp(a?: number | null, b?: number | null): number | null {
 
 /**
  * Monotonically merges `ended_by`, `ended_at`, `cleared_by_a_at`, `cleared_by_b_at`,
- * and participant IDs across Realtime updates and periodic match refreshes so a stale
- * snapshot never unlocks an ended chat or reverts a newer clear timestamp.
+ * block states, and participant IDs across Realtime updates and periodic match refreshes
+ * so a stale snapshot never unlocks an ended chat or reverts a newer clear timestamp.
  */
 export function mergeMatchLifecycleFields(
   prev: Partial<MatchLifecycleFields>,
@@ -121,6 +367,8 @@ export function mergeMatchLifecycleFields(
   endedAt: number | null;
   clearedByAAt: number | null;
   clearedByBAt: number | null;
+  blockedByMe: boolean;
+  blockedByOther: boolean;
 } {
   const prevEndedAt =
     typeof prev.endedAt === 'number' && Number.isFinite(prev.endedAt) ? prev.endedAt : null;
@@ -140,5 +388,11 @@ export function mergeMatchLifecycleFields(
     endedAt,
     clearedByAAt: maxTimestamp(prev.clearedByAAt, fresh.clearedByAAt),
     clearedByBAt: maxTimestamp(prev.clearedByBAt, fresh.clearedByBAt),
+    blockedByMe:
+      typeof fresh.blockedByMe === 'boolean' ? fresh.blockedByMe : Boolean(prev.blockedByMe),
+    blockedByOther:
+      typeof fresh.blockedByOther === 'boolean'
+        ? fresh.blockedByOther
+        : Boolean(prev.blockedByOther),
   };
 }

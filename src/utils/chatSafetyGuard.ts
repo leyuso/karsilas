@@ -42,6 +42,36 @@ export const CHAT_GENERAL_INFO_CARD_TITLE = 'Anlık ve Güvenli Sohbet';
 export const CHAT_PINNED_SYSTEM_SAFETY_NOTICE =
   'İkiniz de sohbete katıldığında 10 dakikalık süre başlar; isterseniz tek seferlik +10 dakika uzatabilirsiniz. Kişisel bilgilerini paylaşırken dikkatli ol; sohbeti dilediğin zaman bitirebilir veya bildirebilirsin.';
 
+export const CHAT_SAFETY_ROTATING_TIPS: readonly [string, string, string, string] = [
+  'Seni hızla başka uygulamalara çekip özel fotoğraf isteyenlere dikkat et.',
+  'Para, IBAN, kripto veya doğrulama kodu isteyen hesapları anında bildir.',
+  'Telefon numaranı, adresini ve özel bilgilerini güvenmeden paylaşma.',
+  'Şüpheli, ısrarcı veya rahatsız edici bir durum mu var? Tek dokunuşla bildir.',
+];
+
+export const CHAT_SAFETY_DETAIL_BULLETS: readonly [string, string, string] = [
+  "Şantaja karşı: Uygulamada fotoğraf gönderimi kapalıdır; seni hızla WhatsApp, Instagram veya Telegram'a çekip görüntü isteyenlere itibar etme.",
+  'Dolandırıcılığa karşı: Para, IBAN, hediye kartı, yatırım linki veya SMS kodu isteyen kimseye yanıt verme.',
+  'Gizliliğin için: Telefon, ev/iş adresi ve sosyal medya hesaplarını karşındakini tanımadan paylaşma.',
+];
+
+/**
+ * Deterministically selects 1 of the 4 rotating Turkish safety tips based on `matchId`.
+ * Different chats show different tips to prevent banner blindness while remaining completely
+ * stable (zero flickering) inside the same chat.
+ */
+export function selectDeterministicSafetyTipForMatch(matchId: string | null | undefined): string {
+  const key = (matchId ?? '').trim();
+  if (!key) return CHAT_SAFETY_ROTATING_TIPS[0];
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const index = (hash >>> 0) % CHAT_SAFETY_ROTATING_TIPS.length;
+  return CHAT_SAFETY_ROTATING_TIPS[index];
+}
+
 export const CHAT_HARD_BLOCK_ERROR =
   'Güvenlik nedeniyle sohbet içinde T.C. kimlik, IBAN, kart numarası ve harici link paylaşımı engellenmiştir.';
 

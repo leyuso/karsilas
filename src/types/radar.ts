@@ -315,6 +315,10 @@ export interface MatchThread {
   clearedByAAt?: number | null;
   /** Epoch ms timestamp when user_b cleared their own chat history via clear_match_for_user */
   clearedByBAt?: number | null;
+  /** True when the current user has blocked this match peer (from get_my_match_block_states) */
+  blockedByMe?: boolean;
+  /** True when the match peer has blocked the current user (from get_my_match_block_states) */
+  blockedByOther?: boolean;
   chatThemeA?: ChatThemeKey;
   chatThemeB?: ChatThemeKey;
   /** Caller's own active chat theme (strictly independent from partner's theme) */

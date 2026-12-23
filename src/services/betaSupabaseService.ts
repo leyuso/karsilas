@@ -33,12 +33,15 @@ import {
   resolveMeetupRequestRejectedMessage,
 } from '../utils/meetupRequestProtection';
 import {
-  isMatchRowActive,
   parseAcceptMeetupResponse,
   parseJoinMatchChatPayload,
   parseNullableTimestampMs,
   type AcceptMeetupRpcResult,
 } from '../utils/acceptMeetupFlow';
+import {
+  isMatchRowVisibleInInbox,
+  type MatchBlockStateRow,
+} from '../utils/matchChatLifecycle';
 import {
   collectRadarProfileIdsNeedingEnrichment,
   computeAdultAgeFromBirthDate,
@@ -2126,47 +2129,61 @@ export async function fetchActiveMatchesFromSupabase(
       ended_at?: string | null;
     };
 
-    let matchRows: RawMatchRow[] | null = null;
-    const rpcRes = await supabase.rpc('get_my_active_matches');
+    const [directMatchesRes, blockStatesByMatchId] = await Promise.all([
+      selectRowsWithMissingColumnFallback<RawMatchRow>(
+        'matches',
+        [
+          'id',
+          'user_a',
+          'user_b',
+          'created_at',
+          'expires_at',
+          'timer_started_at',
+          'status',
+          'extended_once',
+          'extension_requested_by',
+          'chat_theme_a',
+          'chat_theme_b',
+          'deleted_by_a_at',
+          'deleted_by_b_at',
+          'cleared_by_a_at',
+          'cleared_by_b_at',
+          'ended_by',
+          'ended_at',
+          'chat_theme',
+        ],
+        (cols) =>
+          supabase
+            .from('matches')
+            .select(cols)
+            .or(`user_a.eq.${supabaseUserId},user_b.eq.${supabaseUserId}`)
+            .order('created_at', { ascending: false })
+      ),
+      fetchMyMatchBlockStatesRpc(),
+    ]);
 
-    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-      matchRows = rpcRes.data as RawMatchRow[];
+    let matchRows: RawMatchRow[] | null = null;
+    if (!directMatchesRes.error && Array.isArray(directMatchesRes.rows)) {
+      matchRows = directMatchesRes.rows;
     } else {
-      const { rows: fallbackRows, error: fallbackError } =
-        await selectRowsWithMissingColumnFallback<RawMatchRow>(
-          'matches',
-          [
-            'id',
-            'user_a',
-            'user_b',
-            'created_at',
-            'expires_at',
-            'timer_started_at',
-            'status',
-            'extended_once',
-            'extension_requested_by',
-            'chat_theme_a',
-            'chat_theme_b',
-            'deleted_by_a_at',
-            'deleted_by_b_at',
-            'cleared_by_a_at',
-            'cleared_by_b_at',
-            'ended_by',
-            'ended_at',
-            'chat_theme',
-          ],
-          (cols) =>
-            supabase
-              .from('matches')
-              .select(cols)
-              .order('created_at', { ascending: false })
-        );
-      if (fallbackError || !Array.isArray(fallbackRows)) return null;
-      matchRows = fallbackRows;
+      if (directMatchesRes.error) {
+        console.error('fetchActiveMatchesFromSupabase matches query failed:', directMatchesRes.error);
+      }
+      const rpcRes = await supabase.rpc('get_my_active_matches');
+      if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+        matchRows = rpcRes.data as RawMatchRow[];
+      } else {
+        if (rpcRes.error) {
+          console.error('get_my_active_matches failed:', rpcRes.error);
+        }
+        return null;
+      }
     }
 
     const nowMs = Date.now();
-    const myMatches = matchRows.filter((row) => isMatchRowActive(row, supabaseUserId, nowMs));
+    // WhatsApp-style inbox: NEVER filter out `ended`, `expired`, `ended_at IS NOT NULL`, or blocked matches.
+    // Exclude ONLY rows explicitly deleted by the current user (`deleted_by_a_at` / `deleted_by_b_at`).
+    const myMatches = matchRows.filter((row) => isMatchRowVisibleInInbox(row, supabaseUserId));
 
     if (myMatches.length === 0) return [];
 
@@ -2183,7 +2200,7 @@ export async function fetchActiveMatchesFromSupabase(
 
     const matchIds = myMatches.map(resolveRowMatchId).filter(Boolean);
 
-    // If `get_my_active_matches` omits `ended_by`/`ended_at`/`cleared_by_*_at` or participant IDs,
+    // If a fallback RPC omits `ended_by`/`ended_at`/`cleared_by_*_at` or participant IDs,
     // hydrate them directly from `public.matches` so ended locks and per-user clears always sync.
     const needsLifecycleHydration =
       matchIds.length > 0 &&
@@ -2303,10 +2320,11 @@ export async function fetchActiveMatchesFromSupabase(
     return myMatches.map((row) => {
       const matchId = resolveRowMatchId(row);
       const hydrated = lifecycleByMatchId.get(matchId);
+      const blockState = blockStatesByMatchId.get(matchId);
       const resolvedUserA = row.user_a ?? hydrated?.user_a ?? null;
       const resolvedUserB = row.user_b ?? hydrated?.user_b ?? null;
       const isUserA = resolvedUserA ? resolvedUserA === supabaseUserId : true;
-      const peerId = resolveRowPeerId(row);
+      const peerId = resolveRowPeerId(row) || blockState?.peer_id || '';
       const peer = peerMap.get(peerId);
       const peerGender = normalizeGender(peer?.gender);
       const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
@@ -2330,19 +2348,36 @@ export async function fetchActiveMatchesFromSupabase(
           : (row.chat_theme ?? row.chat_theme_a ?? row.chat_theme_b);
       const resolvedTheme = normalizeChatThemeKey(myThemeRaw ?? 'default');
 
+      const fallbackAvatarRaw = blockState?.peer_avatar_url ?? null;
       const peerPresetAvatar =
-        findPresetAvatar(peer?.avatar_id) ?? findPresetAvatar(peer?.avatar_url);
+        findPresetAvatar(peer?.avatar_id) ??
+        findPresetAvatar(peer?.avatar_url) ??
+        findPresetAvatar(fallbackAvatarRaw);
       const peerFirstPhoto = Array.isArray(peer?.photos) ? peer.photos[0] : null;
       const resolvedPeerAvatarSrc =
         peerPresetAvatar?.src ??
         resolveAvatarUrl(peer?.avatar_url) ??
         resolveAvatarUrl(peerFirstPhoto) ??
+        resolveAvatarUrl(fallbackAvatarRaw) ??
         getDefaultAvatarForGender(peerGender).src;
+
+      const resolvedDisplayName = peer
+        ? resolveProfileDisplayName(peer)
+        : blockState?.peer_display_name?.trim() || resolveProfileDisplayName(peer);
+
+      const rawStatus = row.status ? String(row.status).trim().toLowerCase() : 'active';
+      const resolvedStatus =
+        rawStatus === 'ended' || parsedEndedAt != null
+          ? 'ended'
+          : rawStatus === 'expired' ||
+              (parsedTimerStart != null && parsedExpires != null && parsedExpires <= nowMs)
+            ? 'expired'
+            : rawStatus || 'active';
 
       return {
         id: matchId,
         profileId: peerId,
-        displayName: resolveProfileDisplayName(peer),
+        displayName: resolvedDisplayName,
         avatarSrc: resolvedPeerAvatarSrc,
         peerGender,
         peerAvatarId: peerPresetAvatar?.id ?? null,
@@ -2351,7 +2386,7 @@ export async function fetchActiveMatchesFromSupabase(
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
         timerStartedAt: parsedTimerStart,
         expiresAt: parsedExpires === undefined ? null : parsedExpires,
-        status: row.status ? String(row.status) : 'active',
+        status: resolvedStatus,
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
         isCurrentUserA: isUserA,
@@ -2361,6 +2396,8 @@ export async function fetchActiveMatchesFromSupabase(
         endedAt: parsedEndedAt ?? null,
         clearedByAAt: parsedClearedByA ?? null,
         clearedByBAt: parsedClearedByB ?? null,
+        blockedByMe: Boolean(blockState?.blocked_by_me),
+        blockedByOther: Boolean(blockState?.blocked_by_other),
         chatThemeA: normalizeChatThemeKey(row.chat_theme_a),
         chatThemeB: normalizeChatThemeKey(row.chat_theme_b),
         chatTheme: resolvedTheme,
@@ -2372,8 +2409,50 @@ export async function fetchActiveMatchesFromSupabase(
         partnerLastSeenAt: peer?.last_seen_at ?? peer?.last_seen ?? null,
       };
     });
-  } catch {
+  } catch (err) {
+    console.error('fetchActiveMatchesFromSupabase exception:', err);
     return null;
+  }
+}
+
+/**
+ * Fetches per-match block states and fallback peer identity via `get_my_match_block_states()`.
+ * Used on inbox load, chat open, and Realtime `matches` UPDATE so blocked peers never vanish
+ * even when direct profile visibility is restricted by RLS.
+ */
+export async function fetchMyMatchBlockStatesRpc(): Promise<Map<string, MatchBlockStateRow>> {
+  const result = new Map<string, MatchBlockStateRow>();
+  try {
+    const { data, error } = await supabase.rpc('get_my_match_block_states');
+    if (error) {
+      console.error('get_my_match_block_states failed:', error);
+      return result;
+    }
+    if (!Array.isArray(data)) {
+      return result;
+    }
+    for (const raw of data as Array<Partial<MatchBlockStateRow>>) {
+      const matchId = raw?.match_id ? String(raw.match_id) : '';
+      if (!matchId) continue;
+      result.set(matchId, {
+        match_id: matchId,
+        peer_id: raw.peer_id ? String(raw.peer_id) : '',
+        blocked_by_me: Boolean(raw.blocked_by_me),
+        blocked_by_other: Boolean(raw.blocked_by_other),
+        peer_display_name:
+          typeof raw.peer_display_name === 'string' && raw.peer_display_name.trim()
+            ? raw.peer_display_name.trim()
+            : null,
+        peer_avatar_url:
+          typeof raw.peer_avatar_url === 'string' && raw.peer_avatar_url.trim()
+            ? raw.peer_avatar_url.trim()
+            : null,
+      });
+    }
+    return result;
+  } catch (err) {
+    console.error('get_my_match_block_states exception:', err);
+    return result;
   }
 }
 
@@ -2676,9 +2755,14 @@ export async function clearMatchForUserRpc(
       p_match_id: matchId,
     });
     if (error) {
+      console.error('clear_match_for_user failed:', error);
+      const rawMessage =
+        typeof error.message === 'string' && error.message.trim()
+          ? error.message.trim()
+          : extractTurkishRpcError(error, 'Sohbet temizlenemedi. Lütfen tekrar dene.');
       return {
         ok: false,
-        error: extractTurkishRpcError(error, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
+        error: rawMessage,
       };
     }
 
@@ -2703,15 +2787,66 @@ export async function clearMatchForUserRpc(
       clearedAt: parsedClearedAt ?? undefined,
     };
   } catch (err) {
+    console.error('clear_match_for_user failed:', err);
+    const rawMessage =
+      err &&
+      typeof err === 'object' &&
+      'message' in err &&
+      typeof (err as { message?: unknown }).message === 'string' &&
+      (err as { message: string }).message.trim()
+        ? (err as { message: string }).message.trim()
+        : extractTurkishRpcError(err, 'Sohbet temizlenemedi. Lütfen tekrar dene.');
     return {
       ok: false,
-      error: extractTurkishRpcError(err, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
+      error: rawMessage,
+    };
+  }
+}
+
+/**
+ * Deletes a match conversation ONLY from the calling user's inbox via
+ * `delete_match_for_user({ p_match_id })` (sets `deleted_by_a_at` or `deleted_by_b_at`),
+ * leaving the conversation intact for the other user.
+ */
+export async function deleteMatchForUserRpc(
+  matchId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
+  try {
+    const { error } = await supabase.rpc('delete_match_for_user', {
+      p_match_id: matchId,
+    });
+    if (error) {
+      console.error('delete_match_for_user failed:', error);
+      const rawMessage =
+        typeof error.message === 'string' && error.message.trim()
+          ? error.message.trim()
+          : extractTurkishRpcError(error, 'Sohbet silinemedi. Lütfen tekrar dene.');
+      return {
+        ok: false,
+        error: rawMessage,
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    console.error('delete_match_for_user failed:', err);
+    const rawMessage =
+      err &&
+      typeof err === 'object' &&
+      'message' in err &&
+      typeof (err as { message?: unknown }).message === 'string' &&
+      (err as { message: string }).message.trim()
+        ? (err as { message: string }).message.trim()
+        : extractTurkishRpcError(err, 'Sohbet silinemedi. Lütfen tekrar dene.');
+    return {
+      ok: false,
+      error: rawMessage,
     };
   }
 }
 
 export async function deleteMyChatRpc(matchId: string): Promise<{ ok: boolean; error?: string }> {
-  return clearMatchForUserRpc(matchId);
+  return deleteMatchForUserRpc(matchId);
 }
 
 export async function endMatchChatInSupabase(

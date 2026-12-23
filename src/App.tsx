@@ -19,7 +19,6 @@ import {
 import {
   getDiscoveryQueue,
   loadPersistedVisibility,
-  purgeExpiredMatches,
   savePersistedVisibility,
 } from './services/radarService';
 import {
@@ -93,6 +92,7 @@ import {
   clearMatchForUserRpc,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
+  deleteMatchForUserRpc,
   deleteMessageRpc,
   deleteMyAccountViaApi,
   editMessageRpc,
@@ -103,6 +103,7 @@ import {
   fetchBlockedUsersFromSupabase,
   fetchMatchMessagesFromSupabase,
   fetchMutedMeetupRequestersFromSupabase,
+  fetchMyMatchBlockStatesRpc,
   fetchNearbyActiveUsersCountRpc,
   fetchNearbyUsersViaRpc,
   fetchSingleMatchStatusFromSupabase,
@@ -141,11 +142,19 @@ import {
   stripLegacyBoilerplateNote,
 } from './utils/radarCardHelpers';
 import {
+  applyMatchBlockStates,
   filterVisibleMessagesForUser,
+  isMatchChatBlocked,
   isMatchChatEnded,
+  markExpiredMatchesInPlace,
   mergeMatchLifecycleFields,
   resolveMyClearedAtMs,
 } from './utils/matchChatLifecycle';
+import {
+  getAutoOpenedMatchIds,
+  markMatchIdAutoOpened,
+  shouldAutoOpenIncomingMatch,
+} from './utils/matchAutoOpen';
 import { fetchAppConfigFromSupabase } from './services/appConfigService';
 import {
   DEFAULT_APP_CONFIG,
@@ -2039,52 +2048,131 @@ export default function App() {
     };
   }, [isVisible, isAuthenticated, authSession?.userId, radarScope, refreshNearbyProfiles]);
 
+  const syncMatchBlockStates = useCallback(async () => {
+    const blockMap = await fetchMyMatchBlockStatesRpc();
+    if (blockMap.size === 0) return;
+    setMatches((prev) => {
+      const { matches: next, changed } = applyMatchBlockStates(
+        prev,
+        blockMap,
+        (raw) => findPresetAvatar(raw)?.src ?? resolveAvatarUrl(raw)
+      );
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const syncMatchBlockStatesRef = useRef(syncMatchBlockStates);
+  syncMatchBlockStatesRef.current = syncMatchBlockStates;
+
+  const autoOpenAcceptedMatch = useCallback(
+    (
+      candidate: MatchThread | null | undefined,
+      opts?: { requireRecentWithin90s?: boolean; toastMessage?: string }
+    ): boolean => {
+      if (!candidate) return false;
+      const shouldOpen = shouldAutoOpenIncomingMatch({
+        candidate: {
+          id: candidate.id,
+          status: candidate.status,
+          endedAt: candidate.endedAt,
+          blockedByMe: candidate.blockedByMe,
+          blockedByOther: candidate.blockedByOther,
+          createdAt: candidate.createdAt,
+        },
+        autoOpenedMatchIds: getAutoOpenedMatchIds(),
+        activeTab: activeTabRef.current,
+        activeMatchId: activeMatchIdRef.current,
+        nowMs: Date.now(),
+        requireRecentWithin90s: opts?.requireRecentWithin90s,
+      });
+      if (!shouldOpen) return false;
+
+      markMatchIdAutoOpened(candidate.id);
+      setExpiredPurgedMatchName(null);
+      setActiveTab('chat');
+      setActiveMatchId(candidate.id);
+      setMatches((prev) =>
+        prev.map((m) => (m.id === candidate.id ? { ...m, unreadCount: 0 } : m))
+      );
+
+      if (typeof window !== 'undefined') {
+        try {
+          const nextUrl = buildChatRouteUrl(window.location.href, candidate.id);
+          window.history.replaceState(window.history.state, '', nextUrl);
+        } catch {
+          // ignore history sync errors
+        }
+      }
+
+      if (opts?.toastMessage) {
+        showToast(opts.toastMessage);
+      }
+      return true;
+    },
+    [showToast]
+  );
+
+  const autoOpenAcceptedMatchRef = useRef(autoOpenAcceptedMatch);
+  autoOpenAcceptedMatchRef.current = autoOpenAcceptedMatch;
+  const lastAutoOpenResumeCheckAtRef = useRef<number>(0);
+
   // Visibility, Focus & Network Resume Resilience:
-  // 1. Immediately purge expired cached matches (`expiresAt <= Date.now()`) on visibilitychange/focus
-  // 2. If > 60s have elapsed since last matches fetch, silently refresh active chats (respecting RPC limits)
-  // 3. Reconnect Realtime + sync notifications/radar cleanly on resume/online
+  // 1. Mark any timer-expired matches in place (`status: 'expired'`) without deleting them from inbox
+  // 2. Check for freshly accepted active matches (within last 90s) on visibilitychange/focus
+  // 3. Reconnect Realtime + sync block states/notifications/radar cleanly on resume/online
   useEffect(() => {
     if (!isAuthenticated || !authSession?.userId) return;
     const currentUid = toSupabaseUuid(authSession.userId);
     if (!currentUid) return;
 
-    const purgeExpiredMatchesImmediately = (nowMs: number) => {
+    const markExpiredMatchesImmediately = (nowMs: number) => {
       setNow(nowMs);
       setMatches((prev) => {
-        const openMatchId = activeMatchIdRef.current;
-        const { activeMatches, purgedMatchIds } = purgeExpiredMatches(prev, nowMs, openMatchId);
-        const openMatchBecameExpired =
-          Boolean(openMatchId) &&
-          activeMatches.some(
-            (m) =>
-              m.id === openMatchId &&
-              m.status === 'expired' &&
-              prev.find((p) => p.id === openMatchId)?.status !== 'expired'
-          );
-        if (purgedMatchIds.length === 0 && !openMatchBecameExpired) return prev;
-        return activeMatches;
+        const { matches: next, changed } = markExpiredMatchesInPlace(prev, nowMs);
+        return changed ? next : prev;
       });
     };
 
-    const refreshActiveMatchesIfStale = (nowMs: number) => {
-      if (!shouldRefreshOnResume(lastMatchesFetchedAtRef.current, nowMs, PWA_RESUME_STALE_REFRESH_MS)) {
+    const tryAutoOpenRecentAcceptedMatch = (freshList: MatchThread[], nowMs: number) => {
+      const sorted = [...freshList].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      for (const candidate of sorted) {
+        if (
+          autoOpenAcceptedMatchRef.current(candidate, {
+            requireRecentWithin90s: true,
+            toastMessage:
+              candidate.displayName && candidate.displayName !== 'Kullanıcı'
+                ? `${candidate.displayName} ile eşleştin ✨ Sohbet açıldı.`
+                : 'Tanışma isteğin kabul edildi ✨ Sohbet açıldı.',
+          })
+        ) {
+          break;
+        }
+      }
+      lastAutoOpenResumeCheckAtRef.current = nowMs;
+    };
+
+    const refreshMatchesAndCheckRecentAccepted = (nowMs: number, forceForAutoOpenCheck = false) => {
+      const isStale = shouldRefreshOnResume(
+        lastMatchesFetchedAtRef.current,
+        nowMs,
+        PWA_RESUME_STALE_REFRESH_MS
+      );
+      const canRunLightweightCheck =
+        forceForAutoOpenCheck && nowMs - lastAutoOpenResumeCheckAtRef.current >= 4_000;
+      if (!isStale && !canRunLightweightCheck) {
         return;
       }
       lastMatchesFetchedAtRef.current = nowMs;
+      lastAutoOpenResumeCheckAtRef.current = nowMs;
       void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
         if (!fresh) return;
         const freshNow = Date.now();
         lastMatchesFetchedAtRef.current = freshNow;
         setMatches((prev) => {
-          const openMatchId = activeMatchIdRef.current;
-          const prevOpenMatch = openMatchId ? prev.find((m) => m.id === openMatchId) : undefined;
           const merged = mergeMatchesPreservingMessages(prev, fresh);
-          if (prevOpenMatch && !merged.some((m) => m.id === prevOpenMatch.id)) {
-            merged.unshift({ ...prevOpenMatch, status: 'expired' });
-          }
-          const { activeMatches } = purgeExpiredMatches(merged, freshNow, openMatchId);
-          return activeMatches;
+          return markExpiredMatchesInPlace(merged, freshNow).matches;
         });
+        tryAutoOpenRecentAcceptedMatch(fresh, freshNow);
       });
     };
 
@@ -2096,11 +2184,11 @@ export default function App() {
 
       const nowMs = Date.now();
 
-      // Always purge stale expired matches immediately so users never tap a dead chat
-      purgeExpiredMatchesImmediately(nowMs);
-      // Silently refresh active chats only when > 60s stale
+      // Mark any elapsed timers as expired in place (keep visible in inbox)
+      markExpiredMatchesImmediately(nowMs);
+      // Lightweight fallback check for freshly accepted matches (last 90s) + stale refresh
       if (isOnline) {
-        refreshActiveMatchesIfStale(nowMs);
+        refreshMatchesAndCheckRecentAccepted(nowMs, true);
       }
 
       if (
@@ -2130,6 +2218,7 @@ export default function App() {
             currentMatch?.createdAt ?? Date.now()
           ),
           fetchSingleMatchStatusFromSupabase(currentOpenMatchId, currentUid),
+          syncMatchBlockStatesRef.current(),
         ]).then(([loadedMessages, matchSnap]) => {
           if (matchSnap?.found && matchSnap.deletedByMe) {
             setMatches((prev) => prev.filter((m) => m.id !== currentOpenMatchId));
@@ -2262,9 +2351,9 @@ export default function App() {
     const handleWindowFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const nowMs = Date.now();
-      purgeExpiredMatchesImmediately(nowMs);
+      markExpiredMatchesImmediately(nowMs);
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-        refreshActiveMatchesIfStale(nowMs);
+        refreshMatchesAndCheckRecentAccepted(nowMs, true);
       }
     };
 
@@ -2327,6 +2416,9 @@ export default function App() {
     const matchCreatedAt = activeMatch?.createdAt ?? Date.now();
 
     let cancelled = false;
+
+    markMatchIdAutoOpened(activeMatchId);
+    void syncMatchBlockStatesRef.current();
 
     // Apply join_match_chat immediately upon resolution (do not block on message history fetch)
     void joinMatchChatRpc(activeMatchId).then((joinRes) => {
@@ -2997,24 +3089,116 @@ export default function App() {
       scheduleRealtimeRecovery(status, () => cancelled);
     });
 
-    // Listen to matches INSERT, UPDATE (timer_started_at, expires_at, extended_once, extension_requested_by), and DELETE
+    // Global auto-redirect listener for newly created matches (`user_a` or `user_b` = currentUid)
+    const handleRealtimeMatchInsert = (payload: { new?: Record<string, unknown> }) => {
+      const row = payload.new as
+        | {
+            id?: string;
+            user_a?: string;
+            user_b?: string;
+            status?: string | null;
+            ended_at?: string | null;
+            deleted_by_a_at?: string | null;
+            deleted_by_b_at?: string | null;
+          }
+        | undefined;
+      if (!row?.id) return;
+      if (row.user_a !== currentUid && row.user_b !== currentUid) return;
+
+      const isUserA = row.user_a === currentUid;
+      const deletedByMe = isUserA ? Boolean(row.deleted_by_a_at) : Boolean(row.deleted_by_b_at);
+      if (deletedByMe) return;
+
+      void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
+        if (!fresh) return;
+        setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
+        const insertedMatch = fresh.find((m) => m.id === row.id);
+        if (insertedMatch) {
+          autoOpenAcceptedMatchRef.current(insertedMatch, {
+            toastMessage:
+              insertedMatch.displayName && insertedMatch.displayName !== 'Kullanıcı'
+                ? `${insertedMatch.displayName} ile eşleştin ✨ Sohbet açıldı.`
+                : 'Yeni eşleşme ✨ Sohbet açıldı.',
+          });
+        }
+        if (notifPrefsRef.current.newMatches) {
+          triggerBrowserNotification(
+            'Yeni Eşleşme ✨',
+            'Yeni bir karşılıklı onay aldın ✨ 10 dk sohbet açıldı.',
+            `match-${row.id || Date.now()}`
+          );
+        }
+      });
+    };
+
     channel.on(
       'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'matches' },
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'matches',
+        filter: `user_a=eq.${currentUid}`,
+      },
+      handleRealtimeMatchInsert
+    );
+
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'matches',
+        filter: `user_b=eq.${currentUid}`,
+      },
+      handleRealtimeMatchInsert
+    );
+
+    // Secondary auto-redirect listener: when the current user's sent meetup request is accepted,
+    // fetch the newly created active match with `receiver_id` if `matches` INSERT hasn't navigated yet.
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'meetup_requests',
+        filter: `sender_id=eq.${currentUid}`,
+      },
       (payload) => {
-        const row = payload.new as { id?: string; user_a?: string; user_b?: string } | undefined;
-        if (!row) return;
-        if (row.user_a !== currentUid && row.user_b !== currentUid) return;
+        const row = payload.new as
+          | {
+              id?: string;
+              sender_id?: string;
+              receiver_id?: string;
+              status?: string | null;
+              match_id?: string | null;
+            }
+          | undefined;
+        if (!row || row.sender_id !== currentUid) return;
+        if (String(row.status ?? '').trim().toLowerCase() !== 'accepted') return;
+
+        const receiverId = row.receiver_id ? String(row.receiver_id) : '';
+        const explicitMatchId = row.match_id ? String(row.match_id) : '';
 
         void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
           if (!fresh) return;
           setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
-          if (notifPrefsRef.current.newMatches) {
-            triggerBrowserNotification(
-              'Yeni Eşleşme ✨',
-              'Yeni bir karşılıklı onay aldın ✨ 10 dk sohbet açıldı.',
-              `match-${row.id || Date.now()}`
+          const sortedFresh = [...fresh].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+          const targetMatch =
+            (explicitMatchId ? sortedFresh.find((m) => m.id === explicitMatchId) : undefined) ??
+            sortedFresh.find(
+              (m) =>
+                (!receiverId || m.profileId === receiverId) &&
+                (m.status ?? 'active') === 'active' &&
+                !isMatchChatEnded(m) &&
+                !isMatchChatBlocked(m)
             );
+          if (targetMatch) {
+            autoOpenAcceptedMatchRef.current(targetMatch, {
+              toastMessage:
+                targetMatch.displayName && targetMatch.displayName !== 'Kullanıcı'
+                  ? `${targetMatch.displayName} tanışma isteğini kabul etti ✨ Sohbet açıldı.`
+                  : 'Tanışma isteğin kabul edildi ✨ Sohbet açıldı.',
+            });
           }
         });
       }
@@ -3057,11 +3241,8 @@ export default function App() {
           return;
         }
 
-        const isRowExpired = row.status === 'expired';
-        if (isRowExpired && activeMatchIdRef.current !== row.id) {
-          setMatches((prev) => prev.filter((m) => m.id !== row.id));
-          return;
-        }
+        // Refresh block states on every match UPDATE so mutual/peer blocks surface immediately
+        void syncMatchBlockStatesRef.current();
 
         const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
 
@@ -3345,10 +3526,11 @@ export default function App() {
       setNow(tick);
 
       for (const match of matchesRef.current) {
-        // Don't warn on chats whose server timer hasn't started yet or already ended
+        // Don't warn on chats whose server timer hasn't started yet or already ended/blocked
         if (
           match.status === 'expired' ||
           isMatchChatEnded(match) ||
+          isMatchChatBlocked(match) ||
           !match.timerStartedAt ||
           typeof match.expiresAt !== 'number' ||
           !Number.isFinite(match.expiresAt)
@@ -3383,18 +3565,8 @@ export default function App() {
       }
 
       setMatches((prev) => {
-        const openMatchId = activeMatchIdRef.current;
-        const { activeMatches, purgedMatchIds } = purgeExpiredMatches(prev, tick, openMatchId);
-        const openMatchBecameExpired =
-          Boolean(openMatchId) &&
-          activeMatches.some(
-            (m) =>
-              m.id === openMatchId &&
-              m.status === 'expired' &&
-              prev.find((p) => p.id === openMatchId)?.status !== 'expired'
-          );
-        if (purgedMatchIds.length === 0 && !openMatchBecameExpired) return prev;
-        return activeMatches;
+        const { matches: next, changed } = markExpiredMatchesInPlace(prev, tick);
+        return changed ? next : prev;
       });
     }, 1000);
 
@@ -4130,6 +4302,7 @@ export default function App() {
         return ensureAcceptedMatchInList(merged, matchSeed);
       });
 
+      markMatchIdAutoOpened(matchId);
       setExpiredPurgedMatchName(null);
       setActiveTab('chat');
       setActiveMatchId(matchId);
@@ -4291,6 +4464,14 @@ export default function App() {
       return { ok: false, error: 'Aktif sohbet bulunamadı.' };
     }
 
+    if (targetMatch.blockedByOther) {
+      return { ok: false, error: 'Bu kişi seni engelledi. Artık mesaj gönderemezsin.' };
+    }
+
+    if (targetMatch.blockedByMe) {
+      return { ok: false, error: 'Bu kişiyi engelledin. Artık mesaj gönderemezsin.' };
+    }
+
     if (isMatchChatEnded(targetMatch)) {
       return { ok: false, error: 'Bu sohbet bitirildi.' };
     }
@@ -4299,7 +4480,7 @@ export default function App() {
       setMatches((prev) =>
         prev.map((m) => (m.id === matchId ? { ...m, status: 'expired' } : m))
       );
-      return { ok: false, error: 'Bu sohbet sona erdi.' };
+      return { ok: false, error: 'Sohbet süresi doldu. Eski mesajları okuyabilir veya sohbeti silebilirsin.' };
     }
 
     const safeText = typeof text === 'string' ? text.trim() : '';
@@ -4592,15 +4773,18 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleClearChatForUser = async (match: MatchThread) => {
+  const handleClearChatForUser = async (
+    match: MatchThread
+  ): Promise<{ ok: boolean; error?: string }> => {
     const activeUid = authSession?.userId || user.id;
     let clearedAt = Date.now();
 
     if (isAuthenticated) {
       const res = await clearMatchForUserRpc(match.id);
       if (!res.ok) {
-        showToast(res.error ?? 'Sohbet temizlenemedi. Lütfen tekrar dene.');
-        return;
+        const errorMsg = res.error?.trim() || 'Sohbet temizlenemedi. Lütfen tekrar dene.';
+        showToast(errorMsg, 4500, 'warning');
+        return { ok: false, error: errorMsg };
       }
       if (typeof res.clearedAt === 'number' && Number.isFinite(res.clearedAt)) {
         clearedAt = res.clearedAt;
@@ -4623,6 +4807,28 @@ export default function App() {
       })
     );
     showToast('Sohbet geçmişin temizlendi.');
+    return { ok: true };
+  };
+
+  const handleDeleteChatForUser = async (
+    match: MatchThread
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (isAuthenticated) {
+      const res = await deleteMatchForUserRpc(match.id);
+      if (!res.ok) {
+        const errorMsg = res.error?.trim() || 'Sohbet silinemedi. Lütfen tekrar dene.';
+        showToast(errorMsg, 4500, 'warning');
+        return { ok: false, error: errorMsg };
+      }
+    }
+
+    handleStopTyping(match.id);
+    setMatches((prev) => prev.filter((m) => m.id !== match.id));
+    if (activeMatchIdRef.current === match.id) {
+      setActiveMatchId(null);
+    }
+    showToast('Sohbet listenden silindi.');
+    return { ok: true };
   };
 
   const handleReportChatUser = async (
@@ -4700,9 +4906,13 @@ export default function App() {
     setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
     setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
     setProfiles((prev) => prev.filter((p) => p.id !== targetId));
-    setMatches((prev) => prev.filter((m) => m.profileId !== targetId && m.id !== match.id));
+    // WhatsApp-style: keep blocked conversation visible in inbox & open chat with blocked status
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.profileId === targetId || m.id === match.id ? { ...m, blockedByMe: true } : m
+      )
+    );
     clearLocalNotificationsForBlockedUser(targetId, match.id);
-    setActiveMatchId(null);
 
     if (isAuthenticated && user.id) {
       await blockUserInSupabase({
@@ -4710,6 +4920,7 @@ export default function App() {
         targetId,
         matchId: match.id,
       });
+      void syncMatchBlockStatesRef.current();
       if (isVisibleRef.current) {
         void refreshNearbyActiveCount();
       }
@@ -4754,11 +4965,10 @@ export default function App() {
       blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, targetId];
     }
     setBlockedIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
-    setMatches((prev) => prev.filter((m) => m.profileId !== targetId));
+    setMatches((prev) =>
+      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: true } : m))
+    );
     clearLocalNotificationsForBlockedUser(targetId, matchId);
-    if (activeMatchId && matches.some((m) => m.id === activeMatchId && m.profileId === targetId)) {
-      setActiveMatchId(null);
-    }
     setReportTarget(null);
 
     if (isAuthenticated) {
@@ -4768,6 +4978,7 @@ export default function App() {
         reason: category,
         matchId,
       });
+      void syncMatchBlockStatesRef.current();
     }
 
     showToast(REPORT_CONFIRMATION_TOAST);
@@ -4804,7 +5015,9 @@ export default function App() {
     setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
     setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
     setProfiles((prev) => prev.filter((p) => p.id !== targetId));
-    setMatches((prev) => prev.filter((m) => m.profileId !== targetId));
+    setMatches((prev) =>
+      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: true } : m))
+    );
     clearLocalNotificationsForBlockedUser(targetId);
 
     if (isAuthenticated && user.id) {
@@ -4813,6 +5026,7 @@ export default function App() {
         targetId,
         reason: 'Uygunsuz profil fotoğrafı',
       });
+      void syncMatchBlockStatesRef.current();
     }
     showToast('Uygunsuz fotoğraf bildirildi ve kullanıcı engellendi.');
   };
@@ -4902,7 +5116,9 @@ export default function App() {
     setSkippedHistory((prev) => removeProfileFromUndoStack(prev, targetId));
     setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
     setProfiles((prev) => prev.filter((p) => p.id !== targetId));
-    setMatches((prev) => prev.filter((m) => m.profileId !== targetId));
+    setMatches((prev) =>
+      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: true } : m))
+    );
     clearLocalNotificationsForBlockedUser(targetId);
 
     if (isAuthenticated && user.id) {
@@ -4910,6 +5126,7 @@ export default function App() {
         reporterId: user.id,
         targetId,
       });
+      void syncMatchBlockStatesRef.current();
       if (isVisibleRef.current) {
         void refreshNearbyActiveCount();
       }
@@ -5403,11 +5620,13 @@ export default function App() {
                     setExpiredPurgedMatchName(null);
                     setActiveMatchId(matchId);
                     if (matchId) {
+                      markMatchIdAutoOpened(matchId);
                       setMatches((prev) =>
                         prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
                       );
+                      void syncMatchBlockStatesRef.current();
                     } else {
-                      setMatches((prev) => purgeExpiredMatches(prev, Date.now()).activeMatches);
+                      setMatches((prev) => markExpiredMatchesInPlace(prev, Date.now()).matches);
                     }
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
@@ -5426,7 +5645,8 @@ export default function App() {
                   onSelectChatTheme={(matchId, theme) => handleSelectChatTheme(matchId, theme)}
                   onRequestExtension={(matchId) => handleRequestChatExtension(matchId)}
                   onEndChat={(match) => handleEndChat(match)}
-                  onDeleteChat={(match) => handleClearChatForUser(match)}
+                  onClearChat={(match) => handleClearChatForUser(match)}
+                  onDeleteChat={(match) => handleDeleteChatForUser(match)}
                   onReportUser={handleReportChatUser}
                   onBlockUser={handleBlockChatUser}
                   onNotify={showToast}
@@ -5493,8 +5713,12 @@ export default function App() {
                       delete next[id];
                       return next;
                     });
+                    setMatches((prev) =>
+                      prev.map((m) => (m.profileId === id ? { ...m, blockedByMe: false } : m))
+                    );
                     if (isAuthenticated && user.id) {
                       void unblockUserInSupabase(user.id, id).then(() => {
+                        void syncMatchBlockStatesRef.current();
                         void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
                       });
                     }

@@ -23,7 +23,6 @@ import {
   Copy,
   ExternalLink,
   Flag,
-  Info,
   Loader2,
   Lock,
   LogOut,
@@ -54,6 +53,7 @@ import { SCAM_SAFETY_WARNING_TEXT } from '../services/trustSafetyService';
 import { checkProfanityOrAbuse } from '../services/complianceService';
 import {
   CHAT_LAST_5_MIN_WARNING_TEXT,
+  CHAT_REPORT_REASONS,
   CHAT_SAFETY_REMINDERS,
   type ChatReportReasonId,
   type SafetyReminderIconKey,
@@ -106,18 +106,21 @@ import {
   type LinkRiskAssessment,
 } from '../utils/contentSafety';
 import {
-  CHAT_GENERAL_INFO_CARD_TITLE,
-  CHAT_PINNED_SYSTEM_SAFETY_NOTICE,
+  CHAT_SAFETY_DETAIL_BULLETS,
   computeReceiverSafetyWarnings,
   evaluateOutgoingChatSafety,
+  selectDeterministicSafetyTipForMatch,
   type ChatSafetyWarning,
 } from '../utils/chatSafetyGuard';
 import {
   filterVisibleMessagesForUser,
-  formatMatchEndedBannerText,
   getLatestVisibleMessage,
+  isMatchChatBlocked,
   isMatchChatEnded,
+  resolveChatInboxStatusMeta,
+  resolveChatReadOnlyBanner,
   resolveMyClearedAtMs,
+  type ChatInboxStatusMeta,
 } from '../utils/matchChatLifecycle';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { DEFAULT_CHAT_DISABLED_MESSAGE } from '../utils/appConfig';
@@ -732,7 +735,7 @@ interface SwipeableChatListItemProps {
   unreadCount: number;
   nowMs: number;
   suspended: boolean;
-  endedLabel?: string | null;
+  statusMeta?: ChatInboxStatusMeta | null;
   clearedForMe?: boolean;
   partnerOnline: boolean;
   lastMsg?: ChatMessage;
@@ -749,7 +752,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
   unreadCount,
   nowMs,
   suspended,
-  endedLabel,
+  statusMeta,
   clearedForMe,
   partnerOnline,
   lastMsg,
@@ -907,15 +910,15 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               >
                 {suspended
                   ? 'Güvenlik incelemesi nedeniyle kilitli'
-                  : endedLabel
-                    ? endedLabel
+                  : statusMeta
+                    ? statusMeta.subtitle
                     : lastMsg
                       ? formatChatListLastMessagePreview(lastMsg)
                       : clearedForMe
                         ? 'Sohbet temizlendi'
                         : 'Karşılıklı onay ✨ İlk mesajı gönder.'}
               </p>
-              {hasUnread && (
+              {hasUnread && !statusMeta && (
                 <span
                   data-testid={`chat-list-unread-badge-${match.id}`}
                   aria-label={`${unreadCount} okunmamış mesaj`}
@@ -927,13 +930,20 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             </div>
           </div>
 
-          {endedLabel ? (
+          {statusMeta ? (
             <span
-              data-testid={`chat-list-ended-badge-${match.id}`}
-              className="h-7 px-2 rounded-full bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/12 text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] inline-flex items-center gap-1 shrink-0"
+              data-testid={`chat-list-status-badge-${match.id}`}
+              data-status-kind={statusMeta.kind}
+              className="h-7 px-2.5 rounded-full bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/12 text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
             >
-              <Lock className="w-3 h-3" strokeWidth={2.2} aria-hidden="true" />
-              <span>Bitti</span>
+              {statusMeta.kind === 'blocked' ? (
+                <Ban className="w-3 h-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+              ) : statusMeta.kind === 'ended' ? (
+                <Lock className="w-3 h-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Clock className="w-3 h-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+              )}
+              <span>{statusMeta.badge}</span>
             </span>
           ) : (
             <CircularCountdownRing
@@ -1009,7 +1019,12 @@ interface ChatScreenProps {
   onEndChat: (
     match: MatchThread
   ) => Promise<{ ok: boolean; error?: string } | void> | void;
-  onDeleteChat?: (match: MatchThread) => Promise<void> | void;
+  onClearChat?: (
+    match: MatchThread
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
+  onDeleteChat?: (
+    match: MatchThread
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onReportUser?: (
     match: MatchThread,
     reasonId: ChatReportReasonId,
@@ -1047,7 +1062,9 @@ export function ChatScreen({
   onSelectChatTheme,
   onRequestExtension,
   onEndChat,
+  onClearChat,
   onDeleteChat,
+  onReportUser,
   onBlockUser,
   onNotify,
   onGoToRadar,
@@ -1072,10 +1089,20 @@ export function ChatScreen({
     {}
   );
 
-  // Chats List ("Sohbetler") Safety Reminders Modal + Swipe Delete Target + Read-Only Profile Modal
+  // Chats List ("Sohbetler") Safety Reminders Modal + Delete / Clear Chat Targets + Read-Only Profile Modal
   const [safetyRemindersModalOpen, setSafetyRemindersModalOpen] = useState(false);
   const [listDeleteTarget, setListDeleteTarget] = useState<MatchThread | null>(null);
   const [submittingListDelete, setSubmittingListDelete] = useState(false);
+  const [listDeleteError, setListDeleteError] = useState<string | null>(null);
+  const [clearChatTarget, setClearChatTarget] = useState<MatchThread | null>(null);
+  const [submittingClearChat, setSubmittingClearChat] = useState(false);
+  const [clearChatError, setClearChatError] = useState<string | null>(null);
+  const [safetyBannerExpanded, setSafetyBannerExpanded] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<ChatReportReasonId>('harassment');
+  const [reportNote, setReportNote] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [profileModalTarget, setProfileModalTarget] = useState<{
     userId: string;
     preview: InitialUserProfilePreview;
@@ -1132,6 +1159,7 @@ export function ChatScreen({
   );
 
   const handleRequestListDelete = useCallback((match: MatchThread) => {
+    setListDeleteError(null);
     setListDeleteTarget(match);
   }, []);
 
@@ -1189,11 +1217,16 @@ export function ChatScreen({
     [activeMatch, currentUserId, now]
   );
 
+  const readOnlyBanner = useMemo(
+    () => resolveChatReadOnlyBanner(activeMatch, currentUserId, now),
+    [activeMatch, currentUserId, now]
+  );
+  const isChatBlocked = isMatchChatBlocked(activeMatch);
   const isChatEnded = isMatchChatEnded(activeMatch);
   const isChatExpired = Boolean(
     activeMatch?.status === 'expired' || timerState?.phase === 'expired'
   );
-  const isChatLocked = isPeerSuspended || isChatExpired || isChatEnded || !chatEnabled;
+  const isChatLocked = isPeerSuspended || Boolean(readOnlyBanner) || !chatEnabled;
 
   const activeClearedAtMs = useMemo(
     () => resolveMyClearedAtMs(activeMatch, currentUserId),
@@ -1557,7 +1590,7 @@ export function ChatScreen({
 
   // 45-second DB window active-chat push silence sync: refresh every 25s while visible,
   // and immediately clear via `keepalive: true` on visibilitychange(hidden), pagehide, and unmount.
-  const openMatchId = activeMatch && !isChatExpired ? activeMatch.id : null;
+  const openMatchId = activeMatch && !readOnlyBanner ? activeMatch.id : null;
   useEffect(() => {
     if (!openMatchId) return;
 
@@ -1614,6 +1647,9 @@ export function ChatScreen({
       !deletingMessage &&
       !endChatModalOpen &&
       !blockModalOpen &&
+      !reportModalOpen &&
+      !listDeleteTarget &&
+      !clearChatTarget &&
       !pendingLinkWarning &&
       !profileModalTarget &&
       safetyAcknowledged,
@@ -1683,7 +1719,59 @@ export function ChatScreen({
   const handleOpenClearChatFromActiveMenu = () => {
     if (!activeMatch) return;
     setMenuOpen(false);
+    setClearChatError(null);
+    setClearChatTarget(activeMatch);
+  };
+
+  const handleOpenDeleteChatFromActiveMenu = () => {
+    if (!activeMatch) return;
+    setMenuOpen(false);
+    setListDeleteError(null);
     setListDeleteTarget(activeMatch);
+  };
+
+  const handleOpenReportModal = () => {
+    if (!activeMatch) return;
+    setMenuOpen(false);
+    setReportReason('harassment');
+    setReportNote('');
+    setReportError(null);
+    setReportModalOpen(true);
+  };
+
+  const handleConfirmReport = async () => {
+    if (!activeMatch || !onReportUser || submittingReport) return;
+    setSubmittingReport(true);
+    setReportError(null);
+    try {
+      const ok = await onReportUser(activeMatch, reportReason, reportNote.trim());
+      if (ok === false) {
+        setReportError('Şikayet gönderilemedi. Lütfen tekrar dene.');
+        return;
+      }
+      setReportModalOpen(false);
+      setReportNote('');
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
+  const handleConfirmClearChat = async () => {
+    if (!clearChatTarget || submittingClearChat) return;
+    setSubmittingClearChat(true);
+    setClearChatError(null);
+    try {
+      if (onClearChat) {
+        const res = await onClearChat(clearChatTarget);
+        if (res && res.ok === false) {
+          setClearChatError(res.error?.trim() || 'Sohbet temizlenemedi. Lütfen tekrar dene.');
+          return;
+        }
+      }
+      setClearChatTarget(null);
+    } finally {
+      setSubmittingClearChat(false);
+    }
   };
 
   const handleConfirmEndChat = async () => {
@@ -1734,6 +1822,11 @@ export function ChatScreen({
   useEffect(() => {
     setSentSafetyReminder(null);
     setDismissedDraftWarningKey(null);
+    setSafetyBannerExpanded(false);
+    setReportModalOpen(false);
+    setReportError(null);
+    setListDeleteError(null);
+    setClearChatError(null);
     if (sentSafetyTimerRef.current !== null) {
       window.clearTimeout(sentSafetyTimerRef.current);
       sentSafetyTimerRef.current = null;
@@ -1886,9 +1979,14 @@ export function ChatScreen({
   const handleConfirmDeleteChatFromList = async () => {
     if (!listDeleteTarget || submittingListDelete) return;
     setSubmittingListDelete(true);
+    setListDeleteError(null);
     try {
       if (onDeleteChat) {
-        await onDeleteChat(listDeleteTarget);
+        const res = await onDeleteChat(listDeleteTarget);
+        if (res && res.ok === false) {
+          setListDeleteError(res.error?.trim() || 'Sohbet silinemedi. Lütfen tekrar dene.');
+          return;
+        }
       }
       setListDeleteTarget(null);
     } finally {
@@ -2033,7 +2131,7 @@ export function ChatScreen({
   // ============================================================================
   if (activeMatch && timerState) {
     const isLastFiveMinutes =
-      !isChatEnded &&
+      !readOnlyBanner &&
       (timerState.phase === 'last_five_minutes' || timerState.phase === 'last_one_minute');
     const showFiveMinBanner =
       isLastFiveMinutes && !dismissedFiveMinBanners[activeMatch.id];
@@ -2060,14 +2158,7 @@ export function ChatScreen({
       activeMatch.displayName,
       activePeerProfile
     );
-    const endedBannerText = isChatEnded
-      ? formatMatchEndedBannerText({
-          endedBy: activeMatch.endedBy,
-          currentUserId,
-          currentUserDisplayName,
-          peerDisplayName: activeDisplayName,
-        })
-      : null;
+    const rotatingSafetyTip = selectDeterministicSafetyTipForMatch(activeMatch.id);
     const mobileFixedStyle = chatViewport.isMobileFixed
       ? chatViewport.heightPx !== null
         ? {
@@ -2181,13 +2272,29 @@ export function ChatScreen({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {isChatEnded ? (
+            {isChatBlocked ? (
+              <div
+                data-testid="chat-blocked-header-pill"
+                className="h-9 px-3 rounded-full inline-flex items-center gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 text-[11px] leading-none font-bold text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap select-none"
+              >
+                <Ban className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                <span>Engellendi</span>
+              </div>
+            ) : isChatEnded ? (
               <div
                 data-testid="chat-ended-header-pill"
                 className="h-9 px-3 rounded-full inline-flex items-center gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 text-[11px] leading-none font-bold text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap select-none"
               >
                 <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
-                <span>Sohbet Bitti</span>
+                <span>Sohbet sona erdi</span>
+              </div>
+            ) : isChatExpired ? (
+              <div
+                data-testid="chat-expired-header-pill"
+                className="h-9 px-3 rounded-full inline-flex items-center gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 text-[11px] leading-none font-bold text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap select-none"
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                <span>Süre doldu</span>
               </div>
             ) : timerState.phase === 'waiting_for_partner' ? (
               <div
@@ -2318,9 +2425,9 @@ export function ChatScreen({
                 <div
                   role="menu"
                   data-testid="active-chat-menu-dropdown"
-                  className="absolute right-0 top-11 w-52 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/15 shadow-none p-1.5 z-50 animate-toast-enter"
+                  className="absolute right-0 top-11 w-56 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/15 shadow-none p-1.5 z-50 animate-toast-enter"
                 >
-                  {!isChatEnded && (
+                  {!isChatEnded && !isChatBlocked && !isChatExpired && (
                     <button
                       type="button"
                       role="menuitem"
@@ -2332,28 +2439,54 @@ export function ChatScreen({
                       <span>Sohbeti Bitir</span>
                     </button>
                   )}
+                  {onClearChat && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="chat-menu-clear-btn"
+                      onClick={handleOpenClearChatFromActiveMenu}
+                      className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-800 dark:text-[#E2E8F0] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                    >
+                      <X className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
+                      <span>Mesajları Temizle</span>
+                    </button>
+                  )}
                   {onDeleteChat && (
                     <button
                       type="button"
                       role="menuitem"
                       data-testid="chat-menu-delete-btn"
-                      onClick={handleOpenClearChatFromActiveMenu}
+                      onClick={handleOpenDeleteChatFromActiveMenu}
                       className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-800 dark:text-[#E2E8F0] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
                       <span>Sohbeti Sil</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="chat-menu-block-btn"
-                    onClick={handleOpenBlockModal}
-                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-red-600 dark:text-[#F87171] hover:bg-red-50 dark:hover:bg-[#EF4444]/15 transition-colors cursor-pointer"
-                  >
-                    <Ban className="w-4 h-4 text-red-600 dark:text-[#EF4444] shrink-0" strokeWidth={2} />
-                    <span>Engelle</span>
-                  </button>
+                  {onReportUser && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="chat-menu-report-btn"
+                      onClick={handleOpenReportModal}
+                      className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/12 transition-colors cursor-pointer"
+                    >
+                      <Flag className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" strokeWidth={2} />
+                      <span>Bildir</span>
+                    </button>
+                  )}
+                  {!activeMatch.blockedByMe && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="chat-menu-block-btn"
+                      onClick={handleOpenBlockModal}
+                      className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-red-600 dark:text-[#F87171] hover:bg-red-50 dark:hover:bg-[#EF4444]/15 transition-colors cursor-pointer"
+                    >
+                      <Ban className="w-4 h-4 text-red-600 dark:text-[#EF4444] shrink-0" strokeWidth={2} />
+                      <span>Engelle</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2377,7 +2510,7 @@ export function ChatScreen({
             </div>
           )}
 
-          {!isChatEnded && timerState.phase === 'waiting_for_partner' && (
+          {!readOnlyBanner && timerState.phase === 'waiting_for_partner' && (
             <div
               role="status"
               data-testid="chat-timer-waiting-banner"
@@ -2550,26 +2683,112 @@ export function ChatScreen({
             onTouchStart={handleUserScrollGesture}
             className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3"
           >
-            {/* Clean General Information Card */}
+            {/* Compact Shield-Icon Safety Banner (Rotating Tips + Expandable "Detay" + One-Tap "Bildir") */}
             <div
-              data-testid="chat-general-info-card"
-              className="mb-3 rounded-2xl bg-white/90 dark:bg-[#121829]/85 backdrop-blur-md border border-slate-200/85 dark:border-white/[0.1] px-3.5 py-2.5 flex items-start gap-2.5 text-left"
+              data-testid="chat-safety-shield-banner"
+              className="mb-3 rounded-2xl bg-white/90 dark:bg-[#121829]/85 backdrop-blur-md border border-slate-200/85 dark:border-white/[0.1] px-3 py-2 text-left transition-all"
             >
-              <div className="w-7 h-7 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/80 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0 mt-0.5">
-                <Info
-                  className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]"
-                  strokeWidth={2.2}
-                  aria-hidden="true"
-                />
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-[11.5px] font-bold text-slate-800 dark:text-[#F1F5F9] leading-snug">
-                  {CHAT_GENERAL_INFO_CARD_TITLE}
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/80 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
+                  <ShieldCheck
+                    className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                </div>
+                <p
+                  data-testid="chat-safety-banner-tip"
+                  className="flex-1 min-w-0 text-[11px] font-medium text-slate-700 dark:text-[#E2E8F0] leading-snug"
+                >
+                  {rotatingSafetyTip}
                 </p>
-                <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
-                  {CHAT_PINNED_SYSTEM_SAFETY_NOTICE}
-                </p>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="chat-safety-banner-detail-toggle"
+                    aria-expanded={safetyBannerExpanded}
+                    onClick={() => setSafetyBannerExpanded((prev) => !prev)}
+                    className="h-7 px-2 rounded-lg text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF] hover:bg-cyan-50 dark:hover:bg-[#00E5FF]/12 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {safetyBannerExpanded ? 'Kapat' : 'Detay'}
+                  </button>
+                  {onReportUser && (
+                    <button
+                      type="button"
+                      data-testid="chat-safety-banner-report-btn"
+                      onClick={handleOpenReportModal}
+                      className="h-7 px-2 rounded-lg text-[11px] font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/12 transition-colors inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Flag className="w-3 h-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                      <span>Bildir</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {safetyBannerExpanded && (
+                <div
+                  data-testid="chat-safety-banner-details"
+                  className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-white/[0.08] space-y-2 animate-toast-enter"
+                >
+                  <ul className="space-y-1.5 text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                    {CHAT_SAFETY_DETAIL_BULLETS.map((bullet) => {
+                      const colonIdx = bullet.indexOf(':');
+                      const prefix = colonIdx > 0 ? bullet.slice(0, colonIdx + 1) : '';
+                      const rest = colonIdx > 0 ? bullet.slice(colonIdx + 1).trim() : bullet;
+                      return (
+                        <li key={bullet} className="flex items-start gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="text-cyan-600 dark:text-[#00E5FF] font-bold mt-[1px]"
+                          >
+                            •
+                          </span>
+                          <span>
+                            {prefix ? (
+                              <>
+                                <strong className="font-semibold text-slate-800 dark:text-[#F1F5F9]">
+                                  {prefix}
+                                </strong>{' '}
+                                {rest}
+                              </>
+                            ) : (
+                              rest
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">
+                      Şüpheli bir durum mu var?
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {onReportUser && (
+                        <button
+                          type="button"
+                          data-testid="chat-safety-banner-expanded-report-btn"
+                          onClick={handleOpenReportModal}
+                          className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Flag className="w-3 h-3 shrink-0" strokeWidth={2.3} aria-hidden="true" />
+                          <span>Bildir</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="chat-safety-banner-close-btn"
+                        onClick={() => setSafetyBannerExpanded(false)}
+                        className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.08] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer"
+                      >
+                        Kapat
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Early-Chat Venue Trap Anomaly Banner */}
@@ -2733,61 +2952,49 @@ export function ChatScreen({
               : 'pb-[max(10px,env(safe-area-inset-bottom))]'
           }`}
         >
-          {isChatEnded ? (
+          {readOnlyBanner ? (
             <div
               role="status"
-              data-testid="chat-ended-locked-banner"
-              className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-4 py-3 flex items-center justify-between gap-3"
+              data-testid="chat-readonly-status-banner"
+              data-readonly-reason={readOnlyBanner.reason}
+              className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Lock
-                  className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0"
-                  strokeWidth={2.1}
-                  aria-hidden="true"
-                />
-                <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0] truncate">
-                  {endedBannerText}
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                {readOnlyBanner.reason === 'blocked_by_other' ||
+                readOnlyBanner.reason === 'blocked_by_me' ? (
+                  <Ban
+                    className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0 mt-0.5 sm:mt-0"
+                    strokeWidth={2.1}
+                    aria-hidden="true"
+                  />
+                ) : readOnlyBanner.reason === 'expired' ? (
+                  <Clock
+                    className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0 mt-0.5 sm:mt-0"
+                    strokeWidth={2.1}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Lock
+                    className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0 mt-0.5 sm:mt-0"
+                    strokeWidth={2.1}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0] leading-snug">
+                  {readOnlyBanner.message}
                 </span>
               </div>
-              <button
-                type="button"
-                data-testid="chat-ended-back-btn"
-                onClick={() => {
-                  onStopTyping?.(activeMatch.id);
-                  onSelectMatch(null);
-                }}
-                className="min-h-[36px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white/12 dark:hover:bg-white/18 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              >
-                Sohbetlere Dön
-              </button>
-            </div>
-          ) : isChatExpired ? (
-            <div
-              role="status"
-              data-testid="chat-expired-locked-banner"
-              className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-4 py-3 flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Lock
-                  className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0"
-                  strokeWidth={2.1}
-                  aria-hidden="true"
-                />
-                <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
-                  Bu sohbet sona erdi.
-                </span>
-              </div>
-              <button
-                type="button"
-                data-testid="chat-ended-back-btn"
-                onClick={() => {
-                  onStopTyping?.(activeMatch.id);
-                  onSelectMatch(null);
-                }}
-                className="min-h-[36px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white/12 dark:hover:bg-white/18 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              >
-                Sohbetlere Dön
-              </button>
+              {onDeleteChat && (
+                <button
+                  type="button"
+                  data-testid="chat-readonly-delete-btn"
+                  onClick={handleOpenDeleteChatFromActiveMenu}
+                  className="min-h-[36px] px-3.5 rounded-xl bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-600 dark:bg-white/[0.08] dark:hover:bg-[#EF4444]/18 dark:text-[#E2E8F0] dark:hover:text-[#F87171] border border-slate-200 dark:border-white/10 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
+                  <span>Sohbeti Sil</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -3393,13 +3600,13 @@ export function ChatScreen({
           </div>
         )}
 
-        {/* Clear Chat Confirmation Modal (accessible from active chat 3-dot menu) */}
-        {listDeleteTarget && (
+        {/* Clear Messages Confirmation Modal (per-user clear via clear_match_for_user) */}
+        {clearChatTarget && (
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="chat-active-clear-title"
-            data-testid="chat-list-delete-modal"
+            data-testid="chat-clear-messages-modal"
             className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
           >
             <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
@@ -3408,13 +3615,18 @@ export function ChatScreen({
                   id="chat-active-clear-title"
                   className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]"
                 >
-                  Sohbeti Sil
+                  Mesajları Temizle
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setListDeleteTarget(null)}
+                  disabled={submittingClearChat}
+                  onClick={() => {
+                    if (submittingClearChat) return;
+                    setClearChatError(null);
+                    setClearChatTarget(null);
+                  }}
                   aria-label="Kapat"
-                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3422,15 +3634,103 @@ export function ChatScreen({
               <div className="p-4 space-y-4">
                 <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
                   <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile olan
-                  sohbet geçmişin yalnızca senin ekranından temizlenecek. Karşı tarafın mesajları silinmez
-                  ve her iki taraf da yeni mesaj göndermeye devam edebilir.
+                  mesaj geçmişin yalnızca senin ekranından temizlenecek. Karşı tarafın mesajları silinmez
+                  ve sohbet listende kalmaya devam eder.
                 </p>
+                {clearChatError && (
+                  <p
+                    role="alert"
+                    data-testid="chat-clear-error-message"
+                    className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+                  >
+                    {clearChatError}
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submittingClearChat}
+                    onClick={() => {
+                      if (submittingClearChat) return;
+                      setClearChatError(null);
+                      setClearChatTarget(null);
+                    }}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer disabled:opacity-50"
+                  >
+                    İptal
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="chat-clear-messages-confirm-btn"
+                    disabled={submittingClearChat}
+                    onClick={() => void handleConfirmClearChat()}
+                    className="min-h-[44px] rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-white/15 dark:hover:bg-white/22 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                  >
+                    {submittingClearChat ? 'Temizleniyor...' : 'Temizle'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete Chat Confirmation Modal (removes ONLY from caller's inbox via delete_match_for_user) */}
+        {listDeleteTarget && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-active-delete-title"
+            data-testid="chat-list-delete-modal"
+            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          >
+            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+              <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <h2
+                  id="chat-active-delete-title"
+                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]"
+                >
+                  Sohbeti Sil
+                </h2>
+                <button
+                  type="button"
+                  disabled={submittingListDelete}
+                  onClick={() => {
+                    if (submittingListDelete) return;
+                    setListDeleteError(null);
+                    setListDeleteTarget(null);
+                  }}
+                  aria-label="Kapat"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-4">
+                <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile olan
+                  sohbet yalnızca senin sohbet listenden silinecek. Karşı tarafın sohbet listesi
+                  etkilenmez.
+                </p>
+                {listDeleteError && (
+                  <p
+                    role="alert"
+                    data-testid="chat-delete-error-message"
+                    className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+                  >
+                    {listDeleteError}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     data-testid="chat-list-delete-cancel-btn"
-                    onClick={() => setListDeleteTarget(null)}
-                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
+                    disabled={submittingListDelete}
+                    onClick={() => {
+                      if (submittingListDelete) return;
+                      setListDeleteError(null);
+                      setListDeleteTarget(null);
+                    }}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer disabled:opacity-50"
                   >
                     İptal
                   </button>
@@ -3442,6 +3742,119 @@ export function ChatScreen({
                     className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
                   >
                     {submittingListDelete ? 'Siliniyor...' : 'Sohbeti Sil'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Report User Modal (wired to Shield Banner "Bildir" and 3-Dot Menu) */}
+        {reportModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-report-modal-title"
+            data-testid="chat-report-modal"
+            className="absolute inset-0 z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          >
+            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+              <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-500/16 border border-rose-200 dark:border-rose-500/35 flex items-center justify-center shrink-0">
+                    <Flag className="w-4 h-4 text-rose-600 dark:text-rose-300" strokeWidth={2.1} />
+                  </div>
+                  <h2
+                    id="chat-report-modal-title"
+                    className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
+                  >
+                    Kullanıcıyı Bildir
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingReport}
+                  onClick={() => {
+                    if (submittingReport) return;
+                    setReportError(null);
+                    setReportModalOpen(false);
+                  }}
+                  aria-label="Kapat"
+                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/12 text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" strokeWidth={2.2} />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3.5">
+                <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> hakkında
+                  bildirim sebebini seç. Ekibimiz inceleyecektir.
+                </p>
+
+                <div className="space-y-1.5">
+                  {CHAT_REPORT_REASONS.map((option) => {
+                    const selected = reportReason === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        data-testid={`chat-report-reason-${option.id}`}
+                        onClick={() => setReportReason(option.id)}
+                        className={`w-full min-h-[40px] px-3 rounded-xl border text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-500/14 dark:border-rose-400/45 dark:text-rose-100'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 dark:bg-white/[0.04] dark:border-white/10 dark:text-[#CBD5E1] dark:hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <span>{option.label}</span>
+                        {selected && (
+                          <Check className="w-3.5 h-3.5 text-rose-600 dark:text-rose-300 shrink-0" strokeWidth={2.5} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <textarea
+                  rows={2}
+                  maxLength={280}
+                  value={reportNote}
+                  onChange={(e) => setReportNote(e.target.value.slice(0, 280))}
+                  placeholder="İstersen kısa bir açıklama ekle (isteğe bağlı)..."
+                  className="w-full rounded-xl bg-slate-50 dark:bg-[#11162B] border border-slate-200 dark:border-white/12 px-3 py-2 text-xs text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/60 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
+                />
+
+                {reportError && (
+                  <p
+                    role="alert"
+                    className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+                  >
+                    {reportError}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={submittingReport}
+                    onClick={() => {
+                      if (submittingReport) return;
+                      setReportError(null);
+                      setReportModalOpen(false);
+                    }}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/10 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    İptal
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="chat-report-confirm-btn"
+                    disabled={submittingReport}
+                    onClick={() => void handleConfirmReport()}
+                    className="min-h-[44px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {submittingReport ? 'Gönderiliyor...' : 'Bildir'}
                   </button>
                 </div>
               </div>
@@ -3484,8 +3897,8 @@ export function ChatScreen({
               <div className="p-4 space-y-4">
                 <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
                   <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> adlı
-                  kullanıcıyı engellediğinde bu sohbet hemen sonlandırılır ve gelecekte bu kişiyle
-                  tekrar eşleşemez veya mesajlaşamazsın.
+                  kullanıcıyı engellediğinde artık mesaj gönderemez ve tekrar eşleşemezsin. Eski
+                  mesajları okuyabilir veya sohbeti listenden silebilirsin.
                 </p>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -3677,14 +4090,7 @@ export function ChatScreen({
               const peer = profileById.get(match.profileId);
               const peerDisplayName = resolveMatchPeerDisplayName(match.displayName, peer);
               const suspended = peer?.status === 'suspended';
-              const endedLabel = isMatchChatEnded(match)
-                ? formatMatchEndedBannerText({
-                    endedBy: match.endedBy,
-                    currentUserId,
-                    currentUserDisplayName,
-                    peerDisplayName,
-                  })
-                : null;
+              const statusMeta = resolveChatInboxStatusMeta(match, listNow);
               const partnerOnline = isPartnerOnline({
                 partnerId: match.profileId,
                 onlineUserIds,
@@ -3701,7 +4107,7 @@ export function ChatScreen({
                     unreadCount={unreadCount}
                     nowMs={listNow}
                     suspended={suspended}
-                    endedLabel={endedLabel}
+                    statusMeta={statusMeta}
                     clearedForMe={myClearedAt !== null}
                     partnerOnline={partnerOnline}
                     lastMsg={lastMsg}
@@ -3726,7 +4132,7 @@ export function ChatScreen({
         )}
       </PullToRefresh>
 
-      {/* Delete Chat From List Confirmation Modal (per-user clear only — never locks chat) */}
+      {/* Delete Chat From List Confirmation Modal (removes ONLY from caller's inbox via delete_match_for_user) */}
       {listDeleteTarget && (
         <div
           role="dialog"
@@ -3745,9 +4151,14 @@ export function ChatScreen({
               </h2>
               <button
                 type="button"
-                onClick={() => setListDeleteTarget(null)}
+                disabled={submittingListDelete}
+                onClick={() => {
+                  if (submittingListDelete) return;
+                  setListDeleteError(null);
+                  setListDeleteTarget(null);
+                }}
                 aria-label="Kapat"
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3760,15 +4171,29 @@ export function ChatScreen({
                     profiles.find((p) => p.id === listDeleteTarget.profileId)
                   )}
                 </strong>{' '}
-                ile olan sohbet geçmişin yalnızca senin ekranından temizlenecek. Karşı tarafın mesajları
-                silinmez ve her iki taraf da yeni mesaj göndermeye devam edebilir.
+                ile olan sohbet yalnızca senin sohbet listenden silinecek. Karşı tarafın sohbet
+                listesi etkilenmez.
               </p>
+              {listDeleteError && (
+                <p
+                  role="alert"
+                  data-testid="chat-list-delete-error-message"
+                  className="rounded-xl bg-rose-50 dark:bg-rose-500/12 border border-rose-200 dark:border-rose-500/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 leading-snug"
+                >
+                  {listDeleteError}
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   data-testid="chat-list-delete-cancel-btn"
-                  onClick={() => setListDeleteTarget(null)}
-                  className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
+                  disabled={submittingListDelete}
+                  onClick={() => {
+                    if (submittingListDelete) return;
+                    setListDeleteError(null);
+                    setListDeleteTarget(null);
+                  }}
+                  className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer disabled:opacity-50"
                 >
                   İptal
                 </button>

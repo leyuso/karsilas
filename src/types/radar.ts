@@ -303,6 +303,18 @@ export interface MatchThread {
   extensionRequestedBy?: string | null;
   /** True when the signed-in user is user_a on the matches row */
   isCurrentUserA?: boolean;
+  /** Participant UUID for user_a on public.matches */
+  userAId?: string | null;
+  /** Participant UUID for user_b on public.matches */
+  userBId?: string | null;
+  /** UUID of the participant who permanently ended the chat via end_match_chat */
+  endedBy?: string | null;
+  /** Epoch ms timestamp when the chat was permanently ended via end_match_chat */
+  endedAt?: number | null;
+  /** Epoch ms timestamp when user_a cleared their own chat history via clear_match_for_user */
+  clearedByAAt?: number | null;
+  /** Epoch ms timestamp when user_b cleared their own chat history via clear_match_for_user */
+  clearedByBAt?: number | null;
   chatThemeA?: ChatThemeKey;
   chatThemeB?: ChatThemeKey;
   /** Caller's own active chat theme (strictly independent from partner's theme) */

@@ -1,5 +1,6 @@
 import type { ChatMessage } from '../types/radar';
 import { mergeMatchTimerFields } from '../utils/acceptMeetupFlow';
+import { mergeMatchLifecycleFields } from '../utils/matchChatLifecycle';
 
 export const GLOBAL_PRESENCE_CHANNEL_NAME = 'kar-presence-global';
 export const ONLINE_RECENCY_WINDOW_MS = 60_000;
@@ -251,6 +252,12 @@ export function mergeMatchesPreservingMessages<
     expiresAt?: number | null;
     extendedOnce?: boolean;
     extensionRequestedBy?: string | null;
+    userAId?: string | null;
+    userBId?: string | null;
+    endedBy?: string | null;
+    endedAt?: number | null;
+    clearedByAAt?: number | null;
+    clearedByBAt?: number | null;
   }
 >(prevMatches: readonly T[], freshMatches: readonly T[]): T[] {
   const prevById = new Map(prevMatches.map((m) => [m.id, m]));
@@ -281,9 +288,31 @@ export function mergeMatchesPreservingMessages<
       timerPatch.extensionRequestedBy = mergedTimer.extensionRequestedBy;
     }
 
+    const mergedLifecycle = mergeMatchLifecycleFields(prev, fresh);
+    const lifecyclePatch: Partial<T> = {};
+    if ('userAId' in prev || 'userAId' in fresh) {
+      lifecyclePatch.userAId = mergedLifecycle.userAId;
+    }
+    if ('userBId' in prev || 'userBId' in fresh) {
+      lifecyclePatch.userBId = mergedLifecycle.userBId;
+    }
+    if ('endedBy' in prev || 'endedBy' in fresh) {
+      lifecyclePatch.endedBy = mergedLifecycle.endedBy;
+    }
+    if ('endedAt' in prev || 'endedAt' in fresh) {
+      lifecyclePatch.endedAt = mergedLifecycle.endedAt;
+    }
+    if ('clearedByAAt' in prev || 'clearedByAAt' in fresh) {
+      lifecyclePatch.clearedByAAt = mergedLifecycle.clearedByAAt;
+    }
+    if ('clearedByBAt' in prev || 'clearedByBAt' in fresh) {
+      lifecyclePatch.clearedByBAt = mergedLifecycle.clearedByBAt;
+    }
+
     return {
       ...fresh,
       ...timerPatch,
+      ...lifecyclePatch,
       messages: mergeChatMessages(prev.messages, fresh.messages),
     };
   });
@@ -421,6 +450,12 @@ type ComparableMatchRow = {
   expiresAt?: number | null;
   extendedOnce?: boolean;
   extensionRequestedBy?: string | null;
+  userAId?: string | null;
+  userBId?: string | null;
+  endedBy?: string | null;
+  endedAt?: number | null;
+  clearedByAAt?: number | null;
+  clearedByBAt?: number | null;
   chatTheme?: string;
   displayName?: string;
   avatarSrc?: string;
@@ -439,6 +474,12 @@ function areMatchRowsEquivalent<T extends ComparableMatchRow>(a: T, b: T): boole
     (a.expiresAt ?? null) === (b.expiresAt ?? null) &&
     Boolean(a.extendedOnce) === Boolean(b.extendedOnce) &&
     (a.extensionRequestedBy ?? null) === (b.extensionRequestedBy ?? null) &&
+    (a.userAId ?? null) === (b.userAId ?? null) &&
+    (a.userBId ?? null) === (b.userBId ?? null) &&
+    (a.endedBy ?? null) === (b.endedBy ?? null) &&
+    (a.endedAt ?? null) === (b.endedAt ?? null) &&
+    (a.clearedByAAt ?? null) === (b.clearedByAAt ?? null) &&
+    (a.clearedByBAt ?? null) === (b.clearedByBAt ?? null) &&
     (a.chatTheme ?? 'default') === (b.chatTheme ?? 'default') &&
     (a.displayName ?? '') === (b.displayName ?? '') &&
     (a.avatarSrc ?? '') === (b.avatarSrc ?? '') &&

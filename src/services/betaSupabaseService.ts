@@ -2120,6 +2120,10 @@ export async function fetchActiveMatchesFromSupabase(
       chat_theme_b?: string | null;
       deleted_by_a_at?: string | null;
       deleted_by_b_at?: string | null;
+      cleared_by_a_at?: string | null;
+      cleared_by_b_at?: string | null;
+      ended_by?: string | null;
+      ended_at?: string | null;
     };
 
     let matchRows: RawMatchRow[] | null = null;
@@ -2145,6 +2149,10 @@ export async function fetchActiveMatchesFromSupabase(
             'chat_theme_b',
             'deleted_by_a_at',
             'deleted_by_b_at',
+            'cleared_by_a_at',
+            'cleared_by_b_at',
+            'ended_by',
+            'ended_at',
             'chat_theme',
           ],
           (cols) =>
@@ -2174,6 +2182,53 @@ export async function fetchActiveMatchesFromSupabase(
     const peerMap = await fetchPublicProfilesRpc(peerIds);
 
     const matchIds = myMatches.map(resolveRowMatchId).filter(Boolean);
+
+    // If `get_my_active_matches` omits `ended_by`/`ended_at`/`cleared_by_*_at` or participant IDs,
+    // hydrate them directly from `public.matches` so ended locks and per-user clears always sync.
+    const needsLifecycleHydration =
+      matchIds.length > 0 &&
+      myMatches.some(
+        (row) =>
+          !('ended_at' in row) ||
+          !('cleared_by_a_at' in row) ||
+          !('cleared_by_b_at' in row) ||
+          (!row.user_a && !row.user_b)
+      );
+    const lifecycleByMatchId = new Map<
+      string,
+      {
+        user_a?: string | null;
+        user_b?: string | null;
+        ended_by?: string | null;
+        ended_at?: string | null;
+        cleared_by_a_at?: string | null;
+        cleared_by_b_at?: string | null;
+      }
+    >();
+    if (needsLifecycleHydration) {
+      type LifecycleRow = {
+        id?: string;
+        user_a?: string | null;
+        user_b?: string | null;
+        ended_by?: string | null;
+        ended_at?: string | null;
+        cleared_by_a_at?: string | null;
+        cleared_by_b_at?: string | null;
+      };
+      const { rows: lifecycleRows } = await selectRowsWithMissingColumnFallback<LifecycleRow>(
+        'matches',
+        ['id', 'user_a', 'user_b', 'ended_by', 'ended_at', 'cleared_by_a_at', 'cleared_by_b_at'],
+        (cols) => supabase.from('matches').select(cols).in('id', matchIds)
+      );
+      if (Array.isArray(lifecycleRows)) {
+        for (const lr of lifecycleRows) {
+          if (lr?.id) {
+            lifecycleByMatchId.set(String(lr.id), lr);
+          }
+        }
+      }
+    }
+
     const messagesByMatch = new Map<string, ChatMessage[]>();
 
     if (matchIds.length > 0) {
@@ -2247,7 +2302,10 @@ export async function fetchActiveMatchesFromSupabase(
 
     return myMatches.map((row) => {
       const matchId = resolveRowMatchId(row);
-      const isUserA = row.user_a ? row.user_a === supabaseUserId : true;
+      const hydrated = lifecycleByMatchId.get(matchId);
+      const resolvedUserA = row.user_a ?? hydrated?.user_a ?? null;
+      const resolvedUserB = row.user_b ?? hydrated?.user_b ?? null;
+      const isUserA = resolvedUserA ? resolvedUserA === supabaseUserId : true;
       const peerId = resolveRowPeerId(row);
       const peer = peerMap.get(peerId);
       const peerGender = normalizeGender(peer?.gender);
@@ -2255,9 +2313,17 @@ export async function fetchActiveMatchesFromSupabase(
       const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
       // Preserve `expires_at === null` explicitly as `null` (reopened/waiting match is ACTIVE)
       const parsedExpires = parseNullableTimestampMs(row.expires_at);
+      const parsedEndedAt = parseNullableTimestampMs(row.ended_at ?? hydrated?.ended_at);
+      const resolvedEndedByRaw = row.ended_by ?? hydrated?.ended_by ?? null;
+      const parsedClearedByA = parseNullableTimestampMs(
+        row.cleared_by_a_at ?? hydrated?.cleared_by_a_at
+      );
+      const parsedClearedByB = parseNullableTimestampMs(
+        row.cleared_by_b_at ?? hydrated?.cleared_by_b_at
+      );
       const matchMessages = messagesByMatch.get(matchId) ?? [];
       const myThemeRaw =
-        row.user_a || row.user_b
+        resolvedUserA || resolvedUserB
           ? isUserA
             ? (row.chat_theme_a ?? row.chat_theme)
             : (row.chat_theme_b ?? row.chat_theme)
@@ -2289,6 +2355,12 @@ export async function fetchActiveMatchesFromSupabase(
         extendedOnce: Boolean(row.extended_once),
         extensionRequestedBy: row.extension_requested_by ? String(row.extension_requested_by) : null,
         isCurrentUserA: isUserA,
+        userAId: resolvedUserA ? String(resolvedUserA) : null,
+        userBId: resolvedUserB ? String(resolvedUserB) : null,
+        endedBy: resolvedEndedByRaw ? String(resolvedEndedByRaw) : null,
+        endedAt: parsedEndedAt ?? null,
+        clearedByAAt: parsedClearedByA ?? null,
+        clearedByBAt: parsedClearedByB ?? null,
         chatThemeA: normalizeChatThemeKey(row.chat_theme_a),
         chatThemeB: normalizeChatThemeKey(row.chat_theme_b),
         chatTheme: resolvedTheme,
@@ -2308,6 +2380,12 @@ export async function fetchActiveMatchesFromSupabase(
 export interface SingleMatchStatusSnapshot {
   found: boolean;
   deletedByMe?: boolean;
+  userAId?: string | null;
+  userBId?: string | null;
+  endedBy?: string | null;
+  endedAt?: number | null;
+  clearedByAAt?: number | null;
+  clearedByBAt?: number | null;
   status?: string;
   timerStartedAt?: number | null;
   expiresAt?: number | null;
@@ -2342,6 +2420,10 @@ export async function fetchSingleMatchStatusFromSupabase(
       extension_requested_by?: string | null;
       deleted_by_a_at?: string | null;
       deleted_by_b_at?: string | null;
+      cleared_by_a_at?: string | null;
+      cleared_by_b_at?: string | null;
+      ended_by?: string | null;
+      ended_at?: string | null;
       chat_theme_a?: string | null;
       chat_theme_b?: string | null;
     };
@@ -2359,6 +2441,10 @@ export async function fetchSingleMatchStatusFromSupabase(
         'extension_requested_by',
         'deleted_by_a_at',
         'deleted_by_b_at',
+        'cleared_by_a_at',
+        'cleared_by_b_at',
+        'ended_by',
+        'ended_at',
         'chat_theme_a',
         'chat_theme_b',
       ],
@@ -2377,11 +2463,20 @@ export async function fetchSingleMatchStatusFromSupabase(
       (isUserA && Boolean(row.deleted_by_a_at)) || (isUserB && Boolean(row.deleted_by_b_at));
     const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
     const parsedExpires = parseNullableTimestampMs(row.expires_at);
+    const parsedEndedAt = parseNullableTimestampMs(row.ended_at);
+    const parsedClearedByA = parseNullableTimestampMs(row.cleared_by_a_at);
+    const parsedClearedByB = parseNullableTimestampMs(row.cleared_by_b_at);
     const myThemeRaw = isUserA ? row.chat_theme_a : isUserB ? row.chat_theme_b : undefined;
 
     return {
       found: true,
       deletedByMe,
+      userAId: row.user_a ? String(row.user_a) : null,
+      userBId: row.user_b ? String(row.user_b) : null,
+      endedBy: row.ended_by ? String(row.ended_by) : null,
+      endedAt: parsedEndedAt ?? null,
+      clearedByAAt: parsedClearedByA ?? null,
+      clearedByBAt: parsedClearedByB ?? null,
       status: row.status ? String(row.status) : 'active',
       timerStartedAt: parsedTimerStart,
       expiresAt: parsedExpires,
@@ -2492,29 +2587,111 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
   }
 }
 
-export async function deleteMyChatRpc(matchId: string): Promise<{ ok: boolean; error?: string }> {
+export interface EndMatchChatRpcResult {
+  ok: boolean;
+  endedBy?: string | null;
+  endedAt?: number | null;
+  error?: string;
+}
+
+/**
+ * Permanently locks a match chat for both participants via `end_match_chat({ p_match_id })`.
+ * Atomically sets `ended_by` and `ended_at` without touching the expiry timer status.
+ */
+export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcResult> {
   if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
   try {
-    const { error } = await supabase.rpc('delete_my_chat', {
+    const { data, error } = await supabase.rpc('end_match_chat', {
       p_match_id: matchId,
     });
     if (error) {
       return {
         ok: false,
-        error: extractTurkishRpcError(error, 'Sohbet silinemedi. Lütfen tekrar dene.'),
+        error: extractTurkishRpcError(error, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
       };
     }
-    return { ok: true };
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { ended_by?: string | null; ended_at?: string | null }
+      | null
+      | undefined;
+
+    const parsedEndedAt = parseNullableTimestampMs(row?.ended_at);
+    return {
+      ok: true,
+      endedBy: row?.ended_by ? String(row.ended_by) : undefined,
+      endedAt: parsedEndedAt ?? undefined,
+    };
   } catch (err) {
     return {
       ok: false,
-      error: extractTurkishRpcError(err, 'Sohbet silinemedi. Lütfen tekrar dene.'),
+      error: extractTurkishRpcError(err, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
     };
   }
 }
 
-export async function endMatchChatInSupabase(matchId: string): Promise<{ ok: boolean; error?: string }> {
-  return deleteMyChatRpc(matchId);
+export interface ClearMatchForUserRpcResult {
+  ok: boolean;
+  clearedAt?: number | null;
+  error?: string;
+}
+
+/**
+ * Clears chat history only for the calling user via `clear_match_for_user({ p_match_id })`.
+ * Sets `cleared_by_a_at` or `cleared_by_b_at` to `now()` without locking the chat or affecting
+ * the other participant.
+ */
+export async function clearMatchForUserRpc(
+  matchId: string
+): Promise<ClearMatchForUserRpcResult> {
+  if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
+  try {
+    const { data, error } = await supabase.rpc('clear_match_for_user', {
+      p_match_id: matchId,
+    });
+    if (error) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | {
+          cleared_at?: string | null;
+          cleared_by_a_at?: string | null;
+          cleared_by_b_at?: string | null;
+        }
+      | string
+      | null
+      | undefined;
+
+    const rawTimestamp =
+      typeof row === 'string'
+        ? row
+        : (row?.cleared_at ?? row?.cleared_by_a_at ?? row?.cleared_by_b_at ?? null);
+    const parsedClearedAt = parseNullableTimestampMs(rawTimestamp);
+
+    return {
+      ok: true,
+      clearedAt: parsedClearedAt ?? undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
+    };
+  }
+}
+
+export async function deleteMyChatRpc(matchId: string): Promise<{ ok: boolean; error?: string }> {
+  return clearMatchForUserRpc(matchId);
+}
+
+export async function endMatchChatInSupabase(
+  matchId: string
+): Promise<EndMatchChatRpcResult> {
+  return endMatchChatRpc(matchId);
 }
 
 export function normalizeChatThemeKey(raw?: string | null): 'default' | 'midnight' | 'ocean' | 'sunset' | 'forest' | 'rose' {

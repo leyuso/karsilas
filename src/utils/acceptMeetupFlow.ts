@@ -280,6 +280,10 @@ export interface RawActiveMatchCandidate {
   expires_at?: string | null;
   deleted_by_a_at?: string | null;
   deleted_by_b_at?: string | null;
+  cleared_by_a_at?: string | null;
+  cleared_by_b_at?: string | null;
+  ended_by?: string | null;
+  ended_at?: string | null;
 }
 
 /**
@@ -287,6 +291,8 @@ export interface RawActiveMatchCandidate {
  * is active for `currentUserId`.
  * Explicitly treats `expires_at === null` (reopened/new match waiting for both users)
  * and `timer_started_at === null` as ACTIVE, never expired.
+ * Per-user `cleared_by_*_at` NEVER hides a match, and `ended_at` keeps the thread readable
+ * until normal expiry or deletion.
  */
 export function isMatchRowActive(
   row: RawActiveMatchCandidate,

@@ -1,4 +1,8 @@
 import type { ChatMessage, MatchThread } from '../types/radar';
+import {
+  filterVisibleMessagesForUser,
+  resolveMyClearedAtMs,
+} from '../utils/matchChatLifecycle';
 import { LAST_FIVE_MINUTES_MS } from './chatSafetyService';
 
 export const MESSAGE_GROUP_WINDOW_MS = 2 * 60 * 1000;
@@ -174,18 +178,32 @@ export const CHAT_NEAR_BOTTOM_THRESHOLD_PX = 84;
  * accurate across initial loads, refreshes, and realtime arrivals without extra queries.
  */
 export function resolveChatListUnreadCount(
-  match: Pick<MatchThread, 'unreadCount' | 'messages'>,
+  match: Pick<
+    MatchThread,
+    'unreadCount' | 'messages' | 'userAId' | 'userBId' | 'isCurrentUserA' | 'clearedByAAt' | 'clearedByBAt'
+  >,
   currentUserId: string
 ): number {
+  const myClearedAt = resolveMyClearedAtMs(match, currentUserId);
+  const visibleMessages = filterVisibleMessagesForUser(match.messages, myClearedAt);
+
+  if (myClearedAt !== null && visibleMessages.length === 0) {
+    return 0;
+  }
+
   const explicit = Number.isFinite(match.unreadCount)
     ? Math.max(0, Math.floor(match.unreadCount))
     : 0;
-  const derivedFromMessages = match.messages.reduce((count, msg) => {
+  const derivedFromMessages = visibleMessages.reduce((count, msg) => {
     if (msg.senderId === currentUserId) return count;
     if (msg.isDeleted) return count;
     if (msg.isRead || Boolean(msg.readAt)) return count;
     return count + 1;
   }, 0);
+
+  if (myClearedAt !== null) {
+    return derivedFromMessages;
+  }
   return Math.max(explicit, derivedFromMessages);
 }
 

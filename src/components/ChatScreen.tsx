@@ -23,6 +23,7 @@ import {
   Copy,
   ExternalLink,
   Flag,
+  Info,
   Loader2,
   Lock,
   LogOut,
@@ -53,7 +54,6 @@ import { SCAM_SAFETY_WARNING_TEXT } from '../services/trustSafetyService';
 import { checkProfanityOrAbuse } from '../services/complianceService';
 import {
   CHAT_LAST_5_MIN_WARNING_TEXT,
-  CHAT_REPORT_REASONS,
   CHAT_SAFETY_REMINDERS,
   type ChatReportReasonId,
   type SafetyReminderIconKey,
@@ -106,11 +106,19 @@ import {
   type LinkRiskAssessment,
 } from '../utils/contentSafety';
 import {
+  CHAT_GENERAL_INFO_CARD_TITLE,
   CHAT_PINNED_SYSTEM_SAFETY_NOTICE,
   computeReceiverSafetyWarnings,
   evaluateOutgoingChatSafety,
   type ChatSafetyWarning,
 } from '../utils/chatSafetyGuard';
+import {
+  filterVisibleMessagesForUser,
+  formatMatchEndedBannerText,
+  getLatestVisibleMessage,
+  isMatchChatEnded,
+  resolveMyClearedAtMs,
+} from '../utils/matchChatLifecycle';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { DEFAULT_CHAT_DISABLED_MESSAGE } from '../utils/appConfig';
 import { PullToRefresh } from './PullToRefresh';
@@ -372,7 +380,6 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   onDismissSafetyWarning,
   onOpenActions,
   onReplyMessage,
-  onOpenReport,
   onJumpToMessage,
   onOpenLinkWarning,
 }: {
@@ -394,7 +401,6 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   onDismissSafetyWarning?: (messageId: string) => void;
   onOpenActions: (msg: ChatMessage) => void;
   onReplyMessage: (msg: ChatMessage) => void;
-  onOpenReport: () => void;
   onJumpToMessage: (messageId: string) => void;
   onOpenLinkWarning: (href: string) => void;
 }) {
@@ -672,7 +678,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
               aria-hidden="true"
             />
           )}
-          <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="flex-1 min-w-0">
             <p
               className={`text-[11.5px] font-semibold leading-snug ${
                 receiverSafetyWarning.severity === 'high'
@@ -682,19 +688,6 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             >
               {receiverSafetyWarning.receiverMessage}
             </p>
-            <button
-              type="button"
-              data-testid={`chat-receiver-safety-report-${msg.id}`}
-              onClick={onOpenReport}
-              className={`inline-flex items-center gap-1 text-[11px] font-bold underline underline-offset-2 cursor-pointer ${
-                receiverSafetyWarning.severity === 'high'
-                  ? 'text-red-700 hover:text-red-900 dark:text-[#FCA5A5] dark:hover:text-white'
-                  : 'text-amber-800 hover:text-amber-950 dark:text-[#FBBF24] dark:hover:text-white'
-              }`}
-            >
-              <Flag className="w-3 h-3 shrink-0" strokeWidth={2.3} aria-hidden="true" />
-              <span>Şikayet Et</span>
-            </button>
           </div>
           <button
             type="button"
@@ -722,17 +715,10 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
             className="w-4 h-4 text-amber-600 dark:text-[#F59E0B] shrink-0 mt-0.5"
             strokeWidth={2.2}
           />
-          <div className="flex-1 min-w-0 space-y-1">
+          <div className="flex-1 min-w-0">
             <p className="text-[11.5px] font-semibold text-amber-900 dark:text-[#FDE68A] leading-snug">
               {SCAM_SAFETY_WARNING_TEXT}
             </p>
-            <button
-              type="button"
-              onClick={onOpenReport}
-              className="text-[11px] font-bold text-amber-700 dark:text-[#F59E0B] underline underline-offset-2 cursor-pointer"
-            >
-              Şikayet Et / Engelle
-            </button>
           </div>
         </div>
       )}
@@ -746,6 +732,8 @@ interface SwipeableChatListItemProps {
   unreadCount: number;
   nowMs: number;
   suspended: boolean;
+  endedLabel?: string | null;
+  clearedForMe?: boolean;
   partnerOnline: boolean;
   lastMsg?: ChatMessage;
   onSelectMatch: (matchId: string) => void;
@@ -761,6 +749,8 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
   unreadCount,
   nowMs,
   suspended,
+  endedLabel,
+  clearedForMe,
   partnerOnline,
   lastMsg,
   onSelectMatch,
@@ -917,9 +907,13 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
               >
                 {suspended
                   ? 'Güvenlik incelemesi nedeniyle kilitli'
-                  : lastMsg
-                    ? formatChatListLastMessagePreview(lastMsg)
-                    : 'Karşılıklı onay ✨ İlk mesajı gönder.'}
+                  : endedLabel
+                    ? endedLabel
+                    : lastMsg
+                      ? formatChatListLastMessagePreview(lastMsg)
+                      : clearedForMe
+                        ? 'Sohbet temizlendi'
+                        : 'Karşılıklı onay ✨ İlk mesajı gönder.'}
               </p>
               {hasUnread && (
                 <span
@@ -933,13 +927,23 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
             </div>
           </div>
 
-          <CircularCountdownRing
-            timerStartedAt={match.timerStartedAt}
-            expiresAt={match.expiresAt}
-            nowMs={nowMs}
-            status={match.status}
-            testId={`chat-list-timer-${match.id}`}
-          />
+          {endedLabel ? (
+            <span
+              data-testid={`chat-list-ended-badge-${match.id}`}
+              className="h-7 px-2 rounded-full bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/12 text-[10.5px] font-semibold text-slate-500 dark:text-[#94A3B8] inline-flex items-center gap-1 shrink-0"
+            >
+              <Lock className="w-3 h-3" strokeWidth={2.2} aria-hidden="true" />
+              <span>Bitti</span>
+            </span>
+          ) : (
+            <CircularCountdownRing
+              timerStartedAt={match.timerStartedAt}
+              expiresAt={match.expiresAt}
+              nowMs={nowMs}
+              status={match.status}
+              testId={`chat-list-timer-${match.id}`}
+            />
+          )}
         </button>
 
         {/* Circular delete icon button with balanced hit target & preventDefault + stopPropagation */}
@@ -1003,7 +1007,8 @@ interface ChatScreenProps {
   ) => Promise<{ ok: boolean; error?: string }>;
   onRequestExtension: (matchId: string) => Promise<void> | void;
   onEndChat: (match: MatchThread) => Promise<void> | void;
-  onReportUser: (
+  onDeleteChat?: (match: MatchThread) => Promise<void> | void;
+  onReportUser?: (
     match: MatchThread,
     reasonId: ChatReportReasonId,
     note: string
@@ -1040,7 +1045,7 @@ export function ChatScreen({
   onSelectChatTheme,
   onRequestExtension,
   onEndChat,
-  onReportUser,
+  onDeleteChat,
   onBlockUser,
   onNotify,
   onGoToRadar,
@@ -1128,16 +1133,10 @@ export function ChatScreen({
     setListDeleteTarget(match);
   }, []);
 
-  // Active Chat Three-Dot Menu + End Chat / Report / Follow-Up Block / Block Modals
+  // Active Chat Three-Dot Menu + End Chat / Block Modals
   const [menuOpen, setMenuOpen] = useState(false);
   const [endChatModalOpen, setEndChatModalOpen] = useState(false);
   const [submittingEndChat, setSubmittingEndChat] = useState(false);
-  const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [selectedReportReason, setSelectedReportReason] =
-    useState<ChatReportReasonId>('harassment');
-  const [reportNote, setReportNote] = useState('');
-  const [submittingReport, setSubmittingReport] = useState(false);
-  const [postReportBlockPromptOpen, setPostReportBlockPromptOpen] = useState(false);
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [submittingBlock, setSubmittingBlock] = useState(false);
   const [requestingExtension, setRequestingExtension] = useState(false);
@@ -1187,10 +1186,21 @@ export function ChatScreen({
     [activeMatch, currentUserId, now]
   );
 
+  const isChatEnded = isMatchChatEnded(activeMatch);
   const isChatExpired = Boolean(
     activeMatch?.status === 'expired' || timerState?.phase === 'expired'
   );
-  const isChatLocked = isPeerSuspended || isChatExpired || !chatEnabled;
+  const isChatLocked = isPeerSuspended || isChatExpired || isChatEnded || !chatEnabled;
+
+  const activeClearedAtMs = useMemo(
+    () => resolveMyClearedAtMs(activeMatch, currentUserId),
+    [activeMatch, currentUserId]
+  );
+
+  const visibleMessages = useMemo(
+    () => (activeMatch ? filterVisibleMessagesForUser(activeMatch.messages, activeClearedAtMs) : []),
+    [activeMatch, activeClearedAtMs]
+  );
 
   const miniGames = useChatMiniGames({
     matchId: activeMatch?.id ?? null,
@@ -1200,9 +1210,9 @@ export function ChatScreen({
   });
 
   const latestPartnerMessageAt = useMemo(() => {
-    if (!activeMatch?.messages?.length) return null;
+    if (!visibleMessages.length) return null;
     let latest: number | null = null;
-    for (const msg of activeMatch.messages) {
+    for (const msg of visibleMessages) {
       if (msg.senderId !== currentUserId && !msg.isDeleted && Number.isFinite(msg.createdAt)) {
         if (latest === null || msg.createdAt > latest) {
           latest = msg.createdAt;
@@ -1210,7 +1220,7 @@ export function ChatScreen({
       }
     }
     return latest;
-  }, [activeMatch?.messages, currentUserId]);
+  }, [visibleMessages, currentUserId]);
 
   const handleSendMiniGameMessage = useCallback(
     async (text: string) => {
@@ -1227,8 +1237,8 @@ export function ChatScreen({
   }, []);
 
   const groupedMessages = useMemo(
-    () => (activeMatch ? groupChatMessages(activeMatch.messages) : []),
-    [activeMatch]
+    () => groupChatMessages(visibleMessages),
+    [visibleMessages]
   );
 
   const syncVisualViewport = useCallback(() => {
@@ -1369,9 +1379,9 @@ export function ChatScreen({
     setIsNearBottom(true);
   }, []);
 
-  const activeMessageCount = activeMatch?.messages.length ?? 0;
+  const activeMessageCount = visibleMessages.length;
   const activeLastMessageId =
-    activeMessageCount > 0 ? activeMatch!.messages[activeMessageCount - 1].id : null;
+    activeMessageCount > 0 ? visibleMessages[activeMessageCount - 1].id : null;
 
   // Scroll to the latest message immediately on thread open (including async message hydration),
   // while strictly preserving manual scroll-up afterward.
@@ -1506,8 +1516,6 @@ export function ChatScreen({
     setDeletingMessage(null);
     setHighlightedMessageId(null);
     setEndChatModalOpen(false);
-    setReportModalOpen(false);
-    setPostReportBlockPromptOpen(false);
     setBlockModalOpen(false);
     setIsNearBottom(true);
   }, [activeMatchId]);
@@ -1602,8 +1610,6 @@ export function ChatScreen({
       !actionMessage &&
       !deletingMessage &&
       !endChatModalOpen &&
-      !reportModalOpen &&
-      !postReportBlockPromptOpen &&
       !blockModalOpen &&
       !pendingLinkWarning &&
       !profileModalTarget &&
@@ -1660,13 +1666,6 @@ export function ChatScreen({
     setSafetyAcknowledged(true);
   };
 
-  const handleOpenReportModal = useCallback(() => {
-    setMenuOpen(false);
-    setSelectedReportReason('harassment');
-    setReportNote('');
-    setReportModalOpen(true);
-  }, []);
-
   const handleOpenBlockModal = () => {
     setMenuOpen(false);
     setBlockModalOpen(true);
@@ -1675,6 +1674,12 @@ export function ChatScreen({
   const handleOpenEndChatModal = () => {
     setMenuOpen(false);
     setEndChatModalOpen(true);
+  };
+
+  const handleOpenClearChatFromActiveMenu = () => {
+    if (!activeMatch) return;
+    setMenuOpen(false);
+    setListDeleteTarget(activeMatch);
   };
 
   const handleConfirmEndChat = async () => {
@@ -1688,29 +1693,12 @@ export function ChatScreen({
     }
   };
 
-  const handleSubmitReportForm = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeMatch || submittingReport) return;
-    setSubmittingReport(true);
-    try {
-      const ok = await onReportUser(activeMatch, selectedReportReason, reportNote);
-      setReportModalOpen(false);
-      setReportNote('');
-      if (ok !== false) {
-        setPostReportBlockPromptOpen(true);
-      }
-    } finally {
-      setSubmittingReport(false);
-    }
-  };
-
   const handleConfirmBlock = async () => {
     if (!activeMatch || submittingBlock) return;
     setSubmittingBlock(true);
     try {
       await onBlockUser(activeMatch);
       setBlockModalOpen(false);
-      setPostReportBlockPromptOpen(false);
     } finally {
       setSubmittingBlock(false);
     }
@@ -1760,15 +1748,15 @@ export function ChatScreen({
     if (!activeMatch || !draft.trim()) return null;
     return evaluateOutgoingChatSafety({
       text: draft,
-      history: activeMatch.messages,
+      history: visibleMessages,
       senderId: currentUserId,
     });
-  }, [activeMatch, draft, currentUserId]);
+  }, [activeMatch, visibleMessages, draft, currentUserId]);
 
   const receiverSafetyWarnings = useMemo(() => {
     if (!activeMatch) return {};
-    return computeReceiverSafetyWarnings(activeMatch.messages, currentUserId);
-  }, [activeMatch, currentUserId]);
+    return computeReceiverSafetyWarnings(visibleMessages, currentUserId);
+  }, [activeMatch, visibleMessages, currentUserId]);
 
   const submitCurrentMessage = async () => {
     if (!activeMatch || isChatLocked || sendingMessage) return;
@@ -1779,7 +1767,7 @@ export function ChatScreen({
     // 1. Unified anti-obfuscation hard blocks (T.C. Kimlik, IBAN, card numbers, external links)
     const guardResult = evaluateOutgoingChatSafety({
       text: trimmed,
-      history: activeMatch.messages,
+      history: visibleMessages,
       senderId: currentUserId,
       nowMs: Date.now(),
     });
@@ -1890,7 +1878,9 @@ export function ChatScreen({
     if (!listDeleteTarget || submittingListDelete) return;
     setSubmittingListDelete(true);
     try {
-      await onEndChat(listDeleteTarget);
+      if (onDeleteChat) {
+        await onDeleteChat(listDeleteTarget);
+      }
       setListDeleteTarget(null);
     } finally {
       setSubmittingListDelete(false);
@@ -1922,7 +1912,7 @@ export function ChatScreen({
     }
     const guardResult = evaluateOutgoingChatSafety({
       text: trimmed,
-      history: activeMatch.messages,
+      history: visibleMessages,
       senderId: currentUserId,
       nowMs: Date.now(),
       excludeMessageId: editingMessage.id,
@@ -2034,13 +2024,14 @@ export function ChatScreen({
   // ============================================================================
   if (activeMatch && timerState) {
     const isLastFiveMinutes =
-      timerState.phase === 'last_five_minutes' || timerState.phase === 'last_one_minute';
+      !isChatEnded &&
+      (timerState.phase === 'last_five_minutes' || timerState.phase === 'last_one_minute');
     const showFiveMinBanner =
       isLastFiveMinutes && !dismissedFiveMinBanners[activeMatch.id];
     const activeThemeKey: ChatThemeKey = activeMatch.chatTheme ?? 'default';
     const activeThemePreset = CHAT_THEME_PRESETS[activeThemeKey] ?? CHAT_THEME_PRESETS.default;
 
-    const pinnedMessages = activeMatch.messages.filter((m) => m.isPinned && !m.isDeleted);
+    const pinnedMessages = visibleMessages.filter((m) => m.isPinned && !m.isDeleted);
     const activePinnedMessage =
       pinnedMessages.length > 0 ? pinnedMessages[pinnedMessages.length - 1] : null;
 
@@ -2060,6 +2051,14 @@ export function ChatScreen({
       activeMatch.displayName,
       activePeerProfile
     );
+    const endedBannerText = isChatEnded
+      ? formatMatchEndedBannerText({
+          endedBy: activeMatch.endedBy,
+          currentUserId,
+          currentUserDisplayName,
+          peerDisplayName: activeDisplayName,
+        })
+      : null;
     const mobileFixedStyle = chatViewport.isMobileFixed
       ? chatViewport.heightPx !== null
         ? {
@@ -2075,7 +2074,7 @@ export function ChatScreen({
       : undefined;
 
     const messagesById = new Map<string, ChatMessage>();
-    for (const m of activeMatch.messages) {
+    for (const m of visibleMessages) {
       messagesById.set(m.id, m);
     }
 
@@ -2173,7 +2172,15 @@ export function ChatScreen({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {timerState.phase === 'waiting_for_partner' ? (
+            {isChatEnded ? (
+              <div
+                data-testid="chat-ended-header-pill"
+                className="h-9 px-3 rounded-full inline-flex items-center gap-1.5 shrink-0 bg-slate-100/90 dark:bg-white/[0.06] border border-slate-200 dark:border-white/12 text-[11px] leading-none font-bold text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap select-none"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+                <span>Sohbet Bitti</span>
+              </div>
+            ) : timerState.phase === 'waiting_for_partner' ? (
               <div
                 role="timer"
                 aria-live="off"
@@ -2281,7 +2288,7 @@ export function ChatScreen({
               </div>
             )}
 
-            {/* Three-Dot Menu (Sohbeti Bitir, Şikayet Et, Engelle) */}
+            {/* Three-Dot Menu (Sohbeti Bitir, Sohbeti Sil, Engelle) */}
             <div ref={menuContainerRef} className="relative z-50 shrink-0">
               <button
                 type="button"
@@ -2304,26 +2311,30 @@ export function ChatScreen({
                   data-testid="active-chat-menu-dropdown"
                   className="absolute right-0 top-11 w-52 rounded-2xl bg-white dark:bg-[#11162B] border border-slate-200 dark:border-white/15 shadow-none p-1.5 z-50 animate-toast-enter"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="chat-menu-end-btn"
-                    onClick={handleOpenEndChatModal}
-                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-800 dark:text-[#E2E8F0] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
-                    <span>Sohbeti Bitir</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="chat-menu-report-btn"
-                    onClick={handleOpenReportModal}
-                    className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                  >
-                    <Flag className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    <span>Şikayet Et</span>
-                  </button>
+                  {!isChatEnded && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="chat-menu-end-btn"
+                      onClick={handleOpenEndChatModal}
+                      className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-800 dark:text-[#E2E8F0] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
+                      <span>Sohbeti Bitir</span>
+                    </button>
+                  )}
+                  {onDeleteChat && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="chat-menu-delete-btn"
+                      onClick={handleOpenClearChatFromActiveMenu}
+                      className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-left text-xs font-semibold text-slate-800 dark:text-[#E2E8F0] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
+                      <span>Sohbeti Sil</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -2357,7 +2368,7 @@ export function ChatScreen({
             </div>
           )}
 
-          {timerState.phase === 'waiting_for_partner' && (
+          {!isChatEnded && timerState.phase === 'waiting_for_partner' && (
             <div
               role="status"
               data-testid="chat-timer-waiting-banner"
@@ -2530,29 +2541,26 @@ export function ChatScreen({
             onTouchStart={handleUserScrollGesture}
             className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3"
           >
-            {/* Calm 1-Line Pinned Top Room System Safety Notice */}
+            {/* Clean General Information Card */}
             <div
-              data-testid="chat-top-safety-card"
-              className="mb-3 rounded-xl bg-white/85 dark:bg-[#121829]/80 backdrop-blur-md border border-slate-200/80 dark:border-white/[0.09] px-3 py-2 flex items-center justify-between gap-2 text-left"
+              data-testid="chat-general-info-card"
+              className="mb-3 rounded-2xl bg-white/90 dark:bg-[#121829]/85 backdrop-blur-md border border-slate-200/85 dark:border-white/[0.1] px-3.5 py-2.5 flex items-start gap-2.5 text-left"
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck
-                  className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
-                  strokeWidth={2.1}
+              <div className="w-7 h-7 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200/80 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0 mt-0.5">
+                <Info
+                  className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF]"
+                  strokeWidth={2.2}
                   aria-hidden="true"
                 />
-                <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+              </div>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-[11.5px] font-bold text-slate-800 dark:text-[#F1F5F9] leading-snug">
+                  {CHAT_GENERAL_INFO_CARD_TITLE}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
                   {CHAT_PINNED_SYSTEM_SAFETY_NOTICE}
                 </p>
               </div>
-              <button
-                type="button"
-                data-testid="chat-top-safety-report-btn"
-                onClick={handleOpenReportModal}
-                className="text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Şikayet Et
-              </button>
             </div>
 
             {/* Early-Chat Venue Trap Anomaly Banner */}
@@ -2568,12 +2576,24 @@ export function ChatScreen({
                   </p>
                   <button
                     type="button"
-                    onClick={handleOpenReportModal}
+                    onClick={handleOpenBlockModal}
                     className="text-xs font-semibold text-amber-700 dark:text-[#F59E0B] underline underline-offset-2 cursor-pointer"
                   >
-                    Şikayet Et veya Engelle
+                    Kullanıcıyı Engelle
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Cleared-Chat Empty State Hint (keeps chat open for future messages) */}
+            {visibleMessages.length === 0 && activeClearedAtMs !== null && !isChatEnded && (
+              <div
+                data-testid="chat-cleared-empty-hint"
+                className="my-4 mx-auto max-w-[300px] rounded-2xl bg-white/80 dark:bg-[#121829]/75 border border-slate-200/80 dark:border-white/[0.08] px-4 py-3 text-center"
+              >
+                <p className="text-[11.5px] font-medium text-slate-600 dark:text-[#94A3B8] leading-relaxed">
+                  Sohbet geçmişin temizlendi. Yeni mesajlar burada görünecek.
+                </p>
               </div>
             )}
 
@@ -2585,10 +2605,9 @@ export function ChatScreen({
                     editingMessage ||
                     deletingMessage ||
                     pendingLinkWarning ||
-                    reportModalOpen ||
-                    postReportBlockPromptOpen ||
                     blockModalOpen ||
                     endChatModalOpen ||
+                    listDeleteTarget ||
                     profileModalTarget ||
                     themeMenuOpen ||
                     menuOpen
@@ -2643,7 +2662,6 @@ export function ChatScreen({
                       onDismissSafetyWarning={handleDismissReceiverSafetyWarning}
                       onOpenActions={handleOpenMessageActions}
                       onReplyMessage={handleStartReplyMessage}
-                      onOpenReport={handleOpenReportModal}
                       onJumpToMessage={handleScrollToMessage}
                       onOpenLinkWarning={handleOpenLinkWarning}
                     />
@@ -2706,7 +2724,35 @@ export function ChatScreen({
               : 'pb-[max(10px,env(safe-area-inset-bottom))]'
           }`}
         >
-          {isChatExpired ? (
+          {isChatEnded ? (
+            <div
+              role="status"
+              data-testid="chat-ended-locked-banner"
+              className="rounded-2xl bg-white/95 dark:bg-[#121829]/95 border border-slate-200 dark:border-white/12 px-4 py-3 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Lock
+                  className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0"
+                  strokeWidth={2.1}
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0] truncate">
+                  {endedBannerText}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="chat-ended-back-btn"
+                onClick={() => {
+                  onStopTyping?.(activeMatch.id);
+                  onSelectMatch(null);
+                }}
+                className="min-h-[36px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white/12 dark:hover:bg-white/18 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                Sohbetlere Dön
+              </button>
+            </div>
+          ) : isChatExpired ? (
             <div
               role="status"
               data-testid="chat-expired-locked-banner"
@@ -3289,7 +3335,8 @@ export function ChatScreen({
               <div className="p-4 space-y-4">
                 <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
                   <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile olan
-                  sohbetini şimdi sonlandırmak istediğine emin misin?
+                  sohbetini bitirmek istediğine emin misin? Sohbet her iki taraf için de kalıcı olarak
+                  kilitlenir ve yeni mesaj gönderilemez.
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -3314,163 +3361,57 @@ export function ChatScreen({
           </div>
         )}
 
-        {/* Report User Modal (`create_user_report`) */}
-        {reportModalOpen && (
+        {/* Clear Chat Confirmation Modal (accessible from active chat 3-dot menu) */}
+        {listDeleteTarget && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="chat-report-modal-title"
-            data-testid="chat-report-modal"
+            aria-labelledby="chat-active-clear-title"
+            data-testid="chat-list-delete-modal"
             className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
           >
-            <form
-              onSubmit={(e) => void handleSubmitReportForm(e)}
-              className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 overflow-hidden flex flex-col animate-toast-enter"
-            >
+            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
-                    <Flag className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.1} />
-                  </div>
-                  <h2
-                    id="chat-report-modal-title"
-                    className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] truncate"
-                  >
-                    Şikayet Et
-                  </h2>
-                </div>
+                <h2
+                  id="chat-active-clear-title"
+                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC]"
+                >
+                  Sohbeti Sil
+                </h2>
                 <button
                   type="button"
-                  onClick={() => setReportModalOpen(false)}
+                  onClick={() => setListDeleteTarget(null)}
                   aria-label="Kapat"
-                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/12 text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500 dark:text-[#94A3B8] flex items-center justify-center cursor-pointer"
                 >
-                  <X className="w-4 h-4" strokeWidth={2.2} />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-
-              <div className="p-4 space-y-3.5">
-                <p className="text-xs text-slate-600 dark:text-[#94A3B8] leading-relaxed">
-                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> için
-                  şikayet nedenini seç. Ekibimiz inceleyecektir.
+              <div className="p-4 space-y-4">
+                <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile olan
+                  sohbet geçmişin yalnızca senin ekranından temizlenecek. Karşı tarafın mesajları silinmez
+                  ve her iki taraf da yeni mesaj göndermeye devam edebilir.
                 </p>
-
-                <div className="space-y-2">
-                  {CHAT_REPORT_REASONS.map((item) => {
-                    const active = selectedReportReason === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-testid={`chat-report-reason-${item.id}`}
-                        onClick={() => setSelectedReportReason(item.id)}
-                        className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl border text-left text-xs font-semibold flex items-center justify-between gap-2 transition-all cursor-pointer ${
-                          active
-                            ? 'bg-cyan-50 border-cyan-500 text-slate-900 dark:bg-[#00E5FF]/12 dark:border-[#00E5FF]/55 dark:text-[#F8FAFC]'
-                            : 'bg-slate-50 border-slate-200/90 text-slate-700 hover:border-slate-300 dark:bg-[#101426] dark:border-white/[0.08] dark:text-[#CBD5E1] dark:hover:border-white/18'
-                        }`}
-                      >
-                        <span>{item.label}</span>
-                        <span
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                            active
-                              ? 'border-cyan-600 bg-cyan-50 dark:border-[#00E5FF] dark:bg-[#00E5FF]/20'
-                              : 'border-slate-300 dark:border-white/25'
-                          }`}
-                        >
-                          {active && <span className="w-2 h-2 rounded-full bg-cyan-600 dark:bg-[#00E5FF]" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="chat-report-note"
-                    className="block text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
-                  >
-                    Detaylar (İsteğe Bağlı)
-                  </label>
-                  <textarea
-                    id="chat-report-note"
-                    data-testid="chat-report-note-input"
-                    rows={2}
-                    maxLength={1000}
-                    value={reportNote}
-                    onChange={(e) => setReportNote(e.target.value)}
-                    placeholder="İsteğe bağlı açıklama..."
-                    className="w-full rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 px-3.5 py-2.5 text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] resize-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    data-testid="chat-report-cancel-btn"
-                    onClick={() => setReportModalOpen(false)}
-                    className="min-h-[44px] rounded-2xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/10 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer"
+                    data-testid="chat-list-delete-cancel-btn"
+                    onClick={() => setListDeleteTarget(null)}
+                    className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
                   >
                     İptal
                   </button>
                   <button
-                    type="submit"
-                    data-testid="chat-report-submit-btn"
-                    disabled={submittingReport}
-                    className="min-h-[44px] rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-xs font-bold text-white transition-all disabled:opacity-60 cursor-pointer"
+                    type="button"
+                    data-testid="chat-list-delete-confirm-btn"
+                    disabled={submittingListDelete}
+                    onClick={() => void handleConfirmDeleteChatFromList()}
+                    className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
                   >
-                    {submittingReport ? 'Gönderiliyor...' : 'Şikayet Gönder'}
+                    {submittingListDelete ? 'Siliniyor...' : 'Sohbeti Sil'}
                   </button>
                 </div>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* Post-Report Follow-Up Prompt: "Bu kişiyi ayrıca engellemek ister misin?" */}
-        {postReportBlockPromptOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="chat-post-report-block-title"
-            data-testid="chat-post-report-block-modal"
-            className="absolute inset-0 z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
-          >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-red-50 dark:bg-[#EF4444]/15 border border-red-200 dark:border-[#EF4444]/35 flex items-center justify-center shrink-0">
-                  <Ban className="w-5 h-5 text-red-600 dark:text-[#F87171]" strokeWidth={2.1} />
-                </div>
-                <h2
-                  id="chat-post-report-block-title"
-                  className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug"
-                >
-                  Bu kişiyi ayrıca engellemek ister misin?
-                </h2>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-[#CBD5E1] leading-relaxed">
-                Engellediğinde bu sohbet hemen kapanır ve{' '}
-                <strong className="text-slate-900 dark:text-[#F8FAFC]">{activeDisplayName}</strong> ile
-                bir daha karşılaşmazsın.
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  data-testid="chat-post-report-no-btn"
-                  onClick={() => setPostReportBlockPromptOpen(false)}
-                  className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-[#F8FAFC] cursor-pointer"
-                >
-                  Hayır
-                </button>
-                <button
-                  type="button"
-                  data-testid="chat-post-report-block-btn"
-                  disabled={submittingBlock}
-                  onClick={() => void handleConfirmBlock()}
-                  className="min-h-[44px] rounded-2xl bg-[#EF4444] hover:bg-[#DC2626] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
-                >
-                  {submittingBlock ? 'Engelleniyor...' : 'Engelle'}
-                </button>
               </div>
             </div>
           </div>
@@ -3698,11 +3639,20 @@ export function ChatScreen({
         ) : (
           <div data-testid="chat-list-container" className="w-full">
             {matches.map((match, index) => {
-              const lastMsg = match.messages[match.messages.length - 1];
+              const myClearedAt = resolveMyClearedAtMs(match, currentUserId);
+              const lastMsg = getLatestVisibleMessage(match, currentUserId);
               const unreadCount = resolveChatListUnreadCount(match, currentUserId);
               const peer = profileById.get(match.profileId);
               const peerDisplayName = resolveMatchPeerDisplayName(match.displayName, peer);
               const suspended = peer?.status === 'suspended';
+              const endedLabel = isMatchChatEnded(match)
+                ? formatMatchEndedBannerText({
+                    endedBy: match.endedBy,
+                    currentUserId,
+                    currentUserDisplayName,
+                    peerDisplayName,
+                  })
+                : null;
               const partnerOnline = isPartnerOnline({
                 partnerId: match.profileId,
                 onlineUserIds,
@@ -3719,6 +3669,8 @@ export function ChatScreen({
                     unreadCount={unreadCount}
                     nowMs={listNow}
                     suspended={suspended}
+                    endedLabel={endedLabel}
+                    clearedForMe={myClearedAt !== null}
                     partnerOnline={partnerOnline}
                     lastMsg={lastMsg}
                     onSelectMatch={onSelectMatch}
@@ -3742,7 +3694,7 @@ export function ChatScreen({
         )}
       </PullToRefresh>
 
-      {/* Delete Chat From List Confirmation Modal (per-user soft delete) */}
+      {/* Delete Chat From List Confirmation Modal (per-user clear only — never locks chat) */}
       {listDeleteTarget && (
         <div
           role="dialog"
@@ -3776,8 +3728,8 @@ export function ChatScreen({
                     profiles.find((p) => p.id === listDeleteTarget.profileId)
                   )}
                 </strong>{' '}
-                ile olan bu sohbeti listenden silmek istediğine emin misin? Bu işlem sadece senin
-                ekranından silinir.
+                ile olan sohbet geçmişin yalnızca senin ekranından temizlenecek. Karşı tarafın mesajları
+                silinmez ve her iki taraf da yeni mesaj göndermeye devam edebilir.
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 <button

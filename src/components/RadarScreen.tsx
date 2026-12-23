@@ -1287,7 +1287,9 @@ export function RadarScreen({
                           e.preventDefault();
                           e.stopPropagation();
                           if (!canGoPrev) return;
-                          setActivePhotoIndex((prev) => Math.max(0, prev - 1));
+                          setActivePhotoIndex((prev) =>
+                            Math.max(0, Math.min(prev, topPhotos.length - 1) - 1)
+                          );
                         }}
                         className={`pointer-events-auto absolute left-2 top-[42%] -translate-y-1/2 z-30 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
                           canGoPrev
@@ -1317,7 +1319,7 @@ export function RadarScreen({
                           e.stopPropagation();
                           if (!canGoNext) return;
                           setActivePhotoIndex((prev) =>
-                            Math.min(topPhotos.length - 1, prev + 1)
+                            Math.min(topPhotos.length - 1, Math.min(prev, topPhotos.length - 1) + 1)
                           );
                         }}
                         className={`pointer-events-auto absolute right-2 top-[42%] -translate-y-1/2 z-30 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${

@@ -37,8 +37,10 @@ export interface ChatSafetyMessageLike {
   isDeleted?: boolean;
 }
 
+export const CHAT_GENERAL_INFO_CARD_TITLE = 'Genel Bilgilendirme';
+
 export const CHAT_PINNED_SYSTEM_SAFETY_NOTICE =
-  'Güvenliğin için ödeme bilgisi, özel fotoğraf ve kişisel verilerini paylaşma; şüpheli durumda tek tıkla şikayet edebilirsin.';
+  'Saygılı ve güvenli bir sohbet için kişisel veya finansal bilgilerini paylaşırken dikkatli ol. Sohbetler yalnızca metin tabanlıdır; rahatsız hissedersen menüden tek dokunuşla sohbeti bitirebilirsin.';
 
 export const CHAT_HARD_BLOCK_ERROR =
   'Güvenlik nedeniyle sohbet içinde T.C. kimlik, IBAN, kart numarası ve harici link paylaşımı engellenmiştir.';
@@ -47,16 +49,16 @@ export const SENDER_WARNING_OFFPLATFORM_OR_FINANCIAL =
   'Güvenlik Hatırlatması: Başka bir uygulamaya geçiş veya iletişim/ödeme bilgisi paylaşıyorsun. Karşılaş dışındaki görüşmelerde dikkatli ol.';
 
 export const SENDER_WARNING_BLACKMAIL =
-  'Uyarı: Tehdit veya şantaj içeren mesajlar kesinlikle yasaktır; şikayet hâlinde delil olarak kaydedilir.';
+  'Uyarı: Tehdit veya şantaj içeren mesajlar kesinlikle yasaktır; ihlal durumunda kayıt altına alınır.';
 
 export const RECEIVER_WARNING_OFFPLATFORM =
-  'Güvenlik Uyarısı: Karşı taraf seni Telegram, WhatsApp veya farklı bir uygulamaya yönlendiriyor olabilir. Tanımadığın kişilerle özel fotoğraf, para veya kişisel bilgilerini paylaşma.';
+  'Güvenlik Uyarısı: Karşı taraf seni Telegram, WhatsApp veya farklı bir uygulamaya yönlendiriyor olabilir. Tanımadığın kişilerle para veya kişisel bilgilerini paylaşma.';
 
 export const RECEIVER_WARNING_EARLY_OFFPLATFORM =
   'Dikkat: Sohbetin çok başında seni başka bir uygulamaya (Telegram/WhatsApp/Instagram) yönlendirmek isteyen hesaplara karşı temkinli ol.';
 
 export const RECEIVER_WARNING_FINANCIAL_OR_BLACKMAIL =
-  'Dolandırıcılık / Şantaj Uyarısı: Kesinlikle para, ödeme bilgisi veya özel içerik paylaşma.';
+  'Dolandırıcılık / Şantaj Uyarısı: Kesinlikle para, ödeme bilgisi veya kişisel verilerini paylaşma.';
 
 export const SLIDING_WINDOW_MAX_MESSAGES = 3;
 export const SLIDING_WINDOW_MS = 2 * 60 * 1000; // 2 minutes

@@ -90,12 +90,13 @@ import {
   blockUserInSupabase,
   buildBlockedUsersSummary,
   checkMyAccountStatusRpc,
+  clearMatchForUserRpc,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
   deleteMessageRpc,
   deleteMyAccountViaApi,
   editMessageRpc,
-  endMatchChatInSupabase,
+  endMatchChatRpc,
   ensureUserProfileUpsert,
   fetchActiveMatchesFromSupabase,
   fetchAllBlockedPeerIdsFromSupabase,
@@ -139,6 +140,12 @@ import {
   isPhotoRequiredMeetupError,
   stripLegacyBoilerplateNote,
 } from './utils/radarCardHelpers';
+import {
+  filterVisibleMessagesForUser,
+  isMatchChatEnded,
+  mergeMatchLifecycleFields,
+  resolveMyClearedAtMs,
+} from './utils/matchChatLifecycle';
 import { fetchAppConfigFromSupabase } from './services/appConfigService';
 import {
   DEFAULT_APP_CONFIG,
@@ -2139,17 +2146,33 @@ export default function App() {
                     extensionRequestedBy: matchSnap.extensionRequestedBy,
                   })
                 : null;
+              const mergedLifecycle = matchSnap?.found
+                ? mergeMatchLifecycleFields(m, {
+                    userAId: matchSnap.userAId,
+                    userBId: matchSnap.userBId,
+                    endedBy: matchSnap.endedBy,
+                    endedAt: matchSnap.endedAt,
+                    clearedByAAt: matchSnap.clearedByAAt,
+                    clearedByBAt: matchSnap.clearedByBAt,
+                  })
+                : null;
 
               return {
                 ...m,
                 messages: nextMessages,
-                ...(matchSnap?.found && mergedTimer
+                ...(matchSnap?.found && mergedTimer && mergedLifecycle
                   ? {
                       status: mergedTimer.status ?? m.status,
                       timerStartedAt: mergedTimer.timerStartedAt,
                       expiresAt: mergedTimer.expiresAt ?? null,
                       extendedOnce: mergedTimer.extendedOnce,
                       extensionRequestedBy: mergedTimer.extensionRequestedBy,
+                      userAId: mergedLifecycle.userAId,
+                      userBId: mergedLifecycle.userBId,
+                      endedBy: mergedLifecycle.endedBy,
+                      endedAt: mergedLifecycle.endedAt,
+                      clearedByAAt: mergedLifecycle.clearedByAAt,
+                      clearedByBAt: mergedLifecycle.clearedByBAt,
                       ...(matchSnap.chatTheme !== undefined
                         ? { chatTheme: matchSnap.chatTheme }
                         : {}),
@@ -2170,10 +2193,26 @@ export default function App() {
             activeMatchIdRef.current === currentOpenMatchId &&
             (typeof document === 'undefined' || document.visibilityState === 'visible');
 
+          const effectiveClearedAt = resolveMyClearedAtMs(
+            matchSnap?.found
+              ? {
+                  userAId: matchSnap.userAId ?? currentMatch?.userAId,
+                  userBId: matchSnap.userBId ?? currentMatch?.userBId,
+                  isCurrentUserA: currentMatch?.isCurrentUserA,
+                  clearedByAAt: matchSnap.clearedByAAt ?? currentMatch?.clearedByAAt,
+                  clearedByBAt: matchSnap.clearedByBAt ?? currentMatch?.clearedByBAt,
+                }
+              : currentMatch,
+            currentUid
+          );
+          const visibleLoadedMessages = loadedMessages
+            ? filterVisibleMessagesForUser(loadedMessages, effectiveClearedAt)
+            : null;
+
           if (
             isViewingOpenChat &&
-            loadedMessages &&
-            hasUnreadPartnerMessages(loadedMessages, currentUid)
+            visibleLoadedMessages &&
+            hasUnreadPartnerMessages(visibleLoadedMessages, currentUid)
           ) {
             markMatchIncomingMessagesReadRef.current(currentOpenMatchId);
           }
@@ -2986,6 +3025,10 @@ export default function App() {
               chat_theme_b?: string | null;
               deleted_by_a_at?: string | null;
               deleted_by_b_at?: string | null;
+              cleared_by_a_at?: string | null;
+              cleared_by_b_at?: string | null;
+              ended_by?: string | null;
+              ended_at?: string | null;
             }
           | undefined;
         if (!row?.id) return;
@@ -3011,6 +3054,9 @@ export default function App() {
 
         const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
         const parsedExpires = parseNullableTimestampMs(row.expires_at);
+        const parsedEndedAt = parseNullableTimestampMs(row.ended_at);
+        const parsedClearedByA = parseNullableTimestampMs(row.cleared_by_a_at);
+        const parsedClearedByB = parseNullableTimestampMs(row.cleared_by_b_at);
 
         setMatches((prev) =>
           prev.map((m) => {
@@ -3023,13 +3069,37 @@ export default function App() {
               extensionRequestedBy:
                 row.extension_requested_by !== undefined ? row.extension_requested_by : undefined,
             });
+            const mergedLifecycle = mergeMatchLifecycleFields(m, {
+              userAId: row.user_a ?? m.userAId,
+              userBId: row.user_b ?? m.userBId,
+              endedBy:
+                row.ended_by !== undefined
+                  ? row.ended_by
+                    ? String(row.ended_by)
+                    : null
+                  : undefined,
+              endedAt: parsedEndedAt,
+              clearedByAAt: parsedClearedByA,
+              clearedByBAt: parsedClearedByB,
+            });
+            const myClearedAtChanged = isUserA
+              ? mergedLifecycle.clearedByAAt !== (m.clearedByAAt ?? null)
+              : mergedLifecycle.clearedByBAt !== (m.clearedByBAt ?? null);
             return {
               ...m,
+              isCurrentUserA: isUserA,
               status: mergedTimer.status ?? m.status,
               timerStartedAt: mergedTimer.timerStartedAt,
               expiresAt: mergedTimer.expiresAt ?? null,
               extendedOnce: mergedTimer.extendedOnce,
               extensionRequestedBy: mergedTimer.extensionRequestedBy,
+              userAId: mergedLifecycle.userAId,
+              userBId: mergedLifecycle.userBId,
+              endedBy: mergedLifecycle.endedBy,
+              endedAt: mergedLifecycle.endedAt,
+              clearedByAAt: mergedLifecycle.clearedByAAt,
+              clearedByBAt: mergedLifecycle.clearedByBAt,
+              ...(myClearedAtChanged ? { unreadCount: 0 } : {}),
               ...(myThemeRaw !== undefined
                 ? { chatTheme: normalizeChatThemeKey(myThemeRaw) }
                 : {}),
@@ -3265,6 +3335,7 @@ export default function App() {
         // Don't warn on chats whose server timer hasn't started yet or already ended
         if (
           match.status === 'expired' ||
+          isMatchChatEnded(match) ||
           !match.timerStartedAt ||
           typeof match.expiresAt !== 'number' ||
           !Number.isFinite(match.expiresAt)
@@ -4235,6 +4306,10 @@ export default function App() {
       return { ok: false, error: 'Aktif sohbet bulunamadı.' };
     }
 
+    if (isMatchChatEnded(targetMatch)) {
+      return { ok: false, error: 'Bu sohbet bitirildi.' };
+    }
+
     if (isMatchThreadTimerExpired(targetMatch, ts)) {
       setMatches((prev) =>
         prev.map((m) => (m.id === matchId ? { ...m, status: 'expired' } : m))
@@ -4494,14 +4569,68 @@ export default function App() {
   };
 
   const handleEndChat = async (match: MatchThread) => {
-    setMatches((prev) => prev.filter((m) => m.id !== match.id));
-    if (activeMatchIdRef.current === match.id) {
-      setActiveMatchId(null);
-    }
+    const activeUid = authSession?.userId || user.id;
+    let endedBy = activeUid;
+    let endedAt = Date.now();
+
     if (isAuthenticated) {
-      await endMatchChatInSupabase(match.id);
+      const res = await endMatchChatRpc(match.id);
+      if (!res.ok) {
+        showToast(res.error ?? 'Sohbet bitirilemedi. Lütfen tekrar dene.');
+        return;
+      }
+      if (res.endedBy) endedBy = res.endedBy;
+      if (typeof res.endedAt === 'number' && Number.isFinite(res.endedAt)) {
+        endedAt = res.endedAt;
+      }
     }
-    showToast('Sohbet sonlandırıldı.');
+
+    handleStopTyping(match.id);
+    setMatches((prev) =>
+      prev.map((m) =>
+        m.id === match.id
+          ? {
+              ...m,
+              endedBy: m.endedBy ?? endedBy,
+              endedAt: m.endedAt ?? endedAt,
+            }
+          : m
+      )
+    );
+    showToast('Sohbet bitirildi.');
+  };
+
+  const handleClearChatForUser = async (match: MatchThread) => {
+    const activeUid = authSession?.userId || user.id;
+    let clearedAt = Date.now();
+
+    if (isAuthenticated) {
+      const res = await clearMatchForUserRpc(match.id);
+      if (!res.ok) {
+        showToast(res.error ?? 'Sohbet temizlenemedi. Lütfen tekrar dene.');
+        return;
+      }
+      if (typeof res.clearedAt === 'number' && Number.isFinite(res.clearedAt)) {
+        clearedAt = res.clearedAt;
+      }
+    }
+
+    setMatches((prev) =>
+      prev.map((m) => {
+        if (m.id !== match.id) return m;
+        const isUserA = m.userAId
+          ? m.userAId === activeUid
+          : m.userBId
+            ? m.userBId !== activeUid
+            : m.isCurrentUserA !== false;
+        return {
+          ...m,
+          unreadCount: 0,
+          ...(isUserA ? { clearedByAAt: clearedAt } : { clearedByBAt: clearedAt }),
+        };
+      })
+    );
+    showToast('Sohbet geçmişin temizlendi.');
   };
 
   const handleReportChatUser = async (
@@ -5305,6 +5434,7 @@ export default function App() {
                   onSelectChatTheme={(matchId, theme) => handleSelectChatTheme(matchId, theme)}
                   onRequestExtension={(matchId) => handleRequestChatExtension(matchId)}
                   onEndChat={(match) => handleEndChat(match)}
+                  onDeleteChat={(match) => handleClearChatForUser(match)}
                   onReportUser={handleReportChatUser}
                   onBlockUser={handleBlockChatUser}
                   onNotify={showToast}

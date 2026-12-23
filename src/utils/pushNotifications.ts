@@ -51,6 +51,127 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuf
 }
 
 /**
+ * Normalizes a URL-safe or standard Base64 string into unpadded URL-safe Base64
+ * for deterministic VAPID public key comparison across Android and iOS browsers.
+ */
+export function normalizeVapidKeyBase64Url(value: string): string {
+  return value.trim().replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+/**
+ * Converts an ArrayBuffer or ArrayBufferView (such as `subscription.options.applicationServerKey`)
+ * into an unpadded URL-safe Base64 string.
+ */
+export function arrayBufferToUrlBase64(buffer: ArrayBuffer | ArrayBufferView): string {
+  const bytes =
+    buffer instanceof Uint8Array
+      ? buffer
+      : ArrayBuffer.isView(buffer)
+        ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+        : new Uint8Array(buffer);
+
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+
+  const base64 =
+    typeof btoa === 'function'
+      ? btoa(binary)
+      : Buffer.from(bytes).toString('base64');
+
+  return normalizeVapidKeyBase64Url(base64);
+}
+
+/**
+ * Checks whether an existing browser PushSubscription was created with the exact
+ * active `VITE_VAPID_PUBLIC_KEY`. Returns `false` if `applicationServerKey` is
+ * missing or differs (e.g. after migrating domains or rotating VAPID keys).
+ */
+export function doesPushSubscriptionMatchVapidKey(
+  subscription: { options?: { applicationServerKey?: ArrayBuffer | ArrayBufferView | null } | null } | null | undefined,
+  expectedVapidPublicKey: string
+): boolean {
+  const expectedNormalized = normalizeVapidKeyBase64Url(expectedVapidPublicKey);
+  if (!expectedNormalized) return false;
+
+  const existingKey = subscription?.options?.applicationServerKey;
+  if (!existingKey) return false;
+
+  try {
+    const expectedCanonical = arrayBufferToUrlBase64(urlBase64ToUint8Array(expectedNormalized));
+    return arrayBufferToUrlBase64(existingKey) === expectedCanonical;
+  } catch {
+    return false;
+  }
+}
+
+export interface MinimalPushSubscription {
+  endpoint: string;
+  options?: { applicationServerKey?: ArrayBuffer | ArrayBufferView | null } | null;
+  unsubscribe: () => Promise<boolean>;
+  toJSON: () => PushSubscriptionJSON;
+}
+
+export interface MinimalPushManager<TSub extends MinimalPushSubscription = PushSubscription> {
+  getSubscription: () => Promise<TSub | null>;
+  subscribe: (options: PushSubscriptionOptionsInit) => Promise<TSub>;
+}
+
+/**
+ * Guarantees a browser PushSubscription bound to the exact active `vapidPublicKey`.
+ * If an existing subscription has a missing or mismatched `applicationServerKey`,
+ * unsubscribes it first and creates a fresh subscription.
+ */
+export async function ensureFreshPushSubscription<
+  TSub extends MinimalPushSubscription = PushSubscription,
+>(
+  pushManager: MinimalPushManager<TSub>,
+  vapidPublicKey: string
+): Promise<{
+  subscription: TSub;
+  resubscribed: boolean;
+  replacedEndpoint: string | null;
+}> {
+  const cleanedKey = vapidPublicKey.trim();
+  if (!cleanedKey) {
+    throw new Error('Missing VITE_VAPID_PUBLIC_KEY');
+  }
+
+  const existingSub = await pushManager.getSubscription();
+  if (existingSub && doesPushSubscriptionMatchVapidKey(existingSub, cleanedKey)) {
+    return {
+      subscription: existingSub,
+      resubscribed: false,
+      replacedEndpoint: null,
+    };
+  }
+
+  let replacedEndpoint: string | null = null;
+  if (existingSub) {
+    replacedEndpoint = existingSub.endpoint || null;
+    try {
+      await existingSub.unsubscribe();
+    } catch (unsubErr) {
+      console.warn('[Karşılaş Push] Failed to unsubscribe mismatched push subscription:', unsubErr);
+    }
+  }
+
+  const applicationServerKey = urlBase64ToUint8Array(cleanedKey);
+  const freshSubscription = await pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey,
+  });
+
+  return {
+    subscription: freshSubscription,
+    resubscribed: Boolean(existingSub),
+    replacedEndpoint:
+      replacedEndpoint && replacedEndpoint !== freshSubscription.endpoint ? replacedEndpoint : null,
+  };
+}
+
+/**
  * Extracts normalized endpoint, p256dh, auth, and full JSON subscription payload
  * from a browser PushSubscriptionJSON object.
  */
@@ -286,14 +407,10 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
       };
     }
 
-    let subscription = await registration.pushManager.getSubscription();
-    if (!subscription) {
-      const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey,
-      });
-    }
+    const { subscription, replacedEndpoint } = await ensureFreshPushSubscription(
+      registration.pushManager,
+      vapidPublicKey
+    );
 
     const serialized = extractPushSubscriptionKeys(subscription.toJSON());
     if (!serialized) {
@@ -313,6 +430,10 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
           ? `Bildirim aboneliği kaydedilemedi: ${dbRes.error}`
           : 'Bildirim aboneliği sunucuya kaydedilemedi. Lütfen tekrar dene.',
       };
+    }
+
+    if (replacedEndpoint) {
+      void supabase.from('push_subscriptions').delete().eq('endpoint', replacedEndpoint);
     }
 
     return { ok: true, status: 'subscribed' };
@@ -395,24 +516,22 @@ export async function syncPushSubscriptionIfGranted(
     return { synced: false };
   }
 
+  const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY?.trim() ?? '';
+  if (!vapidPublicKey) {
+    console.error('[Karşılaş Push] Missing VITE_VAPID_PUBLIC_KEY environment variable.');
+    return { synced: false };
+  }
+
   try {
     const registration = await registerPushServiceWorker();
     if (!registration) {
       return { synced: false };
     }
 
-    let subscription = await registration.pushManager.getSubscription();
-    if (!subscription) {
-      const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY ?? '').trim();
-      if (!vapidPublicKey) {
-        return { synced: false };
-      }
-      const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey,
-      });
-    }
+    const { subscription, replacedEndpoint } = await ensureFreshPushSubscription(
+      registration.pushManager,
+      vapidPublicKey
+    );
 
     const serialized = extractPushSubscriptionKeys(subscription.toJSON());
     if (!serialized) {
@@ -420,6 +539,9 @@ export async function syncPushSubscriptionIfGranted(
     }
 
     const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized);
+    if (dbRes.ok && replacedEndpoint) {
+      void supabase.from('push_subscriptions').delete().eq('endpoint', replacedEndpoint);
+    }
     return { synced: dbRes.ok };
   } catch (err) {
     console.error('[Karşılaş Push] syncPushSubscriptionIfGranted error:', err);

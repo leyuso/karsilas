@@ -323,26 +323,18 @@ function createEmptyUserProfile(): CurrentUserProfile {
   };
 }
 
-function triggerBrowserNotification(title: string, body: string, tag?: string): void {
+function triggerForegroundHaptic(): void {
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(100);
-    }
     if (
       typeof document !== 'undefined' &&
-      document.visibilityState === 'hidden' &&
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      Notification.permission === 'granted'
+      document.visibilityState === 'visible' &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
     ) {
-      new Notification(title, {
-        body,
-        icon: '/logo.png',
-        ...(tag ? { tag } : {}),
-      });
+      navigator.vibrate(100);
     }
   } catch {
-    // ignore browser notification restriction errors
+    // ignore browser vibration restriction errors
   }
 }
 
@@ -534,11 +526,23 @@ export default function App() {
   }, []);
 
   const scheduleRealtimeRecovery = useCallback(
-    (status: string, isEffectCancelled: () => boolean) => {
+    (
+      status: string,
+      isEffectCancelled: () => boolean,
+      channelName?: string,
+      err?: unknown
+    ) => {
       if (status === 'SUBSCRIBED') {
         realtimeRetryCountRef.current = 0;
         clearRealtimeRetryTimer();
         return;
+      }
+
+      if (!isEffectCancelled() && (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT')) {
+        console.error(
+          `[Karşılaş Realtime] Channel "${channelName ?? 'unknown'}" encountered ${status}`,
+          err ?? ''
+        );
       }
 
       const isVisible =
@@ -776,7 +780,7 @@ export default function App() {
         playNotificationChime(options?.soundVariant ?? 'default');
       }
 
-      triggerBrowserNotification(banner.title, banner.body);
+      triggerForegroundHaptic();
     },
     []
   );
@@ -1232,9 +1236,17 @@ export default function App() {
       }
 
       if (event === 'TOKEN_REFRESHED') {
-        // Silent JWT refresh does not require re-hydrating profile/matches/radar when already active
-        if (sbSession?.user && !lastAuthHydratedRef.current) {
-          applyAuthenticatedUser(sbSession.user);
+        if (sbSession?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+          void supabase.realtime.setAuth(sbSession.access_token);
+        }
+        // Re-subscribe Realtime channels cleanly with the refreshed JWT without wiping UI state
+        if (sbSession?.user) {
+          realtimeRetryCountRef.current = 0;
+          clearRealtimeRetryTimer();
+          setRealtimeReconnectKey((prev) => prev + 1);
+          if (!lastAuthHydratedRef.current) {
+            applyAuthenticatedUser(sbSession.user);
+          }
         }
         return;
       }
@@ -1242,6 +1254,14 @@ export default function App() {
       if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && sbSession?.user) {
         if (isPasswordRecoveryRef.current) return;
         if (isSigningUpRef.current) return;
+        if (sbSession.access_token && typeof supabase.realtime?.setAuth === 'function') {
+          void supabase.realtime.setAuth(sbSession.access_token);
+        }
+        if (event === 'SIGNED_IN') {
+          realtimeRetryCountRef.current = 0;
+          clearRealtimeRetryTimer();
+          setRealtimeReconnectKey((prev) => prev + 1);
+        }
         applyAuthenticatedUser(sbSession.user, {
           skipIfRecentlyHydrated: event !== 'USER_UPDATED',
         });
@@ -2381,16 +2401,28 @@ export default function App() {
         });
       }
 
-      void fetchNotificationsFromSupabase(currentUid, blockedPeerIdsRef.current).then(
-        (freshNotifs) => {
+      const refreshUnreadNotificationsAndBadge = () => {
+        const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
+        void fetchNotificationsFromSupabase(currentUid, excluded).then((freshNotifs) => {
           if (freshNotifs) {
-            setNotifications(
-              filterNotificationsExcludingBlocked(freshNotifs, blockedPeerIdsRef.current)
+            const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+            setNotifications(filtered);
+            const chatUnread = matchesRef.current.reduce(
+              (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
+              0
             );
+            const nextBadge = computeTotalUnreadBadgeCount(
+              computeUnreadNotificationCount(filtered),
+              chatUnread
+            );
+            void syncAppBadge(nextBadge);
+          } else {
+            void syncAppBadge(totalUnreadBadgeCountRef.current);
           }
-          void syncAppBadge(totalUnreadBadgeCountRef.current);
-        }
-      );
+        });
+      };
+
+      refreshUnreadNotificationsAndBadge();
 
       if (activeTabRef.current === 'radar' && isVisibleRef.current) {
         void refreshNearbyProfiles({
@@ -2400,9 +2432,36 @@ export default function App() {
       }
     };
 
+    let lastFocusNotifFetchAt = 0;
+    const refreshNotificationsOnFocus = (nowMs: number) => {
+      if (nowMs - lastFocusNotifFetchAt < 2_000) return;
+      lastFocusNotifFetchAt = nowMs;
+      const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
+      void fetchNotificationsFromSupabase(currentUid, excluded).then((freshNotifs) => {
+        if (freshNotifs) {
+          const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+          setNotifications(filtered);
+          const chatUnread = matchesRef.current.reduce(
+            (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
+            0
+          );
+          const nextBadge = computeTotalUnreadBadgeCount(
+            computeUnreadNotificationCount(filtered),
+            chatUnread
+          );
+          void syncAppBadge(nextBadge);
+        } else {
+          void syncAppBadge(totalUnreadBadgeCountRef.current);
+        }
+      });
+    };
+
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         handleResumeSync();
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          refreshNotificationsOnFocus(Date.now());
+        }
       }
     };
 
@@ -2412,6 +2471,7 @@ export default function App() {
       markExpiredMatchesImmediately(nowMs);
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         refreshMatchesAndCheckRecentAccepted(nowMs, true);
+        refreshNotificationsOnFocus(nowMs);
       }
     };
 
@@ -2431,6 +2491,7 @@ export default function App() {
     ? toSupabaseUuid(user.id || authSession?.userId || '')
     : null;
   const handleRefreshMatchesListRef = useRef<() => Promise<void>>(async () => {});
+  const handleRefreshNotificationsListRef = useRef<() => Promise<void>>(async () => {});
 
   const markMatchIncomingMessagesRead = useCallback(
     (matchId: string) => {
@@ -2615,46 +2676,59 @@ export default function App() {
 
         if (isActivelyViewingThisChat) {
           markMatchIncomingMessagesReadRef.current(activeMatchId);
-        } else if (notifPrefsRef.current.messages) {
-          triggerBrowserNotification(
-            'Yeni Mesaj',
-            '10 dakikalık sohbetinden yeni bir mesaj var.',
-            `msg-${row.id || Date.now()}`
-          );
         }
       }
     };
 
     let cancelled = false;
-    const messagesChannel = supabase
-      .channel(`kar-chat-messages-${activeMatchId}-${realtimeReconnectKey}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages',
-          filter: `match_id=eq.${activeMatchId}`,
-        },
-        (payload) => handleRealtimeMessageEvent(payload, 'INSERT')
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'messages',
-          filter: `match_id=eq.${activeMatchId}`,
-        },
-        (payload) => handleRealtimeMessageEvent(payload, 'UPDATE')
-      )
-      .subscribe((status) => {
-        scheduleRealtimeRecovery(status, () => cancelled);
-      });
+    let messagesChannel: ReturnType<typeof supabase.channel> | null = null;
+    const channelName = `kar-chat-messages-${activeMatchId}-${realtimeReconnectKey}`;
+
+    void (async () => {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (sessionError) {
+        console.error('[Karşılaş Realtime] getSession failed for active messages channel:', sessionError);
+        return;
+      }
+      const sessionUid = toSupabaseUuid(sessionData.session?.user?.id ?? '');
+      if (!sessionUid) return;
+      if (sessionData.session?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+        void supabase.realtime.setAuth(sessionData.session.access_token);
+      }
+
+      messagesChannel = supabase
+        .channel(channelName)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'messages',
+            filter: `match_id=eq.${activeMatchId}`,
+          },
+          (payload) => handleRealtimeMessageEvent(payload, 'INSERT')
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'messages',
+            filter: `match_id=eq.${activeMatchId}`,
+          },
+          (payload) => handleRealtimeMessageEvent(payload, 'UPDATE')
+        )
+        .subscribe((status, err) => {
+          scheduleRealtimeRecovery(status, () => cancelled, channelName, err);
+        });
+    })();
 
     return () => {
       cancelled = true;
-      void supabase.removeChannel(messagesChannel);
+      if (messagesChannel) {
+        void supabase.removeChannel(messagesChannel);
+      }
     };
   }, [
     isAuthenticated,
@@ -2674,43 +2748,12 @@ export default function App() {
     if (!currentUid) return;
 
     let cancelled = false;
-    const presenceChannel = supabase.channel(GLOBAL_PRESENCE_CHANNEL_NAME, {
-      config: { presence: { key: currentUid } },
-    });
-
-    const syncPresenceSet = () => {
-      if (cancelled) return;
-      const next = extractOnlineUserIdsFromPresenceState(
-        presenceChannel.presenceState() as Record<string, unknown>
-      );
-      setOnlineUserIds(next);
-    };
-
-    presenceChannel
-      .on('presence', { event: 'sync' }, syncPresenceSet)
-      .on('presence', { event: 'join' }, syncPresenceSet)
-      .on('presence', { event: 'leave' }, syncPresenceSet)
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED' && !cancelled) {
-          void presenceChannel.track({
-            user_id: currentUid,
-            online_at: new Date().toISOString(),
-          });
-        }
-        scheduleRealtimeRecovery(status, () => cancelled);
-      });
-
-    const heartbeatTimer = window.setInterval(() => {
-      if (cancelled) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void presenceChannel.track({
-        user_id: currentUid,
-        online_at: new Date().toISOString(),
-      });
-    }, PRESENCE_DB_HEARTBEAT_INTERVAL_MS);
+    let presenceChannel: ReturnType<typeof supabase.channel> | null = null;
+    let heartbeatTimer: number | null = null;
+    let listenersAttached = false;
 
     const handleVisibilityChange = () => {
-      if (cancelled) return;
+      if (cancelled || !presenceChannel) return;
       if (document.visibilityState === 'hidden') {
         void presenceChannel.untrack();
       } else {
@@ -2732,21 +2775,80 @@ export default function App() {
     };
 
     const handleBeforeUnload = () => {
-      void presenceChannel.untrack();
+      if (presenceChannel) {
+        void presenceChannel.untrack();
+      }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleWindowFocus);
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    void (async () => {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (sessionError) {
+        console.error('[Karşılaş Realtime] getSession failed for presence channel:', sessionError);
+        return;
+      }
+      const sessionUid = toSupabaseUuid(sessionData.session?.user?.id ?? '');
+      if (!sessionUid) return;
+      if (sessionData.session?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+        void supabase.realtime.setAuth(sessionData.session.access_token);
+      }
+
+      const activePresenceChannel = supabase.channel(GLOBAL_PRESENCE_CHANNEL_NAME, {
+        config: { presence: { key: sessionUid } },
+      });
+      presenceChannel = activePresenceChannel;
+
+      const syncPresenceSet = () => {
+        if (cancelled) return;
+        const next = extractOnlineUserIdsFromPresenceState(
+          activePresenceChannel.presenceState() as Record<string, unknown>
+        );
+        setOnlineUserIds(next);
+      };
+
+      activePresenceChannel
+        .on('presence', { event: 'sync' }, syncPresenceSet)
+        .on('presence', { event: 'join' }, syncPresenceSet)
+        .on('presence', { event: 'leave' }, syncPresenceSet)
+        .subscribe((status, err) => {
+          if (status === 'SUBSCRIBED' && !cancelled) {
+            void activePresenceChannel.track({
+              user_id: sessionUid,
+              online_at: new Date().toISOString(),
+            });
+          }
+          scheduleRealtimeRecovery(status, () => cancelled, GLOBAL_PRESENCE_CHANNEL_NAME, err);
+        });
+
+      heartbeatTimer = window.setInterval(() => {
+        if (cancelled) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void activePresenceChannel.track({
+          user_id: sessionUid,
+          online_at: new Date().toISOString(),
+        });
+      }, PRESENCE_DB_HEARTBEAT_INTERVAL_MS);
+
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('focus', handleWindowFocus);
+      window.addEventListener('beforeunload', handleBeforeUnload);
+      listenersAttached = true;
+    })();
 
     return () => {
       cancelled = true;
-      window.clearInterval(heartbeatTimer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleWindowFocus);
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      void presenceChannel.untrack();
-      void supabase.removeChannel(presenceChannel);
+      if (heartbeatTimer !== null) {
+        window.clearInterval(heartbeatTimer);
+      }
+      if (listenersAttached) {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        window.removeEventListener('focus', handleWindowFocus);
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      }
+      if (presenceChannel) {
+        void presenceChannel.untrack();
+        void supabase.removeChannel(presenceChannel);
+      }
     };
   }, [
     isAuthenticated,
@@ -2924,39 +3026,57 @@ export default function App() {
     if (!currentUid) return;
 
     let cancelled = false;
-    const roomChannel = supabase.channel(`chat-room:${activeMatchId}`, {
-      config: { broadcast: { self: false } },
-    });
+    let roomChannel: ReturnType<typeof supabase.channel> | null = null;
+    const roomChannelName = `chat-room:${activeMatchId}`;
 
-    roomChannel.on('broadcast', { event: 'typing' }, (msg) => {
-      const payload = (msg as { payload?: { user_id?: string; is_typing?: boolean } })?.payload;
-      if (!payload || !payload.user_id || payload.user_id === currentUid) return;
-
-      if (partnerTypingTimerRef.current) {
-        window.clearTimeout(partnerTypingTimerRef.current);
-        partnerTypingTimerRef.current = null;
+    void (async () => {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (sessionError) {
+        console.error('[Karşılaş Realtime] getSession failed for chat room channel:', sessionError);
+        return;
+      }
+      const sessionUid = toSupabaseUuid(sessionData.session?.user?.id ?? '');
+      if (!sessionUid) return;
+      if (sessionData.session?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+        void supabase.realtime.setAuth(sessionData.session.access_token);
       }
 
-      if (payload.is_typing) {
-        setPartnerTypingByMatch((prev) =>
-          prev[activeMatchId] ? prev : { ...prev, [activeMatchId]: true }
-        );
-        partnerTypingTimerRef.current = window.setTimeout(() => {
+      const activeRoomChannel = supabase.channel(roomChannelName, {
+        config: { broadcast: { self: false } },
+      });
+      roomChannel = activeRoomChannel;
+
+      activeRoomChannel.on('broadcast', { event: 'typing' }, (msg) => {
+        const payload = (msg as { payload?: { user_id?: string; is_typing?: boolean } })?.payload;
+        if (!payload || !payload.user_id || payload.user_id === sessionUid) return;
+
+        if (partnerTypingTimerRef.current) {
+          window.clearTimeout(partnerTypingTimerRef.current);
+          partnerTypingTimerRef.current = null;
+        }
+
+        if (payload.is_typing) {
+          setPartnerTypingByMatch((prev) =>
+            prev[activeMatchId] ? prev : { ...prev, [activeMatchId]: true }
+          );
+          partnerTypingTimerRef.current = window.setTimeout(() => {
+            setPartnerTypingByMatch((prev) =>
+              prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
+            );
+          }, TYPING_PARTNER_STALE_MS);
+        } else {
           setPartnerTypingByMatch((prev) =>
             prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
           );
-        }, TYPING_PARTNER_STALE_MS);
-      } else {
-        setPartnerTypingByMatch((prev) =>
-          prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
-        );
-      }
-    });
+        }
+      });
 
-    roomChannel.subscribe((status) => {
-      scheduleRealtimeRecovery(status, () => cancelled);
-    });
-    activeChatRoomChannelRef.current = roomChannel;
+      activeRoomChannel.subscribe((status, err) => {
+        scheduleRealtimeRecovery(status, () => cancelled, roomChannelName, err);
+      });
+      activeChatRoomChannelRef.current = activeRoomChannel;
+    })();
 
     return () => {
       cancelled = true;
@@ -2968,16 +3088,20 @@ export default function App() {
         window.clearTimeout(partnerTypingTimerRef.current);
         partnerTypingTimerRef.current = null;
       }
-      void roomChannel.send({
-        type: 'broadcast',
-        event: 'typing',
-        payload: { user_id: currentUid, is_typing: false },
-      });
+      if (roomChannel) {
+        void roomChannel.send({
+          type: 'broadcast',
+          event: 'typing',
+          payload: { user_id: currentUid, is_typing: false },
+        });
+      }
       activeChatRoomChannelRef.current = null;
       setPartnerTypingByMatch((prev) =>
         prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
       );
-      void supabase.removeChannel(roomChannel);
+      if (roomChannel) {
+        void supabase.removeChannel(roomChannel);
+      }
     };
   }, [
     isAuthenticated,
@@ -3052,10 +3176,28 @@ export default function App() {
     if (!currentUid) return;
 
     let cancelled = false;
-    const radarProfilesChannel = supabase.channel(
-      `radar-profiles-live-${realtimeReconnectKey}`
-    );
-    const channel = supabase.channel(`karsilas-live-${realtimeReconnectKey}`);
+    let radarProfilesChannel: ReturnType<typeof supabase.channel> | null = null;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    const radarChannelName = `radar-profiles-live-${realtimeReconnectKey}`;
+    const mainChannelName = `karsilas-live-${realtimeReconnectKey}`;
+
+    void (async () => {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (cancelled) return;
+      if (sessionError) {
+        console.error('[Karşılaş Realtime] getSession failed for main Realtime channel:', sessionError);
+        return;
+      }
+      const sessionUid = toSupabaseUuid(sessionData.session?.user?.id ?? '');
+      if (!sessionUid || sessionUid !== currentUid) {
+        if (!sessionUid) return;
+      }
+      if (sessionData.session?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+        void supabase.realtime.setAuth(sessionData.session.access_token);
+      }
+
+      radarProfilesChannel = supabase.channel(radarChannelName);
+      channel = supabase.channel(mainChannelName);
 
     // Subscribe to live presence/location/profile updates on `public.profiles`
     // Strictly debounced and active only while Radar is ON and user is viewing Radar tab
@@ -3143,8 +3285,8 @@ export default function App() {
       handleLiveProfileRowUpdate
     );
 
-    radarProfilesChannel.subscribe((status) => {
-      scheduleRealtimeRecovery(status, () => cancelled);
+    radarProfilesChannel.subscribe((status, err) => {
+      scheduleRealtimeRecovery(status, () => cancelled, radarChannelName, err);
     });
 
     // Global auto-redirect listener for newly created matches (`user_a` or `user_b` = currentUid)
@@ -3178,13 +3320,6 @@ export default function App() {
                 ? `${insertedMatch.displayName} ile eşleştin ✨ Sohbet açıldı.`
                 : 'Yeni eşleşme ✨ Sohbet açıldı.',
           });
-        }
-        if (notifPrefsRef.current.newMatches) {
-          triggerBrowserNotification(
-            'Yeni Eşleşme ✨',
-            'Yeni bir karşılıklı onay aldın ✨ 10 dk sohbet açıldı.',
-            `match-${row.id || Date.now()}`
-          );
         }
       });
     };
@@ -3621,7 +3756,7 @@ export default function App() {
       (payload) => handleGlobalRealtimeMessageEvent(payload, 'UPDATE')
     );
 
-    channel.subscribe((status) => {
+    channel.subscribe((status, err) => {
       if (cancelled) return;
       const connected = isChatRealtimeSubscribedStatus(status);
       const wasConnected = isChatRealtimeConnectedRef.current;
@@ -3631,12 +3766,14 @@ export default function App() {
       if (connected) {
         if (!wasConnected && hasChatRealtimeSubscribedOnceRef.current) {
           void handleRefreshMatchesListRef.current();
+          void handleRefreshNotificationsListRef.current();
         }
         hasChatRealtimeSubscribedOnceRef.current = true;
       }
 
-      scheduleRealtimeRecovery(status, () => cancelled);
+      scheduleRealtimeRecovery(status, () => cancelled, mainChannelName, err);
     });
+    })();
 
     return () => {
       cancelled = true;
@@ -3646,8 +3783,12 @@ export default function App() {
         window.clearTimeout(realtimeRefreshTimerRef.current);
         realtimeRefreshTimerRef.current = null;
       }
-      void supabase.removeChannel(radarProfilesChannel);
-      void supabase.removeChannel(channel);
+      if (radarProfilesChannel) {
+        void supabase.removeChannel(radarProfilesChannel);
+      }
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, [
     isAuthenticated,
@@ -4155,12 +4296,22 @@ export default function App() {
     if (!isAuthenticated) return;
     const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
     if (!uid) return;
-    const freshNotifs = await fetchNotificationsFromSupabase(uid, blockedPeerIdsRef.current);
+    const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
+    const freshNotifs = await fetchNotificationsFromSupabase(uid, excluded);
     if (freshNotifs) {
-      const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
-      setNotifications(filterNotificationsExcludingBlocked(freshNotifs, excluded));
+      const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+      setNotifications(filtered);
+      const chatUnread = matchesRef.current.reduce(
+        (sum, match) => sum + resolveChatListUnreadCount(match, uid),
+        0
+      );
+      void syncAppBadge(
+        computeTotalUnreadBadgeCount(computeUnreadNotificationCount(filtered), chatUnread)
+      );
     }
   }, [authSession?.userId, isAuthenticated]);
+
+  handleRefreshNotificationsListRef.current = handleRefreshNotificationsList;
 
   const handleRefreshRadar = async () => {
     if (!isAuthenticated || isRefreshingRadar) return;

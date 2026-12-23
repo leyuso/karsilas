@@ -248,7 +248,7 @@ export function buildNormalizedPushPayload(params: {
 
   const defaultTitle =
     params.type === 'message'
-      ? cleanSenderName || 'Yeni Mesaj'
+      ? cleanSenderName || 'Karşılaş'
       : params.type === 'match'
         ? 'Yeni Karşılaşma! ✨'
         : params.type === 'request'
@@ -257,7 +257,7 @@ export function buildNormalizedPushPayload(params: {
 
   const defaultBody =
     params.type === 'message'
-      ? '10 dakikalık sohbetinden yeni bir mesaj var.'
+      ? 'Yeni bir bildirimin var.'
       : params.type === 'match'
         ? 'Yeni bir eşleşmen var! 10 dakikalık sohbet başladı.'
         : params.type === 'request'
@@ -276,7 +276,7 @@ export function buildNormalizedPushPayload(params: {
     if (cleanSenderName && (!rawTitle || GENERIC_MESSAGE_TITLES.has(rawTitle.toLowerCase()))) {
       title = cleanSenderName;
     } else if (!rawTitle || GENERIC_MESSAGE_TITLES.has(rawTitle.toLowerCase())) {
-      title = cleanSenderName || 'Yeni Mesaj';
+      title = cleanSenderName || 'Karşılaş';
     }
   }
 

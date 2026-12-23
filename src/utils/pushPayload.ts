@@ -144,16 +144,66 @@ export function resolvePushNotificationType(payload: RawPushPayload | null | und
   return 'general';
 }
 
+export const DEFAULT_PUSH_TITLE = 'Karşılaş';
+export const DEFAULT_PUSH_BODY = 'Yeni bir bildirimin var.';
+
 export function resolvePushNotificationTitle(payload: RawPushPayload | null | undefined): string {
-  const pushType = resolvePushNotificationType(payload);
   if (!payload || typeof payload !== 'object') {
-    return PUSH_ACTION_TITLES.general;
+    return DEFAULT_PUSH_TITLE;
   }
   const rawTitle = typeof payload.title === 'string' ? payload.title.trim() : '';
-  if (isGenericAppPushTitle(rawTitle)) {
-    return PUSH_ACTION_TITLES[pushType];
+  if (rawTitle) {
+    return rawTitle;
   }
-  return rawTitle;
+  const senderName =
+    typeof payload.senderName === 'string'
+      ? payload.senderName.trim()
+      : typeof payload.data?.senderName === 'string'
+        ? payload.data.senderName.trim()
+        : '';
+  if (senderName) {
+    return senderName;
+  }
+  return DEFAULT_PUSH_TITLE;
+}
+
+export function resolvePushNotificationBody(payload: RawPushPayload | null | undefined): string {
+  if (!payload || typeof payload !== 'object') {
+    return DEFAULT_PUSH_BODY;
+  }
+  const rawBody =
+    typeof payload.body === 'string' && payload.body.trim()
+      ? payload.body.trim()
+      : typeof payload.message === 'string' && payload.message.trim()
+        ? payload.message.trim()
+        : '';
+  return rawBody || DEFAULT_PUSH_BODY;
+}
+
+export function resolveNotificationClickHref(
+  rawTargetUrl: unknown,
+  origin: string
+): { relativePath: string; href: string } {
+  const trimmed = typeof rawTargetUrl === 'string' ? rawTargetUrl.trim() : '';
+  let relativePath = '/';
+
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    relativePath = trimmed;
+  } else if (trimmed) {
+    try {
+      const parsed = new URL(trimmed, origin);
+      if (parsed.origin === origin && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+        relativePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      }
+    } catch {
+      relativePath = '/';
+    }
+  }
+
+  return {
+    relativePath,
+    href: new URL(relativePath || '/', origin).href,
+  };
 }
 
 export function resolvePushNotificationTag(

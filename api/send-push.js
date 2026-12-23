@@ -164,15 +164,16 @@ export function buildServerPushPayload({
     };
   }
 
-  const safePreview = sanitizeSingleLine(messagePreview, 90);
-  const body = safePreview
-    ? `${safeSender}: ${safePreview}`
-    : '10 dakikalık sohbetinden yeni bir mesaj var.';
+  const cleanSender = sanitizeSingleLine(senderName, 50);
+  const safePreview = sanitizeSingleLine(messagePreview, 120);
+  const title = cleanSender || 'Karşılaş';
+  const body = safePreview || 'Yeni bir bildirimin var.';
 
   return {
     type: 'message',
-    title: 'Yeni Mesaj',
+    title,
     body,
+    senderName: cleanSender || undefined,
     icon: '/pwa-192x192.png',
     url: sanitizeSafePath(url || (safeMatchId ? `/?tab=chat&match=${safeMatchId}` : '/?tab=chat')),
     messageId: safeId || undefined,

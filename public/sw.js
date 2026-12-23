@@ -1,4 +1,4 @@
-const CACHE_NAME = 'karsilas-pwa-v9';
+const CACHE_NAME = 'karsilas-pwa-v10';
 const CORE_ASSETS = [
   '/logo.png',
   '/pwa-192x192.png',
@@ -13,20 +13,10 @@ const NETWORK_ONLY_PATHS = new Set([
   '/manifest.webmanifest',
 ]);
 
-const DEFAULT_PUSH_TITLE = 'Yeni Bildirim';
-const DEFAULT_PUSH_BODY = "Karşılaş'ta yeni bir gelişme var.";
+const DEFAULT_PUSH_TITLE = 'Karşılaş';
+const DEFAULT_PUSH_BODY = 'Yeni bir bildirimin var.';
 const DEFAULT_PUSH_ICON = '/pwa-192x192.png';
 
-const PUSH_ACTION_TITLES = {
-  message: 'Yeni Mesaj',
-  match: 'Yeni Karşılaşma! ✨',
-  meetup_request: 'Yeni Karşılaşma! ✨',
-  engagement: DEFAULT_PUSH_TITLE,
-  general: DEFAULT_PUSH_TITLE,
-};
-
-const GENERIC_APP_TITLE_REGEX = /^kar[şs][ıiİ]la[şs]$/i;
-const GENERIC_MSG_TITLE_REGEX = /^(kar[şs][ıiİ]la[şs]|yeni mesaj|yeni bildirim)$/i;
 const ENGAGEMENT_REPLACEMENT_TAG = 'karsilas-engagement';
 const STATIC_COLLAPSING_TAG_REGEX =
   /^(karsilas[-_]?push|chat[-_]?.*|match[-_]?.*|room[-_]?.*|thread[-_]?.*|conversation[-_]?.*|default|notification)$/i;
@@ -128,9 +118,12 @@ function resolvePushNotificationType(payload) {
 }
 
 function resolvePushNotificationTitle(payload) {
-  const pushType = resolvePushNotificationType(payload);
   const rawTitle =
     payload && typeof payload.title === 'string' ? payload.title.trim() : '';
+  if (rawTitle) {
+    return rawTitle;
+  }
+
   const senderName =
     payload && typeof payload.senderName === 'string'
       ? payload.senderName.trim()
@@ -138,38 +131,22 @@ function resolvePushNotificationTitle(payload) {
         ? payload.data.senderName.trim()
         : '';
 
-  if (pushType === 'message' && senderName && (!rawTitle || GENERIC_MSG_TITLE_REGEX.test(rawTitle))) {
+  if (senderName) {
     return senderName;
   }
 
-  if (!rawTitle || GENERIC_APP_TITLE_REGEX.test(rawTitle)) {
-    return PUSH_ACTION_TITLES[pushType] || DEFAULT_PUSH_TITLE;
-  }
-  return rawTitle;
+  return DEFAULT_PUSH_TITLE;
 }
 
-function formatPushNotificationBody(payload, title, pushType) {
+function formatPushNotificationBody(payload) {
   const rawBody =
     payload && typeof payload.body === 'string' && payload.body.trim()
       ? payload.body.trim()
       : payload && typeof payload.message === 'string' && payload.message.trim()
         ? payload.message.trim()
-        : DEFAULT_PUSH_BODY;
+        : '';
 
-  if (pushType !== 'message') {
-    return rawBody;
-  }
-
-  let cleaned = rawBody;
-  if (title && !GENERIC_MSG_TITLE_REGEX.test(title)) {
-    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const stripped = cleaned.replace(new RegExp(`^${escaped}\\s*:\\s*`, 'i'), '').trim();
-    if (stripped) {
-      cleaned = stripped;
-    }
-  }
-  if (cleaned.length <= 120) return cleaned;
-  return `${cleaned.slice(0, 119).trimEnd()}…`;
+  return rawBody || DEFAULT_PUSH_BODY;
 }
 
 function resolvePushNotificationTag(payload) {
@@ -364,7 +341,7 @@ self.addEventListener('push', (event) => {
   try {
     pushType = resolvePushNotificationType(payload);
     title = resolvePushNotificationTitle(payload);
-    body = formatPushNotificationBody(payload, title, pushType);
+    body = formatPushNotificationBody(payload);
     icon =
       typeof payload.icon === 'string' && payload.icon.trim()
         ? payload.icon.trim()
@@ -459,6 +436,7 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   const targetUrl = sanitizeNotificationUrl(event.notification?.data?.url);
+  const resolvedHref = new URL(targetUrl || '/', self.location.origin).href;
 
   event.waitUntil(
     self.clients
@@ -476,7 +454,7 @@ self.addEventListener('notificationclick', (event) => {
                 });
               } catch {
                 if ('navigate' in client && targetUrl !== '/') {
-                  void client.navigate(targetUrl).catch(() => {});
+                  void client.navigate(resolvedHref).catch(() => {});
                 }
               }
               return client.focus();
@@ -486,7 +464,7 @@ self.addEventListener('notificationclick', (event) => {
           }
         }
         if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
+          return self.clients.openWindow(resolvedHref);
         }
         return undefined;
       })

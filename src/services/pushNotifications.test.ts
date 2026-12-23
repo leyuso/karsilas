@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  arrayBufferToUrlBase64,
+  doesPushSubscriptionMatchVapidKey,
+  ensureFreshPushSubscription,
   extractPushSubscriptionKeys,
   formatPushTestResultMessage,
   getPushStatusMeta,
   urlBase64ToUint8Array,
 } from '../utils/pushNotifications';
 import {
+  resolveNotificationClickHref,
+  resolvePushNotificationBody,
   resolvePushNotificationTag,
   resolvePushNotificationTitle,
 } from '../utils/pushPayload';
@@ -60,15 +67,122 @@ function createMockRes() {
   };
 }
 
-test('urlBase64ToUint8Array converts URL-safe Base64 strings accurately', () => {
+test('urlBase64ToUint8Array and arrayBufferToUrlBase64 round-trip URL-safe Base64 strings accurately', () => {
   // "Hello" -> "SGVsbG8" (unpadded URL-safe base64)
   const bytes = urlBase64ToUint8Array('SGVsbG8');
   assert.equal(bytes.length, 5);
   assert.deepEqual(Array.from(bytes), [72, 101, 108, 108, 111]);
+  assert.equal(arrayBufferToUrlBase64(bytes), 'SGVsbG8');
+  assert.equal(arrayBufferToUrlBase64(bytes.buffer), 'SGVsbG8');
 
   // URL-safe '-' and '_' characters decode to 0xFB, 0xFF
   const urlSafe = urlBase64ToUint8Array('-_8');
   assert.deepEqual(Array.from(urlSafe), [0xfb, 0xff]);
+  assert.equal(arrayBufferToUrlBase64(urlSafe), '-_8');
+});
+
+test('doesPushSubscriptionMatchVapidKey & ensureFreshPushSubscription auto-resubscribe on VAPID mismatch or missing key', async () => {
+  // Valid 65-byte uncompressed P-256 public keys (canonical 87-char URL-safe Base64)
+  const oldKey = arrayBufferToUrlBase64(
+    new Uint8Array(65).map((_, idx) => (idx === 0 ? 4 : (idx * 7 + 13) & 0xff))
+  );
+  const newKey = arrayBufferToUrlBase64(
+    new Uint8Array(65).map((_, idx) => (idx === 0 ? 4 : (idx * 11 + 29) & 0xff))
+  );
+
+  const matchingSub: import('../utils/pushNotifications').MinimalPushSubscription = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/current',
+    options: { applicationServerKey: urlBase64ToUint8Array(newKey).buffer },
+    unsubscribe: async () => {
+      throw new Error('Should not unsubscribe matching key');
+    },
+    toJSON: () => ({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/current',
+      keys: { p256dh: 'P1', auth: 'A1' },
+    }),
+  };
+
+  assert.equal(doesPushSubscriptionMatchVapidKey(matchingSub, newKey), true);
+  assert.equal(doesPushSubscriptionMatchVapidKey(matchingSub, oldKey), false);
+  assert.equal(doesPushSubscriptionMatchVapidKey({ options: { applicationServerKey: null } }, newKey), false);
+
+  // Case 1: Matching subscription is reused without unsubscribing
+  const reuseResult = await ensureFreshPushSubscription(
+    {
+      getSubscription: async () => matchingSub,
+      subscribe: async () => {
+        throw new Error('Should not resubscribe when key matches');
+      },
+    },
+    newKey
+  );
+  assert.equal(reuseResult.resubscribed, false);
+  assert.equal(reuseResult.replacedEndpoint, null);
+  assert.equal(reuseResult.subscription.endpoint, matchingSub.endpoint);
+
+  // Case 2: Mismatched VAPID key unsubscribes first, then subscribes with new key
+  const callOrder: string[] = [];
+  const staleSub: import('../utils/pushNotifications').MinimalPushSubscription = {
+    endpoint: 'https://web.push.apple.com/old-domain-endpoint',
+    options: { applicationServerKey: urlBase64ToUint8Array(oldKey).buffer },
+    unsubscribe: async () => {
+      callOrder.push('unsubscribe');
+      return true;
+    },
+    toJSON: () => ({ endpoint: 'https://web.push.apple.com/old-domain-endpoint' }),
+  };
+
+  let receivedKeyBase64 = '';
+  const freshSub: import('../utils/pushNotifications').MinimalPushSubscription = {
+    endpoint: 'https://web.push.apple.com/new-domain-endpoint',
+    options: { applicationServerKey: urlBase64ToUint8Array(newKey).buffer },
+    unsubscribe: async () => true,
+    toJSON: () => ({
+      endpoint: 'https://web.push.apple.com/new-domain-endpoint',
+      keys: { p256dh: 'P2', auth: 'A2' },
+    }),
+  };
+
+  const mismatchResult = await ensureFreshPushSubscription(
+    {
+      getSubscription: async () => staleSub,
+      subscribe: async (opts) => {
+        callOrder.push('subscribe');
+        assert.equal(opts.userVisibleOnly, true);
+        assert.ok(opts.applicationServerKey);
+        receivedKeyBase64 = arrayBufferToUrlBase64(opts.applicationServerKey as Uint8Array);
+        return freshSub;
+      },
+    },
+    newKey
+  );
+  assert.deepEqual(callOrder, ['unsubscribe', 'subscribe']);
+  assert.equal(receivedKeyBase64, newKey);
+  assert.equal(mismatchResult.resubscribed, true);
+  assert.equal(mismatchResult.replacedEndpoint, 'https://web.push.apple.com/old-domain-endpoint');
+  assert.equal(mismatchResult.subscription.endpoint, 'https://web.push.apple.com/new-domain-endpoint');
+
+  // Case 3: Missing applicationServerKey also forces unsubscribe + resubscribe
+  let missingUnsubscribed = false;
+  const missingKeySub: import('../utils/pushNotifications').MinimalPushSubscription = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/no-key',
+    options: { applicationServerKey: null },
+    unsubscribe: async () => {
+      missingUnsubscribed = true;
+      return true;
+    },
+    toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/no-key' }),
+  };
+  const missingResult = await ensureFreshPushSubscription(
+    {
+      getSubscription: async () => missingKeySub,
+      subscribe: async () => freshSub,
+    },
+    newKey
+  );
+  assert.equal(missingUnsubscribed, true);
+  assert.equal(missingResult.resubscribed, true);
+  assert.equal(missingResult.subscription.endpoint, freshSub.endpoint);
 });
 
 test('extractPushSubscriptionKeys extracts normalized endpoint and keys', () => {
@@ -152,35 +266,65 @@ test('send-notifications API rejects unauthorized requests and unsupported HTTP 
   }
 });
 
-test('resolvePushNotificationTitle avoids duplicate Karşılaş title and uses Turkish action titles', () => {
+test('resolvePushNotificationTitle & resolvePushNotificationBody preserve exact server title/body with safe Karşılaş fallbacks', () => {
+  // Non-empty server title & body are preserved verbatim (never overwritten with generic "Yeni Mesaj")
   assert.equal(
-    resolvePushNotificationTitle({ type: 'message', title: 'Karşılaş', body: 'Selam' }),
-    'Yeni Mesaj'
+    resolvePushNotificationTitle({ type: 'message', title: 'Selin', body: 'Kahve içelim mi?' }),
+    'Selin'
+  );
+  assert.equal(
+    resolvePushNotificationBody({ type: 'message', title: 'Selin', body: 'Kahve içelim mi?' }),
+    'Kahve içelim mi?'
   );
   assert.equal(
     resolvePushNotificationTitle({ type: 'match', title: 'Karşılaş', body: 'Eşleştiniz!' }),
-    'Yeni Eşleşme'
-  );
-  assert.equal(
-    resolvePushNotificationTitle({
-      type: 'meetup_request',
-      title: 'Karşılaş',
-      body: 'Selin seninle tanışmak istedi.',
-    }),
-    'Yeni Tanışma İsteği'
-  );
-  assert.equal(
-    resolvePushNotificationTitle({ title: 'Karşılaş', body: 'Radarı aç!' }),
-    'Yeni Bildirim'
-  );
-  assert.equal(
-    resolvePushNotificationTitle({ title: '', body: 'Selin mesaj gönderdi' }),
-    'Yeni Mesaj'
+    'Karşılaş'
   );
   assert.equal(
     resolvePushNotificationTitle({ title: 'Yeni Eşleşme', type: 'match' }),
     'Yeni Eşleşme'
   );
+
+  // Empty title falls back to senderName if present, otherwise "Karşılaş"
+  assert.equal(
+    resolvePushNotificationTitle({ title: '   ', senderName: 'Mert', body: 'Selam' }),
+    'Mert'
+  );
+  assert.equal(
+    resolvePushNotificationTitle({ title: '', body: 'Selin mesaj gönderdi' }),
+    'Karşılaş'
+  );
+
+  // Empty body falls back to "Yeni bir bildirimin var."
+  assert.equal(resolvePushNotificationBody({ title: 'Selin', body: '   ' }), 'Yeni bir bildirimin var.');
+  assert.equal(resolvePushNotificationBody(null), 'Yeni bir bildirimin var.');
+
+  // notificationclick URL resolves strictly against active origin
+  assert.deepEqual(
+    resolveNotificationClickHref('/?tab=chat&match=m42', 'https://karsilas.app'),
+    {
+      relativePath: '/?tab=chat&match=m42',
+      href: 'https://karsilas.app/?tab=chat&match=m42',
+    }
+  );
+  assert.deepEqual(
+    resolveNotificationClickHref('https://evil.example/phish', 'https://karsilas.app'),
+    {
+      relativePath: '/',
+      href: 'https://karsilas.app/',
+    }
+  );
+});
+
+test('public/sw.js bumps CACHE_NAME to v10, uses self.location.origin, and contains zero hardcoded old domain or generic message overrides', () => {
+  const swPath = path.resolve(process.cwd(), 'public/sw.js');
+  const swSource = fs.readFileSync(swPath, 'utf8');
+  assert.ok(swSource.includes("CACHE_NAME = 'karsilas-pwa-v10'"));
+  assert.ok(swSource.includes('self.skipWaiting()'));
+  assert.ok(swSource.includes('self.clients.claim()'));
+  assert.ok(swSource.includes('new URL(targetUrl || \'/\', self.location.origin).href'));
+  assert.ok(!swSource.includes('vercel.app'));
+  assert.ok(!swSource.includes('10 dakikalık sohbetinden yeni bir mesaj var.'));
 });
 
 test('resolvePushNotificationTag generates distinct unique tags for every sequential chat message', () => {
@@ -305,12 +449,12 @@ test('buildServerPushPayload creates exact Turkish titles, bodies, and unique pe
     nonce: '333333',
   });
 
-  assert.equal(msg1.title, 'Yeni Mesaj');
-  assert.equal(msg1.body, 'Selin: Selam, neredesin?');
-  assert.equal(msg2.title, 'Yeni Mesaj');
-  assert.equal(msg2.body, 'Selin: İkinci mesaj da geliyor!');
-  assert.equal(msgFallback.title, 'Yeni Mesaj');
-  assert.equal(msgFallback.body, '10 dakikalık sohbetinden yeni bir mesaj var.');
+  assert.equal(msg1.title, 'Selin');
+  assert.equal(msg1.body, 'Selam, neredesin?');
+  assert.equal(msg2.title, 'Selin');
+  assert.equal(msg2.body, 'İkinci mesaj da geliyor!');
+  assert.equal(msgFallback.title, 'Selin');
+  assert.equal(msgFallback.body, 'Yeni bir bildirimin var.');
   assert.equal(new Set([msg1.tag, msg2.tag, msgFallback.tag]).size, 3);
 });
 

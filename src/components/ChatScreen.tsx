@@ -37,6 +37,7 @@ import {
   Plus,
   Reply,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   X,
@@ -104,6 +105,12 @@ import {
   validateUserTextSafety,
   type LinkRiskAssessment,
 } from '../utils/contentSafety';
+import {
+  CHAT_PINNED_SYSTEM_SAFETY_NOTICE,
+  computeReceiverSafetyWarnings,
+  evaluateOutgoingChatSafety,
+  type ChatSafetyWarning,
+} from '../utils/chatSafetyGuard';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { DEFAULT_CHAT_DISABLED_MESSAGE } from '../utils/appConfig';
 import { PullToRefresh } from './PullToRefresh';
@@ -361,6 +368,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   quotedMessage,
   quotedAuthorLabel,
   authorAvatar,
+  receiverSafetyWarning,
+  onDismissSafetyWarning,
   onOpenActions,
   onReplyMessage,
   onOpenReport,
@@ -381,6 +390,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
     gender?: Gender | string | null;
     name?: string | null;
   };
+  receiverSafetyWarning?: ChatSafetyWarning | null;
+  onDismissSafetyWarning?: (messageId: string) => void;
   onOpenActions: (msg: ChatMessage) => void;
   onReplyMessage: (msg: ChatMessage) => void;
   onOpenReport: () => void;
@@ -636,7 +647,72 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         )}
       </SwipeableMessageRow>
 
-      {!isDeleted && msg.scamWarningTriggered && (
+      {!isMine && !isDeleted && receiverSafetyWarning && (
+        <div
+          role="alert"
+          data-testid={`chat-receiver-safety-warning-${msg.id}`}
+          data-safety-category={receiverSafetyWarning.category}
+          data-safety-severity={receiverSafetyWarning.severity}
+          className={`mt-1.5 max-w-[92%] rounded-2xl border px-3 py-2.5 flex items-start gap-2.5 animate-toast-enter ${
+            receiverSafetyWarning.severity === 'high'
+              ? 'bg-red-50/95 dark:bg-[#EF4444]/14 border-red-200 dark:border-[#EF4444]/45'
+              : 'bg-amber-50/95 dark:bg-[#F59E0B]/14 border-amber-200 dark:border-[#F59E0B]/45'
+          }`}
+        >
+          {receiverSafetyWarning.severity === 'high' ? (
+            <ShieldAlert
+              className="w-4 h-4 text-red-600 dark:text-[#FCA5A5] shrink-0 mt-0.5"
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          ) : (
+            <AlertTriangle
+              className="w-4 h-4 text-amber-600 dark:text-[#F59E0B] shrink-0 mt-0.5"
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          )}
+          <div className="flex-1 min-w-0 space-y-1.5">
+            <p
+              className={`text-[11.5px] font-semibold leading-snug ${
+                receiverSafetyWarning.severity === 'high'
+                  ? 'text-red-900 dark:text-[#FECACA]'
+                  : 'text-amber-900 dark:text-[#FDE68A]'
+              }`}
+            >
+              {receiverSafetyWarning.receiverMessage}
+            </p>
+            <button
+              type="button"
+              data-testid={`chat-receiver-safety-report-${msg.id}`}
+              onClick={onOpenReport}
+              className={`inline-flex items-center gap-1 text-[11px] font-bold underline underline-offset-2 cursor-pointer ${
+                receiverSafetyWarning.severity === 'high'
+                  ? 'text-red-700 hover:text-red-900 dark:text-[#FCA5A5] dark:hover:text-white'
+                  : 'text-amber-800 hover:text-amber-950 dark:text-[#FBBF24] dark:hover:text-white'
+              }`}
+            >
+              <Flag className="w-3 h-3 shrink-0" strokeWidth={2.3} aria-hidden="true" />
+              <span>Şikayet Et</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            data-testid={`chat-receiver-safety-dismiss-${msg.id}`}
+            onClick={() => onDismissSafetyWarning?.(msg.id)}
+            aria-label="Güvenlik uyarısını kapat"
+            className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+              receiverSafetyWarning.severity === 'high'
+                ? 'text-red-500 hover:bg-red-100 dark:text-[#FCA5A5]/80 dark:hover:bg-white/10'
+                : 'text-amber-600 hover:bg-amber-100 dark:text-[#FDE68A]/80 dark:hover:bg-white/10'
+            }`}
+          >
+            <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+          </button>
+        </div>
+      )}
+
+      {!isDeleted && !receiverSafetyWarning && msg.scamWarningTriggered && (
         <div
           role="alert"
           data-testid="chat-scam-warning-card"
@@ -979,7 +1055,12 @@ export function ChatScreen({
   const [safetyAcknowledged, setSafetyAcknowledged] = useState<boolean>(() =>
     hasAcknowledgedChatSafety()
   );
-  const [dismissedSafetyCards, setDismissedSafetyCards] = useState<Record<string, boolean>>({});
+  const [dismissedReceiverWarnings, setDismissedReceiverWarnings] = useState<
+    Record<string, boolean>
+  >({});
+  const [sentSafetyReminder, setSentSafetyReminder] = useState<ChatSafetyWarning | null>(null);
+  const [dismissedDraftWarningKey, setDismissedDraftWarningKey] = useState<string | null>(null);
+  const sentSafetyTimerRef = useRef<number | null>(null);
   const [dismissedFiveMinBanners, setDismissedFiveMinBanners] = useState<Record<string, boolean>>(
     {}
   );
@@ -1653,12 +1734,64 @@ export function ChatScreen({
     }
   };
 
+  useEffect(() => {
+    setSentSafetyReminder(null);
+    setDismissedDraftWarningKey(null);
+    if (sentSafetyTimerRef.current !== null) {
+      window.clearTimeout(sentSafetyTimerRef.current);
+      sentSafetyTimerRef.current = null;
+    }
+  }, [activeMatchId]);
+
+  useEffect(() => {
+    return () => {
+      if (sentSafetyTimerRef.current !== null) {
+        window.clearTimeout(sentSafetyTimerRef.current);
+        sentSafetyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleDismissReceiverSafetyWarning = useCallback((messageId: string) => {
+    setDismissedReceiverWarnings((prev) => ({ ...prev, [messageId]: true }));
+  }, []);
+
+  const liveDraftSafety = useMemo(() => {
+    if (!activeMatch || !draft.trim()) return null;
+    return evaluateOutgoingChatSafety({
+      text: draft,
+      history: activeMatch.messages,
+      senderId: currentUserId,
+    });
+  }, [activeMatch, draft, currentUserId]);
+
+  const receiverSafetyWarnings = useMemo(() => {
+    if (!activeMatch) return {};
+    return computeReceiverSafetyWarnings(activeMatch.messages, currentUserId);
+  }, [activeMatch, currentUserId]);
+
   const submitCurrentMessage = async () => {
     if (!activeMatch || isChatLocked || sendingMessage) return;
 
     const trimmed = draft.trim();
     if (!trimmed) return;
 
+    // 1. Unified anti-obfuscation hard blocks (T.C. Kimlik, IBAN, card numbers, external links)
+    const guardResult = evaluateOutgoingChatSafety({
+      text: trimmed,
+      history: activeMatch.messages,
+      senderId: currentUserId,
+      nowMs: Date.now(),
+    });
+    if (guardResult.blocked) {
+      setModerationError(
+        guardResult.blockMessage ??
+          'Güvenlik nedeniyle sohbet içinde T.C. kimlik, IBAN, kart numarası ve harici link paylaşımı engellenmiştir.'
+      );
+      return;
+    }
+
+    // 2. Existing profanity / abuse protection
     const safetyCheck = validateUserTextSafety(trimmed);
     if (!safetyCheck.ok) {
       setModerationError(safetyCheck.error ?? 'Uygunsuz ifade tespit edildi.');
@@ -1686,6 +1819,20 @@ export function ChatScreen({
       }
       setDraft('');
       setReplyingTo(null);
+      setDismissedDraftWarningKey(null);
+      if (sentSafetyTimerRef.current !== null) {
+        window.clearTimeout(sentSafetyTimerRef.current);
+        sentSafetyTimerRef.current = null;
+      }
+      if (guardResult.warning) {
+        setSentSafetyReminder(guardResult.warning);
+        sentSafetyTimerRef.current = window.setTimeout(() => {
+          setSentSafetyReminder(null);
+          sentSafetyTimerRef.current = null;
+        }, 8500);
+      } else {
+        setSentSafetyReminder(null);
+      }
       scrollToBottom(true);
       textareaRef.current?.focus({ preventScroll: true });
     } finally {
@@ -1771,6 +1918,20 @@ export function ChatScreen({
     }
     if (trimmed.length > MAX_EDIT_MESSAGE_LENGTH) {
       setEditError(`Mesaj en fazla ${MAX_EDIT_MESSAGE_LENGTH} karakter olabilir.`);
+      return;
+    }
+    const guardResult = evaluateOutgoingChatSafety({
+      text: trimmed,
+      history: activeMatch.messages,
+      senderId: currentUserId,
+      nowMs: Date.now(),
+      excludeMessageId: editingMessage.id,
+    });
+    if (guardResult.blocked) {
+      setEditError(
+        guardResult.blockMessage ??
+          'Güvenlik nedeniyle sohbet içinde T.C. kimlik, IBAN, kart numarası ve harici link paylaşımı engellenmiştir.'
+      );
       return;
     }
     const safetyCheck = validateUserTextSafety(trimmed);
@@ -1876,7 +2037,6 @@ export function ChatScreen({
       timerState.phase === 'last_five_minutes' || timerState.phase === 'last_one_minute';
     const showFiveMinBanner =
       isLastFiveMinutes && !dismissedFiveMinBanners[activeMatch.id];
-    const safetyCardDismissed = Boolean(dismissedSafetyCards[activeMatch.id]);
     const activeThemeKey: ChatThemeKey = activeMatch.chatTheme ?? 'default';
     const activeThemePreset = CHAT_THEME_PRESETS[activeThemeKey] ?? CHAT_THEME_PRESETS.default;
 
@@ -2370,36 +2530,30 @@ export function ChatScreen({
             onTouchStart={handleUserScrollGesture}
             className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3"
           >
-            {/* Dismissible Top Legal Safety Reminder Card */}
-            {!safetyCardDismissed && (
-              <div
-                data-testid="chat-top-safety-card"
-                className="mb-3 rounded-2xl bg-white/90 dark:bg-[#121829]/85 backdrop-blur-md border border-cyan-200 dark:border-[#00E5FF]/25 p-3 flex items-start gap-2.5 text-left"
-              >
-                <div className="w-7 h-7 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0 mt-0.5">
-                  <ShieldCheck className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.1} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">Güvenlik Hatırlatması</p>
-                  <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-0.5 leading-relaxed">
-                    Kişisel bilgilerini (T.C., açık adres, telefon, IBAN) paylaşma. Buluşmalar için
-                    daima halka açık mekanları seç. Şüpheli durumda sağ üstteki menüden anında
-                    şikayet edip engelleyebilirsin.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  data-testid="chat-top-safety-dismiss"
-                  onClick={() =>
-                    setDismissedSafetyCards((prev) => ({ ...prev, [activeMatch.id]: true }))
-                  }
-                  aria-label="Güvenlik hatırlatmasını kapat"
-                  className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400 hover:text-slate-700 dark:text-[#94A3B8] dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={2.2} />
-                </button>
+            {/* Calm 1-Line Pinned Top Room System Safety Notice */}
+            <div
+              data-testid="chat-top-safety-card"
+              className="mb-3 rounded-xl bg-white/85 dark:bg-[#121829]/80 backdrop-blur-md border border-slate-200/80 dark:border-white/[0.09] px-3 py-2 flex items-center justify-between gap-2 text-left"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck
+                  className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                  strokeWidth={2.1}
+                  aria-hidden="true"
+                />
+                <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+                  {CHAT_PINNED_SYSTEM_SAFETY_NOTICE}
+                </p>
               </div>
-            )}
+              <button
+                type="button"
+                data-testid="chat-top-safety-report-btn"
+                onClick={handleOpenReportModal}
+                className="text-[11px] font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Şikayet Et
+              </button>
+            </div>
 
             {/* Early-Chat Venue Trap Anomaly Banner */}
             {activeMatch.anomalyWarningActive && (
@@ -2466,6 +2620,13 @@ export function ChatScreen({
                         gender: activeMatch.peerGender,
                         name: activeDisplayName,
                       };
+                  const rawReceiverWarning = !isMine
+                    ? (receiverSafetyWarnings[item.message.id] ?? null)
+                    : null;
+                  const receiverSafetyWarning =
+                    rawReceiverWarning && !dismissedReceiverWarnings[item.message.id]
+                      ? rawReceiverWarning
+                      : null;
                   return (
                     <ChatMessageBubble
                       key={item.message.id}
@@ -2478,6 +2639,8 @@ export function ChatScreen({
                       quotedMessage={quotedMsg}
                       quotedAuthorLabel={quotedAuthorLabel}
                       authorAvatar={authorAvatar}
+                      receiverSafetyWarning={receiverSafetyWarning}
+                      onDismissSafetyWarning={handleDismissReceiverSafetyWarning}
                       onOpenActions={handleOpenMessageActions}
                       onReplyMessage={handleStartReplyMessage}
                       onOpenReport={handleOpenReportModal}
@@ -2677,6 +2840,66 @@ export function ChatScreen({
                   </button>
                 </div>
               )}
+
+              {(() => {
+                const draftWarning =
+                  liveDraftSafety && !liveDraftSafety.blocked ? liveDraftSafety.warning : null;
+                const draftWarningKey = draftWarning
+                  ? `${activeMatch.id}:${draftWarning.category}`
+                  : null;
+                const activeSenderWarning =
+                  draftWarning && draftWarningKey !== dismissedDraftWarningKey
+                    ? draftWarning
+                    : sentSafetyReminder;
+
+                if (moderationError || !activeSenderWarning) return null;
+
+                const isBlackmailWarning = activeSenderWarning.category === 'blackmail';
+                return (
+                  <div
+                    role="status"
+                    data-testid="chat-sender-safety-warning"
+                    data-safety-category={activeSenderWarning.category}
+                    className={`rounded-xl border px-3 py-2 flex items-start gap-2 animate-toast-enter ${
+                      isBlackmailWarning
+                        ? 'bg-red-50/95 dark:bg-[#EF4444]/14 border-red-200 dark:border-[#EF4444]/40 text-red-800 dark:text-[#FECACA]'
+                        : 'bg-amber-50/95 dark:bg-[#F59E0B]/14 border-amber-200 dark:border-[#F59E0B]/40 text-amber-900 dark:text-[#FDE68A]'
+                    }`}
+                  >
+                    {isBlackmailWarning ? (
+                      <ShieldAlert
+                        className="w-3.5 h-3.5 text-red-600 dark:text-[#FCA5A5] shrink-0 mt-0.5"
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <AlertTriangle
+                        className="w-3.5 h-3.5 text-amber-600 dark:text-[#F59E0B] shrink-0 mt-0.5"
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <p className="flex-1 min-w-0 text-[11px] font-medium leading-snug">
+                      {activeSenderWarning.senderMessage}
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="chat-sender-safety-dismiss"
+                      onClick={() => {
+                        if (draftWarning && draftWarningKey) {
+                          setDismissedDraftWarningKey(draftWarningKey);
+                        } else {
+                          setSentSafetyReminder(null);
+                        }
+                      }}
+                      aria-label="Güvenlik hatırlatmasını kapat"
+                      className="w-5 h-5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" strokeWidth={2.2} />
+                    </button>
+                  </div>
+                );
+              })()}
 
               {moderationError && (
                 <p

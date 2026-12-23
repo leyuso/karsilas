@@ -16,12 +16,12 @@ describe('inviteShare utilities', () => {
 
   it('buildInviteUrl appends ?ref= with short code or fallback karsilas', () => {
     assert.equal(
-      buildInviteUrl('https://karsilas.vercel.app/', '550e8400-e29b-41d4-a716-446655440000'),
-      'https://karsilas.vercel.app/?ref=550e8400'
+      buildInviteUrl('https://karsilas.app/', '550e8400-e29b-41d4-a716-446655440000'),
+      'https://karsilas.app/?ref=550e8400'
     );
     assert.equal(
-      buildInviteUrl('https://karsilas.vercel.app', null),
-      'https://karsilas.vercel.app/?ref=karsilas'
+      buildInviteUrl('https://karsilas.app', null),
+      'https://karsilas.app/?ref=karsilas'
     );
   });
 

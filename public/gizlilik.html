@@ -6,9 +6,9 @@
     <title>Gizlilik Politikası ve Hesap Silme — Karşılaş</title>
     <meta
       name="description"
-      content="Karşılaş web ve iOS/Android PWA uygulaması Gizlilik Politikası, toplanan veriler, üçüncü taraf altyapılar, veri güvenliği ve kalıcı hesap silme süreci."
+      content="Karşılaş web ve iOS/Android PWA uygulaması Gizlilik Politikası, toplanan veriler, KVKK m.6 bilgilendirmesi, üçüncü taraf altyapılar, veri güvenliği ve hesap silme süreci."
     />
-    <link rel="canonical" href="https://karsilas.vercel.app/gizlilik.html" />
+    <link rel="canonical" href="https://karsilas.app/gizlilik.html" />
     <meta name="theme-color" content="#0b0d17" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -64,12 +64,12 @@
         text-decoration: underline;
       }
 
-      /* Sticky Top Navigation */
+      /* Compact Single-Row Sticky Navigation */
       .top-nav {
         position: sticky;
         top: 0;
         z-index: 50;
-        background: rgba(11, 13, 23, 0.9);
+        background: rgba(11, 13, 23, 0.92);
         -webkit-backdrop-filter: saturate(170%) blur(14px);
         backdrop-filter: saturate(170%) blur(14px);
         border-bottom: 1px solid var(--border);
@@ -78,24 +78,32 @@
       .top-nav-inner {
         max-width: 860px;
         margin: 0 auto;
-        padding: 12px 18px;
+        padding: 10px 18px;
         display: flex;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         align-items: center;
-        justify-content: space-between;
-        gap: 10px 14px;
+        gap: 10px;
+        overflow-x: auto;
+        white-space: nowrap;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .top-nav-inner::-webkit-scrollbar {
+        display: none;
       }
 
       .brand {
         display: inline-flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
         color: #ffffff;
         font-weight: 800;
-        font-size: 16px;
+        font-size: 15.5px;
         letter-spacing: -0.01em;
         text-decoration: none;
-        order: 1;
+        flex-shrink: 0;
       }
 
       .brand:hover {
@@ -103,26 +111,26 @@
       }
 
       .brand img {
-        width: 32px;
-        height: 32px;
-        border-radius: 9px;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
         display: block;
         border: 1px solid rgba(255, 255, 255, 0.14);
       }
 
       .nav-links {
-        display: flex;
-        flex-wrap: wrap;
+        display: inline-flex;
+        flex-wrap: nowrap;
         align-items: center;
-        gap: 6px;
-        order: 2;
+        gap: 4px;
+        flex-shrink: 0;
       }
 
       .nav-link {
         display: inline-flex;
         align-items: center;
-        padding: 6px 11px;
-        border-radius: 10px;
+        padding: 6px 10px;
+        border-radius: 9px;
         font-size: 13px;
         font-weight: 600;
         color: var(--muted);
@@ -132,6 +140,7 @@
           background-color 0.16s ease,
           border-color 0.16s ease;
         white-space: nowrap;
+        flex-shrink: 0;
       }
 
       .nav-link:hover {
@@ -149,16 +158,17 @@
       .nav-cta {
         display: inline-flex;
         align-items: center;
-        padding: 7px 14px;
+        margin-left: auto;
+        padding: 6px 13px;
         border-radius: 999px;
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 700;
         color: #ffffff;
         background: linear-gradient(90deg, #0284c7 0%, #7c3aed 52%, #ec4899 100%);
-        box-shadow: 0 4px 16px rgba(0, 229, 255, 0.22);
+        box-shadow: 0 4px 14px rgba(0, 229, 255, 0.2);
         white-space: nowrap;
+        flex-shrink: 0;
         transition: filter 0.16s ease;
-        order: 3;
       }
 
       .nav-cta:hover {
@@ -170,7 +180,7 @@
       main {
         max-width: 860px;
         margin: 0 auto;
-        padding: 28px 18px 64px;
+        padding: 26px 18px 64px;
       }
 
       .hero-card {
@@ -179,8 +189,8 @@
         background: var(--card);
         border: 1px solid var(--border-accent);
         border-radius: 20px;
-        padding: 28px 24px;
-        margin-bottom: 22px;
+        padding: 26px 24px;
+        margin-bottom: 18px;
         box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
       }
 
@@ -204,7 +214,7 @@
 
       h1 {
         margin: 0 0 12px;
-        font-size: clamp(24px, 4vw, 32px);
+        font-size: clamp(23px, 4vw, 31px);
         line-height: 1.24;
         letter-spacing: -0.02em;
         color: #ffffff;
@@ -248,13 +258,45 @@
         word-break: break-word;
       }
 
+      /* Short Summary Card */
+      .summary-card {
+        background: linear-gradient(180deg, rgba(0, 229, 255, 0.06) 0%, rgba(20, 24, 43, 0.96) 100%);
+        border: 1px solid rgba(0, 229, 255, 0.28);
+        border-radius: 18px;
+        padding: 20px 22px;
+        margin-bottom: 18px;
+      }
+
+      .summary-title {
+        margin: 0 0 10px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #ffffff;
+        letter-spacing: -0.01em;
+      }
+
+      .summary-list {
+        margin: 0;
+        padding-left: 20px;
+      }
+
+      .summary-list li {
+        font-size: 14.5px;
+        color: var(--text);
+        margin-bottom: 6px;
+      }
+
+      .summary-list li:last-child {
+        margin-bottom: 0;
+      }
+
       /* Table of Contents */
       .toc-card {
         background: var(--card);
         border: 1px solid var(--border);
         border-radius: 18px;
         padding: 20px 22px;
-        margin-bottom: 22px;
+        margin-bottom: 20px;
       }
 
       .toc-title {
@@ -310,7 +352,7 @@
         border-radius: 18px;
         padding: 24px 24px;
         margin-bottom: 18px;
-        scroll-margin-top: 96px;
+        scroll-margin-top: 72px;
       }
 
       section.legal-card.highlight-delete {
@@ -320,7 +362,7 @@
 
       h2 {
         margin: 0 0 14px;
-        font-size: 20px;
+        font-size: 19.5px;
         line-height: 1.32;
         color: #ffffff;
         letter-spacing: -0.015em;
@@ -380,9 +422,9 @@
         background: rgba(0, 229, 255, 0.07);
       }
 
-      .callout-pink {
-        border-color: rgba(236, 72, 153, 0.36);
-        background: rgba(236, 72, 153, 0.08);
+      .callout-amber {
+        border-color: rgba(251, 191, 36, 0.34);
+        background: rgba(245, 158, 11, 0.07);
       }
 
       .callout-title {
@@ -393,19 +435,17 @@
         margin-bottom: 6px;
       }
 
-      /* Responsive Table */
+      /* Responsive Table (Desktop table -> Mobile stacked cards) */
       .table-wrap {
         width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
         border-radius: 14px;
         border: 1px solid var(--border);
+        overflow: hidden;
         margin: 14px 0;
       }
 
       table {
         width: 100%;
-        min-width: 620px;
         border-collapse: collapse;
         background: var(--card-soft);
         font-size: 14px;
@@ -422,7 +462,7 @@
       th {
         background: rgba(255, 255, 255, 0.04);
         color: #ffffff;
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.04em;
@@ -462,25 +502,27 @@
 
       @media (max-width: 640px) {
         .top-nav-inner {
-          padding: 10px 14px;
-          gap: 8px 10px;
+          padding: 8px 14px;
+          gap: 8px;
         }
 
-        .nav-cta {
-          order: 2;
-          padding: 6px 12px;
-          font-size: 12.5px;
+        .brand {
+          font-size: 14.5px;
+          gap: 7px;
         }
 
-        .nav-links {
-          order: 3;
-          width: 100%;
-          flex-wrap: wrap;
-          gap: 6px;
+        .brand img {
+          width: 26px;
+          height: 26px;
         }
 
         .nav-link {
           padding: 5px 9px;
+          font-size: 12.5px;
+        }
+
+        .nav-cta {
+          padding: 5px 11px;
           font-size: 12px;
         }
 
@@ -489,18 +531,78 @@
         }
 
         main {
-          padding: 18px 14px 48px;
+          padding: 16px 14px 48px;
         }
 
         .hero-card,
+        .summary-card,
         section.legal-card,
         .toc-card {
-          padding: 20px 16px;
+          padding: 18px 16px;
           border-radius: 16px;
         }
 
         section.legal-card {
-          scroll-margin-top: 118px;
+          scroll-margin-top: 64px;
+        }
+
+        .table-wrap {
+          border: none;
+          border-radius: 0;
+          overflow: visible;
+        }
+
+        table {
+          background: transparent;
+        }
+
+        thead {
+          display: none;
+        }
+
+        tbody,
+        tr,
+        td {
+          display: block;
+          width: 100%;
+        }
+
+        tbody tr {
+          background: var(--card-soft);
+          border: 1px solid var(--border);
+          border-radius: 14px;
+          padding: 12px 14px;
+          margin-bottom: 10px;
+        }
+
+        tbody tr:last-child {
+          margin-bottom: 0;
+        }
+
+        tbody td {
+          padding: 7px 0;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+          word-break: break-word;
+        }
+
+        tbody td:first-child {
+          padding-top: 0;
+        }
+
+        tbody td:last-child {
+          border-bottom: none;
+          padding-bottom: 0;
+        }
+
+        tbody td::before {
+          content: attr(data-label);
+          display: block;
+          font-size: 11px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          color: var(--cyan);
+          margin-bottom: 2px;
         }
       }
     </style>
@@ -509,12 +611,12 @@
     <header class="top-nav">
       <div class="top-nav-inner">
         <a href="/" class="brand" aria-label="Karşılaş ana sayfasına dön">
-          <img src="/logo.png" alt="Karşılaş logosu" width="32" height="32" />
+          <img src="/logo.png" alt="Karşılaş logosu" width="28" height="28" />
           <span>Karşılaş</span>
         </a>
         <nav class="nav-links" aria-label="Yasal sayfalar menüsü">
-          <a href="/gizlilik.html" class="nav-link" aria-current="page">Gizlilik Politikası</a>
-          <a href="/kosullar.html" class="nav-link">Kullanım Koşulları</a>
+          <a href="/gizlilik.html" class="nav-link" aria-current="page">Gizlilik</a>
+          <a href="/kosullar.html" class="nav-link">Koşullar</a>
           <a href="/kvkk.html" class="nav-link">KVKK</a>
           <a href="/cocuk-guvenligi.html" class="nav-link">Çocuk Güvenliği</a>
         </nav>
@@ -528,17 +630,21 @@
           <span class="eyebrow">Yasal Bilgilendirme ve Veri Mahremiyeti</span>
           <h1>Gizlilik Politikası ve Hesap Silme</h1>
           <p class="lead">
-            Karşılaş Uygulama Yönetimi olarak kişisel verilerinizin gizliliğine, veri minimizasyonu
-            ilkesine ve şeffaf hesap kontrolüne en yüksek düzeyde önem veriyoruz. Bu politika; web
-            sitemiz ile iOS ve Android üzerinde çalışan Aşamalı Web Uygulamamız (PWA) kapsamında
-            hangi verilerin toplandığını, nasıl korunduğunu, ne kadar süre saklandığını ve
-            hesabınızı dilediğiniz an nasıl kalıcı olarak silebileceğinizi ayrıntılı biçimde
-            açıklar.
+            <strong>İbrahim Kılıç (Karşılaş)</strong> olarak kişisel verilerinin gizliliğine, veri
+            minimizasyonu ilkesine ve şeffaf hesap kontrolüne önem veriyoruz. Bu politika;
+            <a href="https://karsilas.app">karsilas.app</a> web sitesi ile iOS ve
+            Android üzerinde çalışan Aşamalı Web Uygulaması (PWA) kapsamında hangi verilerin
+            işlendiğini, nasıl korunduğunu, ne kadar süre saklandığını ve hesabını nasıl
+            silebileceğini açıklar.
           </p>
           <div class="meta-grid">
             <div class="meta-item">
-              <span class="meta-label">Veri Sorumlusu / Yönetici</span>
-              <span class="meta-value">Karşılaş Uygulama Yönetimi</span>
+              <span class="meta-label">Veri Sorumlusu / Geliştirici</span>
+              <span class="meta-value">İbrahim Kılıç (Karşılaş)</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Konum</span>
+              <span class="meta-value">Mersin, Türkiye</span>
             </div>
             <div class="meta-item">
               <span class="meta-label">İletişim E-posta</span>
@@ -547,15 +653,40 @@
               </span>
             </div>
             <div class="meta-item">
-              <span class="meta-label">Platform Adresi</span>
-              <span class="meta-value">https://karsilas.vercel.app</span>
-            </div>
-            <div class="meta-item">
               <span class="meta-label">Son Güncelleme</span>
-              <span class="meta-value">22.12.2026</span>
+              <span class="meta-value">23.12.2026</span>
             </div>
           </div>
         </div>
+
+        <section class="summary-card" aria-label="Kısa Özet">
+          <h2 class="summary-title" style="border: none; padding: 0; font-size: 15px">Kısa Özet</h2>
+          <ul class="summary-list">
+            <li>
+              <strong>Yalnızca 18+ yetişkin kullanımı:</strong> Kayıt sırasında doğum tarihi beyanı
+              alınır ve sunucu tarafında 18 yaş kontrolü uygulanır; kimlik veya yüz doğrulaması
+              yapılmaz.
+            </li>
+            <li>
+              <strong>Gizlilik odaklı konum:</strong> Konumun yalnızca sen "Görünür" modunu
+              açtığında yaklaşık 111 metreye yuvarlanarak işlenir; tam harita noktası paylaşılmaz.
+            </li>
+            <li>
+              <strong>Verilerin satılmaz:</strong> Kişisel verilerin, fotoğrafların ve mesajların
+              üçüncü kişilere satılmaz veya hedefli reklam ağlarına aktarılmaz.
+            </li>
+            <li>
+              <strong>Şeffaf altyapı:</strong> Hizmet; Supabase (AB/Frankfurt), Vercel, Cloudflare,
+              Google OAuth (isteğe bağlı) ve kişisel verilerden arındırılmış hata izleme için Sentry
+              altyapıları üzerinde çalışır.
+            </li>
+            <li>
+              <strong>Kolay hesap silme:</strong> Hesabını uygulama içinden veya e-posta ile
+              silebilirsin; aktif veritabanından hemen kaldırılır, otomatik altyapı yedeklerinden en
+              geç 7–30 gün içinde temizlenir.
+            </li>
+          </ul>
+        </section>
 
         <nav class="toc-card" aria-label="İçindekiler">
           <h2 class="toc-title" style="border: none; padding: 0; font-size: 15px">İçindekiler</h2>
@@ -565,7 +696,7 @@
             </li>
             <li>
               <a href="#toplanan-veriler"
-                ><span class="toc-num">2.</span><span>Toplanan ve Toplanmayan Veriler</span></a
+                ><span class="toc-num">2.</span><span>Toplanan, Özel Nitelikli ve Talep Edilmeyen Veriler</span></a
               >
             </li>
             <li>
@@ -580,7 +711,7 @@
             </li>
             <li>
               <a href="#ucuncu-taraf"
-                ><span class="toc-num">5.</span><span>Üçüncü Taraf Altyapı Sağlayıcıları</span></a
+                ><span class="toc-num">5.</span><span>Altyapı Sağlayıcıları ve Yurt Dışı Aktarım</span></a
               >
             </li>
             <li>
@@ -590,7 +721,7 @@
             </li>
             <li>
               <a href="#hesap-silme"
-                ><span class="toc-num">7.</span><span>Hesap Silme ve Verilerin Kalıcı Kaldırılması</span></a
+                ><span class="toc-num">7.</span><span>Hesap Silme ve Yedeklerden Temizlenme</span></a
               >
             </li>
             <li>
@@ -600,7 +731,7 @@
             </li>
             <li>
               <a href="#haklar-iletisim"
-                ><span class="toc-num">9.</span><span>Haklarınız, Değişiklikler ve İletişim</span></a
+                ><span class="toc-num">9.</span><span>Hakların, Değişiklikler ve İletişim</span></a
               >
             </li>
           </ol>
@@ -609,84 +740,96 @@
         <section id="kapsam" class="legal-card">
           <h2>1. Kapsam ve Uygulama Alanı</h2>
           <p>
-            İşbu Gizlilik Politikası; <strong>Karşılaş Uygulama Yönetimi</strong> tarafından
-            işletilen <strong>https://karsilas.vercel.app</strong> alan adındaki web uygulaması ile
-            bu web uygulamasının iOS ve Android cihazların ana ekranına eklenerek kullanılan
-            Aşamalı Web Uygulaması (PWA) sürümü üzerinden sunulan tüm keşif, eşleşme, 10 dakikalık
-            sohbet, bildirim ve hesap yönetimi hizmetlerini kapsar.
+            İşbu Gizlilik Politikası; <strong>İbrahim Kılıç (Karşılaş)</strong> tarafından Mersin,
+            Türkiye merkezli olarak geliştirilen ve işletilen
+            <strong>https://karsilas.app</strong> alan adındaki web uygulaması ile bu web
+            uygulamasının iOS ve Android cihazların ana ekranına eklenerek kullanılan Aşamalı Web
+            Uygulaması (PWA) sürümü üzerinden sunulan tüm keşif, eşleşme, süreli sohbet, bildirim ve
+            hesap yönetimi hizmetlerini kapsar.
           </p>
           <p>
             Karşılaş; harita üzerinde canlı nokta gösterimi yapmadan, yalnızca kullanıcının kendi
-            rızasıyla görünür olduğu anlarda yakın çevredeki veya tercihine göre Türkiye genelindeki
+            tercihiyle görünür olduğu anlarda yakın çevredeki veya tercihine göre Türkiye genelindeki
             yetişkin kullanıcılarla anlık tanışma ve süreli sohbet imkânı sunan gizlilik odaklı bir
             sosyalleşme platformudur. Uygulamayı ziyaret ederek, hesap oluşturarak veya hizmetlerden
-            yararlanarak kişisel verilerinizin işbu Gizlilik Politikası ile birlikte
+            yararlanarak kişisel verilerinin işbu Gizlilik Politikası ile birlikte
             <a href="/kvkk.html">KVKK Aydınlatma Metni</a> ve
             <a href="/kosullar.html">Kullanım Koşulları</a> çerçevesinde işlenmesine ilişkin
-            bilgilendirildiğinizi kabul edersiniz.
+            bilgilendirildiğini kabul edersin.
           </p>
           <p>
             Bu sayfa herkese açık ve oturum açma zorunluluğu olmaksızın erişilebilir nitelikte
-            yayımlanır; hesap oluşturmadan önce veya hesabınızı sildikten sonra da politikamızı
-            dilediğiniz zaman inceleyebilirsiniz.
+            yayımlanır; hesap oluşturmadan önce veya hesabını sildikten sonra da politikamızı
+            dilediğin zaman inceleyebilirsin.
           </p>
         </section>
 
         <section id="toplanan-veriler" class="legal-card">
-          <h2>2. Toplanan Veriler ve Kesinlikle Toplanmayan Veriler</h2>
+          <h2>2. Toplanan Veriler, Özel Nitelikli Veriler ve Talep Edilmeyen Veriler</h2>
           <p>
             Karşılaş, yalnızca uygulamanın temel işlevlerini güvenli biçimde yerine getirmek için
-            gerekli olan asgari verileri toplar. İşlenen veri kategorileri aşağıda ayrıntılı olarak
-            listelenmiştir:
+            gerekli olan asgari verileri işler. Veri kategorileri aşağıda ayrıntılı olarak
+            açıklanmıştır:
           </p>
 
-          <h3>2.1. Doğrudan Sağladığınız ve Hizmet Kullanımıyla Oluşan Veriler</h3>
+          <h3>2.1. Doğrudan Sağladığın ve Hizmet Kullanımıyla Oluşan Veriler</h3>
           <ul>
             <li>
               <strong>Kimlik ve Hesap Bilgileri:</strong> Kayıt ve oturum doğrulama için kullanılan
-              e-posta adresi, seçtiğiniz ad/görünen isim, kesin <strong>18+ yaş doğrulaması</strong>
-              ve yaş gösterimi için doğum tarihi, cinsiyet bilgisi ile isteğe bağlı eşleşme/keşif
-              tercihleri.
+              e-posta adresi, seçtiğin ad/görünen isim, 18 yaş kontrolü ve yaş gösterimi için doğum
+              tarihi beyanı, cinsiyet bilgisi ile isteğe bağlı eşleşme ve keşif tercihleri.
             </li>
             <li>
-              <strong>Profil İçerikleri:</strong> Profilinize yüklediğiniz gerçek fotoğraflar,
-              isteğe bağlı kısa durum notu (bio), anlık buluşma/sosyalleşme niyeti etiketi ve
-              profilinizde gösterilen şehir bilgisi.
+              <strong>Profil İçerikleri:</strong> Profiline yüklediğin fotoğraflar, isteğe bağlı
+              kısa durum notu (biyografi), anlık buluşma veya sosyalleşme niyeti etiketi ve
+              profilinde gösterilen şehir bilgisi.
             </li>
             <li>
-              <strong>Yaklaşık Konum Verisi (~111m Yuvarlanmış):</strong> Konum bilginiz
-              <strong>yalnızca siz uygulama içinde "Görünür" durumunu aktif ettiğinizde</strong> ve
-              tarayıcı/cihaz konum iznini açıkça verdiğinizde işlenir. Hassas GPS koordinatları diğer
-              kullanıcılara asla gösterilmez; konum verisi gizlilik amacıyla yaklaşık
+              <strong>Yaklaşık Konum Verisi (~111m Yuvarlanmış):</strong> Konum bilgin
+              <strong>yalnızca sen uygulama içinde "Görünür" durumunu aktif ettiğinde</strong> ve
+              tarayıcı veya cihaz konum iznini açıkça verdiğinde işlenir. Hassas GPS koordinatları
+              diğer kullanıcılara gösterilmez; konum verisi gizlilik amacıyla yaklaşık
               <strong>111 metre (0,001 derece) düzeyine yuvarlanarak</strong> mesafe bandı ve yakın
               çevre eşleştirmesi hesaplanır. Diğer kullanıcılara yalnızca şehir ve/veya genel mesafe
               aralığı gösterilir; mahalle, sokak veya kesin harita noktası paylaşılmaz. Görünürlüğü
-              kapattığınızda konum yayını derhal durdurulur.
+              kapattığında konum yayını durdurulur.
             </li>
             <li>
               <strong>Eşleşme, Mesaj ve Etkileşim Verileri:</strong> Gönderilen veya alınan
               karşılaşma istekleri, karşılıklı onay sonucu oluşan eşleşme kayıtları, 10 dakikalık
-              sohbet odasındaki yazılı mesajlar, sohbet içi buz kırıcı mini oyun tercihleri,
-              engelleme/sessize alma listeleri ve oluşturulan şikayet bildirimleri.
+              (karşılıklı uzatma hâlinde en fazla 20 dakikalık) sohbet odasındaki yazılı mesajlar,
+              sohbet içi buz kırıcı mini oyun tercihleri, engelleme/sessize alma listeleri ve
+              oluşturulan şikayet bildirimleri.
             </li>
             <li>
               <strong>Anlık Bildirim (Push Token) Verileri:</strong> Tarayıcı veya PWA üzerinden
-              bildirim izni vermeniz hâlinde yalnızca yeni eşleşme, karşılaşma isteği ve mesaj
+              bildirim izni vermen hâlinde yalnızca yeni eşleşme, karşılaşma isteği ve mesaj
               bildirimlerini iletebilmek için oluşturulan Web Push abonelik anahtarı (push token).
             </li>
             <li>
               <strong>Güvenlik, Hız Sınırı (Rate-Limit) ve Teknik Kayıtlar:</strong> Hesap
-              güvenliğini sağlamak, bot/spam saldırılarını engellemek ve hizmet sürekliliğini korumak
-              amacıyla tutulan oturum zaman damgaları, işlem hız sınırı sayaçları, doğrulama
+              güvenliğini sağlamak, bot veya spam girişimlerini engellemek ve hizmet kararlılığını
+              korumak amacıyla tutulan oturum zaman damgaları, işlem hız sınırı sayaçları, doğrulama
               (Turnstile) sinyalleri ve temel cihaz/tarayıcı teknik bilgileri.
             </li>
           </ul>
 
-          <div class="callout callout-emerald">
-            <span class="callout-title">Kesinlikle Toplanmayan Veriler</span>
+          <h3>2.2. Özel Nitelikli Kişisel Veriler (6698 Sayılı KVKK m.6)</h3>
+          <div class="callout callout-amber">
+            <span class="callout-title">Özel Nitelikli Verilere İlişkin Şeffaflık Bilgilendirmesi</span>
             <p>
-              Karşılaş Uygulama Yönetimi, aşağıdaki hassas veya gereksiz veri türlerini
-              <strong>hiçbir şekilde toplamaz, istemez ve saklamaz</strong>:
+              Karşılaş, 6698 sayılı KVKK m.6 kapsamındaki özel nitelikli kişisel verileri (sağlık,
+              biyometrik veri, dini veya siyasi görüş vb.) doğrudan toplamayı amaçlamaz. Ancak
+              kullanıcıların kendi tercihleriyle yüklediği profil fotoğrafları, biyografi metinleri
+              veya eşleşme tercihleri dolaylı olarak bu alanlara temas edebilir. Bu bilgileri
+              profilinde paylaşmamayı tercih edebilir veya dilediğin zaman silebilirsin.
+            </p>
+          </div>
+
+          <div class="callout callout-emerald">
+            <span class="callout-title">Talep Edilmeyen ve Toplanmayan Veriler</span>
+            <p>
+              Karşılaş, aşağıdaki veri türlerini <strong>talep etmez, toplamaz ve saklamaz</strong>:
             </p>
             <ul>
               <li>
@@ -709,32 +852,33 @@
 
         <section id="kullanim-amaclari" class="legal-card">
           <h2>3. Kişisel Verilerin Kullanım Amaçları</h2>
-          <p>Toplanan kişisel verileriniz yalnızca aşağıdaki açık, meşru ve sınırlı amaçlarla işlenir:</p>
+          <p>İşlenen kişisel verilerin yalnızca aşağıdaki açık, meşru ve sınırlı amaçlarla kullanılır:</p>
           <ul>
             <li>
-              <strong>Hesap Oluşturma ve 18+ Yaş Doğrulaması:</strong> Kullanıcı hesabınızın
-              oluşturulması, oturum güvenliğinin sağlanması ve yalnızca 18 yaşını doldurmuş gerçek
-              yetişkinlerin platformu kullanmasının temin edilmesi;
+              <strong>Hesap Oluşturma ve 18+ Yaş Kontrolü:</strong> Kullanıcı hesabının
+              oluşturulması, oturum güvenliğinin sağlanması ve kayıt sırasında alınan doğum tarihi
+              beyanı üzerinden sunucu tarafında 18 yaş kontrolünün uygulanması;
             </li>
             <li>
-              <strong>Yakın Çevre ve Tercihe Bağlı Keşif Hizmeti:</strong> Görünür olduğunuz anlarda
-              ~111 metre yuvarlanmış yaklaşık konumunuz üzerinden yakın çevrenizdeki veya tercihinize
-              göre Türkiye genelindeki uygun profillerin listelenmesi;
+              <strong>Yakın Çevre ve Tercihe Bağlı Keşif Hizmeti:</strong> Görünür olduğun anlarda
+              ~111 metre yuvarlanmış yaklaşık konumun üzerinden yakın çevrendeki veya tercihine göre
+              Türkiye genelindeki uygun profillerin listelenmesi;
             </li>
             <li>
-              <strong>Eşleşme ve 10 Dakikalık Anlık Sohbetin Sunulması:</strong> Karşılaşma
-              isteklerinin iletilmesi, karşılıklı onay hâlinde 10 dakikalık geri sayımlı sohbet
-              odasındaki gerçek zamanlı mesajlaşma ve buz kırıcı mini oyun akışının işletilmesi;
+              <strong>Eşleşme ve Süreli Anlık Sohbetin Sunulması:</strong> Karşılaşma isteklerinin
+              iletilmesi, karşılıklı onay hâlinde 10 dakikalık geri sayımlı (karşılıklı tek seferlik
+              +10 dakika uzatılabilir) sohbet odasındaki gerçek zamanlı mesajlaşma ve buz kırıcı mini
+              oyun akışının işletilmesi;
             </li>
             <li>
-              <strong>Anlık Bildirim Gönderimi:</strong> Açık izniniz bulunması hâlinde yeni
-              karşılaşma isteği, eşleşme ve mesajların cihazınıza zamanında ulaştırılması;
+              <strong>Anlık Bildirim Gönderimi:</strong> Açık iznin bulunması hâlinde yeni karşılaşma
+              isteği, eşleşme ve mesajların cihazına ulaştırılması;
             </li>
             <li>
               <strong>Topluluk Güvenliği ve Kötüye Kullanımın Önlenmesi:</strong> Sahte hesapların,
               botların, spam faaliyetlerinin, taciz, dolandırıcılık ve hukuka aykırı içeriklerin
-              tespit edilmesi, engelleme/şikayet taleplerinin incelenmesi ve hız sınırlarının
-              uygulanması;
+              tespit edilmesi, sohbet içi otomatik güvenlik filtrelerinin çalıştırılması,
+              engelleme/şikayet taleplerinin incelenmesi ve hız sınırlarının uygulanması;
             </li>
             <li>
               <strong>Teknik Kararlılık ve Yasal Yükümlülükler:</strong> Uygulama hatalarının
@@ -744,18 +888,18 @@
           </ul>
 
           <div class="callout callout-cyan">
-            <span class="callout-title">Verileriniz ASLA Satılmaz</span>
+            <span class="callout-title">Verilerin Üçüncü Kişilere Satılmaz</span>
             <p>
-              Karşılaş Uygulama Yönetimi; kişisel verilerinizi, konum bilginizi, fotoğraflarınızı
-              veya mesaj içeriklerinizi <strong>ASLA üçüncü kişilere satmaz</strong>, kiralamaz, veri
-              komisyoncularıyla (data brokers) paylaşmaz ve üçüncü taraf hedefli reklam ağlarına
-              ticari menfaat karşılığında aktarmaz.
+              İbrahim Kılıç (Karşılaş); kişisel verilerini, konum bilgisini, fotoğraflarını veya
+              mesaj içeriklerini <strong>üçüncü kişilere satmaz</strong>, kiralamaz, veri
+              komisyoncularıyla paylaşmaz ve üçüncü taraf hedefli reklam ağlarına ticari menfaat
+              karşılığında aktarmaz.
             </p>
           </div>
         </section>
 
         <section id="sohbet-saklama" class="legal-card">
-          <h2>4. Sohbet Kapanışı, 30 Günlük Saklama / Anonimleştirme ve Şikayet Hâlinde Delil Kaydı</h2>
+          <h2>4. Sohbet Kapanışı, 30 Günlük Saklama / Anonimleştirme ve Delil Kaydı</h2>
           <p>
             Karşılaş'taki sohbet deneyimi, geçici ve ana odaklı iletişim prensibi üzerine kuruludur.
             Mesaj ve eşleşme verilerinin yaşam döngüsü aşağıdaki kurallara tabidir:
@@ -763,17 +907,17 @@
           <ul>
             <li>
               <strong>Sohbetin Kapanması:</strong> İki tarafın sohbet odasına katılmasıyla başlayan
-              10 dakikalık geri sayım süresi dolduğunda veya taraflardan biri sohbeti/eşleşmeyi
-              sonlandırdığında sohbet odası aktif mesajlaşmaya kapanır ve standart kullanıcı akışında
-              yeni mesaj gönderimi durur.
+              <strong>10 dakikalık geri sayım</strong> süresi (tarafların karşılıklı onayıyla tek
+              seferlik <strong>+10 dakika uzatma</strong> kullanılmışsa toplam 20 dakika) dolduğunda
+              veya taraflardan biri sohbeti ya da eşleşmeyi sonlandırdığında sohbet odası aktif
+              mesajlaşmaya kapanır ve yeni mesaj gönderimi durur.
             </li>
             <li>
-              <strong>30 Günlük Saklama ve Otomatik Silme / Anonimleştirme:</strong> Kapanan veya
-              silinen sohbetlere ilişkin teknik kayıtlar; olası bir kötüye kullanım bildiriminin
-              değerlendirilebilmesi, sistem güvenliğinin doğrulanması ve teknik bütünlüğün
-              korunabilmesi amacıyla <strong>en fazla 30 (otuz) gün</strong> süreyle güvenli erişim
-              denetimi altında muhafaza edilir. 30 günlük sürenin sonunda bu kayıtlar kalıcı olarak
-              silinir veya belirli bir gerçek kişiyle ilişkilendirilemeyecek şekilde anonimleştirilir.
+              <strong>30 Günlük Saklama ve Silme / Anonimleştirme:</strong> Kapanan veya silinen
+              sohbetlere ilişkin kayıtlar; olası bir kötüye kullanım bildiriminin değerlendirilebilmesi,
+              sistem güvenliğinin doğrulanması ve teknik bütünlüğün korunabilmesi amacıyla
+              <strong>en geç 30 (otuz) gün</strong> içinde kalıcı olarak silinir veya belirli bir
+              gerçek kişiyle ilişkilendirilemeyecek şekilde anonimleştirilir.
             </li>
             <li>
               <strong>Şikayet ve Hukuki Uyuşmazlık Hâlinde Delil Kaydı:</strong> Bir kullanıcı
@@ -781,22 +925,21 @@
               başka bir hukuka aykırılık sebebiyle şikayet oluşturulduğunda ya da yetkili adli/idari
               makamlarca yasal talep iletildiğinde, yalnızca ilgili olaya dair zorunlu kayıtlar
               (şikayet içeriği, ilgili mesaj/eşleşme zaman damgaları ve teknik güvenlik kayıtları)
-              inceleme, hak savunusu ve yasal süreç tamamlanıncaya kadar delil niteliğinde
-              saklanabilir. Süreç kesin olarak sona erdiğinde ilgili kayıtlar imha edilir.
+              kanuni süre boyunca izole şekilde saklanabilir. Yasal süreç tamamlandığında ilgili
+              kayıtlar imha edilir.
             </li>
           </ul>
         </section>
 
         <section id="ucuncu-taraf" class="legal-card">
-          <h2>5. Üçüncü Taraf Altyapı Sağlayıcıları</h2>
+          <h2>5. Altyapı Sağlayıcıları ve Yurt Dışı Veri Aktarımı</h2>
           <p>
-            Karşılaş'ın güvenli, hızlı ve kesintisiz çalışabilmesi için yalnızca alanında yetkin,
-            sektör standardı güvenlik sertifikalarına sahip aşağıdaki teknik altyapı sağlayıcılarından
-            hizmet alınmaktadır. Bu sağlayıcılar verileri yalnızca hizmetin teknik ifası amacıyla ve
-            sözleşmesel gizlilik yükümlülükleri altında işler:
+            Karşılaş'ın güvenli ve kesintisiz çalışabilmesi için aşağıda belirtilen teknik altyapı
+            sağlayıcılarından hizmet alınmaktadır. Bu sağlayıcılar verileri yalnızca hizmetin teknik
+            ifası amacıyla ve sözleşmesel gizlilik yükümlülükleri altında işler:
           </p>
 
-          <div class="table-wrap" role="region" aria-label="Üçüncü taraf altyapı sağlayıcıları tablosu" tabindex="0">
+          <div class="table-wrap" role="region" aria-label="Altyapı sağlayıcıları tablosu">
             <table>
               <thead>
                 <tr>
@@ -808,43 +951,65 @@
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>Supabase</strong></td>
-                  <td>Veritabanı (PostgreSQL), Kimlik Doğrulama (Auth), Gerçek Zamanlı İletişim (Realtime) ve Medya Depolama</td>
-                  <td>Avrupa Birliği (Frankfurt, Almanya)</td>
-                  <td>Hesap kaydı, profil bilgileri, profil fotoğrafları, ~111m yuvarlanmış yaklaşık konum, eşleşme ve mesaj kayıtları, push token.</td>
+                  <td data-label="Sağlayıcı"><strong>Supabase</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">
+                    Veritabanı (PostgreSQL), Kimlik Doğrulama (Auth), Gerçek Zamanlı İletişim ve Medya Depolama
+                  </td>
+                  <td data-label="Bölge / Konum">Avrupa Birliği (Frankfurt, Almanya)</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Hesap kaydı, profil bilgileri, profil fotoğrafları, ~111m yuvarlanmış yaklaşık konum, eşleşme ve mesaj kayıtları, push token.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Vercel</strong></td>
-                  <td>Web ve PWA Barındırma (Hosting) ve Güvenli İçerik Dağıtımı (CDN)</td>
-                  <td>Küresel Uç Ağı / AB-ABD</td>
-                  <td>Uygulama arayüzünün HTTPS üzerinden sunumu, standart bağlantı ve güvenlik yönlendirme kayıtları.</td>
+                  <td data-label="Sağlayıcı"><strong>Vercel</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">
+                    Web ve PWA Barındırma (Hosting) ve Güvenli İçerik Dağıtımı (CDN)
+                  </td>
+                  <td data-label="Bölge / Konum">Küresel Uç Ağı (AB / ABD)</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Uygulama arayüzünün HTTPS üzerinden sunumu, standart bağlantı ve güvenlik yönlendirme kayıtları.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Cloudflare (Turnstile)</strong></td>
-                  <td>Otomatik Bot Koruması ve Kötüye Kullanım Engelleme</td>
-                  <td>Küresel Uç Ağı</td>
-                  <td>Giriş, kayıt ve şifre sıfırlama formlarında insan/bot ayrımını sağlayan teknik doğrulama sinyalleri.</td>
+                  <td data-label="Sağlayıcı"><strong>Cloudflare (Turnstile)</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">
+                    Otomatik Bot Koruması ve Kötüye Kullanım Engelleme
+                  </td>
+                  <td data-label="Bölge / Konum">Küresel Uç Ağı</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Giriş, kayıt ve şifre sıfırlama formlarında insan/bot ayrımını sağlayan teknik doğrulama sinyalleri.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Google OAuth (İsteğe Bağlı)</strong></td>
-                  <td>Tek Dokunuşla Kimlik Doğrulama</td>
-                  <td>AB / ABD</td>
-                  <td>Yalnızca kullanıcının "Google ile Devam Et" seçeneğini bilerek tercih etmesi hâlinde temel e-posta ve hesap doğrulama bilgisi.</td>
+                  <td data-label="Sağlayıcı"><strong>Google OAuth (İsteğe Bağlı)</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">Tek Dokunuşla Kimlik Doğrulama</td>
+                  <td data-label="Bölge / Konum">AB / ABD</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Yalnızca kullanıcının "Google ile Devam Et" seçeneğini bilerek tercih etmesi hâlinde temel e-posta ve hesap doğrulama bilgisi.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Sentry (Aktifse)</strong></td>
-                  <td>Anonim Teknik Hata ve Çökme İzleme</td>
-                  <td>AB / ABD</td>
-                  <td>Yalnızca kişisel verilerden (PII) arındırılmış teknik hata yığını, tarayıcı sürümü ve uygulama kararlılık kayıtları (kullanıcı mesajları, e-posta veya hassas içerikler gönderilmez).</td>
+                  <td data-label="Sağlayıcı"><strong>Sentry</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">
+                    Kişisel Verilerden Arındırılmış Teknik Hata ve Çökme İzleme
+                  </td>
+                  <td data-label="Bölge / Konum">AB / ABD</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Oturum kaydı kapalı ve kişisel verilerden (PII) arındırılmış teknik hata yığını, tarayıcı sürümü ve uygulama kararlılık kayıtları (kullanıcı mesajları, e-posta veya hassas içerikler gönderilmez).
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
+
           <p>
-            Yurt dışındaki teknik altyapı sağlayıcılarıyla gerçekleştirilen aktarımlarda veri
-            minimizasyonu, aktarım şifrelemesi ve 6698 sayılı KVKK'nın 9. maddesi ile uluslararası
-            veri koruma güvenceleri gözetilir. Ayrıntılı bilgi için
-            <a href="/kvkk.html">KVKK Aydınlatma Metni</a> sayfamızı inceleyebilirsiniz.
+            <strong>Yurt Dışı Aktarım Özeti:</strong> Yukarıda listelenen Supabase (AB/Frankfurt),
+            Vercel, Cloudflare, Google OAuth ve Sentry altyapılarının sunucuları Türkiye dışında
+            bulunduğundan, uygulamanın kullanımı bu teknik sağlayıcılar üzerinden yurt dışına veri
+            aktarımı içerir. Aktarımlar veri minimizasyonu, aktarım şifrelemesi ve 6698 sayılı
+            KVKK'nın 9. maddesinde öngörülen hukuki güvenceler çerçevesinde yürütülür. Yurt dışı
+            aktarımın hukuki dayanakları ve ayrıntıları için
+            <a href="/kvkk.html">KVKK Aydınlatma Metni (/kvkk.html)</a> sayfasını inceleyebilirsin.
           </p>
         </section>
 
@@ -858,36 +1023,37 @@
           </p>
           <ul>
             <li>
-              <strong>Oturum ve Kimlik Doğrulama Verileri:</strong> Hesabınıza yeniden giriş yapmanıza
-              gerek kalmadan güvenli oturumunuzu sürdürebilmek için gerekli belirteçler;
+              <strong>Oturum ve Kimlik Doğrulama Verileri:</strong> Hesabına yeniden giriş yapmana
+              gerek kalmadan güvenli oturumunu sürdürebilmek için gerekli belirteçler;
             </li>
             <li>
               <strong>Kullanıcı Arayüzü Tercihleri:</strong> Açık/koyu tema seçimi, tanıtım ekranı
-              tamamlama durumu, bildirim/yükleme çubuğu erteleme zaman damgası ve PWA deneyimi ayarları;
+              tamamlama durumu, yükleme çubuğu erteleme zaman damgası ve PWA deneyimi ayarları;
             </li>
             <li>
               <strong>Güvenlik ve Temel Ölçümleme:</strong> Bot doğrulama çerezleri (Cloudflare
-              Turnstile) ile uygulamanın hangi kampanya/davet bağlantısından ziyaret edildiğini
+              Turnstile) ile uygulamanın hangi davet veya kampanya bağlantısından ziyaret edildiğini
               anlamaya yarayan anonim ilk temas parametreleri.
             </li>
           </ul>
           <p>
-            Tarayıcı ayarlarınızdan çerezleri ve yerel depolamayı dilediğiniz zaman temizleyebilirsiniz;
-            ancak zorunlu oturum verilerinin silinmesi hâlinde uygulamaya yeniden giriş yapmanız
+            Tarayıcı ayarlarından çerezleri ve yerel depolamayı dilediğin zaman temizleyebilirsin;
+            ancak zorunlu oturum verilerinin silinmesi hâlinde uygulamaya yeniden giriş yapman
             gerekir.
           </p>
 
           <h3>6.2. Teknik ve İdari Veri Güvenliği Tedbirleri</h3>
           <ul>
             <li>
-              <strong>Aktarım Şifrelemesi (TLS / HTTPS):</strong> Cihazınız ile sunucularımız
+              <strong>Aktarım Şifrelemesi (TLS / HTTPS):</strong> Cihazın ile sunucularımız
               arasındaki tüm veri trafiği modern TLS şifrelemesi ve zorunlu HSTS politikasıyla
               korunur.
             </li>
             <li>
               <strong>Satır Düzeyi Güvenlik (RLS — Row Level Security):</strong> Veritabanı
-              katmanında her tablo ve medya erişimi sıkı RLS kurallarıyla korunur; bir kullanıcı
-              yalnızca yetkili olduğu kendi kayıtlarına ve dahil olduğu aktif eşleşmelere erişebilir.
+              katmanında tablolar ve medya erişimleri sıkı RLS kurallarıyla sınırlandırılır; bir
+              kullanıcı yalnızca yetkili olduğu kendi kayıtlarına ve dahil olduğu aktif eşleşmelere
+              erişebilir.
             </li>
             <li>
               <strong>Hız Sınırı (Rate-Limiting) ve Bot Koruması:</strong> Giriş denemeleri, kayıt
@@ -895,33 +1061,34 @@
               kuvvet saldırılarına karşı hız sınırları ve Cloudflare Turnstile ile korunur.
             </li>
             <li>
-              <strong>Parola Güvenliği ve Veri Arındırma:</strong> Parolalar düz metin olarak asla
-              saklanmaz; güçlü tek yönlü kriptografik özetleme ile korunur. Hata izleme kayıtları
-              kişisel tanımlayıcılardan (PII) arındırılır.
+              <strong>Parola Güvenliği ve Hata Kaydı Arındırması:</strong> Parolalar düz metin
+              olarak saklanmaz; güçlü tek yönlü kriptografik özetleme ile korunur. Sentry hata
+              kayıtları varsayılan PII toplaması kapalı şekilde ve kişisel tanımlayıcılardan
+              arındırılarak iletilir.
             </li>
           </ul>
         </section>
 
         <section id="hesap-silme" class="legal-card highlight-delete">
-          <h2>7. Hesap Silme ve Verilerin Kalıcı Olarak Kaldırılması</h2>
+          <h2>7. Hesap Silme ve Verilerin Kaldırılması</h2>
           <p>
-            Karşılaş üzerindeki hesabınızı ve ilişkili kişisel verilerinizi hiçbir gerekçe göstermeden
-            dilediğiniz an kalıcı olarak silebilirsiniz. Hesap silme işlemi geri alınamaz. Aşağıdaki
-            iki yöntemden size uygun olanı kullanabilirsiniz:
+            Karşılaş üzerindeki hesabını ve ilişkili kişisel verilerini hiçbir gerekçe göstermeden
+            dilediğin an silebilirsin. Hesap silme işlemi geri alınamaz. Aşağıdaki iki yöntemden
+            sana uygun olanı kullanabilirsin:
           </p>
 
           <div class="step-box">
-            <span class="callout-title">Yöntem 1 — Uygulama İçinden Anında Kalıcı Silme (Önerilen)</span>
+            <span class="callout-title">Yöntem 1 — Uygulama İçinden Hesap Silme (Önerilen)</span>
             <ol>
-              <li>Karşılaş uygulamasına hesabınızla giriş yapın.</li>
-              <li>Alt menüden <strong>Profil</strong> sekmesine geçin ve <strong>Ayarlar</strong> bölümünü açın.</li>
+              <li>Karşılaş uygulamasına hesabınla giriş yap.</li>
+              <li>Alt menüden <strong>Profil</strong> sekmesine geç ve <strong>Ayarlar</strong> bölümünü aç.</li>
               <li>
-                <strong>Ayarlar → Hesabı Kalıcı Olarak Sil</strong> seçeneğine dokunun ve ekrandaki
-                onay adımını tamamlayın.
+                <strong>Ayarlar → Hesabı Kalıcı Olarak Sil</strong> seçeneğine dokun ve ekrandaki
+                onay adımını tamamla.
               </li>
               <li>
-                Onayınızın ardından oturumunuz derhal sonlandırılır ve silme süreci otomatik olarak
-                başlatılır.
+                Onayının ardından oturumun sonlandırılır ve aktif veritabanındaki kaldırma işlemi
+                otomatik olarak başlatılır.
               </li>
             </ol>
           </div>
@@ -929,33 +1096,41 @@
           <div class="step-box">
             <span class="callout-title">Yöntem 2 — E-posta ile Hesap Silme Talebi</span>
             <p>
-              Uygulamaya erişemiyorsanız, hesabınıza kayıtlı e-posta adresinden
+              Uygulamaya erişemiyorsan, hesabına kayıtlı e-posta adresinden
               <strong><a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a></strong>
               adresine konu satırına <strong>"Hesap Silme Talebi"</strong> yazarak e-posta
-              gönderebilirsiniz. Hesap sahipliğinin doğrulanmasını takiben silme talebiniz en geç
-              <strong>7 iş günü</strong> içinde tamamlanır ve tarafınıza bilgilendirme yapılır.
+              gönderebilirsin. Hesap sahipliğinin doğrulanmasını takiben silme talebin en geç
+              <strong>7 iş günü</strong> içinde tamamlanır ve tarafına bilgilendirme yapılır.
             </p>
           </div>
 
-          <h3>Silme İşlemi Sonrası Veri Kaldırma Takvimi</h3>
+          <h3>Silme İşlemi Sonrası Veri Kaldırma ve Yedekleme Takvimi</h3>
+          <p>
+            Hesap silindiğinde profil bilgileri, fotoğraflar, konum kayıtları ve bildirim abonelikleri
+            aktif veritabanından derhal kaldırılır. Sistem güvenliği ve felaket kurtarma amacıyla
+            tutulan otomatik altyapı yedeklerinden (Supabase günlük yedekleri) ise en geç
+            <strong>7 ila 30 gün</strong> içinde kalıcı olarak temizlenir. Kapalı sohbet kayıtları
+            en geç <strong>30 gün</strong> içinde silinir veya anonimleştirilir; yalnızca şikayete
+            konu yasal delil kayıtları kanuni süre boyunca izole şekilde saklanır.
+          </p>
           <ul>
             <li>
-              <strong>Derhal Silinen Veriler:</strong> Kullanıcı profiliniz, adınız, doğum tarihiniz,
-              cinsiyet ve tercih bilgileriniz, durum notunuz, yaklaşık konum kaydınız, push bildirim
-              abonelikleriniz ve yüklediğiniz <strong>tüm profil fotoğrafları</strong> depolama
-              alanından <strong>derhal</strong> ve geri döndürülemez biçimde silinir.
+              <strong>Aktif Veritabanından Hemen Kaldırılanlar:</strong> Kullanıcı profilin, adın,
+              doğum tarihin, cinsiyet ve tercih bilgilerin, durum notun, yaklaşık konum kaydın, push
+              bildirim aboneliklerin ve yüklediğin profil fotoğrafları aktif sistemden hemen
+              kaldırılır ve diğer kullanıcılara görünmez hâle gelir.
             </li>
             <li>
-              <strong>En Geç 30 Gün İçinde Silinen Veriler:</strong> Daha önce kapanmış olan sohbet
-              kayıtları, eşleşme geçmişi izleri ve rutin teknik güvenlik/sistem günlükleri
-              <strong>en geç 30 (otuz) gün</strong> içinde kalıcı olarak silinir veya anonimleştirilir.
+              <strong>Otomatik Altyapı Yedekleri (7–30 Gün):</strong> Veritabanı bütünlüğü ve
+              felaket kurtarma için tutulan şifreli Supabase günlük yedekleri, yedekleme döngüsü
+              tamamlandıkça en geç 7 ila 30 gün içinde otomatik olarak silinir.
             </li>
             <li>
-              <strong>Yasal Güvenlik ve Şikayet Delil Kayıtları İstisnası:</strong> Hesabın
-              silinmesinden önce oluşmuş taciz, tehdit, dolandırıcılık, çocuk güvenliği ihlali veya
-              diğer hukuka aykırılıklara ilişkin şikayet ve güvenlik delil kayıtları ile yürürlükteki
-              kanunlar gereği muhafazası zorunlu olan kayıtlar, yalnızca yasal inceleme veya yargı
-              süreci sonuçlanıncaya kadar saklanır ve akabinde imha edilir.
+              <strong>Kapalı Sohbetler ve Yasal Delil İstisnası:</strong> Kapalı sohbet kayıtları
+              en geç 30 gün içinde silinir veya anonimleştirilir. Hesabın silinmesinden önce oluşmuş
+              taciz, tehdit, dolandırıcılık, çocuk güvenliği ihlali veya diğer hukuka aykırılıklara
+              ilişkin şikayet kayıtları yalnızca yasal inceleme veya kanuni saklama süresi boyunca
+              izole biçimde muhafaza edilir ve süre sonunda imha edilir.
             </li>
           </ul>
         </section>
@@ -963,33 +1138,33 @@
         <section id="cocuk-guvenligi" class="legal-card">
           <h2>8. 18+ Yaş Sınırı ve Çocuk Güvenliği</h2>
           <p>
-            Karşılaş <strong>kesinlikle yalnızca 18 yaşını doldurmuş yetişkinler</strong> için
-            tasarlanmıştır. 18 yaşından küçük bireylerin hesap oluşturması, uygulamayı kullanması veya
-            herhangi bir kişisel verisini paylaşması kesinlikle yasaktır.
+            Karşılaş yalnızca 18 yaş ve üzeri kullanıcılara yöneliktir. Kayıt aşamasında doğum
+            tarihi beyanı alınır ve sunucu tarafında 18 yaş kontrolü uygulanır; kimlik veya yüz
+            doğrulaması yapılmaz. 18 yaş altı olduğu tespit edilen veya şüphelenilen hesaplar
+            incelenerek kapatılır.
           </p>
           <p>
-            Bir kullanıcının 18 yaşının altında olduğu tespit edilir veya bildirilirse ilgili hesap
-            derhal askıya alınarak kalıcı olarak kapatılır ve ilişkili kişisel veriler yürürlükteki
-            yasal bildirim yükümlülükleri saklı kalmak kaydıyla gecikmeksizin silinir. Çocukların
-            cinsel istismarı ve sömürüsüne (CSAE/CSAM) karşı sıfır tolerans standartlarımız, önleme
-            tedbirlerimiz ve bildirim kanallarımız hakkında ayrıntılı bilgi için
+            18 yaşından küçük bireylerin hesap oluşturmasına veya kişisel verilerini paylaşmasına
+            izin verilmez. Çocukların cinsel istismarı ve sömürüsüne (CSAE/CSAM) karşı sıfır
+            tolerans standartlarımız, önleme tedbirlerimiz ve bildirim kanallarımız hakkında
+            ayrıntılı bilgi için
             <a href="/cocuk-guvenligi.html">Çocuk Güvenliği Standartları (/cocuk-guvenligi.html)</a>
-            sayfamızı inceleyebilirsiniz.
+            sayfasını inceleyebilirsin.
           </p>
         </section>
 
         <section id="haklar-iletisim" class="legal-card">
-          <h2>9. Haklarınız, Politika Değişiklikleri ve İletişim</h2>
+          <h2>9. Hakların, Politika Değişiklikleri ve İletişim</h2>
           <p>
-            6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) kapsamında kişisel verilerinizin
+            6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) kapsamında kişisel verilerinin
             işlenip işlenmediğini öğrenme, işlenme amacını ve aktarılan üçüncü kişileri talep etme,
             eksik veya yanlış işlenmiş verilerin düzeltilmesini isteme, silinmesini/yok edilmesini
-            talep etme ve ilgili diğer tüm yasal haklarınızı kullanabilirsiniz. KVKK başvuru usulü ve
-            haklarınızın tam metni için <a href="/kvkk.html">KVKK Aydınlatma Metni</a> sayfasına
-            ulaşabilirsiniz.
+            talep etme ve ilgili diğer yasal haklarını kullanabilirsin. KVKK başvuru usulü ve
+            haklarının tam metni için <a href="/kvkk.html">KVKK Aydınlatma Metni</a> sayfasına
+            ulaşabilirsin.
           </p>
           <p>
-            Karşılaş Uygulama Yönetimi; yasal düzenlemeler, güvenlik gereksinimleri veya hizmet
+            İbrahim Kılıç (Karşılaş); yasal düzenlemeler, güvenlik gereksinimleri veya hizmet
             güncellemeleri doğrultusunda bu Gizlilik Politikasını güncelleyebilir. Güncellenen metin
             bu sayfada yeni "Son Güncelleme" tarihiyle yayımlandığı anda yürürlüğe girer; esaslı
             değişikliklerde kullanıcılar uygulama içi bildirim veya e-posta yoluyla bilgilendirilir.
@@ -997,11 +1172,12 @@
           <div class="callout">
             <span class="callout-title">Gizlilik ve Hesap Silme İletişim Bilgileri</span>
             <p>
-              <strong>Veri Sorumlusu / Yönetim:</strong> Karşılaş Uygulama Yönetimi<br />
+              <strong>Veri Sorumlusu / Geliştirici:</strong> İbrahim Kılıç (Karşılaş)<br />
+              <strong>Konum:</strong> Mersin, Türkiye<br />
               <strong>E-posta:</strong>
               <a href="mailto:karsilasapp@gmail.com">karsilasapp@gmail.com</a><br />
-              <strong>Web:</strong> <a href="https://karsilas.vercel.app">https://karsilas.vercel.app</a><br />
-              <strong>Son Güncelleme:</strong> 22.12.2026
+              <strong>Web:</strong> <a href="https://karsilas.app">https://karsilas.app</a><br />
+              <strong>Son Güncelleme:</strong> 23.12.2026
             </p>
           </div>
         </section>
@@ -1009,7 +1185,7 @@
     </main>
 
     <footer>
-      <span>© 2026 Karşılaş Uygulama Yönetimi · Son güncelleme: 22.12.2026</span>
+      <span>© 2026 İbrahim Kılıç (Karşılaş) · Mersin, Türkiye · Son güncelleme: 23.12.2026</span>
       <div class="footer-links">
         <a href="/gizlilik.html">Gizlilik Politikası</a>
         <a href="/kosullar.html">Kullanım Koşulları</a>

@@ -37,7 +37,10 @@ export interface InviteShareOutcome {
  * with automatic clipboard fallback (no rewards promised).
  */
 export async function shareInviteLink(userId?: string | null): Promise<InviteShareOutcome> {
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://karsilas.app';
   const url = buildInviteUrl(origin, userId);
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

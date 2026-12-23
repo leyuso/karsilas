@@ -356,32 +356,36 @@ export function LegalHubModal({
             <div data-testid="public-legal-terms-content" className="space-y-3">
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
                 <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  1. Üyelik ve Yaş Sınırı
+                  1. Üyelik ve 18+ Yaş Sınırı
                 </h3>
                 <p>
-                  Karşılaş yalnızca 18 yaş ve üzeri gerçek kişilerin kullanımına açıktır. Yanıltıcı
-                  doğum tarihi, sahte kimlik veya 18 yaş altı kullanım tespit edildiğinde hesap
-                  derhal kapatılır.
+                  Karşılaş yalnızca 18 yaş ve üzeri kullanıcılara yöneliktir. Kayıt aşamasında doğum
+                  tarihi beyanı alınır ve sunucu tarafında 18 yaş kontrolü uygulanır; kimlik veya yüz
+                  doğrulaması yapılmaz. 18 yaş altı olduğu tespit edilen veya şüphelenilen hesaplar
+                  incelenerek kapatılır.
                 </p>
               </div>
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
                 <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  2. Topluluk Güvenliği ve Davranış Kuralları
+                  2. Önleyici Güvenlik ve Topluluk Kuralları
                 </h3>
                 <p>
                   Taciz, tehdit, nefret söylemi, spam, ticari reklam, dolandırıcılık ve rıza dışı
-                  içerik paylaşımı kesinlikle yasaktır. Şikayet ve engelleme bildirimleri güvenlik
-                  ekibi tarafından incelenir.
+                  içerik paylaşımına izin verilmez. Sohbet içinde T.C. kimlik, IBAN, kart numarası ve
+                  harici link paylaşımı otomatik olarak engellenir; dış platform yönlendirmesi ve
+                  dolandırıcılık ipuçlarında çift taraflı uyarı gösterilir. Şikayetler Karşılaş
+                  yönetimi tarafından öncelik sırasına göre genellikle 24 saat içinde incelenir.
                 </p>
               </div>
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
                 <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  3. Anlık Sohbet Süresi ve Hesap Yönetimi
+                  3. Süreli Sohbet (10 dk + 10 dk) ve Hesap Yönetimi
                 </h3>
                 <p>
-                  Aktif sohbetler varsayılan 10 dakika sonunda (karşılıklı uzatma ile ek süre
-                  sonunda) yazışmaya kapanır. Hesabını Ayarlar ekranından dilediğin zaman
-                  dondurabilir veya kalıcı olarak silebilirsin.
+                  Eşleşme sonrası iki taraf sohbet odasına katıldığında 10 dakikalık geri sayım
+                  başlar; karşılıklı onay ile tek seferlik +10 dakika uzatılabilir (toplam en fazla
+                  20 dakika). Hesabını Ayarlar ekranından dilediğin zaman dondurabilir veya kalıcı
+                  olarak silebilirsin.
                 </p>
               </div>
               <div className="rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200/80 dark:border-white/[0.08] p-3.5 space-y-1.5">
@@ -389,14 +393,15 @@ export function LegalHubModal({
                   4. İletişim ve Güncellemeler
                 </h3>
                 <p>
-                  Koşullara ilişkin soru ve bildirimlerin için{' '}
+                  Hizmet sağlayıcı İbrahim Kılıç (Karşılaş — Mersin, Türkiye) olup, soru ve
+                  bildirimlerin için{' '}
                   <a
                     href={`mailto:${LEGAL_EMAIL}`}
                     className="font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline"
                   >
                     {LEGAL_EMAIL}
                   </a>{' '}
-                  adresinden bize ulaşabilirsin.
+                  adresinden ulaşabilirsin.
                 </p>
               </div>
               <a
@@ -419,16 +424,18 @@ export function LegalHubModal({
                 </div>
                 <div className="min-w-0 space-y-1">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                    Sohbet Kapanışı ve {CHAT_RETENTION_DAYS} Günlük Saklama Politikası
+                    Sohbet Kapanışı, {CHAT_RETENTION_DAYS} Günlük Saklama ve Yedekler
                   </h3>
                   <p>
-                    Aktif sohbetler süre bitiminde (varsayılan 10 dakika; karşılıklı uzatmada ek
-                    süre sonunda) yazışmaya kapanır. Kapanan sohbet mesajları, şikayet/güvenlik
-                    incelemesi kapsamındaki kayıtlar hariç en geç{' '}
+                    Aktif sohbetler 10 dakika sonunda (karşılıklı tek seferlik +10 dakika uzatmada
+                    toplam 20 dakika sonunda) yazışmaya kapanır. Kapanan sohbet kayıtları, şikayete
+                    konu yasal delil kayıtları hariç en geç{' '}
                     <strong className="text-slate-900 dark:text-[#F8FAFC]">
                       {CHAT_RETENTION_DAYS} gün
                     </strong>{' '}
-                    içinde silinir veya anonimleştirilir.
+                    içinde silinir veya anonimleştirilir. Hesap silindiğinde verilerin aktif
+                    veritabanından hemen kaldırılır; Supabase otomatik günlük yedeklerinden en geç
+                    7–30 gün içinde kalıcı olarak temizlenir.
                   </p>
                 </div>
               </div>
@@ -438,14 +445,14 @@ export function LegalHubModal({
                 </div>
                 <div className="min-w-0 space-y-1">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                    Yaklaşık Konum &amp; AB (Frankfurt) Altyapısı
+                    Yaklaşık Konum &amp; Altyapı Şeffaflığı
                   </h3>
                   <p>
-                    Konum verin yalnızca görünürlük açıkken yaklaşık ızgara/il bazlı eşleştirme
-                    amacıyla işlenir; haritada tam konumun gösterilmez. Ayarlar ekranındaki
-                    &ldquo;Türkiye genelinde görün&rdquo; seçeneğini kapatarak profilinin yalnızca
-                    yakın çevrendeki aramalarda görünmesini sağlayabilirsin. Verilerin şifreli AB
-                    (Frankfurt) Supabase altyapısında saklanır.
+                    Konum verin yalnızca görünürlük açıkken yaklaşık 111 metreye yuvarlanarak
+                    işlenir; haritada tam konumun gösterilmez. Hizmet; Supabase (AB/Frankfurt),
+                    Vercel, Cloudflare, isteğe bağlı Google OAuth ve kişisel verilerden arındırılmış
+                    hata izleme için Sentry altyapıları üzerinde KVKK m.9 güvenceleriyle çalışır.
+                    Verilerin üçüncü kişilere satılmaz.
                   </p>
                 </div>
               </div>

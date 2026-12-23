@@ -51,7 +51,7 @@ describe('UserAvatar Pure Resolution Logic', () => {
     assert.equal(femaleRes.src, FEMALE_SILHOUETTE_AVATAR.src);
 
     const maleRes = resolveUserAvatarVisual({
-      src: 'blob:https://karsilas.vercel.app/dead-blob',
+      src: 'blob:https://karsilas.app/dead-blob',
       photos: [''],
       gender: 'Erkek',
     });

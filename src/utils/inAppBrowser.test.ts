@@ -60,11 +60,11 @@ test('detectInAppBrowserPlatform, OS helpers, and getInAppBrowserGuidance return
 test('buildAndroidChromeIntentUrl constructs valid Android Chrome intent URLs', () => {
   assert.equal(
     buildAndroidChromeIntentUrl({
-      host: 'karsilas.vercel.app',
+      host: 'karsilas.app',
       pathname: '/',
       search: '?utm_source=instagram&ref=abc123',
     }),
-    'intent://karsilas.vercel.app/?utm_source=instagram&ref=abc123#Intent;scheme=https;package=com.android.chrome;end'
+    'intent://karsilas.app/?utm_source=instagram&ref=abc123#Intent;scheme=https;package=com.android.chrome;end'
   );
   assert.equal(buildAndroidChromeIntentUrl({ host: '' }), '');
 });

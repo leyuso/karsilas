@@ -41,7 +41,7 @@ test('appUpdateDetector — identifies production hashed JS/CSS assets and ignor
   assert.equal(isProductionHashedAssetUrl('/assets/index-jh4LhGAG.js'), true);
   assert.equal(isProductionHashedAssetUrl('/assets/index-C3oYfy30.css'), true);
   assert.equal(
-    isProductionHashedAssetUrl('https://karsilas.vercel.app/assets/index-99a8b7.js'),
+    isProductionHashedAssetUrl('https://karsilas.app/assets/index-99a8b7.js'),
     true
   );
 

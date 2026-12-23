@@ -982,16 +982,17 @@ export function ProfileSettingsModals({
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        Sohbet Kapanışı ve {CHAT_RETENTION_DAYS} Günlük Saklama Politikası
+                        Sohbet Kapanışı, {CHAT_RETENTION_DAYS} Günlük Saklama ve Yedekler
                       </h3>
                       <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Aktif sohbetler süre bitiminde (varsayılan 10 dakika; karşılıklı uzatmada ek
-                        süre sonunda) yazışmaya kapanır. Kapanan sohbetlere ait mesajlar,
-                        şikayet/güvenlik incelemesine konu olan kayıtlar hariç olmak üzere{' '}
+                        Aktif sohbetler 10 dakika sonunda (karşılıklı tek seferlik +10 dakika
+                        uzatmada toplam 20 dakika sonunda) yazışmaya kapanır. Kapanan sohbet
+                        kayıtları, şikayete konu yasal delil kayıtları hariç en geç{' '}
                         <strong className="text-slate-900 dark:text-[#F8FAFC]">
                           {CHAT_RETENTION_DAYS} gün
                         </strong>{' '}
-                        içinde sistemden silinir veya anonimleştirilir.
+                        içinde silinir veya anonimleştirilir; hesap silindiğinde otomatik altyapı
+                        yedeklerinden 7–30 gün içinde temizlenir.
                       </p>
                     </div>
                   </div>
@@ -1002,13 +1003,16 @@ export function ProfileSettingsModals({
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        2–4 Saat Hızlı Kaldırma &amp; 18+ Sıfır Tolerans
+                        Önleyici Güvenlik, 18+ Sınırı ve Öncelikli İnceleme
                       </h3>
                       <p className="text-[11px] text-slate-600 dark:text-[#CBD5E1] mt-1 leading-relaxed">
-                        Karşılaş yalnızca 18 yaş ve üzeri kullanıcılar içindir. 18 yaş altı
-                        şüphesi, taciz, dolandırıcılık ve acil güvenlik ihbarları en geç{' '}
-                        <strong className="text-emerald-700 dark:text-emerald-300">2–4 saat içinde</strong> incelenir;
-                        ihlal tespitinde hesap derhal kapatılır.
+                        Karşılaş yalnızca 18 yaş ve üzeri kullanıcılara yöneliktir; doğum tarihi
+                        beyanı ve sunucu tarafı kontrolü uygulanır. Sohbet içi otomatik güvenlik
+                        filtresi ve anlık engelleme/şikayet araçları aktiftir. Şikayetler Karşılaş
+                        yönetimi tarafından öncelik sırasına göre genellikle{' '}
+                        <strong className="text-emerald-700 dark:text-emerald-300">24 saat içinde</strong>{' '}
+                        (acil güvenlik ve çocuk güvenliği bildirimleri en yüksek öncelikle) incelenir;
+                        ihlal tespitinde içerik kaldırılır ve hesap kalıcı olarak kapatılır.
                       </p>
                     </div>
                   </div>

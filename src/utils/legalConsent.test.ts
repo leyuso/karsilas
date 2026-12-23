@@ -23,8 +23,8 @@ import {
 describe('legal constants & legalConsent pure helpers', () => {
   it('exposes centralized legal constants without visible v1.1 labels and with static HTML paths', () => {
     assert.equal(CURRENT_KVKK_VERSION, 'v1.1');
-    assert.equal(KVKK_UPDATED_AT, '22.12.2026');
-    assert.equal(KVKK_VERSION_BADGE, 'Son güncelleme: 22.12.2026');
+    assert.equal(KVKK_UPDATED_AT, '23.12.2026');
+    assert.equal(KVKK_VERSION_BADGE, 'Son güncelleme: 23.12.2026');
     assert.equal(KVKK_VERSION_BADGE.includes('v1.1'), false);
     assert.equal(KVKK_VERSION_BADGE.includes('Sürüm'), false);
     assert.equal(LEGAL_PAGE_PATHS.privacy, '/gizlilik.html');
@@ -32,17 +32,24 @@ describe('legal constants & legalConsent pure helpers', () => {
     assert.equal(LEGAL_PAGE_PATHS.kvkk, '/kvkk.html');
     assert.equal(LEGAL_PAGE_PATHS.childSafety, '/cocuk-guvenligi.html');
     assert.equal(LEGAL_CONTROLLER_NAME, 'İbrahim Kılıç');
-    assert.equal(LEGAL_ADDRESS, 'Akdeniz / Mersin');
+    assert.equal(LEGAL_ADDRESS, 'Mersin, Türkiye');
     assert.equal(LEGAL_EMAIL, 'karsilasapp@gmail.com');
     assert.equal(CHAT_RETENTION_DAYS, 30);
     assert.equal(KVKK_SECTIONS.length, 7);
     assert.ok(KVKK_SECTIONS[0].body.includes('İbrahim Kılıç'));
-    assert.ok(KVKK_SECTIONS[0].body.includes('Akdeniz / Mersin'));
+    assert.ok(KVKK_SECTIONS[0].body.includes('Mersin, Türkiye'));
     assert.ok(KVKK_SECTIONS[3].body.includes('30 gün'));
+    assert.ok(KVKK_SECTIONS[3].body.includes('+10 dakika'));
+    assert.ok(KVKK_SECTIONS[4].body.includes('2024 değişikliği'));
+    assert.ok(KVKK_SECTIONS[4].body.includes('Sentry'));
+    assert.equal(KVKK_SECTIONS[4].body.includes('Aktifse'), false);
     assert.ok(KVKK_SECTIONS[6].body.includes(LEGAL_HUB_URLS.kvkk));
     assert.equal(KUNYE_FIELDS.length, 5);
     for (const field of KUNYE_FIELDS) {
       assert.equal(field.value.includes('v1.1'), false);
+    }
+    for (const section of KVKK_SECTIONS) {
+      assert.equal(/ASLA|KESİN|kesinlikle|Aktifse|güvenlik ekibi/u.test(section.body), false);
     }
   });
 

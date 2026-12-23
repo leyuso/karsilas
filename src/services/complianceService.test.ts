@@ -89,14 +89,14 @@ describe('complianceService — Closed Beta moderation, invite code & WKT helper
     );
   });
 
-  it('exposes official karsilas.vercel.app legal URLs, contact email, and social links', () => {
-    assert.equal(OFFICIAL_WEB_URL, 'https://karsilas.vercel.app');
+  it('exposes official karsilas.app legal URLs, contact email, and social links', () => {
+    assert.equal(OFFICIAL_WEB_URL, 'https://karsilas.app');
     assert.equal(SUPPORT_EMAIL, 'karsilasapp@gmail.com');
-    assert.equal(LEGAL_HUB_URLS.kvkk, 'https://karsilas.vercel.app/kvkk.html');
-    assert.equal(LEGAL_HUB_URLS.privacy5651, 'https://karsilas.vercel.app/gizlilik.html');
-    assert.equal(LEGAL_HUB_URLS.terms, 'https://karsilas.vercel.app/kosullar.html');
-    assert.equal(LEGAL_HUB_URLS.imprint, 'https://karsilas.vercel.app/kvkk.html');
-    assert.equal(LEGAL_HUB_URLS.childSafety, 'https://karsilas.vercel.app/cocuk-guvenligi.html');
+    assert.equal(LEGAL_HUB_URLS.kvkk, 'https://karsilas.app/kvkk.html');
+    assert.equal(LEGAL_HUB_URLS.privacy5651, 'https://karsilas.app/gizlilik.html');
+    assert.equal(LEGAL_HUB_URLS.terms, 'https://karsilas.app/kosullar.html');
+    assert.equal(LEGAL_HUB_URLS.imprint, 'https://karsilas.app/kvkk.html');
+    assert.equal(LEGAL_HUB_URLS.childSafety, 'https://karsilas.app/cocuk-guvenligi.html');
     assert.equal(OFFICIAL_SOCIAL_LINKS.length, 4);
     assert.equal(OFFICIAL_SOCIAL_LINKS[0].url, 'https://x.com/karsilasapp');
     assert.equal(OFFICIAL_SOCIAL_LINKS[1].url, 'https://instagram.com/karsilasapp');

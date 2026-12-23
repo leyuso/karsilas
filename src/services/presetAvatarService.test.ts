@@ -30,11 +30,11 @@ describe('Preset Avatar Resolution & Persistence', () => {
   });
 
   it('rejects arbitrary blob/data URLs and unknown preset tokens', () => {
-    assert.equal(findPresetAvatar('blob:https://karsilas.vercel.app/123'), null);
+    assert.equal(findPresetAvatar('blob:https://karsilas.app/123'), null);
     assert.equal(findPresetAvatar('data:image/png;base64,AAAA'), null);
     assert.equal(findPresetAvatar('preset:unknown_id'), null);
 
-    assert.equal(resolveAvatarUrl('blob:https://karsilas.vercel.app/123'), null);
+    assert.equal(resolveAvatarUrl('blob:https://karsilas.app/123'), null);
     assert.equal(resolveAvatarUrl('data:image/png;base64,AAAA'), null);
     assert.equal(resolveAvatarUrl('preset:unknown_id'), null);
   });

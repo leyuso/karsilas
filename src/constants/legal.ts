@@ -3,14 +3,14 @@
  */
 
 export const CURRENT_KVKK_VERSION = 'v1.1';
-export const KVKK_UPDATED_AT = '22.12.2026';
+export const KVKK_UPDATED_AT = '23.12.2026';
 export const LEGAL_PLATFORM_NAME = 'Karşılaş';
 export const LEGAL_CONTROLLER_NAME = 'İbrahim Kılıç';
-export const LEGAL_ADDRESS = 'Akdeniz / Mersin';
+export const LEGAL_ADDRESS = 'Mersin, Türkiye';
 export const LEGAL_EMAIL = 'karsilasapp@gmail.com';
 export const CHAT_RETENTION_DAYS = 30;
 
-export const LEGAL_HUB_BASE_URL = 'https://karsilas.vercel.app';
+export const LEGAL_HUB_BASE_URL = 'https://karsilas.app';
 
 export const LEGAL_PAGE_PATHS = {
   privacy: '/gizlilik.html',
@@ -52,50 +52,50 @@ export const KVKK_SECTIONS: readonly KvkkSection[] = [
   {
     id: 'controller',
     heading: '1. Veri Sorumlusu:',
-    body: `6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") kapsamında veri sorumlusu ${LEGAL_CONTROLLER_NAME} ("${LEGAL_PLATFORM_NAME}") olup, iletişim adresi ${LEGAL_ADDRESS} ve e-posta adresi ${LEGAL_EMAIL}'dur. Platform yalnızca 18 yaş ve üzeri kullanıcılara yöneliktir.`,
+    body: `6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") kapsamında veri sorumlusu ${LEGAL_CONTROLLER_NAME} (${LEGAL_PLATFORM_NAME}) olup, konum ${LEGAL_ADDRESS} ve iletişim e-posta adresi ${LEGAL_EMAIL}'dur. Karşılaş yalnızca 18 yaş ve üzeri kullanıcılara yöneliktir; kayıt aşamasında doğum tarihi beyanı alınır ve sunucu tarafında 18 yaş kontrolü uygulanır, kimlik veya yüz doğrulaması yapılmaz.`,
   },
   {
     id: 'processed_data',
-    heading: '2. İşlenen Kişisel Veriler:',
-    body: 'T.C. kimlik numarası, kimlik görseli veya biyometrik veri talep edilmez. Hizmetin sunulması için şu veriler işlenir:',
+    heading: '2. İşlenen Kişisel Veriler ve KVKK m.6:',
+    body: 'T.C. kimlik numarası, kimlik görseli, biyometrik şablon veya kart/IBAN bilgisi talep edilmez. KVKK m.6 kapsamındaki özel nitelikli verilerin doğrudan toplanması amaçlanmaz; ancak kullanıcının kendi yüklediği profil fotoğrafı, biyografi metni veya tercihler dolaylı olarak bu alanlara temas edebilir ve tamamen kullanıcının kontrolündedir. Hizmet kapsamında şu veriler işlenir:',
     bullets: [
       {
         label: 'Kimlik ve Hesap:',
-        text: 'E-posta adresi, görünen ad/takma ad, doğum tarihi (18+ yaş doğrulaması ve profil yaşı için), cinsiyet.',
+        text: 'E-posta adresi, görünen ad/takma ad, doğum tarihi beyanı (sunucu tarafı 18 yaş kontrolü ve yaş gösterimi için), cinsiyet.',
       },
       {
         label: 'Profil İçeriği:',
-        text: 'Yüklediğin profil fotoğrafları, meslek/kategori ve durum notu.',
+        text: 'Yüklediğin profil fotoğrafları, durum notu, şehir ve isteğe bağlı keşif tercihleri.',
       },
       {
-        label: 'Konum Verisi:',
-        text: 'Yalnızca görünürlük/yakın çevre özelliğini açtığında yaklaşık ızgara/il bazlı eşleştirme amacıyla işlenen konum bilgisi (haritada tam konum gösterilmez).',
+        label: 'Yaklaşık Konum Verisi:',
+        text: 'Yalnızca görünürlük modunu açtığında yaklaşık 111 metre düzeyine yuvarlanarak işlenen konum bilgisi (haritada tam konum gösterilmez).',
       },
       {
         label: 'Etkileşim ve Güvenlik:',
-        text: 'Eşleşme istekleri, sohbet mesajları, engelleme/şikayet kayıtları, bildirim tercihleri (push token) ve sistem güvenliği/bot koruması kapsamındaki teknik erişim kayıtları (IP, cihaz/tarayıcı bilgisi).',
+        text: 'Eşleşme istekleri, sohbet mesajları, engelleme/şikayet kayıtları, isteğe bağlı push bildirim anahtarı, hız sınırı/bot koruma (Turnstile) kayıtları ve kişisel verilerden arındırılmış Sentry teknik hata kayıtları.',
       },
     ],
   },
   {
     id: 'purposes_and_legal_basis',
     heading: '3. İşleme Amaçları ve Hukuki Sebepler:',
-    body: 'Verilerin; üyelik oluşturma, yakın çevre/Türkiye geneli eşleştirme ve sohbet hizmetinin yürütülmesi için sözleşmenin kurulması ve ifası (KVKK m.5/2-c); güvenlik, spam/taciz önleme ve moderasyon için meşru menfaat (m.5/2-f); yasal taleplerin karşılanması için hukuki yükümlülük (m.5/2-ç) sebeplerine dayanılarak işlenir. Konum verisi, profil fotoğraflarının diğer kullanıcılara gösterimi ve yurt dışı altyapı aktarımı ilgili durumlarda açık rızana (m.5/1 ve m.9) dayanır.',
+    body: 'Verilerin; üyelik, keşif ve süreli sohbet hizmetinin yürütülmesi için sözleşmenin ifası (KVKK m.5/2-c); güvenlik, otomatik sohbet filtresi, spam/bot koruması ve teknik kararlılık için meşru menfaat (m.5/2-f); şikayet ve uyuşmazlık süreçlerinde hakkın tesisi/korunması (m.5/2-e); 18 yaş kontrolü ve resmi talepler için hukuki yükümlülük (m.5/2-ç) sebeplerine dayanılarak işlenir. Açık rıza (m.5/1) yalnızca konum görünürlüğünü açma, tarayıcı push bildirimleri ve isteğe bağlı profil tercihleri için kullanılır.',
   },
   {
     id: 'retention_and_chats',
-    heading: '4. Saklama Süreleri ve Sohbetlerin Durumu:',
-    body: `Aktif sohbetler süre bitiminde (varsayılan 10 dakika; karşılıklı uzatmada ek süre sonunda) yazışmaya kapanır. Kapanan sohbetlere ait mesajlar, şikayet/güvenlik incelemesine konu olan kayıtlar hariç olmak üzere ${CHAT_RETENTION_DAYS} gün içinde sistemden silinir veya anonimleştirilir. Hesabını Ayarlar ekranından kalıcı olarak sildiğinde profilin ve kişisel verilerin yasal saklama zorunluluğu bulunan teknik/şikayet kayıtları dışında silinir.`,
+    heading: '4. Saklama Süreleri, Sohbetler ve Yedekler:',
+    body: `Aktif sohbetler iki taraf odaya katıldığında başlayan 10 dakikalık süre sonunda (karşılıklı tek seferlik +10 dakika uzatma kullanıldıysa toplam 20 dakika sonunda) yazışmaya kapanır. Kapanan sohbet kayıtları, şikayete konu yasal delil kayıtları hariç en geç ${CHAT_RETENTION_DAYS} gün içinde silinir veya anonimleştirilir. Hesabını sildiğinde profil verilerin aktif veritabanından hemen kaldırılır; otomatik altyapı yedeklerinden (Supabase günlük yedekleri) ise en geç 7 ila 30 gün içinde kalıcı olarak temizlenir.`,
   },
   {
     id: 'transfer_and_infra',
-    heading: '5. Veri Aktarımı ve Altyapı:',
-    body: 'Verilerin şifreli bağlantılarla AB (Frankfurt) bölgesinde bulunan bulut veritabanı altyapısında (Supabase) barındırılır; uygulama yayını (Vercel), bot koruması (Cloudflare) ve tercih edersen giriş doğrulaması (Google OAuth) kapsamında yurt dışındaki hizmet sağlayıcılarla yalnızca hizmetin gerektirdiği ölçüde paylaşılır. Yasal zorunluluk hâlinde yetkili kamu kurumlarıyla paylaşılabilir.',
+    heading: '5. Yurt Dışı Veri Aktarımı (KVKK m.9 — 2024 Değişikliği) ve Altyapı:',
+    body: 'Uygulamanın teknik altyapısında kullanılan bulut hizmet sağlayıcıları (Supabase AB/Frankfurt, Vercel, Cloudflare, isteğe bağlı Google OAuth ve kişisel verilerden arındırılmış hata izleme için Sentry) yurt dışında konumlandığından bu kapsamda yurt dışına veri aktarımı gerçekleşmektedir (AB/Frankfurt sunucuları da KVKK kapsamında yurt dışı aktarım sayılır). Olağan hizmet akışındaki yurt dışı aktarımlar, 6698 sayılı KVKK’nın 2024 değişikliği sonrası yürürlükte olan 9. maddesi çerçevesinde uygun güvenceler, veri işleme sözleşmeleri / standart sözleşme süreçleri ve teknik-idari güvenlik tedbirleri doğrultusunda yürütülür; açık rıza yalnızca kanunen arızi (istisnai) hâller için değerlendirilir.',
   },
   {
     id: 'kvkk_article_11',
     heading: '6. KVKK Madde 11 Kapsamındaki Hakların:',
-    body: `Kişisel verilerinin işlenip işlenmediğini öğrenme, bilgi talep etme, düzeltilmesini/silinmesini isteme, aktarıldığı üçüncü kişileri bilme ve kanuna aykırı işleme nedeniyle zararın giderilmesini talep etme haklarına sahipsin. Hesap dondurma ve kalıcı silme işlemlerini uygulama içi Ayarlar ekranından anında yapabilir, diğer tüm taleplerini ${LEGAL_EMAIL} adresine iletebilirsin. Başvuruların en geç 30 gün içinde yanıtlanır.`,
+    body: `Kişisel verilerinin işlenip işlenmediğini öğrenme, bilgi talep etme, düzeltilmesini veya silinmesini isteme, aktarıldığı üçüncü kişileri bilme ve kanuna aykırı işleme nedeniyle zararın giderilmesini talep etme haklarına sahipsin. Hesap dondurma ve silme işlemlerini uygulama içi Ayarlar ekranından yapabilir, diğer tüm taleplerini ${LEGAL_EMAIL} adresine iletebilirsin. Başvuruların en geç 30 gün içinde ücretsiz sonuçlandırılır.`,
   },
   {
     id: 'legal_hub',
@@ -106,16 +106,16 @@ export const KVKK_SECTIONS: readonly KvkkSection[] = [
 ] as const;
 
 export const KUNYE_FIELDS: readonly { label: string; value: string; href?: string }[] = [
-  { label: 'Platform Adı', value: LEGAL_PLATFORM_NAME },
-  { label: 'İşletmeci / Veri Sorumlusu', value: LEGAL_CONTROLLER_NAME },
-  { label: 'Adres', value: LEGAL_ADDRESS },
+  { label: 'Veri Sorumlusu / Geliştirici', value: `${LEGAL_CONTROLLER_NAME} (${LEGAL_PLATFORM_NAME})` },
+  { label: 'Konum', value: LEGAL_ADDRESS },
+  { label: 'Alan Adı', value: LEGAL_HUB_BASE_URL, href: LEGAL_HUB_BASE_URL },
   {
-    label: 'İletişim & Şikayet E-postası',
+    label: 'İletişim & Başvuru E-postası',
     value: LEGAL_EMAIL,
     href: `mailto:${LEGAL_EMAIL}`,
   },
   {
-    label: 'Yasal Metinler',
-    value: 'KVKK Aydınlatma Metni, Kullanım Koşulları, Gizlilik Politikası, Çocuk Güvenliği',
+    label: 'Hizmet Niteliği',
+    value: '5651 sayılı Kanun kapsamında Yer Sağlayıcı / Sosyal Etkileşim Platformu',
   },
 ] as const;

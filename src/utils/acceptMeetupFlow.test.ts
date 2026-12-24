@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_ACCEPT_MEETUP_ERROR,
+  buildChatListRouteUrl,
   buildChatRouteUrl,
   ensureAcceptedMatchInList,
   isMatchRowActive,
@@ -203,6 +204,18 @@ test('buildChatRouteUrl writes ?tab=chat&match=<id> and cleans legacy chat/match
     buildChatRouteUrl('https://karsilas.app/', 'match-abc'),
     '/?tab=chat&match=match-abc'
   );
+});
+
+test('buildChatListRouteUrl strips match/matchId/chat params and returns /?tab=chat deterministically', () => {
+  assert.equal(
+    buildChatListRouteUrl('https://karsilas.app/?tab=chat&match=match-xyz'),
+    '/?tab=chat'
+  );
+  assert.equal(
+    buildChatListRouteUrl('https://karsilas.app/?tab=chat&matchId=m1&chat=m2&foo=1#top'),
+    '/?tab=chat&foo=1#top'
+  );
+  assert.equal(buildChatListRouteUrl('https://karsilas.app/'), '/?tab=chat');
 });
 
 test('ensureAcceptedMatchInList revives cached expired match or inserts active placeholder with expiresAt: null', () => {

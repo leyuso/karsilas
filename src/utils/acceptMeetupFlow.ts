@@ -367,6 +367,24 @@ export function buildChatRouteUrl(currentHref: string, matchId: string): string 
   }
 }
 
+/**
+ * Strips active-chat query parameters (`match`, `matchId`, `chat`) from the current URL
+ * and normalizes it to `/?tab=chat`, preserving unrelated query params and hash.
+ */
+export function buildChatListRouteUrl(currentHref: string): string {
+  try {
+    const url = new URL(currentHref, 'https://karsilas.local');
+    url.searchParams.delete('chat');
+    url.searchParams.delete('matchId');
+    url.searchParams.delete('match');
+    url.searchParams.set('tab', 'chat');
+    const search = url.searchParams.toString();
+    return `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
+  } catch {
+    return '/?tab=chat';
+  }
+}
+
 export interface AcceptedMatchFallbackSeed {
   matchId: string;
   profileId: string;

@@ -99,6 +99,7 @@ import {
   setActiveChatScreenRpc,
 } from '../services/betaSupabaseService';
 import { useSwipeBack } from '../hooks/useSwipeBack';
+import { buildChatRouteUrl } from '../utils/acceptMeetupFlow';
 import {
   classifyLinkRisk,
   extractMessageLinkSegments,
@@ -1074,7 +1075,7 @@ export function ChatScreen({
   onBlockUser,
   onUnblockUser,
   onNotify,
-  onGoToRadar,
+  onGoToRadar: _onGoToRadar,
   onRefreshMatches,
   chatEnabled = true,
   chatMaintenanceMessage = null,
@@ -1664,6 +1665,11 @@ export function ChatScreen({
       !profileModalTarget &&
       safetyAcknowledged,
     historyKey: activeMatch ? `chat-room-${activeMatch.id}` : undefined,
+    historyUrl:
+      activeMatch && typeof window !== 'undefined'
+        ? buildChatRouteUrl(window.location.href, activeMatch.id)
+        : undefined,
+    unwindWithHistoryBack: false,
     onSwipeBack: () => {
       if (!activeMatch) return;
       onStopTyping?.(activeMatch.id);
@@ -2243,12 +2249,14 @@ export function ChatScreen({
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => {
+              data-testid="active-chat-back-btn"
+              onClick={(e) => {
+                e.stopPropagation();
                 onStopTyping?.(activeMatch.id);
                 onSelectMatch(null);
               }}
               aria-label="Sohbet listesine dön"
-              className="w-9 h-9 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="relative z-20 pointer-events-auto min-w-[40px] min-h-[40px] w-10 h-10 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0 active:scale-95 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
               <ChevronLeft className="w-5 h-5 -ml-0.5 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
             </button>
@@ -2260,7 +2268,7 @@ export function ChatScreen({
               onClick={() =>
                 openPeerProfileModal(activeMatch, activeDisplayName, activePartnerOnline)
               }
-              className="flex items-center gap-2.5 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 -ml-1 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1 rounded-xl px-1.5 py-1 -my-1 hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.06] active:scale-[0.99] transition-all cursor-pointer text-left select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
               <div
                 data-testid="active-chat-header-avatar"
@@ -4166,25 +4174,14 @@ export function ChatScreen({
         )}
 
         {matches.length === 0 ? (
-          <div className="py-16 flex flex-col items-center text-center px-5">
+          <div
+            data-testid="chats-empty-state"
+            className="py-16 flex flex-col items-center text-center px-5"
+          >
             <div className="w-14 h-14 rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
               <MessageCircle className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz aktif sohbet yok</h2>
-            <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5 max-w-[260px] leading-relaxed">
-              Radar&apos;da karşılıklı onay verdiğin kişilerle 10 dakikalık anlık sohbetlerin burada
-              görünür.
-            </p>
-            <div className="mt-5 flex items-center justify-center">
-              <button
-                type="button"
-                data-testid="chats-return-radar-btn"
-                onClick={onGoToRadar}
-                className="min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white text-xs font-bold shadow-none cursor-pointer transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
-              >
-                Radara Dön
-              </button>
-            </div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz mesajın yok</h2>
           </div>
         ) : (
           <div data-testid="chat-list-container" className="w-full">

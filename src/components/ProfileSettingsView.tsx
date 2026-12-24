@@ -9,7 +9,6 @@ import {
   Monitor,
   Moon,
   Palette,
-  Share2,
   Sun,
   Trash2,
   UserX,
@@ -22,7 +21,6 @@ import type {
   ProfileSettingsModalId,
 } from '../utils/notificationPrefs';
 import type { PushSubscriptionStatus } from '../utils/pushNotifications';
-import { shareInviteLink } from '../utils/inviteShare';
 import { KVKK_VERSION_BADGE, LEGAL_PAGE_PATHS } from '../constants/legal';
 
 const ProfileSettingsModals = lazy(() =>
@@ -331,33 +329,6 @@ export function ProfileSettingsView({
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
                     Güvenlik, kullanım koşulları ve künye
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] shrink-0" strokeWidth={2} />
-            </button>
-
-            <button
-              type="button"
-              data-testid="settings-invite-friend-row"
-              onClick={async () => {
-                const outcome = await shareInviteLink(user.id);
-                if (outcome.method === 'copy') {
-                  onNotify('Davet bağlantısı kopyalandı.');
-                }
-              }}
-              className="w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer text-left"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/25 flex items-center justify-center shrink-0">
-                  <Share2 className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                    Arkadaşını Davet Et
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">
-                    Karşılaş davet bağlantını paylaş veya kopyala
                   </p>
                 </div>
               </div>

@@ -9,6 +9,17 @@ interface UseSwipeBackOptions {
    * smoothly back to the previous in-app screen instead of exiting the site.
    */
   historyKey?: string;
+  /**
+   * Optional relative URL to associate with the pushed history entry
+   * (e.g. `/?tab=chat&match=<id>`) so hardware back pops cleanly to the prior URL.
+   */
+  historyUrl?: string;
+  /**
+   * When `false`, programmatic close (via in-app Back button) clears the history marker
+   * via `replaceState` instead of calling `window.history.back()`, preventing stray
+   * `popstate` events on flat deep-link histories. Defaults to `true`.
+   */
+  unwindWithHistoryBack?: boolean;
   edgePx?: number;
   thresholdPx?: number;
 }
@@ -53,6 +64,8 @@ export function useSwipeBack({
   enabled,
   onSwipeBack,
   historyKey,
+  historyUrl,
+  unwindWithHistoryBack = true,
   edgePx = 32,
   thresholdPx = 75,
 }: UseSwipeBackOptions) {
@@ -84,16 +97,23 @@ export function useSwipeBack({
 
     historyStack.push(entry);
     try {
-      window.history.pushState(
-        {
-          ...(window.history.state && typeof window.history.state === 'object'
-            ? window.history.state
-            : {}),
-          karsilasScreen: historyKey,
-          karsilasHistoryId: entryId,
-        },
-        ''
-      );
+      const nextState = {
+        ...(window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {}),
+        karsilasScreen: historyKey,
+        karsilasHistoryId: entryId,
+      };
+      if (historyUrl) {
+        const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (currentRelative === historyUrl) {
+          window.history.replaceState(nextState, '', historyUrl);
+        } else {
+          window.history.pushState(nextState, '', historyUrl);
+        }
+      } else {
+        window.history.pushState(nextState, '');
+      }
     } catch {
       // Ignore restricted history APIs in sandboxed iframes
       const idx = historyStack.findIndex((item) => item.id === entryId);
@@ -108,21 +128,34 @@ export function useSwipeBack({
         historyStack.splice(idx, 1);
         activeHistoryEntryIdRef.current = null;
         // If this entry is still the current browser history state (closed via in-app button),
-        // silently unwind it without triggering parent screen pop handlers.
-        const currentState = window.history.state as { karsilasHistoryId?: number } | null;
+        // either cleanly strip the state marker via replaceState or unwind with history.back().
+        const currentState = window.history.state as
+          | ({ karsilasHistoryId?: number; karsilasScreen?: string } & Record<string, unknown>)
+          | null;
         if (currentState?.karsilasHistoryId === entryId) {
-          suppressNextPopCount += 1;
-          try {
-            window.history.back();
-          } catch {
-            suppressNextPopCount = Math.max(0, suppressNextPopCount - 1);
+          if (!unwindWithHistoryBack) {
+            try {
+              const cleanedState = { ...currentState };
+              delete cleanedState.karsilasHistoryId;
+              delete cleanedState.karsilasScreen;
+              window.history.replaceState(cleanedState, '');
+            } catch {
+              // ignore restricted history APIs
+            }
+          } else {
+            suppressNextPopCount += 1;
+            try {
+              window.history.back();
+            } catch {
+              suppressNextPopCount = Math.max(0, suppressNextPopCount - 1);
+            }
           }
         }
       } else if (activeHistoryEntryIdRef.current === entryId) {
         activeHistoryEntryIdRef.current = null;
       }
     };
-  }, [enabled, historyKey]);
+  }, [enabled, historyKey, historyUrl, unwindWithHistoryBack]);
 
   // 2) Standalone PWA / Android left-edge horizontal touch swipe gesture
   useEffect(() => {

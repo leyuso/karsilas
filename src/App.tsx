@@ -169,7 +169,7 @@ import {
 import { shuffleNationwideBySubgroup } from './utils/nationwideFeed';
 import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
 import {
-  buildChatRouteUrl,
+  buildChatListRouteUrl,
   ensureAcceptedMatchInList,
   isMatchThreadTimerExpired,
   mergeMatchTimerFields,
@@ -705,7 +705,7 @@ export default function App() {
         normalizedTab === 'profile'
       ) {
         setActiveTab(normalizedTab);
-        if (normalizedTab !== 'chat') {
+        if (!matchParam) {
           setActiveMatchId(null);
         }
       }
@@ -726,10 +726,21 @@ export default function App() {
       if (!handled) return;
 
       const url = new URL(window.location.href);
+      const hadChatRoute =
+        url.searchParams.get('tab') === 'chat' ||
+        url.searchParams.get('tab') === 'chats' ||
+        Boolean(
+          url.searchParams.get('chat') ||
+            url.searchParams.get('matchId') ||
+            url.searchParams.get('match')
+        );
       url.searchParams.delete('tab');
       url.searchParams.delete('chat');
       url.searchParams.delete('matchId');
       url.searchParams.delete('match');
+      if (hadChatRoute) {
+        url.searchParams.set('tab', 'chat');
+      }
       const nextSearch = url.searchParams.toString();
       const cleaned = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
       window.history.replaceState(window.history.state, '', cleaned);
@@ -2175,8 +2186,9 @@ export default function App() {
 
       if (typeof window !== 'undefined') {
         try {
-          const nextUrl = buildChatRouteUrl(window.location.href, candidate.id);
-          window.history.replaceState(window.history.state, '', nextUrl);
+          // Keep base history entry at /?tab=chat so ChatScreen's pushed entry pops back cleanly
+          const baseListUrl = buildChatListRouteUrl(window.location.href);
+          window.history.replaceState(window.history.state, '', baseListUrl);
         } catch {
           // ignore history sync errors
         }
@@ -3960,7 +3972,10 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
-      applyAppDeepLink(window.location.href);
+      const handled = applyAppDeepLink(window.location.href);
+      if (!handled && activeMatchIdRef.current) {
+        setActiveMatchId(null);
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -4600,8 +4615,9 @@ export default function App() {
 
       if (typeof window !== 'undefined') {
         try {
-          const nextUrl = buildChatRouteUrl(window.location.href, matchId);
-          window.history.replaceState(window.history.state, '', nextUrl);
+          // Keep base history entry at /?tab=chat so ChatScreen's pushed entry pops back cleanly
+          const baseListUrl = buildChatListRouteUrl(window.location.href);
+          window.history.replaceState(window.history.state, '', baseListUrl);
         } catch {
           // ignore history sync errors
         }
@@ -5963,16 +5979,31 @@ export default function App() {
                   onStopTyping={handleStopTyping}
                   onSelectMatch={(matchId) => {
                     setExpiredPurgedMatchName(null);
-                    setActiveMatchId(matchId);
-                    if (matchId) {
-                      markMatchIdAutoOpened(matchId);
-                      setMatches((prev) =>
-                        prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
-                      );
-                      void syncMatchBlockStatesRef.current();
-                    } else {
+                    if (!matchId) {
+                      if (typeof window !== 'undefined') {
+                        try {
+                          const currentState =
+                            window.history.state && typeof window.history.state === 'object'
+                              ? { ...(window.history.state as Record<string, unknown>) }
+                              : {};
+                          delete currentState.karsilasHistoryId;
+                          delete currentState.karsilasScreen;
+                          const nextListUrl = buildChatListRouteUrl(window.location.href);
+                          window.history.replaceState(currentState, '', nextListUrl);
+                        } catch {
+                          // ignore restricted history API errors
+                        }
+                      }
+                      setActiveMatchId(null);
                       setMatches((prev) => markExpiredMatchesInPlace(prev, Date.now()).matches);
+                      return;
                     }
+                    setActiveMatchId(matchId);
+                    markMatchIdAutoOpened(matchId);
+                    setMatches((prev) =>
+                      prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
+                    );
+                    void syncMatchBlockStatesRef.current();
                   }}
                   onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
                   onSendMessage={(matchId, text, replyToId) =>

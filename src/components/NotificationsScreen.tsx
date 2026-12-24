@@ -416,7 +416,7 @@ export function NotificationsScreen({
   onClearAllNotifications,
   onSwipeBack,
   onRefreshNotifications,
-  onGoToRadar,
+  onGoToRadar: _onGoToRadar,
 }: NotificationsScreenProps) {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -632,23 +632,7 @@ export function NotificationsScreen({
             <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
               <Bell className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
             </div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Henüz bildirimin yok</h2>
-            <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5 max-w-[260px] leading-relaxed">
-              Yeni tanışma istekleri ve karşılıklı eşleşmeler burada anlık olarak görünür.
-            </p>
-
-            {onGoToRadar && (
-              <div className="mt-5 flex items-center justify-center">
-                <button
-                  type="button"
-                  data-testid="notifications-return-radar-btn"
-                  onClick={onGoToRadar}
-                  className="min-h-[44px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 text-white text-xs font-bold shadow-none cursor-pointer transition-all"
-                >
-                  Radara Dön
-                </button>
-              </div>
-            )}
+            <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Bildirimin yok</h2>
           </div>
         ) : (
           visibleNotifications.map((item) => {

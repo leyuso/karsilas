@@ -267,6 +267,7 @@ interface RadarScreenProps {
   isVisible: boolean;
   liveLocationLabel: string;
   isLocating: boolean;
+  isLoadingRadar?: boolean;
   isRefreshingLocation: boolean;
   isRefreshingRadar: boolean;
   locationPermissionDenied: boolean;
@@ -316,6 +317,7 @@ export function RadarScreen({
   isVisible,
   liveLocationLabel,
   isLocating,
+  isLoadingRadar = false,
   isRefreshingLocation,
   isRefreshingRadar,
   locationPermissionDenied,
@@ -484,7 +486,8 @@ export function RadarScreen({
     };
   }, [nextCardCoverUrl, nextTopGalleryUrl]);
 
-  const shortLocationLabel = isLocating
+  const isResolvingLocation = isLocating || isRefreshingLocation;
+  const shortLocationLabel = isResolvingLocation
     ? 'Konum...'
     : (normalizeTurkishCityName(liveLocationLabel.split(',')[0]?.trim()) ?? 'Konum Aktif');
 
@@ -764,17 +767,17 @@ export function RadarScreen({
               type="button"
               data-testid="header-location-label"
               aria-label="Konumu yenile"
-              aria-busy={isRefreshingLocation}
-              disabled={isRefreshingLocation}
+              aria-busy={isResolvingLocation}
+              disabled={isResolvingLocation}
               onClick={onRefreshLocation}
-              title={liveLocationLabel}
+              title={isResolvingLocation ? 'Konum alınıyor...' : liveLocationLabel}
               className={`inline-flex items-center gap-1 max-w-[114px] h-8 px-2.5 rounded-full bg-slate-100 hover:bg-slate-200/80 dark:bg-[#101426] dark:hover:bg-[#161C34] text-[11px] font-semibold text-slate-800 dark:text-[#F1F5F9] min-w-0 opacity-100 shadow-none transition-colors cursor-pointer disabled:cursor-wait border ${
-                isRefreshingLocation
+                isResolvingLocation
                   ? 'border-cyan-500 dark:border-[#00E5FF]/60'
                   : 'border-slate-200 dark:border-white/12'
               }`}
             >
-              {isRefreshingLocation ? (
+              {isResolvingLocation ? (
                 <Loader2
                   data-testid="header-location-spinner"
                   className="w-3 h-3 text-cyan-600 dark:text-[#00E5FF] shrink-0 animate-spin"
@@ -1037,6 +1040,35 @@ export function RadarScreen({
               >
                 <span>Yakın Çevrene Geç</span>
               </button>
+            </div>
+          </div>
+        ) : (isLoadingRadar || isLocating) && !topCard ? (
+          /* Loading skeleton while location update & get_nearby_radar_profiles complete */
+          <div
+            data-testid="radar-loading-state"
+            aria-busy="true"
+            aria-live="polite"
+            className="flex-1 min-h-0 flex flex-col items-center justify-center px-1 pb-1"
+          >
+            <div className="relative w-full max-w-[400px] flex-1 min-h-0 max-h-[560px] rounded-[26px] bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 overflow-hidden flex flex-col justify-end p-5">
+              <div className="absolute inset-0 bg-gradient-to-b from-slate-100/80 via-slate-200/60 to-slate-200/90 dark:from-[#141930] dark:via-[#101426] dark:to-[#0B0F1E] animate-pulse" />
+              <div className="relative z-10 flex flex-col gap-3">
+                <div className="inline-flex items-center gap-2 self-start px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#161C34]/90 border border-slate-200/80 dark:border-white/10">
+                  <Loader2
+                    className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] animate-spin shrink-0"
+                    strokeWidth={2.3}
+                  />
+                  <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
+                    Yakındaki kişiler yükleniyor...
+                  </span>
+                </div>
+                <div className="h-6 w-44 rounded-lg bg-slate-300/75 dark:bg-white/10 animate-pulse" />
+                <div className="h-4 w-32 rounded-md bg-slate-300/60 dark:bg-white/[0.08] animate-pulse" />
+                <div className="flex items-center gap-2 pt-1">
+                  <div className="h-7 w-24 rounded-full bg-slate-300/60 dark:bg-white/[0.08] animate-pulse" />
+                  <div className="h-7 w-28 rounded-full bg-slate-300/60 dark:bg-white/[0.08] animate-pulse" />
+                </div>
+              </div>
             </div>
           </div>
         ) : !topCard ? (

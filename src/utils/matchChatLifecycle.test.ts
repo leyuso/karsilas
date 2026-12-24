@@ -6,6 +6,7 @@ import {
   filterVisibleMessagesForUser,
   formatMatchEndedBannerText,
   getLatestVisibleMessage,
+  isMatchActiveForRadarExclusion,
   isMatchChatBlocked,
   isMatchChatEnded,
   isMatchRowVisibleInInbox,
@@ -16,6 +17,8 @@ import {
   resolveMyClearedAtMs,
   type MatchBlockStateRow,
 } from './matchChatLifecycle';
+import { getDiscoveryQueue } from '../services/radarService';
+import { createInitialDemoProfiles, createInitialUserProfile } from '../data/demoProfiles';
 import { resolveChatListUnreadCount } from '../services/chatV2Service';
 import {
   mergeMatchesPreservingMessages,
@@ -504,6 +507,125 @@ describe('matchChatLifecycle — separate Sohbeti Bitir (permanent lock) & Sohbe
     assert.equal(isMatchChatEnded({ status: 'ended', endedAt: null }), true);
     assert.equal(/özel fotoğraf/i.test(CHAT_PINNED_SYSTEM_SAFETY_NOTICE), false);
     assert.equal(/özel fotoğraf/i.test(RECEIVER_WARNING_OFFPLATFORM), false);
+  });
+
+  it('excludes users from Radar ONLY when a match is truly active (keeps expired and ended chats visible with past-chat badge)', () => {
+    const now = 1_000_000;
+
+    // Truly active match with future expiresAt -> excluded
+    assert.equal(
+      isMatchActiveForRadarExclusion(
+        makeMatch({ id: 'm-active', profileId: 'u-active', status: 'active', endedAt: null, expiresAt: now + 60_000 }),
+        now
+      ),
+      true
+    );
+
+    // Truly active match waiting for timer start (expiresAt: null) -> excluded
+    assert.equal(
+      isMatchActiveForRadarExclusion(
+        makeMatch({ id: 'm-waiting', profileId: 'u-waiting', status: 'active', endedAt: null, expiresAt: null }),
+        now
+      ),
+      true
+    );
+
+    // Default missing status treated as active when not ended and not expired -> excluded
+    assert.equal(
+      isMatchActiveForRadarExclusion({ status: undefined, ended_at: null, expires_at: new Date(now + 60_000).toISOString() }, now),
+      true
+    );
+
+    // Ended via status -> NOT excluded
+    assert.equal(
+      isMatchActiveForRadarExclusion(
+        makeMatch({ id: 'm-ended-status', profileId: 'u-ended-status', status: 'ended', endedAt: null, expiresAt: now + 60_000 }),
+        now
+      ),
+      false
+    );
+
+    // Ended via endedAt / ended_at -> NOT excluded
+    assert.equal(
+      isMatchActiveForRadarExclusion(
+        makeMatch({ id: 'm-ended-at', profileId: 'u-ended-at', status: 'active', endedAt: now - 5_000, expiresAt: now + 60_000 }),
+        now
+      ),
+      false
+    );
+    assert.equal(
+      isMatchActiveForRadarExclusion({ status: 'active', ended_at: '2026-12-23T10:00:00Z', expires_at: null }, now),
+      false
+    );
+
+    // Expired via status or expiresAt <= now -> NOT excluded
+    assert.equal(
+      isMatchActiveForRadarExclusion(
+        makeMatch({ id: 'm-expired-status', profileId: 'u-exp-status', status: 'expired', endedAt: null, expiresAt: now - 1_000 }),
+        now
+      ),
+      false
+    );
+    assert.equal(
+      isMatchActiveForRadarExclusion(
+        makeMatch({ id: 'm-expired-time', profileId: 'u-exp-time', status: 'active', endedAt: null, expiresAt: now }),
+        now
+      ),
+      false
+    );
+    assert.equal(
+      isMatchActiveForRadarExclusion({ status: 'active', ended_at: null, expires_at: new Date(now - 1).toISOString() }, now),
+      false
+    );
+
+    // Integration with getDiscoveryQueue: expired & ended chat peers stay on Radar with hasChattedBefore: true
+    const matchesList: MatchThread[] = [
+      makeMatch({ id: 'm1', profileId: 'peer-active', status: 'active', endedAt: null, expiresAt: now + 300_000 }),
+      makeMatch({ id: 'm2', profileId: 'peer-expired', status: 'expired', endedAt: null, expiresAt: now - 10_000 }),
+      makeMatch({ id: 'm3', profileId: 'peer-ended', status: 'ended', endedAt: now - 5_000, expiresAt: null }),
+    ];
+    const matchedProfileIds = matchesList
+      .filter((m) => isMatchActiveForRadarExclusion(m, now))
+      .map((m) => m.profileId);
+
+    const baseUser = createInitialUserProfile(true);
+    const baseDemo = createInitialDemoProfiles(now);
+    const makeRadarProfile = (id: string, name: string, hasChattedBefore: boolean) => ({
+      ...baseDemo[0],
+      id,
+      firstName: name,
+      displayName: name,
+      hasChattedBefore,
+    });
+
+    const queue = getDiscoveryQueue(
+      [
+        makeRadarProfile('peer-active', 'Aktif', false),
+        makeRadarProfile('peer-expired', 'Süresi Dolan', true),
+        makeRadarProfile('peer-ended', 'Bitirilen', true),
+      ],
+      {
+        user: baseUser,
+        isVisible: true,
+        blindZones: [],
+        distanceBand: 'area',
+        radarScope: 'near_5km',
+        intentFilter: 'all',
+        mockGpsDetected: false,
+        passedIds: [],
+        wavedIds: [],
+        matchedProfileIds,
+        blockedIds: [],
+        mutedIds: [],
+      }
+    );
+
+    assert.deepEqual(
+      queue.map((p) => p.id),
+      ['peer-expired', 'peer-ended']
+    );
+    assert.equal(queue[0].hasChattedBefore, true);
+    assert.equal(queue[1].hasChattedBefore, true);
   });
 });
 

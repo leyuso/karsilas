@@ -143,6 +143,7 @@ import {
 import {
   applyMatchBlockStates,
   filterVisibleMessagesForUser,
+  isMatchActiveForRadarExclusion,
   isMatchChatBlocked,
   isMatchChatEnded,
   markExpiredMatchesInPlace,
@@ -498,6 +499,7 @@ export default function App() {
     return cached ? formatCurrentUserLocationLabel(cached) : DEFAULT_DEMO_AREA;
   });
   const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [isRadarLoading, setIsRadarLoading] = useState<boolean>(false);
   const [liveCoords, setLiveCoords] = useState<LiveGpsCoordinate>(() =>
     createFallbackCoordinate()
   );
@@ -603,6 +605,7 @@ export default function App() {
   const lastNearbyRefreshAtRef = useRef<number>(0);
   const lastAuthHydratedRef = useRef<{ uid: string; at: number } | null>(null);
   const lastActivatedAtRef = useRef<number>(0);
+  const activatingVisibilityRef = useRef<boolean>(false);
   const lastResumeSyncAtRef = useRef<number>(0);
   const acceptingNotifIdsRef = useRef<Set<string>>(new Set());
   const matchesRef = useRef<MatchThread[]>(matches);
@@ -1435,8 +1438,11 @@ export default function App() {
   // Permanent OFF Guarantee Helper: immediately turns radar OFF locally when server says "Radar kapalı"
   const forceRadarOffFromServer = useCallback(
     (toastText?: string) => {
+      activatingVisibilityRef.current = false;
       isVisibleRef.current = false;
       setIsVisible(false);
+      setIsLocating(false);
+      setIsRadarLoading(false);
       savePersistedVisibility(false);
       setProfiles([]);
       setNearbyActiveCount(null);
@@ -1813,11 +1819,16 @@ export default function App() {
         setNearbyCountPermission('granted');
       }
       setLiveCoords(coord);
-      setIsLocating(false);
       setLocationPermissionDenied(false);
 
-      if (coord.source === 'gps') {
-        await syncOwnOsmLocation(coord, { force: options?.forceGeocode });
+      try {
+        if (coord.source === 'gps') {
+          await syncOwnOsmLocation(coord, { force: options?.forceGeocode });
+        }
+      } finally {
+        if (!activatingVisibilityRef.current) {
+          setIsLocating(false);
+        }
       }
 
       if (isAuthenticated && isVisibleRef.current) {
@@ -1961,6 +1972,7 @@ export default function App() {
   useEffect(() => {
     if (!isVisible) {
       setIsLocating(false);
+      setIsRadarLoading(false);
       return;
     }
 
@@ -1969,7 +1981,7 @@ export default function App() {
 
     const stopWatch = startHighAccuracyWatch({
       onPosition: (coord) => {
-        if (cancelled || !isVisibleRef.current) return;
+        if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
         void syncGpsCoordinate(coord, { fetchAfter: true, forceUpload: false });
       },
       onPermissionDenied: () => {
@@ -1982,7 +1994,7 @@ export default function App() {
         }
       },
       onFallback: () => {
-        if (cancelled || !isVisibleRef.current) return;
+        if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
         setIsLocating(false);
         if (isAuthenticated) {
           void refreshNearbyProfiles({ syncOwnFirst: false });
@@ -3866,7 +3878,16 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [activeMatchId, presentInAppNotification, forceRadarOffFromServer]);
 
-  const matchedProfileIds = useMemo(() => matches.map((m) => m.profileId), [matches]);
+  const activeMatchedProfileIdsKey = matches
+    .filter((m) => isMatchActiveForRadarExclusion(m, now))
+    .map((m) => m.profileId)
+    .sort()
+    .join(',');
+
+  const matchedProfileIds = useMemo(
+    () => (activeMatchedProfileIdsKey ? activeMatchedProfileIdsKey.split(',') : []),
+    [activeMatchedProfileIdsKey]
+  );
 
   const discoveryQueue = useMemo(
     () =>
@@ -4103,32 +4124,39 @@ export default function App() {
   };
 
   const handleActivateVisibility = async () => {
+    activatingVisibilityRef.current = true;
     setIsLocating(true);
-    const posRes = await requestCurrentGpsPosition({ forceFresh: true });
-    setIsLocating(false);
+    setIsRadarLoading(true);
+    try {
+      const posRes = await requestCurrentGpsPosition({ forceFresh: true });
 
-    if (!posRes.ok && posRes.errorReason === 'permission_denied') {
-      setLocationPermissionDenied(true);
-      forceRadarOffFromServer();
-      return;
+      if (!posRes.ok && posRes.errorReason === 'permission_denied') {
+        setLocationPermissionDenied(true);
+        forceRadarOffFromServer();
+        return;
+      }
+
+      const visRes = await setRadarVisibilityRpc({ visible: true });
+      if (!visRes.ok) {
+        showToast(visRes.error ?? 'Görünürlük açılamadı. Lütfen tekrar dene.');
+        return;
+      }
+
+      lastActivatedAtRef.current = Date.now();
+      setLocationPermissionDenied(false);
+      isVisibleRef.current = true;
+      setIsVisible(true);
+      savePersistedVisibility(true);
+
+      const activeCoord = posRes.ok && posRes.coord ? posRes.coord : createFallbackCoordinate();
+      await syncGpsCoordinate(activeCoord, { fetchAfter: true, forceUpload: true, forceGeocode: true });
+
+      showToast('Konumun açıldı · Yakındaki kişiler listeleniyor.');
+    } finally {
+      activatingVisibilityRef.current = false;
+      setIsLocating(false);
+      setIsRadarLoading(false);
     }
-
-    const visRes = await setRadarVisibilityRpc({ visible: true });
-    if (!visRes.ok) {
-      showToast(visRes.error ?? 'Görünürlük açılamadı. Lütfen tekrar dene.');
-      return;
-    }
-
-    lastActivatedAtRef.current = Date.now();
-    setLocationPermissionDenied(false);
-    isVisibleRef.current = true;
-    setIsVisible(true);
-    savePersistedVisibility(true);
-
-    const activeCoord = posRes.ok && posRes.coord ? posRes.coord : createFallbackCoordinate();
-    await syncGpsCoordinate(activeCoord, { fetchAfter: true, forceUpload: true, forceGeocode: true });
-
-    showToast('Konumun açıldı · Yakındaki kişiler listeleniyor.');
   };
 
   const handleDeactivateVisibility = async () => {
@@ -5919,6 +5947,7 @@ export default function App() {
                   isVisible={isVisible}
                   liveLocationLabel={liveLocationLabel}
                   isLocating={isLocating}
+                  isLoadingRadar={isRadarLoading}
                   isRefreshingLocation={isRefreshingLocation}
                   isRefreshingRadar={isRefreshingRadar}
                   locationPermissionDenied={locationPermissionDenied}

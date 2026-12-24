@@ -58,6 +58,36 @@ export function isMatchChatBlocked(
 }
 
 /**
+ * Determines whether a match should exclude its peer from the Radar discovery queue.
+ * A user is hidden from Radar ONLY if there is a truly ACTIVE match:
+ *   `(m.status ?? 'active') === 'active' && !m.ended_at && (!m.expires_at || new Date(m.expires_at).getTime() > Date.now())`
+ * Users with expired or ended chats (even if kept in the inbox) remain visible on Radar
+ * with the "Bu kişiyle daha önce eşleştin ve konuştun" badge.
+ */
+export function isMatchActiveForRadarExclusion(
+  match: {
+    status?: string | null;
+    endedAt?: number | null;
+    ended_at?: string | number | null;
+    expiresAt?: number | null;
+    expires_at?: string | number | null;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  if ((match.status ?? 'active') !== 'active') return false;
+
+  const rawEnded = match.endedAt ?? match.ended_at ?? null;
+  if (rawEnded !== null && rawEnded !== '') return false;
+
+  const rawExpires = match.expiresAt ?? match.expires_at ?? null;
+  if (rawExpires === null || rawExpires === '') return true;
+
+  const expiresMs =
+    typeof rawExpires === 'number' ? rawExpires : new Date(rawExpires).getTime();
+  return Number.isFinite(expiresMs) && expiresMs > nowMs;
+}
+
+/**
  * WhatsApp-style inbox visibility filter:
  * - NEVER filters out `status = 'ended'`, `status = 'expired'`, `ended_at IS NOT NULL`, or blocked matches.
  * - Excludes ONLY rows deleted by the current user (`deleted_by_a_at` when `user_a === currentUserId`,

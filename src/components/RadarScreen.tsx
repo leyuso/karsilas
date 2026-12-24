@@ -1104,18 +1104,11 @@ export function RadarScreen({
               data-testid="radar-empty-state-subtitle"
               className="text-sm text-slate-600 dark:text-[#94A3B8] mt-1.5 max-w-[300px] leading-relaxed"
             >
-              {intentFilter !== 'all'
-                ? 'Tüm kategorileri açarak etrafındaki tüm aktif kişileri hemen görebilirsin.'
-                : !isTurkeyScope &&
-                    nationwideFeedEnabled &&
-                    typeof nationwideProfilesCount === 'number' &&
-                    nationwideProfilesCount > 0
-                  ? `Şu an yakınında kimse yok. Türkiye genelinde ${nationwideProfilesCount} kişi aktif.`
-                  : radarScope === 'near_500m'
-                    ? 'Arama alanını yakın çevrene genişleterek daha fazla kişi keşfedebilirsin.'
-                    : radarScope === 'near_5km'
-                      ? 'Türkiye geneline geçerek diğer şehirlerdeki aktif kullanıcılarla tanışabilirsin.'
-                      : 'Biraz sonra yenileyerek yeni aktif kullanıcıları keşfedebilirsin.'}
+              {radarScope === 'near_500m'
+                ? 'Çok yakınımda'
+                : radarScope === 'near_5km'
+                  ? 'Yakın çevrende'
+                  : 'Türkiye genelinde'}
             </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">

@@ -26,15 +26,14 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
     assert.equal(resolveRadarCardCityLabel({ city: 'NaN', district: 'null' }), null);
   });
 
-  it('resolves top-right Radar card badge strictly with city and/or approximate distance — never district or neighborhood', () => {
+  it('resolves top-right Radar card badge strictly according to selected Radar scope (turkey / near_5km / near_500m)', () => {
     const full = {
       city: 'Mersin İli',
       district: 'Akdeniz İlçesi',
-      neighborhood: 'Gündoğdu Mahallesi',
-      distanceLabel: '~320 m · Mersin',
+      neighborhood: 'Forum Mersin AVM',
     };
 
-    // turkey -> city ONLY (never district or neighborhood)
+    // turkey -> city ONLY (never district, neighborhood, or venue)
     assert.equal(resolveRadarCardScopeLocationLabel(full, 'turkey'), 'Mersin');
     assert.equal(
       resolveRadarCardScopeLocationLabel(
@@ -51,35 +50,49 @@ describe('radarCardHelpers — City pill, Scope location badge & Gender icon res
       null
     );
 
-    // near_5km -> approximate distanceLabel or city ONLY (never district/neighborhood)
-    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_5km'), '~320 m · Mersin');
+    // near_5km -> district || city (never neighborhood/venue)
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_5km'), 'Akdeniz');
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: 'Mersin', district: 'Akdeniz', neighborhood: 'Gündoğdu' },
+        { city: 'Mersin', district: null, neighborhood: 'Gündoğdu' },
         'near_5km'
       ),
       'Mersin'
     );
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: null, district: 'Akdeniz', neighborhood: 'Gündoğdu' },
+        { city: null, district: null, neighborhood: 'Gündoğdu' },
         'near_5km'
       ),
       null
     );
 
-    // near_500m -> approximate distanceLabel or city ONLY (never neighborhood/district)
-    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_500m'), '~320 m · Mersin');
+    // near_500m -> neighborhood (or sanitized venue name) || district || city
+    assert.equal(resolveRadarCardScopeLocationLabel(full, 'near_500m'), 'Forum Mersin AVM');
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: 'Mersin', district: 'Akdeniz', neighborhood: 'Gündoğdu' },
+        { city: 'Mersin', district: 'Yenişehir', neighborhood: 'Pozcu' },
+        'near_500m'
+      ),
+      'Pozcu'
+    );
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: 'Mersin', district: 'Akdeniz İlçesi', neighborhood: null },
+        'near_500m'
+      ),
+      'Akdeniz'
+    );
+    assert.equal(
+      resolveRadarCardScopeLocationLabel(
+        { city: 'Mersin', district: null, neighborhood: null },
         'near_500m'
       ),
       'Mersin'
     );
     assert.equal(
       resolveRadarCardScopeLocationLabel(
-        { city: null, district: 'Akdeniz', neighborhood: 'Gündoğdu' },
+        { city: null, district: null, neighborhood: null },
         'near_500m'
       ),
       null

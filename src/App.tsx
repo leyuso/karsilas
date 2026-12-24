@@ -131,6 +131,7 @@ import {
   undoLastPassInSupabase,
   unmuteMeetupRequesterInSupabase,
   updateMyCityDistrictRpc,
+  updateMyRadarPlaceRpc,
   updateRadarScopeInSupabase,
   updateUserLocationRpc,
   updateUserProfileInSupabase,
@@ -1463,6 +1464,10 @@ export default function App() {
     [showToast]
   );
 
+  const syncOwnOsmLocationRef = useRef<
+    ((coord: { lat: number; lng: number }, options?: { force?: boolean }) => Promise<unknown>) | null
+  >(null);
+
   // 2. Hardened Location Upload via `update_user_location({ p_lat, p_lng })`
   // Strictly gated on isVisibleRef.current (NEVER writes when radar is OFF), deduped with in-flight lock,
   // and silently accepts `{ ok: true, throttled: true }` as success.
@@ -1509,6 +1514,7 @@ export default function App() {
         }
         if (res.ok) {
           lastLocationUploadRef.current = { lat: target.lat, lng: target.lng, at: Date.now() };
+          void syncOwnOsmLocationRef.current?.(target).catch(() => undefined);
         } else if (!options?.silent && res.error) {
           showToast(res.error);
         }
@@ -1679,61 +1685,89 @@ export default function App() {
     [authSession?.userId, pushUserLocationToServer, forceRadarOffFromServer, showToast]
   );
 
-  // Reverse-geocode ONLY the signed-in user's own GPS (cached 1 km / 30 min) and persist city/district/neighborhood/country_code
+  // Reverse-geocode ONLY the signed-in user's own GPS (cached per 3-decimal cell / 5 min TTL)
+  // and persist city/district/neighborhood/public venue via update_my_radar_place + update_my_city_district
   const syncOwnOsmLocation = useCallback(
     async (coord: { lat: number; lng: number }, options?: { force?: boolean }) => {
-      const geo = await reverseGeocodeCityAndDistrict(coord.lat, coord.lng, {
-        force: options?.force,
-      });
-      liveLocationLabelRef.current = geo.label;
-      setLiveLocationLabel(geo.label);
+      try {
+        const geo = await reverseGeocodeCityAndDistrict(coord.lat, coord.lng, {
+          force: options?.force,
+        });
+        liveLocationLabelRef.current = geo.label;
+        setLiveLocationLabel(geo.label);
 
-      if (!isAuthenticated) return geo;
-      if (!geo.city && !geo.district && !geo.neighborhood && !geo.country_code) return geo;
-
-      const nextCity = geo.city ?? userRef.current.city ?? null;
-      const nextDistrict = geo.district ?? userRef.current.district ?? null;
-      const nextNeighborhood = geo.neighborhood ?? userRef.current.neighborhood ?? null;
-      const nextCountryCode = geo.country_code ?? userRef.current.countryCode ?? null;
-      const syncKey = `${nextCity ?? ''}|${nextDistrict ?? ''}|${nextNeighborhood ?? ''}|${nextCountryCode ?? ''}`;
-
-      if (syncKey && syncKey !== lastSyncedCityDistrictRef.current) {
-        lastSyncedCityDistrictRef.current = syncKey;
-        const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
-        if (uid) {
-          savePersistedUserPrefs(uid, { city: nextCity, district: nextDistrict });
+        if (!isAuthenticated) return geo;
+        if (
+          !geo.city &&
+          !geo.district &&
+          !geo.neighborhood &&
+          !geo.venue_name &&
+          !geo.country_code
+        ) {
+          return geo;
         }
-        setUser((prev) => {
-          if (
-            prev.city === nextCity &&
-            prev.district === nextDistrict &&
-            prev.neighborhood === nextNeighborhood &&
-            prev.countryCode === nextCountryCode
-          ) {
-            return prev;
+
+        const nextCity = geo.city ?? userRef.current.city ?? null;
+        const nextDistrict = geo.district ?? userRef.current.district ?? null;
+        const nextNeighborhood = geo.neighborhood ?? userRef.current.neighborhood ?? null;
+        const nextVenueName = geo.venue_name ?? null;
+        const nextCountryCode = geo.country_code ?? userRef.current.countryCode ?? null;
+        const syncKey = `${nextCity ?? ''}|${nextDistrict ?? ''}|${nextNeighborhood ?? ''}|${nextVenueName ?? ''}|${nextCountryCode ?? ''}`;
+
+        if (syncKey && syncKey !== lastSyncedCityDistrictRef.current) {
+          lastSyncedCityDistrictRef.current = syncKey;
+          const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+          if (uid) {
+            savePersistedUserPrefs(uid, { city: nextCity, district: nextDistrict });
           }
-          const updated = {
-            ...prev,
+          setUser((prev) => {
+            if (
+              prev.city === nextCity &&
+              prev.district === nextDistrict &&
+              prev.neighborhood === nextNeighborhood &&
+              prev.countryCode === nextCountryCode
+            ) {
+              return prev;
+            }
+            const updated = {
+              ...prev,
+              city: nextCity,
+              district: nextDistrict,
+              neighborhood: nextNeighborhood,
+              countryCode: nextCountryCode,
+            };
+            userRef.current = updated;
+            return updated;
+          });
+          void updateMyRadarPlaceRpc({
+            city: nextCity,
+            district: nextDistrict,
+            neighborhood: nextNeighborhood,
+            venueName: nextVenueName,
+          }).catch(() => undefined);
+          void updateMyCityDistrictRpc({
+            userId: uid,
             city: nextCity,
             district: nextDistrict,
             neighborhood: nextNeighborhood,
             countryCode: nextCountryCode,
-          };
-          userRef.current = updated;
-          return updated;
-        });
-        void updateMyCityDistrictRpc({
-          userId: uid,
-          city: nextCity,
-          district: nextDistrict,
-          neighborhood: nextNeighborhood,
-          countryCode: nextCountryCode,
-        });
+          }).catch(() => undefined);
+        }
+        return geo;
+      } catch {
+        return {
+          city: null,
+          district: null,
+          neighborhood: null,
+          venue_name: null,
+          country_code: null,
+          label: liveLocationLabelRef.current || 'Konum Aktif',
+        };
       }
-      return geo;
     },
     [authSession?.userId, isAuthenticated]
   );
+  syncOwnOsmLocationRef.current = syncOwnOsmLocation;
 
   const handleSelectRadarScope = useCallback(
     async (nextScope: RadarScope) => {

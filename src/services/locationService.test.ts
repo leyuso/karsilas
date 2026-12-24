@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   calculateHaversineDistanceMeters,
+  clearGeocodeCellCache,
   formatCurrentUserLocationLabel,
+  formatGeocodeCellKey,
   parseCityAndDistrictFromNominatim,
   parseDistrictFromNominatim,
+  parseRadarPlaceFromNominatim,
+  RADAR_PLACE_GEOCODE_TTL_MS,
   reverseGeocodeCityAndDistrict,
   shouldSyncRadarLocation,
 } from './locationService';
@@ -130,9 +134,140 @@ describe('locationService — Nominatim 3-level Turkish extraction & GPS throttl
       city: null,
       district: null,
       neighborhood: null,
+      venue_name: null,
       country_code: null,
       label: 'Konum Aktif',
     });
+  });
+
+  it('extracts venue_name ONLY for explicitly allowed public venue categories', () => {
+    const baseAddress = {
+      province: 'Mersin İli',
+      town: 'Yenişehir İlçesi',
+      suburb: 'Güvenevler Mahallesi',
+      country_code: 'tr',
+    };
+
+    const allowedCases = [
+      { category: 'shop', type: 'mall', name: 'Forum Mersin AVM' },
+      { category: 'amenity', type: 'cafe', name: 'Starbucks' },
+      { category: 'amenity', type: 'restaurant', name: 'Mersin Marina Bistro' },
+      { category: 'leisure', type: 'park', name: 'Kültürpark' },
+      { category: 'leisure', type: 'marina', name: 'Mersin Marina' },
+      { category: 'amenity', type: 'university', name: 'Mersin Üniversitesi' },
+      { category: 'amenity', type: 'cinema', name: 'Paribu Cineverse' },
+      { category: 'leisure', type: 'fitness_centre', name: 'MACFit' },
+      { category: 'amenity', type: 'library', name: 'İl Halk Kütüphanesi' },
+      { category: 'natural', type: 'beach', name: 'Kızkalesi Plajı' },
+    ];
+
+    for (const c of allowedCases) {
+      const parsed = parseRadarPlaceFromNominatim({
+        category: c.category,
+        type: c.type,
+        name: c.name,
+        address: baseAddress,
+      });
+      assert.equal(parsed.city, 'Mersin');
+      assert.equal(parsed.district, 'Yenişehir');
+      assert.equal(parsed.neighborhood, 'Güvenevler');
+      assert.equal(parsed.venue_name, c.name);
+    }
+  });
+
+  it('strictly blocks residential buildings, streets, door numbers, schools, hospitals, clinics, and police stations as venue_name', () => {
+    const baseAddress = {
+      province: 'İstanbul',
+      town: 'Kadıköy',
+      suburb: 'Moda Mahallesi',
+      country_code: 'tr',
+    };
+
+    const blockedCases = [
+      { category: 'building', type: 'apartments', name: 'Güneş Apartmanı' },
+      { category: 'building', type: 'house', name: 'Kaya Evi' },
+      { category: 'building', type: 'residential', name: 'Moda Sitesi B Blok' },
+      { category: 'highway', type: 'residential', name: 'Moda Caddesi' },
+      { category: 'place', type: 'house', name: '14' },
+      { category: 'amenity', type: 'school', name: 'Atatürk İlkokulu' },
+      { category: 'amenity', type: 'school', name: 'Kadıköy Anadolu Lisesi' },
+      { category: 'amenity', type: 'hospital', name: 'Haydarpaşa Numune Hastanesi' },
+      { category: 'amenity', type: 'clinic', name: 'Özel Moda Kliniği' },
+      { category: 'amenity', type: 'police', name: 'Kadıköy Polis Karakolu' },
+      // Mis-tagged OSM POI whose name reveals residential/sensitive location
+      { category: 'amenity', type: 'cafe', name: 'Güneş Apartmanı No: 12' },
+      { category: 'amenity', type: 'cafe', name: 'Atatürk İlkokulu' },
+      { category: 'leisure', type: 'park', name: 'Mersin Şehir Hastanesi' },
+      { category: 'amenity', type: 'pub', name: 'Kadıköy Polis Karakolu' },
+    ];
+
+    for (const c of blockedCases) {
+      const parsed = parseRadarPlaceFromNominatim({
+        category: c.category,
+        type: c.type,
+        name: c.name,
+        address: baseAddress,
+      });
+      assert.equal(parsed.city, 'İstanbul');
+      assert.equal(parsed.district, 'Kadıköy');
+      assert.equal(parsed.neighborhood, 'Moda');
+      assert.equal(parsed.venue_name, null, `Expected venue_name null for ${c.name}`);
+    }
+  });
+
+  it('caches reverse-geocode results per rounded 3-decimal cell with a 5-minute TTL', async () => {
+    clearGeocodeCellCache();
+    assert.equal(formatGeocodeCellKey(36.77412, 34.58894), '36.774,34.589');
+
+    let fetchCount = 0;
+    const mockFetch: typeof fetch = async () => {
+      fetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          category: 'shop',
+          type: 'mall',
+          name: 'Forum Mersin AVM',
+          address: {
+            province: 'Mersin',
+            town: 'Yenişehir',
+            suburb: 'Güvenevler Mahallesi',
+            country_code: 'tr',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const t0 = 1_700_000_000_000;
+    const first = await reverseGeocodeCityAndDistrict(36.7741, 34.5889, {
+      fetchFn: mockFetch,
+      nowMs: t0,
+    });
+    assert.equal(fetchCount, 1);
+    assert.equal(first.venue_name, 'Forum Mersin AVM');
+
+    // Same rounded 3-decimal cell within 5 minutes -> cache hit, no extra fetch
+    const second = await reverseGeocodeCityAndDistrict(36.7744, 34.5892, {
+      fetchFn: mockFetch,
+      nowMs: t0 + 60_000,
+    });
+    assert.equal(fetchCount, 1);
+    assert.equal(second.venue_name, 'Forum Mersin AVM');
+
+    // Same cell after 5-minute TTL -> cache expired, re-fetches
+    await reverseGeocodeCityAndDistrict(36.7744, 34.5892, {
+      fetchFn: mockFetch,
+      nowMs: t0 + RADAR_PLACE_GEOCODE_TTL_MS + 1,
+    });
+    assert.equal(fetchCount, 2);
+
+    // Different 3-decimal cell -> fetches immediately
+    await reverseGeocodeCityAndDistrict(36.78, 34.6, {
+      fetchFn: mockFetch,
+      nowMs: t0 + RADAR_PLACE_GEOCODE_TTL_MS + 1000,
+    });
+    assert.equal(fetchCount, 3);
+    clearGeocodeCellCache();
   });
 
   it('computes realistic Haversine distance and throttles tiny GPS jitter', () => {

@@ -668,6 +668,51 @@ export async function updateMyCityDistrictRpc(params: {
 }
 
 /**
+ * Invokes `update_my_radar_place(p_city, p_district, p_neighborhood, p_venue_name)`
+ * to persist the user's tiered location metadata (with `p_venue_name` strictly limited to
+ * sanitized public venues or `null`). Wrapped in try/catch so errors never block Radar loading.
+ */
+export async function updateMyRadarPlaceRpc(params: {
+  city?: string | null;
+  district?: string | null;
+  neighborhood?: string | null;
+  venueName?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const p_city = typeof params.city === 'string' && params.city.trim() ? params.city.trim() : null;
+  const p_district =
+    typeof params.district === 'string' && params.district.trim() ? params.district.trim() : null;
+  const p_neighborhood =
+    typeof params.neighborhood === 'string' && params.neighborhood.trim()
+      ? params.neighborhood.trim()
+      : null;
+  const p_venue_name =
+    typeof params.venueName === 'string' && params.venueName.trim()
+      ? params.venueName.trim()
+      : null;
+
+  try {
+    const { error } = await supabase.rpc('update_my_radar_place', {
+      p_city,
+      p_district,
+      p_neighborhood,
+      p_venue_name,
+    });
+    if (error) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Konum etiketi güncellenemedi.'),
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Konum etiketi güncellenemedi.'),
+    };
+  }
+}
+
+/**
  * Updates `profiles.show_in_nationwide` for the authenticated user.
  */
 export async function updateShowInNationwideInSupabase(

@@ -48,11 +48,22 @@ export function resolveRadarCardCityLabel(profile: {
   return cleanCardCity(profile.city);
 }
 
+function cleanCardDistrict(raw?: string | null): string | null {
+  const clean = sanitizeRawLocationSegment(raw);
+  if (!clean) return null;
+  const stripped = clean
+    .replace(/\s+(İlçesi|Ilcesi|District|Belediyesi|Municipality)$/iu, '')
+    .trim();
+  return stripped ? sanitizeRawLocationSegment(stripped) : null;
+}
+
 /**
- * Resolves the top-right Radar Profile Card badge while strictly protecting privacy:
- * - NEVER renders `district` or `neighborhood` in any scope.
- * - `turkey`: shows `city` ONLY.
- * - `near_5km` / `near_500m`: shows approximate distance label (if provided) or `city` ONLY.
+ * Resolves the top-right Radar Profile Card location pill strictly by selected Radar scope:
+ * - `turkey` ("Türkiye genelinde"): `card.city` ONLY (never district, neighborhood, or venue).
+ * - `near_5km` ("Yakın çevrende"): `card.district || card.city`.
+ * - `near_500m` ("Çok yakınında"): `card.neighborhood || card.district || card.city`
+ *   (backend places sanitized public venue name or neighborhood into `card.neighborhood` ONLY for `near_500m`).
+ * Returns `null` when empty so the pill is cleanly hidden.
  */
 export function resolveRadarCardScopeLocationLabel(
   profile: {
@@ -68,11 +79,13 @@ export function resolveRadarCardScopeLocationLabel(
     return city;
   }
 
-  const distance = sanitizeRawLocationSegment(profile.distanceLabel);
-  if (distance) {
-    return distance;
+  const district = cleanCardDistrict(profile.district);
+  if (scope === 'near_5km') {
+    return district || city;
   }
-  return city;
+
+  const neighborhoodOrVenue = sanitizeRawLocationSegment(profile.neighborhood);
+  return neighborhoodOrVenue || district || city;
 }
 
 /**

@@ -746,7 +746,8 @@ export function RadarScreen({
     ? resolveRadarCardScopeLocationLabel(
         {
           city: topCard.city,
-          distanceLabel: topCard.distanceLabel ?? topCard.formattedDistanceLabel,
+          district: topCard.district,
+          neighborhood: topCard.neighborhood,
         },
         radarScope
       )

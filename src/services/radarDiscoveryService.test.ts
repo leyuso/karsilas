@@ -814,8 +814,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
     );
     assert.equal(near500[0].formattedDistanceLabel, '~150 m · İstanbul');
     assert.equal(near500[1].isOnline, false);
-    assert.equal(near500[1].district, null);
-    assert.equal(near500[1].neighborhood, null);
+    assert.equal(near500[1].district, 'Kadıköy');
+    assert.equal(near500[1].neighborhood, 'Moda');
 
     const near5k = mapNearbyUsersRpcRows(rows, {
       currentUserId: 'viewer-1',
@@ -843,8 +843,18 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       ['peer-within-500m', 'peer-within-5km', 'peer-passive-near']
     );
     assert.equal(queue5k[2].isOnline, false);
-    assert.equal(queue5k[2].district, null);
+    assert.equal(queue5k[2].district, 'Kadıköy');
     assert.equal(queue5k[2].neighborhood, null);
+
+    const turkeyRows = mapNearbyUsersRpcRows(rows, {
+      currentUserId: 'viewer-1',
+      requestedScope: 'turkey',
+    });
+    const passiveTurkey = turkeyRows.find((p) => p.id === 'peer-passive-near');
+    assert.ok(passiveTurkey);
+    assert.equal(passiveTurkey.city, 'İstanbul');
+    assert.equal(passiveTurkey.district, null);
+    assert.equal(passiveTurkey.neighborhood, null);
   });
 
   test('parses OSM Nominatim Turkish addresses and enforces 1 km / 30 min cache throttle', () => {

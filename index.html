@@ -1,12 +1,26 @@
 <!doctype html>
 <html lang="tr" class="dark">
   <head>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('consent', 'default', {
+        analytics_storage: 'denied',
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+        wait_for_update: 500
+      });
+      try {
+        if (window.localStorage.getItem('karsilas_cookie_consent') === 'accepted') {
+          gtag('consent', 'update', {
+            analytics_storage: 'granted'
+          });
+        }
+      } catch (e) {}
+      gtag('js', new Date());
+    </script>
     <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-WFTFW3VG"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-</script>
     <meta name="google-site-verification" content="sbbxQLbGT7N-wxNOQ0F90dDbvpMvWf7nBWXIGBjXCN0" />
     <meta charset="UTF-8" />
     <meta

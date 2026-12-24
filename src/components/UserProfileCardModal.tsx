@@ -2,6 +2,7 @@ import { memo, type PointerEvent, useCallback, useEffect, useId, useRef, useStat
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  BellOff,
   Briefcase,
   Check,
   ChevronLeft,
@@ -52,12 +53,20 @@ export interface UserProfileCardMeetupAction {
   onOpenMatchChat?: (matchId: string | null, partnerName: string) => void;
 }
 
+export interface UserProfileCardIncomingRequestAction {
+  busy?: boolean;
+  onAccept: () => Promise<void> | void;
+  onReject: () => Promise<void> | void;
+  onMuteRequester?: () => Promise<void> | void;
+}
+
 export interface UserProfileCardModalProps {
   userId: string | null;
   initialProfile?: InitialUserProfilePreview;
   reactionNote?: string | null;
   preferInitialOnError?: boolean;
   meetupAction?: UserProfileCardMeetupAction;
+  incomingRequestAction?: UserProfileCardIncomingRequestAction;
   onClose: () => void;
 }
 
@@ -160,6 +169,7 @@ export function UserProfileCardModal({
   reactionNote,
   preferInitialOnError = false,
   meetupAction,
+  incomingRequestAction,
   onClose,
 }: UserProfileCardModalProps) {
   const isOpen = Boolean(userId);
@@ -849,6 +859,55 @@ export function UserProfileCardModal({
                     <span>Tanışmak İstiyorum</span>
                   </>
                 )}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Optional Incoming Meetup Request Footer (Accept / Reject + secondary Mute Requester) */}
+        {incomingRequestAction && profile && !errorMessage && (
+          <div
+            data-testid="user-profile-modal-request-footer"
+            className="shrink-0 px-4 py-3.5 bg-white dark:bg-[#0D101D] border-t border-slate-200 dark:border-white/10 space-y-2"
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={Boolean(incomingRequestAction.busy)}
+                data-testid="user-profile-modal-reject-btn"
+                onClick={() => void incomingRequestAction.onReject()}
+                className="min-h-[42px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:border-white/12 text-xs font-semibold dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={2.3} aria-hidden="true" />
+                <span>Reddet</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(incomingRequestAction.busy)}
+                data-testid="user-profile-modal-accept-btn"
+                onClick={() => void incomingRequestAction.onAccept()}
+                className="min-h-[42px] px-3 rounded-xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
+              >
+                {incomingRequestAction.busy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" strokeWidth={2.6} aria-hidden="true" />
+                )}
+                <span>Kabul Et</span>
+              </button>
+            </div>
+
+            {incomingRequestAction.onMuteRequester && (
+              <button
+                type="button"
+                disabled={Boolean(incomingRequestAction.busy)}
+                data-testid="user-profile-modal-mute-requester-btn"
+                onClick={() => void incomingRequestAction.onMuteRequester?.()}
+                className="w-full min-h-[34px] px-3 rounded-xl bg-rose-50/70 hover:bg-rose-100/80 border border-rose-200/80 text-rose-700 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 dark:border-rose-400/25 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <BellOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
+                <span>Bu kişiden istek alma</span>
               </button>
             )}
           </div>

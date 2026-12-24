@@ -385,6 +385,33 @@ export function buildChatListRouteUrl(currentHref: string): string {
   }
 }
 
+/**
+ * Synchronizes the browser URL when switching top-level tabs so stale `?tab=chat` or
+ * `?match=...` parameters never linger when navigating to Radar, Notifications, or Profile.
+ */
+export function buildTabRouteUrl(
+  currentHref: string,
+  tab: 'radar' | 'chat' | 'notifications' | 'profile',
+  activeMatchId?: string | null
+): string {
+  if (tab === 'chat') {
+    return activeMatchId
+      ? buildChatRouteUrl(currentHref, activeMatchId)
+      : buildChatListRouteUrl(currentHref);
+  }
+  try {
+    const url = new URL(currentHref, 'https://karsilas.local');
+    url.searchParams.delete('chat');
+    url.searchParams.delete('matchId');
+    url.searchParams.delete('match');
+    url.searchParams.delete('tab');
+    const search = url.searchParams.toString();
+    return `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
+  } catch {
+    return '/';
+  }
+}
+
 export interface AcceptedMatchFallbackSeed {
   matchId: string;
   profileId: string;

@@ -1,7 +1,6 @@
 import { Suspense, lazy, memo, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
-  BellOff,
   Briefcase,
   Check,
   CheckCheck,
@@ -11,6 +10,7 @@ import {
   MoreVertical,
   Sparkles,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react';
 import type { AppNotification } from '../types/radar';
@@ -55,7 +55,6 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
   canInspectProfile,
   onAccept,
   onReject,
-  onMuteRequester,
   onOpen,
   onInspectProfile,
   onDelete,
@@ -66,7 +65,6 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
   canInspectProfile: boolean;
   onAccept: (notification: AppNotification) => void;
   onReject: (notification: AppNotification) => void;
-  onMuteRequester?: (notification: AppNotification) => void;
   onOpen: (notification: AppNotification) => void;
   onInspectProfile?: (notification: AppNotification) => void;
   onDelete: (notificationId: string) => void;
@@ -384,16 +382,16 @@ const SwipeableNotificationRow = memo(function SwipeableNotificationRow({
               </button>
             </div>
 
-            {onMuteRequester && item.actorId && (
+            {canInspectProfile && onInspectProfile && (
               <button
                 type="button"
                 disabled={isBusy}
-                data-testid={`notif-mute-requester-${item.id}`}
-                onClick={() => onMuteRequester(item)}
-                className="w-full min-h-[34px] px-3 rounded-xl bg-rose-50/70 hover:bg-rose-100/80 border border-rose-200/80 text-rose-700 dark:bg-rose-500/10 dark:hover:bg-rose-500/18 dark:border-rose-400/25 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                data-testid={`notif-view-profile-${item.id}`}
+                onClick={() => onInspectProfile(item)}
+                className="w-full min-h-[36px] px-3 rounded-xl bg-slate-100/80 hover:bg-slate-200/80 border border-slate-200/90 text-slate-700 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] dark:border-white/12 dark:text-[#E2E8F0] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
-                <BellOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.1} />
-                <span>Bu kişiden istek alma</span>
+                <UserRound className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
+                <span>Profil Kartını Gör</span>
               </button>
             )}
           </div>
@@ -423,11 +421,13 @@ export function NotificationsScreen({
   const [profileModalTarget, setProfileModalTarget] = useState<{
     userId: string;
     preview: InitialUserProfilePreview;
+    notification: AppNotification;
   } | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   useSwipeBack({
-    enabled: Boolean(onSwipeBack) && !profileModalTarget,
+    enabled: Boolean(onSwipeBack),
+    touchEnabled: !profileModalTarget,
     historyKey: 'notifications',
     onSwipeBack: () => onSwipeBack?.(),
   });
@@ -504,13 +504,6 @@ export function NotificationsScreen({
     [handleAction]
   );
 
-  const handleMuteRow = useCallback(
-    (notification: AppNotification) => {
-      void handleAction(notification, 'mute');
-    },
-    [handleAction]
-  );
-
   const handleInspectRow = useCallback((notification: AppNotification) => {
     const validActorUuid = toSupabaseUuid(notification.actorId ?? '');
     if (!validActorUuid) return;
@@ -519,16 +512,55 @@ export function NotificationsScreen({
       preview: {
         displayName: notification.actorName ?? notification.title,
         avatarUrl: notification.actorAvatarUrl ?? null,
+        avatarId: notification.actorAvatarId ?? null,
         age: notification.actorAge ?? null,
         gender: notification.actorGender ?? null,
         profession: notification.actorProfession ?? null,
       },
+      notification,
     });
   }, []);
 
   const handleCloseProfileModal = useCallback(() => {
     setProfileModalTarget(null);
   }, []);
+
+  const activeModalNotification = useMemo(() => {
+    if (!profileModalTarget) return null;
+    return (
+      notifications.find((n) => n.id === profileModalTarget.notification.id) ??
+      profileModalTarget.notification
+    );
+  }, [notifications, profileModalTarget]);
+
+  const modalIncomingRequestAction = useMemo(() => {
+    if (
+      !activeModalNotification ||
+      activeModalNotification.type !== 'meetup_request' ||
+      activeModalNotification.status !== 'pending'
+    ) {
+      return undefined;
+    }
+
+    return {
+      busy: processingId === activeModalNotification.id,
+      onAccept: async () => {
+        await handleAction(activeModalNotification, 'accept');
+        setProfileModalTarget(null);
+      },
+      onReject: async () => {
+        await handleAction(activeModalNotification, 'reject');
+        setProfileModalTarget(null);
+      },
+      onMuteRequester:
+        onMuteRequester && activeModalNotification.actorId
+          ? async () => {
+              await handleAction(activeModalNotification, 'mute');
+              setProfileModalTarget(null);
+            }
+          : undefined,
+    };
+  }, [activeModalNotification, handleAction, onMuteRequester, processingId]);
 
   return (
     <div
@@ -646,7 +678,6 @@ export function NotificationsScreen({
                 canInspectProfile={Boolean(validActorUuid)}
                 onAccept={handleAcceptRow}
                 onReject={handleRejectRow}
-                onMuteRequester={onMuteRequester ? handleMuteRow : undefined}
                 onOpen={onOpenNotification}
                 onInspectProfile={handleInspectRow}
                 onDelete={onDeleteNotification}
@@ -661,6 +692,8 @@ export function NotificationsScreen({
           <UserProfileCardModal
             userId={profileModalTarget.userId}
             initialProfile={profileModalTarget.preview}
+            preferInitialOnError={true}
+            incomingRequestAction={modalIncomingRequestAction}
             onClose={handleCloseProfileModal}
           />
         </Suspense>

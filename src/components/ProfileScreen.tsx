@@ -338,7 +338,8 @@ export function ProfileScreen({
   }, [retapSignal, editing]);
 
   useSwipeBack({
-    enabled: settingsOpen && !editing && activeModal === null,
+    enabled: settingsOpen && !editing,
+    touchEnabled: activeModal === null,
     historyKey: 'profile-settings',
     onSwipeBack: () => setSettingsOpen(false),
   });
@@ -561,7 +562,8 @@ export function ProfileScreen({
   }, [isEditDirty, markEditDirty]);
 
   useSwipeBack({
-    enabled: editing && !discardConfirmOpen,
+    enabled: editing,
+    touchEnabled: !discardConfirmOpen,
     historyKey: 'profile-edit',
     onSwipeBack: handleRequestExitEdit,
   });

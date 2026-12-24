@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bell, Camera, MessageCircle, Radio, X } from 'lucide-react';
+import { CookieConsentBanner } from './components/CookieConsentBanner';
 import {
   INTENT_OPTIONS,
   REPORT_CATEGORIES,
@@ -171,11 +172,13 @@ import { shuffleNationwideBySubgroup } from './utils/nationwideFeed';
 import { DEFAULT_MEETUP_REQUEST_REJECTED_MESSAGE } from './utils/meetupRequestProtection';
 import {
   buildChatListRouteUrl,
+  buildTabRouteUrl,
   ensureAcceptedMatchInList,
   isMatchThreadTimerExpired,
   mergeMatchTimerFields,
   parseNullableTimestampMs,
 } from './utils/acceptMeetupFlow';
+import { registerFallbackPopStateHandler } from './hooks/useSwipeBack';
 import {
   isEndedMatchErrorText,
   shouldSendOnlinePresenceHeartbeat,
@@ -192,9 +195,11 @@ import {
   CHAT_REALTIME_FALLBACK_POLL_MS,
   GLOBAL_PRESENCE_CHANNEL_NAME,
   PRESENCE_DB_HEARTBEAT_INTERVAL_MS,
+  TYPING_BROADCAST_DEBOUNCE_MS,
   TYPING_BROADCAST_THROTTLE_MS,
   TYPING_INACTIVITY_STOP_MS,
   TYPING_PARTNER_STALE_MS,
+  applyProfileUpdateToMatchesIfChanged,
   applyRealtimeMessageToMatchesIfChanged,
   extractOnlineUserIdsFromPresenceState,
   isChatRealtimeSubscribedStatus,
@@ -202,7 +207,6 @@ import {
   mergeChatMessages,
   mergeMatchesPreservingMessages,
   mergeMatchesPreservingMessagesIfChanged,
-  mergeRealtimeMessageRow,
   reconcileOptimisticMessage,
   shouldRunChatPollingFallback,
   shouldRunSilentChatRefresh,
@@ -614,10 +618,15 @@ export default function App() {
   activeTabRef.current = activeTab;
   const activeMatchIdRef = useRef<string | null>(activeMatchId);
   activeMatchIdRef.current = activeMatchId;
+  const activeChatMessagesSubscribedMatchIdRef = useRef<string | null>(null);
   const activeChatRoomChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingLastSentRef = useRef<number>(0);
+  const typingDebounceTimerRef = useRef<number | null>(null);
   const typingStopTimerRef = useRef<number | null>(null);
+  const isBroadcastingTypingRef = useRef<boolean>(false);
   const partnerTypingTimerRef = useRef<number | null>(null);
+  const lastNowStateSyncAtRef = useRef<number>(Date.now());
+  const firedTimerPhaseSyncKeysRef = useRef<Set<string>>(new Set());
   const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
@@ -2651,42 +2660,52 @@ export default function App() {
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
       const scamScan = !isDeleted && body ? detectScamOrOffPlatformContent(body) : { detected: false };
 
-      setMatches((prev) =>
-        prev.map((match) => {
-          if (match.id !== row.match_id) return match;
-          const anomalyScan =
-            !isDeleted && body
-              ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
-              : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
-          const incoming: ChatMessage = {
-            id: String(row.id),
-            senderId: String(row.sender_id ?? ''),
-            text: body,
-            imageUrl: null,
-            replyToId: row.reply_to_id ? String(row.reply_to_id) : null,
-            createdAt: safeCreatedAt,
-            deliveredAt:
-              row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
-            isRead: Boolean(row.is_read || row.read_at),
-            readAt: row.read_at ?? null,
-            editedAt: row.edited_at ?? null,
-            isDeleted,
-            isPinned: isDeleted ? false : Boolean(row.is_pinned),
-            anomalyTriggered: anomalyScan.triggered,
-            anomalyTriggers: anomalyScan.matchedTriggers,
-            scamWarningTriggered: scamScan.detected,
-          };
-          const nextMessages = mergeRealtimeMessageRow(match.messages, incoming);
-          return {
-            ...match,
-            messages: nextMessages,
-            anomalyWarningActive: match.anomalyWarningActive || anomalyScan.triggered,
-            anomalyWarningText: anomalyScan.triggered
-              ? anomalyScan.warningText
-              : match.anomalyWarningText,
-          };
-        })
-      );
+      setMatches((prev) => {
+        const targetIndex = prev.findIndex((m) => m.id === row.match_id);
+        if (targetIndex === -1) return prev;
+        const match = prev[targetIndex];
+        const anomalyScan =
+          !isDeleted && body
+            ? scanMessageForAnomaly(body, match.createdAt, safeCreatedAt)
+            : { triggered: false, matchedTriggers: [] as string[], warningText: undefined };
+        const incoming: ChatMessage = {
+          id: String(row.id),
+          senderId: String(row.sender_id ?? ''),
+          text: body,
+          imageUrl: null,
+          replyToId: row.reply_to_id ? String(row.reply_to_id) : null,
+          createdAt: safeCreatedAt,
+          deliveredAt:
+            row.delivered_at ?? row.created_at ?? new Date(safeCreatedAt).toISOString(),
+          isRead: Boolean(row.is_read || row.read_at),
+          readAt: row.read_at ?? null,
+          editedAt: row.edited_at ?? null,
+          isDeleted,
+          isPinned: isDeleted ? false : Boolean(row.is_pinned),
+          anomalyTriggered: anomalyScan.triggered,
+          anomalyTriggers: anomalyScan.matchedTriggers,
+          scamWarningTriggered: scamScan.detected,
+        };
+        const applied = applyRealtimeMessageToMatchesIfChanged(prev, row.match_id!, incoming);
+        const nextAnomalyActive = match.anomalyWarningActive || anomalyScan.triggered;
+        const nextAnomalyText = anomalyScan.triggered
+          ? anomalyScan.warningText
+          : match.anomalyWarningText;
+        if (
+          !applied.changed &&
+          nextAnomalyActive === match.anomalyWarningActive &&
+          nextAnomalyText === match.anomalyWarningText
+        ) {
+          return prev;
+        }
+        const nextMatches = applied.changed ? applied.matches : [...prev];
+        nextMatches[targetIndex] = {
+          ...nextMatches[targetIndex],
+          anomalyWarningActive: nextAnomalyActive,
+          anomalyWarningText: nextAnomalyText,
+        };
+        return nextMatches;
+      });
 
       if (eventType === 'INSERT' && row.sender_id && row.sender_id !== currentUid) {
         setPartnerTypingByMatch((prev) =>
@@ -2744,12 +2763,20 @@ export default function App() {
           (payload) => handleRealtimeMessageEvent(payload, 'UPDATE')
         )
         .subscribe((status, err) => {
+          if (!cancelled) {
+            activeChatMessagesSubscribedMatchIdRef.current = isChatRealtimeSubscribedStatus(status)
+              ? activeMatchId
+              : null;
+          }
           scheduleRealtimeRecovery(status, () => cancelled, channelName, err);
         });
     })();
 
     return () => {
       cancelled = true;
+      if (activeChatMessagesSubscribedMatchIdRef.current === activeMatchId) {
+        activeChatMessagesSubscribedMatchIdRef.current = null;
+      }
       if (messagesChannel) {
         void supabase.removeChannel(messagesChannel);
       }
@@ -3108,17 +3135,22 @@ export default function App() {
         window.clearTimeout(typingStopTimerRef.current);
         typingStopTimerRef.current = null;
       }
+      if (typingDebounceTimerRef.current) {
+        window.clearTimeout(typingDebounceTimerRef.current);
+        typingDebounceTimerRef.current = null;
+      }
       if (partnerTypingTimerRef.current) {
         window.clearTimeout(partnerTypingTimerRef.current);
         partnerTypingTimerRef.current = null;
       }
-      if (roomChannel) {
+      if (roomChannel && isBroadcastingTypingRef.current) {
         void roomChannel.send({
           type: 'broadcast',
           event: 'typing',
           payload: { user_id: currentUid, is_typing: false },
         });
       }
+      isBroadcastingTypingRef.current = false;
       activeChatRoomChannelRef.current = null;
       setPartnerTypingByMatch((prev) =>
         prev[activeMatchId] ? { ...prev, [activeMatchId]: false } : prev
@@ -3137,11 +3169,17 @@ export default function App() {
 
   const handleStopTyping = useCallback(
     (matchId: string) => {
+      if (typingDebounceTimerRef.current) {
+        window.clearTimeout(typingDebounceTimerRef.current);
+        typingDebounceTimerRef.current = null;
+      }
       if (typingStopTimerRef.current) {
         window.clearTimeout(typingStopTimerRef.current);
         typingStopTimerRef.current = null;
       }
       typingLastSentRef.current = 0;
+      if (!isBroadcastingTypingRef.current) return;
+      isBroadcastingTypingRef.current = false;
       const roomChannel = activeChatRoomChannelRef.current;
       const currentUid = toSupabaseUuid(authSession?.userId || userRef.current.id || '');
       if (!roomChannel || !currentUid || activeMatchIdRef.current !== matchId) return;
@@ -3156,19 +3194,28 @@ export default function App() {
 
   const handleUserTyping = useCallback(
     (matchId: string) => {
-      const roomChannel = activeChatRoomChannelRef.current;
       const currentUid = toSupabaseUuid(authSession?.userId || userRef.current.id || '');
-      if (!roomChannel || !currentUid || activeMatchIdRef.current !== matchId) return;
+      if (!currentUid || activeMatchIdRef.current !== matchId) return;
 
-      const nowMs = Date.now();
-      if (nowMs - typingLastSentRef.current >= TYPING_BROADCAST_THROTTLE_MS) {
-        typingLastSentRef.current = nowMs;
-        void roomChannel.send({
-          type: 'broadcast',
-          event: 'typing',
-          payload: { user_id: currentUid, is_typing: true },
-        });
+      // Debounce typing broadcasts (~450ms) so rapid keystrokes coalesce and never fire on every keystroke
+      if (typingDebounceTimerRef.current) {
+        window.clearTimeout(typingDebounceTimerRef.current);
       }
+      typingDebounceTimerRef.current = window.setTimeout(() => {
+        typingDebounceTimerRef.current = null;
+        const ch = activeChatRoomChannelRef.current;
+        if (!ch || activeMatchIdRef.current !== matchId) return;
+        const nowMs = Date.now();
+        if (nowMs - typingLastSentRef.current >= TYPING_BROADCAST_THROTTLE_MS) {
+          typingLastSentRef.current = nowMs;
+          isBroadcastingTypingRef.current = true;
+          void ch.send({
+            type: 'broadcast',
+            event: 'typing',
+            payload: { user_id: currentUid, is_typing: true },
+          });
+        }
+      }, TYPING_BROADCAST_DEBOUNCE_MS);
 
       if (typingStopTimerRef.current) {
         window.clearTimeout(typingStopTimerRef.current);
@@ -3176,6 +3223,8 @@ export default function App() {
       typingStopTimerRef.current = window.setTimeout(() => {
         typingStopTimerRef.current = null;
         typingLastSentRef.current = 0;
+        if (!isBroadcastingTypingRef.current) return;
+        isBroadcastingTypingRef.current = false;
         const ch = activeChatRoomChannelRef.current;
         if (!ch || activeMatchIdRef.current !== matchId) return;
         void ch.send({
@@ -3261,7 +3310,8 @@ export default function App() {
       const changedUid = String(changed?.id ?? '');
       if (!changedUid) return;
 
-      // Live-update active Chat match cards when a matched peer updates their profile/avatar/note/presence
+      // Live-update active Chat match cards ONLY when a visible peer profile field actually changed
+      // (ignores pure `last_seen_at` presence heartbeat ticks and never refetches the matches list)
       if (changedUid !== currentUid && payload.new) {
         const nextName =
           (changed?.nickname ?? '').trim() ||
@@ -3274,24 +3324,16 @@ export default function App() {
         const nextBio = (changed?.bio ?? '').trim() || (changed?.status_note ?? '').trim();
         const nextIntent = changed?.category ? normalizeProfileIntent(changed.category) : null;
         const hasOnlineField = typeof changed?.is_online === 'boolean';
-        const nextLastSeen = changed?.last_seen_at ?? changed?.last_seen ?? undefined;
 
-        setMatches((prev) => {
-          if (!prev.some((m) => m.profileId === changedUid)) return prev;
-          return prev.map((match) =>
-            match.profileId !== changedUid
-              ? match
-              : {
-                  ...match,
-                  ...(nextName ? { displayName: nextName } : {}),
-                  ...(nextAvatar ? { avatarSrc: nextAvatar } : {}),
-                  ...(nextBio ? { quotedLiveNote: nextBio } : {}),
-                  ...(nextIntent ? { intent: nextIntent } : {}),
-                  ...(hasOnlineField ? { partnerIsOnline: Boolean(changed?.is_online) } : {}),
-                  ...(nextLastSeen !== undefined ? { partnerLastSeenAt: nextLastSeen } : {}),
-                }
-          );
-        });
+        setMatches((prev) =>
+          applyProfileUpdateToMatchesIfChanged(prev, changedUid, {
+            displayName: nextName || null,
+            avatarSrc: nextAvatar,
+            quotedLiveNote: nextBio || null,
+            intent: nextIntent,
+            ...(hasOnlineField ? { partnerIsOnline: Boolean(changed?.is_online) } : {}),
+          })
+        );
       }
 
       handleRemotePresenceChange(changedUid);
@@ -3718,6 +3760,8 @@ export default function App() {
           }
         | undefined;
       if (!row?.id || !row.match_id) return;
+      // Active chat room already has a dedicated `match_id=eq.${activeMatchId}` Realtime channel
+      if (activeChatMessagesSubscribedMatchIdRef.current === row.match_id) return;
 
       const isDeleted = Boolean(row.is_deleted);
       const body = isDeleted ? '' : String(row.body ?? '');
@@ -3824,11 +3868,12 @@ export default function App() {
     scheduleRealtimeRecovery,
   ]);
 
-  // 6. 1-Second Clock for Ephemeral Chat Auto-Purge & 5m / 1m Critical Countdown Warnings
+  // 6. Background 1-Second Check for Ephemeral Chat Expiry & 5m / 1m Countdown Warnings
+  // (Does NOT trigger root `setNow` every second — the visual countdown lives in memoized `CircularChatTimer`!)
   useEffect(() => {
     const interval = window.setInterval(() => {
       const tick = Date.now();
-      setNow(tick);
+      let shouldSyncNowState = tick - lastNowStateSyncAtRef.current >= 30_000;
 
       for (const match of matchesRef.current) {
         // Don't warn on chats whose server timer hasn't started yet or already ended/blocked
@@ -3843,6 +3888,24 @@ export default function App() {
           continue;
         }
         const remainingMs = match.expiresAt - tick;
+
+        // Sync `now` immediately only when a match crosses a visible phase boundary (5m, 1m, or expiry)
+        const phaseBoundary =
+          remainingMs <= 0
+            ? 'expired'
+            : remainingMs <= 60_000
+              ? '1m'
+              : remainingMs <= 5 * 60_000
+                ? '5m'
+                : null;
+        if (phaseBoundary) {
+          const phaseKey = `${match.id}:${match.expiresAt}:${phaseBoundary}`;
+          if (!firedTimerPhaseSyncKeysRef.current.has(phaseKey)) {
+            firedTimerPhaseSyncKeysRef.current.add(phaseKey);
+            shouldSyncNowState = true;
+          }
+        }
+
         const threshold = getCountdownWarningThreshold(remainingMs);
         if (threshold !== null) {
           const warnKey = `${match.id}:${threshold}`;
@@ -3867,6 +3930,11 @@ export default function App() {
             );
           }
         }
+      }
+
+      if (shouldSyncNowState) {
+        lastNowStateSyncAtRef.current = tick;
+        setNow(tick);
       }
 
       setMatches((prev) => {
@@ -3992,14 +4060,26 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handlePopState = () => {
-      const handled = applyAppDeepLink(window.location.href);
-      if (!handled && activeMatchIdRef.current) {
+    // Register through the single unified popstate coordinator so programmatic back closes
+    // and stacked sub-views/modals NEVER collide with or trigger unexpected tab jumps.
+    return registerFallbackPopStateHandler(() => {
+      try {
+        const url = new URL(window.location.href, window.location.origin);
+        const matchParam =
+          url.searchParams.get('chat') ||
+          url.searchParams.get('matchId') ||
+          url.searchParams.get('match');
+        if (matchParam) {
+          applyAppDeepLink(window.location.href);
+          return;
+        }
+      } catch {
+        // ignore URL parse errors
+      }
+      if (activeMatchIdRef.current) {
         setActiveMatchId(null);
       }
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    });
   }, [applyAppDeepLink]);
 
   // Handlers
@@ -5624,6 +5704,19 @@ export default function App() {
     });
   }, []);
 
+  const syncBrowserUrlForTab = useCallback((nextTab: AppTab, nextMatchId?: string | null) => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    try {
+      const nextUrl = buildTabRouteUrl(window.location.href, nextTab, nextMatchId);
+      const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (currentRelative !== nextUrl) {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    } catch {
+      // ignore restricted history API errors
+    }
+  }, []);
+
   const handleRequestTabSwitch = (nextTab: AppTab) => {
     if (nextTab === activeTab) {
       if (nextTab === 'profile') {
@@ -5635,6 +5728,10 @@ export default function App() {
       setPendingTabSwitch(nextTab);
       return;
     }
+    if (nextTab !== 'chat' && activeMatchIdRef.current) {
+      setActiveMatchId(null);
+    }
+    syncBrowserUrlForTab(nextTab, nextTab === 'chat' ? activeMatchIdRef.current : null);
     setActiveTab(nextTab);
   };
 
@@ -6239,6 +6336,10 @@ export default function App() {
                         const target = pendingTabSwitch;
                         profileEditDirtyRef.current = false;
                         setPendingTabSwitch(null);
+                        if (target !== 'chat' && activeMatchIdRef.current) {
+                          setActiveMatchId(null);
+                        }
+                        syncBrowserUrlForTab(target, target === 'chat' ? activeMatchIdRef.current : null);
                         setActiveTab(target);
                       }}
                       className="min-h-[44px] rounded-2xl bg-slate-100 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-xs font-semibold text-red-600 dark:text-[#FCA5A5] cursor-pointer"
@@ -6362,6 +6463,7 @@ export default function App() {
             }
           }}
         />
+        <CookieConsentBanner onOpenPrivacyPolicy={() => setPublicLegalTab('privacy')} />
       </div>
     </div>
   );

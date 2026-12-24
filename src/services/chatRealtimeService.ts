@@ -5,6 +5,7 @@ import { mergeMatchLifecycleFields } from '../utils/matchChatLifecycle';
 export const GLOBAL_PRESENCE_CHANNEL_NAME = 'kar-presence-global';
 export const ONLINE_RECENCY_WINDOW_MS = 60_000;
 export const PRESENCE_DB_HEARTBEAT_INTERVAL_MS = 30_000;
+export const TYPING_BROADCAST_DEBOUNCE_MS = 450;
 export const TYPING_BROADCAST_THROTTLE_MS = 1_500;
 export const TYPING_INACTIVITY_STOP_MS = 2_500;
 export const TYPING_PARTNER_STALE_MS = 4_500;
@@ -582,4 +583,70 @@ export function applyRealtimeMessageToMatchesIfChanged<T extends ComparableMatch
   return { matches: nextMatches, matched: true, changed: true };
 }
 
+export interface MatchProfilePatch {
+  displayName?: string | null;
+  avatarSrc?: string | null;
+  quotedLiveNote?: string | null;
+  intent?: string | null;
+  partnerIsOnline?: boolean;
+}
 
+/**
+ * Patches visible profile fields on matching chat threads ONLY when at least one visible field
+ * actually changed. Pure presence heartbeat ticks (`last_seen_at` / `updated_at`) that do not
+ * alter visible display fields return `prevMatches` unchanged (zero re-render churn).
+ */
+export function applyProfileUpdateToMatchesIfChanged<
+  T extends {
+    profileId: string;
+    displayName: string;
+    avatarSrc: string;
+    quotedLiveNote?: string;
+    intent?: string;
+    partnerIsOnline?: boolean;
+  },
+>(
+  prevMatches: readonly T[],
+  changedUserId: string,
+  patch: MatchProfilePatch
+): T[] {
+  let anyChanged = false;
+  const nextMatches = prevMatches.map((match) => {
+    if (match.profileId !== changedUserId) return match;
+
+    const nextDisplayName =
+      patch.displayName && patch.displayName !== match.displayName ? patch.displayName : match.displayName;
+    const nextAvatarSrc =
+      patch.avatarSrc && patch.avatarSrc !== match.avatarSrc ? patch.avatarSrc : match.avatarSrc;
+    const nextLiveNote =
+      patch.quotedLiveNote && patch.quotedLiveNote !== match.quotedLiveNote
+        ? patch.quotedLiveNote
+        : match.quotedLiveNote;
+    const nextIntent =
+      patch.intent && patch.intent !== match.intent ? patch.intent : match.intent;
+    const nextOnline =
+      typeof patch.partnerIsOnline === 'boolean' ? patch.partnerIsOnline : match.partnerIsOnline;
+
+    if (
+      nextDisplayName === match.displayName &&
+      nextAvatarSrc === match.avatarSrc &&
+      nextLiveNote === match.quotedLiveNote &&
+      nextIntent === match.intent &&
+      nextOnline === match.partnerIsOnline
+    ) {
+      return match;
+    }
+
+    anyChanged = true;
+    return {
+      ...match,
+      displayName: nextDisplayName,
+      avatarSrc: nextAvatarSrc,
+      quotedLiveNote: nextLiveNote,
+      intent: nextIntent,
+      partnerIsOnline: nextOnline,
+    };
+  });
+
+  return anyChanged ? nextMatches : (prevMatches as T[]);
+}

@@ -1,7 +1,17 @@
 import { useEffect, useRef } from 'react';
+import { swipeBackCoordinator } from '../utils/swipeBackStack';
 
 interface UseSwipeBackOptions {
+  /**
+   * Whether this view/modal is currently open and owns an entry on the LIFO back stack.
+   */
   enabled: boolean;
+  /**
+   * Optional separate gate for the left-edge horizontal touch-swipe gesture (defaults to `enabled`).
+   * Keep `enabled: true` and set `touchEnabled: false` when a child modal sits above this view so
+   * the parent's history entry remains intact on the LIFO stack instead of prematurely popping.
+   */
+  touchEnabled?: boolean;
   onSwipeBack: () => void;
   /**
    * Optional screen identifier for lightweight `window.history.pushState` / `popstate`
@@ -24,27 +34,10 @@ interface UseSwipeBackOptions {
   thresholdPx?: number;
 }
 
-interface HistoryBackEntry {
-  id: number;
-  screen: string;
-  onBack: () => void;
-}
-
-const historyStack: HistoryBackEntry[] = [];
-let nextHistoryEntryId = 1;
 let popstateListenerAttached = false;
-let suppressNextPopCount = 0;
 
 function handleGlobalPopState() {
-  if (suppressNextPopCount > 0) {
-    suppressNextPopCount -= 1;
-    return;
-  }
-
-  const top = historyStack.pop();
-  if (top) {
-    top.onBack();
-  }
+  swipeBackCoordinator.handlePopState();
 }
 
 function ensurePopstateListener() {
@@ -54,14 +47,29 @@ function ensurePopstateListener() {
 }
 
 /**
+ * Registers the single app-level fallback `popstate` handler through the unified coordinator.
+ * It runs ONLY when a `popstate` was neither suppressed by a programmatic close nor consumed
+ * by an active view/modal on the LIFO back stack — guaranteeing zero duplicate `popstate` listeners.
+ */
+export function registerFallbackPopStateHandler(handler: () => void): () => void {
+  ensurePopstateListener();
+  swipeBackCoordinator.setFallbackHandler(handler);
+  return () => {
+    swipeBackCoordinator.setFallbackHandler(null);
+  };
+}
+
+/**
  * Reusable mobile left-edge swipe-back gesture + native-safe `history.pushState`/`popstate` hook.
  * - When `historyKey` is provided, pushes a lightweight history entry on activation so iOS Safari's
  *   native edge-swipe and Android's back button pop back smoothly inside the app instead of leaving.
- * - Standalone PWA / touch edge-swipe (`x <= 32px`, `dx > 75px`, `|dx| > |dy| * 1.5`) triggers
- *   `window.history.back()` when managed by history (zero double-popping) or calls `onSwipeBack` directly.
+ * - Standalone PWA / touch edge-swipe (`x <= 32px`, `dx > 75px`, `|dx| > |dy| * 1.5`) delegates to
+ *   `window.history.back()` when a pushed history entry owns the top of the stack (zero double-pop)
+ *   or calls `onSwipeBack` directly on flat deep-link entries.
  */
 export function useSwipeBack({
   enabled,
+  touchEnabled,
   onSwipeBack,
   historyKey,
   historyUrl,
@@ -72,8 +80,11 @@ export function useSwipeBack({
   const callbackRef = useRef(onSwipeBack);
   callbackRef.current = onSwipeBack;
   const activeHistoryEntryIdRef = useRef<number | null>(null);
+  const pushedHistoryEntryRef = useRef<boolean>(false);
 
-  // 1) Lightweight history.pushState + popstate integration for native iOS Safari / Android back
+  const isTouchGestureEnabled = enabled && (touchEnabled ?? true);
+
+  // 1) Lightweight history.pushState + single coordinated popstate integration
   useEffect(() => {
     if (!enabled || !historyKey || typeof window === 'undefined' || !window.history?.pushState) {
       return;
@@ -81,21 +92,17 @@ export function useSwipeBack({
 
     ensurePopstateListener();
 
-    const entryId = nextHistoryEntryId++;
+    let entryId = -1;
+    entryId = swipeBackCoordinator.pushEntry(historyKey, () => {
+      if (activeHistoryEntryIdRef.current === entryId) {
+        activeHistoryEntryIdRef.current = null;
+        pushedHistoryEntryRef.current = false;
+      }
+      callbackRef.current();
+    });
     activeHistoryEntryIdRef.current = entryId;
+    pushedHistoryEntryRef.current = false;
 
-    const entry: HistoryBackEntry = {
-      id: entryId,
-      screen: historyKey,
-      onBack: () => {
-        if (activeHistoryEntryIdRef.current === entryId) {
-          activeHistoryEntryIdRef.current = null;
-        }
-        callbackRef.current();
-      },
-    };
-
-    historyStack.push(entry);
     try {
       const nextState = {
         ...(window.history.state && typeof window.history.state === 'object'
@@ -108,32 +115,38 @@ export function useSwipeBack({
         const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
         if (currentRelative === historyUrl) {
           window.history.replaceState(nextState, '', historyUrl);
+          pushedHistoryEntryRef.current = false;
         } else {
           window.history.pushState(nextState, '', historyUrl);
+          pushedHistoryEntryRef.current = true;
         }
       } else {
         window.history.pushState(nextState, '');
+        pushedHistoryEntryRef.current = true;
       }
     } catch {
       // Ignore restricted history APIs in sandboxed iframes
-      const idx = historyStack.findIndex((item) => item.id === entryId);
-      if (idx !== -1) historyStack.splice(idx, 1);
+      swipeBackCoordinator.removeEntry(entryId);
       activeHistoryEntryIdRef.current = null;
+      pushedHistoryEntryRef.current = false;
       return;
     }
 
     return () => {
-      const idx = historyStack.findIndex((item) => item.id === entryId);
-      if (idx !== -1) {
-        historyStack.splice(idx, 1);
+      const wasStillStacked = swipeBackCoordinator.removeEntry(entryId);
+      const hadPushedEntry = pushedHistoryEntryRef.current;
+      if (activeHistoryEntryIdRef.current === entryId) {
         activeHistoryEntryIdRef.current = null;
-        // If this entry is still the current browser history state (closed via in-app button),
-        // either cleanly strip the state marker via replaceState or unwind with history.back().
+        pushedHistoryEntryRef.current = false;
+      }
+
+      if (wasStillStacked) {
+        // Closed programmatically via in-app `< Geri` / close button while still on top of browser history.
         const currentState = window.history.state as
           | ({ karsilasHistoryId?: number; karsilasScreen?: string } & Record<string, unknown>)
           | null;
         if (currentState?.karsilasHistoryId === entryId) {
-          if (!unwindWithHistoryBack) {
+          if (!unwindWithHistoryBack || !hadPushedEntry) {
             try {
               const cleanedState = { ...currentState };
               delete cleanedState.karsilasHistoryId;
@@ -143,23 +156,21 @@ export function useSwipeBack({
               // ignore restricted history APIs
             }
           } else {
-            suppressNextPopCount += 1;
+            swipeBackCoordinator.suppressNextPop();
             try {
               window.history.back();
             } catch {
-              suppressNextPopCount = Math.max(0, suppressNextPopCount - 1);
+              swipeBackCoordinator.rollbackSuppressedPop();
             }
           }
         }
-      } else if (activeHistoryEntryIdRef.current === entryId) {
-        activeHistoryEntryIdRef.current = null;
       }
     };
   }, [enabled, historyKey, historyUrl, unwindWithHistoryBack]);
 
   // 2) Standalone PWA / Android left-edge horizontal touch swipe gesture
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return;
+    if (!isTouchGestureEnabled || typeof window === 'undefined') return;
 
     let tracking = false;
     let startX = 0;
@@ -200,9 +211,13 @@ export function useSwipeBack({
 
       if (dx > thresholdPx && Math.abs(dx) > Math.abs(dy) * 1.5) {
         const entryId = activeHistoryEntryIdRef.current;
-        const topEntry = historyStack[historyStack.length - 1];
-        if (entryId !== null && topEntry?.id === entryId) {
-          // Delegate to history.back() so popstate runs onBack exactly once (no double-pop)
+        if (
+          entryId !== null &&
+          pushedHistoryEntryRef.current &&
+          unwindWithHistoryBack &&
+          swipeBackCoordinator.isTopEntry(entryId)
+        ) {
+          // Delegate to history.back() so the single popstate listener runs onBack once (no double-pop)
           try {
             window.history.back();
             return;
@@ -227,5 +242,5 @@ export function useSwipeBack({
       window.removeEventListener('touchend', handleTouchEnd);
       window.removeEventListener('touchcancel', handleTouchCancel);
     };
-  }, [enabled, edgePx, thresholdPx]);
+  }, [isTouchGestureEnabled, unwindWithHistoryBack, edgePx, thresholdPx]);
 }

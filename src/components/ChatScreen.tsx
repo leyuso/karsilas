@@ -410,6 +410,8 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
 }) {
   const { message: msg, isFirstInGroup, isLastInGroup, isEmojiOnly } = item;
   const isDeleted = Boolean(msg.isDeleted);
+  const isPending =
+    isMine && !isDeleted && (msg.id.startsWith('temp_out_') || resolveMessageReceiptStatus(msg) === 'pending');
   const isPinned = Boolean(msg.isPinned) && !isDeleted;
   const isEdited = Boolean(msg.editedAt) && !isDeleted;
   const hasReplyQuote = Boolean(msg.replyToId) && !isDeleted;
@@ -488,6 +490,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
               data-group-first={isFirstInGroup ? 'true' : 'false'}
               data-group-last={isLastInGroup ? 'true' : 'false'}
               data-deleted={isDeleted ? 'true' : 'false'}
+              data-pending={isPending ? 'true' : 'false'}
               data-pinned={isPinned ? 'true' : 'false'}
               data-edited={isEdited ? 'true' : 'false'}
               style={bubbleStyle}
@@ -500,9 +503,9 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
                 e.preventDefault();
                 onOpenActions(msg);
               }}
-              className={`relative w-fit max-w-[78%] break-words [overflow-wrap:anywhere] shadow-none transition-shadow ${tailClass} ${bubbleSurfaceClass} ${
+              className={`relative w-fit max-w-[78%] break-words [overflow-wrap:anywhere] shadow-none transition-[opacity,box-shadow] duration-150 ${tailClass} ${bubbleSurfaceClass} ${
                 isEmojiOnly && !isDeleted ? 'px-2.5 py-1' : 'px-2.5 py-1.5'
-              } ${highlighted ? 'ring-2 ring-cyan-400 dark:ring-[#00E5FF]' : ''}`}
+              } ${isPending ? 'opacity-80' : 'opacity-100'} ${highlighted ? 'ring-2 ring-cyan-400 dark:ring-[#00E5FF]' : ''}`}
             >
           {isDeleted ? (
             <div className="flex items-end gap-2">
@@ -726,6 +729,108 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
           </div>
         </div>
       )}
+    </div>
+  );
+});
+
+interface ChatAuthorAvatarMeta {
+  src?: string | null;
+  avatarId?: string | null;
+  gender?: Gender | string | null;
+  name?: string | null;
+}
+
+interface ChatMessageListProps {
+  groupedMessages: GroupedMessageMeta[];
+  visibleMessages: ChatMessage[];
+  currentUserId: string;
+  activeDisplayName: string;
+  activeThemePreset: ChatThemePreset;
+  isChatLocked: boolean;
+  hasBlockingModalOpen: boolean;
+  highlightedMessageId: string | null;
+  mineAuthorAvatar: ChatAuthorAvatarMeta;
+  peerAuthorAvatar: ChatAuthorAvatarMeta;
+  receiverSafetyWarnings: Record<string, ChatSafetyWarning>;
+  dismissedReceiverWarnings: Record<string, boolean>;
+  onDismissSafetyWarning: (messageId: string) => void;
+  onOpenActions: (msg: ChatMessage) => void;
+  onReplyMessage: (msg: ChatMessage) => void;
+  onJumpToMessage: (messageId: string) => void;
+  onOpenLinkWarning: (href: string) => void;
+}
+
+const ChatMessageList = memo(function ChatMessageList({
+  groupedMessages,
+  visibleMessages,
+  currentUserId,
+  activeDisplayName,
+  activeThemePreset,
+  isChatLocked,
+  hasBlockingModalOpen,
+  highlightedMessageId,
+  mineAuthorAvatar,
+  peerAuthorAvatar,
+  receiverSafetyWarnings,
+  dismissedReceiverWarnings,
+  onDismissSafetyWarning,
+  onOpenActions,
+  onReplyMessage,
+  onJumpToMessage,
+  onOpenLinkWarning,
+}: ChatMessageListProps) {
+  const messagesById = useMemo(() => {
+    const map = new Map<string, ChatMessage>();
+    for (const m of visibleMessages) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [visibleMessages]);
+
+  return (
+    <div className="pb-2">
+      {groupedMessages.map((item) => {
+        const isMine = item.message.senderId === currentUserId;
+        const canOpenActions =
+          !isChatLocked &&
+          !item.message.isDeleted &&
+          !item.message.id.startsWith('temp_out_');
+        const quotedMsg = item.message.replyToId
+          ? (messagesById.get(item.message.replyToId) ?? null)
+          : null;
+        const quotedAuthorLabel = quotedMsg
+          ? quotedMsg.senderId === currentUserId
+            ? 'Sen'
+            : activeDisplayName
+          : undefined;
+        const rawReceiverWarning = !isMine
+          ? (receiverSafetyWarnings[item.message.id] ?? null)
+          : null;
+        const receiverSafetyWarning =
+          rawReceiverWarning && !dismissedReceiverWarnings[item.message.id]
+            ? rawReceiverWarning
+            : null;
+        return (
+          <ChatMessageBubble
+            key={item.message.id}
+            item={item}
+            isMine={isMine}
+            theme={activeThemePreset}
+            canOpenActions={canOpenActions}
+            canSwipeReply={canOpenActions && !hasBlockingModalOpen}
+            highlighted={highlightedMessageId === item.message.id}
+            quotedMessage={quotedMsg}
+            quotedAuthorLabel={quotedAuthorLabel}
+            authorAvatar={isMine ? mineAuthorAvatar : peerAuthorAvatar}
+            receiverSafetyWarning={receiverSafetyWarning}
+            onDismissSafetyWarning={onDismissSafetyWarning}
+            onOpenActions={onOpenActions}
+            onReplyMessage={onReplyMessage}
+            onJumpToMessage={onJumpToMessage}
+            onOpenLinkWarning={onOpenLinkWarning}
+          />
+        );
+      })}
     </div>
   );
 });
@@ -1182,7 +1287,8 @@ export function ChatScreen({
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [submittingBlock, setSubmittingBlock] = useState(false);
   const [requestingExtension, setRequestingExtension] = useState(false);
-  const [sendingMessage, setSendingMessage] = useState(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   // Chat Theme Picker + Reply + Link Warning + Message Edit / Delete / Pin state
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -1286,6 +1392,34 @@ export function ChatScreen({
   const groupedMessages = useMemo(
     () => groupChatMessages(visibleMessages),
     [visibleMessages]
+  );
+
+  const activePeerDisplayName = useMemo(
+    () =>
+      activeMatch
+        ? resolveMatchPeerDisplayName(activeMatch.displayName, activePeerProfile)
+        : '',
+    [activeMatch, activePeerProfile]
+  );
+
+  const mineAuthorAvatar = useMemo<ChatAuthorAvatarMeta>(
+    () => ({
+      src: currentUserAvatarSrc,
+      avatarId: currentUserAvatarId,
+      gender: currentUserGender,
+      name: currentUserDisplayName ?? 'Sen',
+    }),
+    [currentUserAvatarSrc, currentUserAvatarId, currentUserGender, currentUserDisplayName]
+  );
+
+  const peerAuthorAvatar = useMemo<ChatAuthorAvatarMeta>(
+    () => ({
+      src: activeMatch?.avatarSrc ?? null,
+      avatarId: activeMatch?.peerAvatarId ?? null,
+      gender: activeMatch?.peerGender ?? null,
+      name: activePeerDisplayName,
+    }),
+    [activeMatch?.avatarSrc, activeMatch?.peerAvatarId, activeMatch?.peerGender, activePeerDisplayName]
   );
 
   const syncVisualViewport = useCallback(() => {
@@ -1650,8 +1784,8 @@ export function ChatScreen({
   }, [openMatchId]);
 
   useSwipeBack({
-    enabled:
-      Boolean(activeMatch) &&
+    enabled: Boolean(activeMatch),
+    touchEnabled:
       !menuOpen &&
       !themeMenuOpen &&
       !actionMessage &&
@@ -1906,7 +2040,7 @@ export function ChatScreen({
   }, [activeMatch, visibleMessages, currentUserId]);
 
   const submitCurrentMessage = async () => {
-    if (!activeMatch || isChatLocked || sendingMessage) return;
+    if (!activeMatch || isChatLocked) return;
 
     const trimmed = draft.trim();
     if (!trimmed) return;
@@ -1939,39 +2073,43 @@ export function ChatScreen({
       return;
     }
 
-    // Retain iOS WebKit virtual keyboard by focusing synchronously BEFORE any await
+    // Retain iOS WebKit virtual keyboard by focusing synchronously BEFORE clearing/sending
     textareaRef.current?.focus({ preventScroll: true });
 
+    const matchIdToSend = activeMatch.id;
     const replyTargetId = replyingTo?.id ?? null;
+
+    // Optimistic UX: clear composer immediately so user can keep typing without waiting on network
+    setDraft('');
+    setReplyingTo(null);
+    setDismissedDraftWarningKey(null);
     setModerationError(null);
-    onStopTyping?.(activeMatch.id);
-    setSendingMessage(true);
-    try {
-      const sendRes = await onSendMessage(activeMatch.id, trimmed, replyTargetId);
-      if (sendRes && sendRes.ok === false) {
-        setModerationError(sendRes.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.');
-        return;
-      }
-      setDraft('');
-      setReplyingTo(null);
-      setDismissedDraftWarningKey(null);
-      if (sentSafetyTimerRef.current !== null) {
-        window.clearTimeout(sentSafetyTimerRef.current);
-        sentSafetyTimerRef.current = null;
-      }
-      if (guardResult.warning) {
-        setSentSafetyReminder(guardResult.warning);
-        sentSafetyTimerRef.current = window.setTimeout(() => {
-          setSentSafetyReminder(null);
-          sentSafetyTimerRef.current = null;
-        }, 8500);
-      } else {
+    onStopTyping?.(matchIdToSend);
+
+    if (sentSafetyTimerRef.current !== null) {
+      window.clearTimeout(sentSafetyTimerRef.current);
+      sentSafetyTimerRef.current = null;
+    }
+    if (guardResult.warning) {
+      setSentSafetyReminder(guardResult.warning);
+      sentSafetyTimerRef.current = window.setTimeout(() => {
         setSentSafetyReminder(null);
+        sentSafetyTimerRef.current = null;
+      }, 8500);
+    } else {
+      setSentSafetyReminder(null);
+    }
+
+    const sendPromise = onSendMessage(matchIdToSend, trimmed, replyTargetId);
+    scrollToBottom(true);
+    textareaRef.current?.focus({ preventScroll: true });
+
+    const sendRes = await sendPromise;
+    if (sendRes && sendRes.ok === false) {
+      setModerationError(sendRes.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.');
+      if (!draftRef.current) {
+        setDraft(trimmed);
       }
-      scrollToBottom(true);
-      textareaRef.current?.focus({ preventScroll: true });
-    } finally {
-      setSendingMessage(false);
     }
   };
 
@@ -2197,7 +2335,7 @@ export function ChatScreen({
 
     const isDarkTheme =
       typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-    const canSend = !isChatLocked && !sendingMessage && draft.trim().length > 0;
+    const canSend = !isChatLocked && draft.trim().length > 0;
 
     const activeDisplayName = resolveMatchPeerDisplayName(
       activeMatch.displayName,
@@ -2217,11 +2355,6 @@ export function ChatScreen({
             maxHeight: '100dvh',
           }
       : undefined;
-
-    const messagesById = new Map<string, ChatMessage>();
-    for (const m of visibleMessages) {
-      messagesById.set(m.id, m);
-    }
 
     return (
       <div
@@ -2889,78 +3022,37 @@ export function ChatScreen({
               </div>
             )}
 
-            {/* Smart Grouped Messages */}
-            <div className="pb-2">
-              {(() => {
-                const hasBlockingModalOpen = Boolean(
-                  actionMessage ||
-                    editingMessage ||
-                    deletingMessage ||
-                    pendingLinkWarning ||
-                    blockModalOpen ||
-                    endChatModalOpen ||
-                    listDeleteTarget ||
-                    profileModalTarget ||
-                    themeMenuOpen ||
-                    menuOpen
-                );
-                return groupedMessages.map((item) => {
-                  const isMine = item.message.senderId === currentUserId;
-                  const canOpenActions =
-                    !isChatLocked &&
-                    !item.message.isDeleted &&
-                    !item.message.id.startsWith('temp_out_');
-                  const quotedMsg = item.message.replyToId
-                    ? (messagesById.get(item.message.replyToId) ?? null)
-                    : null;
-                  const quotedAuthorLabel = quotedMsg
-                    ? quotedMsg.senderId === currentUserId
-                      ? 'Sen'
-                      : activeDisplayName
-                    : undefined;
-                  const authorAvatar = isMine
-                    ? {
-                        src: currentUserAvatarSrc,
-                        avatarId: currentUserAvatarId,
-                        gender: currentUserGender,
-                        name: currentUserDisplayName ?? 'Sen',
-                      }
-                    : {
-                        src: activeMatch.avatarSrc,
-                        avatarId: activeMatch.peerAvatarId,
-                        gender: activeMatch.peerGender,
-                        name: activeDisplayName,
-                      };
-                  const rawReceiverWarning = !isMine
-                    ? (receiverSafetyWarnings[item.message.id] ?? null)
-                    : null;
-                  const receiverSafetyWarning =
-                    rawReceiverWarning && !dismissedReceiverWarnings[item.message.id]
-                      ? rawReceiverWarning
-                      : null;
-                  return (
-                    <ChatMessageBubble
-                      key={item.message.id}
-                      item={item}
-                      isMine={isMine}
-                      theme={activeThemePreset}
-                      canOpenActions={canOpenActions}
-                      canSwipeReply={canOpenActions && !hasBlockingModalOpen}
-                      highlighted={highlightedMessageId === item.message.id}
-                      quotedMessage={quotedMsg}
-                      quotedAuthorLabel={quotedAuthorLabel}
-                      authorAvatar={authorAvatar}
-                      receiverSafetyWarning={receiverSafetyWarning}
-                      onDismissSafetyWarning={handleDismissReceiverSafetyWarning}
-                      onOpenActions={handleOpenMessageActions}
-                      onReplyMessage={handleStartReplyMessage}
-                      onJumpToMessage={handleScrollToMessage}
-                      onOpenLinkWarning={handleOpenLinkWarning}
-                    />
-                  );
-                });
-              })()}
-            </div>
+            {/* Smart Grouped Messages (Memoized so typing/presence/timer ticks never re-render bubbles) */}
+            <ChatMessageList
+              groupedMessages={groupedMessages}
+              visibleMessages={visibleMessages}
+              currentUserId={currentUserId}
+              activeDisplayName={activeDisplayName}
+              activeThemePreset={activeThemePreset}
+              isChatLocked={isChatLocked}
+              hasBlockingModalOpen={Boolean(
+                actionMessage ||
+                  editingMessage ||
+                  deletingMessage ||
+                  pendingLinkWarning ||
+                  blockModalOpen ||
+                  endChatModalOpen ||
+                  listDeleteTarget ||
+                  profileModalTarget ||
+                  themeMenuOpen ||
+                  menuOpen
+              )}
+              highlightedMessageId={highlightedMessageId}
+              mineAuthorAvatar={mineAuthorAvatar}
+              peerAuthorAvatar={peerAuthorAvatar}
+              receiverSafetyWarnings={receiverSafetyWarnings}
+              dismissedReceiverWarnings={dismissedReceiverWarnings}
+              onDismissSafetyWarning={handleDismissReceiverSafetyWarning}
+              onOpenActions={handleOpenMessageActions}
+              onReplyMessage={handleStartReplyMessage}
+              onJumpToMessage={handleScrollToMessage}
+              onOpenLinkWarning={handleOpenLinkWarning}
+            />
 
             {isPartnerTyping && !isChatLocked && (
               <div className="flex justify-start mt-2" data-testid="chat-typing-bubble">
@@ -3307,11 +3399,7 @@ export function ChatScreen({
                       : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400 dark:text-[#64748B] cursor-not-allowed'
                   }`}
                 >
-                  {sendingMessage ? (
-                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} />
-                  ) : (
-                    <Send className="w-4 h-4 -ml-0.5" strokeWidth={2.3} />
-                  )}
+                  <Send className="w-4 h-4 -ml-0.5" strokeWidth={2.3} />
                 </button>
               </form>
             </>

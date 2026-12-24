@@ -156,7 +156,7 @@ async function listBucketPathsRecursive(
   return collected;
 }
 
-async function cleanupUserStorageBuckets(
+export async function cleanupUserStorageBuckets(
   adminClient: SupabaseClient,
   userId: string
 ): Promise<void> {
@@ -285,7 +285,16 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       }
     }
 
-    // Step 1: Delete public.* user data via user-scoped `delete_my_account` RPC
+    // Step 1: Remove all files in `${userId}/` across profile-photos, avatars, chat-photos
+    // immediately before calling `delete_my_account` (fail-safe: missing folder or empty bucket never blocks deletion)
+    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
+    try {
+      await runStorageCleanup(adminClient, userId);
+    } catch {
+      // Fail-safe: storage cleanup errors must never block account deletion
+    }
+
+    // Step 2: Delete public.* user data via user-scoped `delete_my_account` RPC
     const userClient = deps.createUserClient
       ? deps.createUserClient(supabaseUrl, anonKey, token)
       : createClient(supabaseUrl, anonKey, {
@@ -312,10 +321,6 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
         });
       }
     }
-
-    // Step 2: Remove all files in `${userId}/` across profile-photos, avatars, chat-photos
-    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
-    await runStorageCleanup(adminClient, userId);
 
     // Step 3: Permanently delete the Supabase Auth user (`auth.users`)
     const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId);

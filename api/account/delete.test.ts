@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cleanupUserStorageBuckets,
   createDeleteAccountHandler,
   evaluateUnregisteredOnlyEligibility,
   extractBearerToken,
@@ -160,7 +161,7 @@ test('POST /api/account/delete rejects non-POST, missing auth, and invalid mode'
   assert.equal(badModeMock.getStatus(), 400);
 });
 
-test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser in exact order and ignores client userId', async () => {
+test('POST /api/account/delete executes Storage -> RPC -> auth.admin.deleteUser in exact order and ignores client userId', async () => {
   const callOrder: string[] = [];
   let deletedAuthUserId: string | null = null;
 
@@ -221,10 +222,112 @@ test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser 
   assert.deepEqual(mock.getBody(), { deleted: true });
   assert.equal(deletedAuthUserId, 'verified-uid-123');
   assert.deepEqual(callOrder, [
-    'rpc:delete_my_account',
     'storage:verified-uid-123',
+    'rpc:delete_my_account',
     'auth.admin.deleteUser:verified-uid-123',
   ]);
+});
+
+test('POST /api/account/delete continues with delete_my_account even if storage cleanup throws', async () => {
+  const callOrder: string[] = [];
+
+  const mockAdminClient = {
+    auth: {
+      getUser: async () => ({
+        data: {
+          user: {
+            id: 'uid-storage-fail',
+            created_at: new Date().toISOString(),
+            app_metadata: { provider: 'email', providers: ['email'] },
+            identities: [],
+          },
+        },
+        error: null,
+      }),
+      admin: {
+        deleteUser: async (uid: string) => {
+          callOrder.push(`auth.admin.deleteUser:${uid}`);
+          return { data: {}, error: null };
+        },
+      },
+    },
+  };
+
+  const mockUserClient = {
+    rpc: async (fnName: string) => {
+      callOrder.push(`rpc:${fnName}`);
+      return { data: null, error: null };
+    },
+  };
+
+  const handler = createDeleteAccountHandler({
+    env: TEST_ENV,
+    createAdminClient: () => mockAdminClient as never,
+    createUserClient: () => mockUserClient as never,
+    cleanupStorage: async () => {
+      callOrder.push('storage:throw');
+      throw new Error('Bucket not found');
+    },
+  });
+
+  const mock = createMockRes();
+  await handler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-jwt' },
+      body: { mode: 'full' },
+    },
+    mock.res
+  );
+
+  assert.equal(mock.getStatus(), 200);
+  assert.deepEqual(mock.getBody(), { deleted: true });
+  assert.deepEqual(callOrder, [
+    'storage:throw',
+    'rpc:delete_my_account',
+    'auth.admin.deleteUser:uid-storage-fail',
+  ]);
+});
+
+test('cleanupUserStorageBuckets deletes files under userId in avatars and profile-photos and ignores missing/empty buckets', async () => {
+  const removedByBucket: Record<string, string[]> = {};
+
+  const mockAdminClient = {
+    storage: {
+      from: (bucket: string) => ({
+        list: async (prefix: string) => {
+          if (bucket === 'avatars' && prefix === 'user-42') {
+            return {
+              data: [{ name: 'avatar-1.webp', id: 'id-1', metadata: { size: 120 } }],
+              error: null,
+            };
+          }
+          if (bucket === 'profile-photos' && prefix === 'user-42') {
+            return {
+              data: [
+                { name: 'photo-1.jpg', id: 'id-2', metadata: { size: 240 } },
+                { name: 'photo-2.jpg', id: 'id-3', metadata: { size: 320 } },
+              ],
+              error: null,
+            };
+          }
+          // Missing / empty folder in other buckets
+          return { data: [], error: { message: 'Not found' } };
+        },
+        remove: async (paths: string[]) => {
+          removedByBucket[bucket] = [...(removedByBucket[bucket] ?? []), ...paths];
+          return { data: [], error: null };
+        },
+      }),
+    },
+  };
+
+  await cleanupUserStorageBuckets(mockAdminClient as never, 'user-42');
+
+  assert.deepEqual(removedByBucket, {
+    'profile-photos': ['user-42/photo-1.jpg', 'user-42/photo-2.jpg'],
+    avatars: ['user-42/avatar-1.webp'],
+  });
 });
 
 test('POST /api/account/delete returns 403 in unregistered_only mode for registered users', async () => {

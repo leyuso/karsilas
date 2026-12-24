@@ -629,8 +629,8 @@ export function NotificationsScreen({
             data-testid="notifications-empty-state"
             className="h-full flex flex-col items-center justify-center text-center px-6 py-16"
           >
-            <div className="w-14 h-14 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none flex items-center justify-center mb-4">
-              <Bell className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
+            <div className="w-14 h-14 rounded-2xl bg-slate-100/80 dark:bg-[#12162A]/80 border border-slate-200/90 dark:border-indigo-300/15 shadow-none flex items-center justify-center mb-4">
+              <Bell className="w-6 h-6 text-slate-500 dark:text-slate-400" strokeWidth={1.85} />
             </div>
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Bildirimin yok</h2>
           </div>

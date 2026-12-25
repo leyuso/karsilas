@@ -1,6 +1,3 @@
-import { uploadModeratedPhotoViaApi } from './betaSupabaseService';
-import { toSupabaseUuid } from '../utils/userId';
-
 export const CHAT_PHOTO_BUCKET = 'chat-photos';
 export const CHAT_PHOTO_MAX_BYTES = 15 * 1024 * 1024; // 15 MB
 export const CHAT_PHOTO_MAX_DIMENSION = 1280;
@@ -195,37 +192,4 @@ export async function compressChatImageFile(file: File): Promise<CompressedChatP
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
-}
-
-/**
- * Uploads a compressed JPEG/WebP Blob strictly through the server-side moderated
- * `/api/media/upload` endpoint and returns its permanent public URL.
- */
-export async function uploadChatPhotoToSupabase(params: {
-  chatId: string;
-  currentUserId: string;
-  blob: Blob;
-}): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
-  const supabaseUserId = toSupabaseUuid(params.currentUserId);
-  if (!params.chatId || !supabaseUserId) {
-    return { ok: false, error: 'Oturum veya sohbet bilgisi eksik.' };
-  }
-
-  const uploadRes = await uploadModeratedPhotoViaApi(params.blob, 'profile-photos');
-  if (!uploadRes.ok || !uploadRes.publicUrl) {
-    return {
-      ok: false,
-      error: uploadRes.error ?? 'Fotoğraf yüklenemedi. Lütfen bağlantını kontrol edip tekrar dene.',
-    };
-  }
-
-  const publicUrl = sanitizeChatImageUrl(uploadRes.publicUrl);
-  if (!publicUrl) {
-    return {
-      ok: false,
-      error: 'Fotoğraf bağlantısı oluşturulamadı.',
-    };
-  }
-
-  return { ok: true, publicUrl };
 }

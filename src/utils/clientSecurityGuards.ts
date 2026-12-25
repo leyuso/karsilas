@@ -289,28 +289,194 @@ const SAFE_UUID_PATTERN =
 
 export const MAX_REALTIME_INBOX_MATCH_FILTER_IDS = 50;
 
+export type InboxMatchFilterCandidate =
+  | string
+  | {
+      id: string;
+      lastActivityAt?: number | null;
+    };
+
 /**
  * Builds a bounded, server-side Supabase Realtime `in` filter (`match_id=in.(...)`)
  * scoped strictly to the user's current active match UUIDs so we never subscribe to
  * an unfiltered table-wide `public.messages` stream.
+ *
+ * When active matches exceed `maxIds` (50), prioritizes the most recently active matches
+ * (highest `lastActivityAt` first, deterministic UUID tiebreak) and then sorts the chosen
+ * IDs lexicographically so normal message activity inside the top-50 set never causes
+ * unnecessary Realtime channel re-subscribes.
+ *
  * Returns `null` when there are no valid match IDs to subscribe to.
  */
 export function buildInboxMessagesMatchIdsFilter(
-  matchIds: readonly string[],
+  candidates: readonly InboxMatchFilterCandidate[],
   maxIds: number = MAX_REALTIME_INBOX_MATCH_FILTER_IDS
 ): string | null {
-  const uniqueValid = new Set<string>();
-  for (const rawId of matchIds) {
+  const bestActivityById = new Map<string, number>();
+
+  for (const item of candidates) {
+    const rawId = typeof item === 'string' ? item : item?.id;
     const trimmed = typeof rawId === 'string' ? rawId.trim().toLowerCase() : '';
-    if (trimmed && SAFE_UUID_PATTERN.test(trimmed)) {
-      uniqueValid.add(trimmed);
+    if (!trimmed || !SAFE_UUID_PATTERN.test(trimmed)) continue;
+
+    const rawTs = typeof item === 'string' ? 0 : item?.lastActivityAt;
+    const safeTs = typeof rawTs === 'number' && Number.isFinite(rawTs) ? rawTs : 0;
+    const existing = bestActivityById.get(trimmed);
+    if (existing === undefined || safeTs > existing) {
+      bestActivityById.set(trimmed, safeTs);
     }
   }
-  if (uniqueValid.size === 0) return null;
-  const bounded = Array.from(uniqueValid)
-    .sort()
-    .slice(0, Math.max(1, maxIds));
-  return `match_id=in.(${bounded.join(',')})`;
+
+  if (bestActivityById.size === 0) return null;
+
+  const limit = Math.max(1, maxIds);
+  const topIds = Array.from(bestActivityById.entries())
+    .sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return a[0].localeCompare(b[0]);
+    })
+    .slice(0, limit)
+    .map(([id]) => id)
+    .sort((a, b) => a.localeCompare(b));
+
+  return `match_id=in.(${topIds.join(',')})`;
+}
+
+/**
+ * Detects Postgres RLS `42501` or frozen-account error payloads returned when an admin
+ * freezes an account mid-session.
+ */
+export function isFrozenOrForbiddenAccountError(
+  error:
+    | { code?: unknown; error?: unknown; message?: unknown; details?: unknown }
+    | string
+    | null
+    | undefined
+): boolean {
+  if (!error) return false;
+
+  if (typeof error === 'object') {
+    if (String(error.code ?? '').trim() === '42501') {
+      return true;
+    }
+    const combined = [error.message, error.error, error.details]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ');
+    if (combined) {
+      return isFrozenAccountErrorText(combined);
+    }
+    return false;
+  }
+
+  if (typeof error === 'string') {
+    return isFrozenAccountErrorText(error);
+  }
+
+  return false;
+}
+
+function isFrozenAccountErrorText(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes('42501') ||
+    lower.includes('account_frozen') ||
+    lower.includes('frozen') ||
+    lower.includes('dondurul') ||
+    lower.includes('askıya') ||
+    lower.includes('row-level security')
+  );
+}
+
+const OWNED_STORAGE_CLEANUP_BUCKETS = new Set<string>(['avatars', 'profile-photos']);
+const SUPABASE_STORAGE_OBJECT_PATH_REGEX =
+  /\/storage\/v1\/object\/(?:public|authenticated|sign)\/([^/]+)\/(.+)$/i;
+
+function parseOwnedSupabaseStorageTarget(
+  rawUrl: string | null | undefined,
+  normalizedUserId: string,
+  allowedBuckets: ReadonlySet<string>
+): { bucket: 'avatars' | 'profile-photos'; objectPath: string } | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || (!trimmed.startsWith('https://') && !trimmed.startsWith('http://'))) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const match = SUPABASE_STORAGE_OBJECT_PATH_REGEX.exec(parsed.pathname);
+    if (!match) return null;
+    const bucket = match[1].toLowerCase();
+    if (!allowedBuckets.has(bucket) || (bucket !== 'avatars' && bucket !== 'profile-photos')) {
+      return null;
+    }
+    const decodedPath = decodeURIComponent(match[2]).replace(/^\/+/, '');
+    if (
+      !decodedPath ||
+      decodedPath.includes('..') ||
+      decodedPath.includes('\\') ||
+      !decodedPath.toLowerCase().startsWith(`${normalizedUserId}/`)
+    ) {
+      return null;
+    }
+    const remainder = decodedPath.slice(normalizedUserId.length + 1);
+    if (!remainder || remainder.startsWith('/')) {
+      return null;
+    }
+    return { bucket, objectPath: decodedPath };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes which user-owned Storage objects in `avatars` / `profile-photos` were removed
+ * between a previously saved profile photo set and the newly persisted set.
+ * Strictly scopes output paths to `${userId}/...` inside allowed buckets only.
+ */
+export function extractRemovedOwnedStoragePaths(params: {
+  userId: string;
+  previousUrls: readonly (string | null | undefined)[];
+  nextUrls: readonly (string | null | undefined)[];
+}): { avatars: string[]; 'profile-photos': string[] } {
+  const normalizedUserId =
+    typeof params.userId === 'string' ? params.userId.trim().toLowerCase() : '';
+  const result: { avatars: string[]; 'profile-photos': string[] } = {
+    avatars: [],
+    'profile-photos': [],
+  };
+
+  if (!normalizedUserId || !SAFE_UUID_PATTERN.test(normalizedUserId)) {
+    return result;
+  }
+
+  const keptKeys = new Set<string>();
+  for (const url of params.nextUrls) {
+    const parsed = parseOwnedSupabaseStorageTarget(
+      url,
+      normalizedUserId,
+      OWNED_STORAGE_CLEANUP_BUCKETS
+    );
+    if (parsed) {
+      keptKeys.add(`${parsed.bucket}::${parsed.objectPath}`);
+    }
+  }
+
+  const seenRemoved = new Set<string>();
+  for (const url of params.previousUrls) {
+    const parsed = parseOwnedSupabaseStorageTarget(
+      url,
+      normalizedUserId,
+      OWNED_STORAGE_CLEANUP_BUCKETS
+    );
+    if (!parsed) continue;
+    const key = `${parsed.bucket}::${parsed.objectPath}`;
+    if (keptKeys.has(key) || seenRemoved.has(key)) continue;
+    seenRemoved.add(key);
+    result[parsed.bucket].push(parsed.objectPath);
+  }
+
+  return result;
 }
 
 /**

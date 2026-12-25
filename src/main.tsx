@@ -4,9 +4,11 @@ import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { initSentry } from './lib/sentry';
 import { attachGlobalErrorTelemetryListeners } from './services/errorTelemetryService';
+import { installChunkMismatchRecovery } from './utils/chunkErrorRecovery';
 import { initPWAInstallCapture } from './utils/pwaInstall';
 import './index.css';
 
+installChunkMismatchRecovery();
 initPWAInstallCapture();
 initSentry();
 attachGlobalErrorTelemetryListeners();

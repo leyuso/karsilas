@@ -1,10 +1,12 @@
-const CACHE_NAME = 'karsilas-pwa-v10';
+const CACHE_NAME = 'karsilas-pwa-v11';
+const MAX_RUNTIME_CACHE_ENTRIES = 80;
 const CORE_ASSETS = [
   '/logo.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
 ];
+const CORE_ASSET_PATHS = new Set(['/', ...CORE_ASSETS]);
 
 const NETWORK_ONLY_PATHS = new Set([
   '/version.json',
@@ -12,6 +14,53 @@ const NETWORK_ONLY_PATHS = new Set([
   '/manifest.json',
   '/manifest.webmanifest',
 ]);
+
+const STATIC_ASSET_EXT_REGEX =
+  /\.(?:m?js|css|png|jpe?g|webp|gif|svg|ico|avif|woff2?|ttf)(?:\?|$)/i;
+
+function isStaticAssetRequest(request, url) {
+  if (STATIC_ASSET_EXT_REGEX.test(url.pathname)) return true;
+  const dest = request.destination || '';
+  return dest === 'script' || dest === 'style' || dest === 'image' || dest === 'font';
+}
+
+function isHtmlContentType(response) {
+  const ct = (response && response.headers && response.headers.get('content-type')) || '';
+  return ct.trim().toLowerCase().startsWith('text/html');
+}
+
+function isCacheableRuntimeResponse(request, url, response) {
+  if (!response || response.status !== 200 || response.type !== 'basic') {
+    return false;
+  }
+  // Never cache an SPA HTML fallback response under a JS/CSS/image/font asset URL
+  if (isStaticAssetRequest(request, url) && isHtmlContentType(response)) {
+    return false;
+  }
+  return true;
+}
+
+async function pruneCacheEntries(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    let toRemove = keys.length - maxEntries;
+    for (const req of keys) {
+      if (toRemove <= 0) break;
+      try {
+        const pathname = new URL(req.url).pathname;
+        if (CORE_ASSET_PATHS.has(pathname)) continue;
+      } catch {
+        // proceed with pruning malformed URL key
+      }
+      await cache.delete(req);
+      toRemove -= 1;
+    }
+  } catch {
+    // non-fatal pruning failure
+  }
+}
 
 const DEFAULT_PUSH_TITLE = 'Karşılaş';
 const DEFAULT_PUSH_BODY = 'Yeni bir bildirimin var.';
@@ -283,19 +332,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const staticAsset = isStaticAssetRequest(request, url);
+
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.status === 200 && response.type === 'basic') {
+        if (isCacheableRuntimeResponse(request, url, response)) {
           const clone = response.clone();
           caches
             .open(CACHE_NAME)
-            .then((cache) => cache.put(request, clone))
+            .then((cache) =>
+              cache
+                .put(request, clone)
+                .then(() => pruneCacheEntries(CACHE_NAME, MAX_RUNTIME_CACHE_ENTRIES))
+            )
             .catch(() => {});
         }
         return response;
       })
-      .catch(() => caches.match(request))
+      .catch(() =>
+        caches.match(request).then((cached) => {
+          if (cached && staticAsset && isHtmlContentType(cached)) {
+            return Response.error();
+          }
+          return cached || Response.error();
+        })
+      )
   );
 });
 
@@ -446,18 +508,65 @@ self.addEventListener('notificationclick', (event) => {
           try {
             const clientOrigin = new URL(client.url).origin;
             if (clientOrigin === self.location.origin) {
-              try {
-                client.postMessage({
-                  type: 'KARSILAS_NAVIGATE',
-                  url: targetUrl,
-                  action: event.action || 'open',
-                });
-              } catch {
-                if ('navigate' in client && targetUrl !== '/') {
-                  void client.navigate(resolvedHref).catch(() => {});
+              const navigateFallback = () => {
+                if ('navigate' in client && targetUrl && targetUrl !== '/') {
+                  return client.navigate(resolvedHref).catch(() => undefined);
                 }
-              }
-              return client.focus();
+                return undefined;
+              };
+
+              const deliverNavigation = () => {
+                if (typeof MessageChannel !== 'undefined') {
+                  return new Promise((resolve) => {
+                    let settled = false;
+                    const channel = new MessageChannel();
+                    const timer = setTimeout(() => {
+                      if (settled) return;
+                      settled = true;
+                      Promise.resolve(navigateFallback()).finally(() => resolve(undefined));
+                    }, 450);
+
+                    channel.port1.onmessage = () => {
+                      if (settled) return;
+                      settled = true;
+                      clearTimeout(timer);
+                      resolve(undefined);
+                    };
+
+                    try {
+                      client.postMessage(
+                        {
+                          type: 'KARSILAS_NAVIGATE',
+                          url: targetUrl,
+                          action: event.action || 'open',
+                        },
+                        [channel.port2]
+                      );
+                    } catch {
+                      if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        Promise.resolve(navigateFallback()).finally(() => resolve(undefined));
+                      }
+                    }
+                  });
+                }
+
+                try {
+                  client.postMessage({
+                    type: 'KARSILAS_NAVIGATE',
+                    url: targetUrl,
+                    action: event.action || 'open',
+                  });
+                } catch {
+                  return navigateFallback();
+                }
+                return undefined;
+              };
+
+              return Promise.resolve(client.focus())
+                .catch(() => undefined)
+                .then(() => deliverNavigation());
             }
           } catch {
             // continue checking remaining clients

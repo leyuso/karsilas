@@ -11,12 +11,12 @@ ALTER TABLE public.messages
 ALTER TABLE public.messages
   ALTER COLUMN body SET DEFAULT '';
 
--- 2. Create public Storage bucket `chat-photos` for ephemeral chat photos
+-- 2. Keep Storage bucket `chat-photos` private (no public read or direct client uploads)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
   'chat-photos',
   'chat-photos',
-  true,
+  false,
   15728640,
   ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 )
@@ -26,16 +26,9 @@ SET public = EXCLUDED.public,
     allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 -- Storage RLS Policies for `chat-photos`
+-- Explicitly drop legacy permissive public-read and direct-upload policies
 DROP POLICY IF EXISTS "chat_photos_public_read" ON storage.objects;
-CREATE POLICY "chat_photos_public_read"
-  ON storage.objects FOR SELECT
-  USING (bucket_id = 'chat-photos');
-
 DROP POLICY IF EXISTS "chat_photos_authenticated_upload" ON storage.objects;
-CREATE POLICY "chat_photos_authenticated_upload"
-  ON storage.objects FOR INSERT
-  TO authenticated
-  WITH CHECK (bucket_id = 'chat-photos');
 
 DROP POLICY IF EXISTS "chat_photos_owner_delete" ON storage.objects;
 CREATE POLICY "chat_photos_owner_delete"

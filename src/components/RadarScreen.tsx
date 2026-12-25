@@ -803,7 +803,7 @@ export function RadarScreen({
                 width={76}
                 height={76}
                 loading="eager"
-                decoding="sync"
+                decoding="async"
                 draggable={false}
                 data-testid="radar-center-logo"
                 className="h-full w-auto object-contain bg-transparent brightness-[0.88] contrast-[1.06] saturate-[0.94] drop-shadow-[0_1px_3px_rgba(15,23,42,0.22)] dark:brightness-100 dark:contrast-100 dark:saturate-100 dark:drop-shadow-[0_0_10px_rgba(0,229,255,0.28)] opacity-100 block pointer-events-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"

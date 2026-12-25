@@ -1,7 +1,17 @@
 import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { detectImageMagicBytes } from '../../src/utils/contentSafety.js';
-import type { ApiRequest, ApiResponse } from '../auth/username-signup';
+export interface ApiRequest {
+  method?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+export interface ApiResponse {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => ApiResponse;
+  json: (payload: unknown) => unknown;
+}
 
 export const ALLOWED_MEDIA_BUCKETS = new Set(['avatars', 'profile-photos']);
 export const ALLOWED_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);

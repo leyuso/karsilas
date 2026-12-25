@@ -166,11 +166,20 @@ export async function cleanupUserStorageBuckets(
       for (let i = 0; i < paths.length; i += STORAGE_REMOVE_BATCH_SIZE) {
         const batch = paths.slice(i, i + STORAGE_REMOVE_BATCH_SIZE);
         if (batch.length > 0) {
-          await adminClient.storage.from(bucket).remove(batch);
+          const { error: removeError } = await adminClient.storage.from(bucket).remove(batch);
+          if (removeError) {
+            console.error(
+              `[Karşılaş /api/account/delete] Storage remove failed for bucket "${bucket}":`,
+              removeError
+            );
+          }
         }
       }
-    } catch {
-      // Fail-safe if bucket or folder is empty / absent
+    } catch (storageErr) {
+      console.error(
+        `[Karşılaş /api/account/delete] Storage cleanup error for bucket "${bucket}":`,
+        storageErr
+      );
     }
   }
 }
@@ -285,16 +294,10 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       }
     }
 
-    // Step 1: Remove all files in `${userId}/` across profile-photos, avatars, chat-photos
-    // immediately before calling `delete_my_account` (fail-safe: missing folder or empty bucket never blocks deletion)
-    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
-    try {
-      await runStorageCleanup(adminClient, userId);
-    } catch {
-      // Fail-safe: storage cleanup errors must never block account deletion
-    }
-
-    // Step 2: Delete public.* user data via user-scoped `delete_my_account` RPC
+    // Step 1: Delete public.* user data via user-scoped `delete_my_account` RPC.
+    // Tolerate already-deleted / missing-profile responses in BOTH modes so retrying
+    // after a partial failure (e.g., RPC succeeded previously, Auth deletion failed)
+    // remains idempotent and never locks the user out.
     const userClient = deps.createUserClient
       ? deps.createUserClient(supabaseUrl, anonKey, token)
       : createClient(supabaseUrl, anonKey, {
@@ -309,12 +312,11 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
     const { error: rpcError } = await userClient.rpc('delete_my_account');
     if (rpcError) {
       const lowerMsg = (rpcError.message ?? '').toLowerCase();
-      const isMissingProfileInUnregistered =
-        mode === 'unregistered_only' &&
-        (lowerMsg.includes('not found') ||
-          lowerMsg.includes('bulunamad') ||
-          lowerMsg.includes('no rows'));
-      if (!isMissingProfileInUnregistered) {
+      const isAlreadyDeletedOrMissingProfile =
+        lowerMsg.includes('not found') ||
+        lowerMsg.includes('bulunamad') ||
+        lowerMsg.includes('no rows');
+      if (!isAlreadyDeletedOrMissingProfile) {
         return res.status(500).json({
           deleted: false,
           error: 'Hesap verileri temizlenirken bir hata oluştu. Lütfen tekrar dene.',
@@ -322,13 +324,25 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       }
     }
 
-    // Step 3: Permanently delete the Supabase Auth user (`auth.users`)
+    // Step 2: Permanently delete the Supabase Auth user (`auth.users`)
     const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId);
     if (deleteAuthError) {
       return res.status(500).json({
         deleted: false,
         error: 'Kimlik hesabı silinemedi. Lütfen tekrar dene veya destek ile iletişime geç.',
       });
+    }
+
+    // Step 3: Best-effort Storage cleanup LAST (`profile-photos`, `avatars`, `chat-photos`)
+    // Runs only after DB + Auth deletion succeed; failures are logged server-side and never fail the 200 response.
+    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
+    try {
+      await runStorageCleanup(adminClient, userId);
+    } catch (storageErr) {
+      console.error(
+        '[Karşılaş /api/account/delete] Best-effort storage cleanup failed after account deletion:',
+        storageErr
+      );
     }
 
     return res.status(200).json({ deleted: true });

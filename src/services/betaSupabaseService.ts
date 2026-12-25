@@ -15,6 +15,7 @@ import {
   type AppBootstrapData,
 } from '../utils/appBootstrap';
 import { syncServerClock } from '../utils/serverClock';
+import { unsubscribeFromPushNotifications } from '../utils/pushNotifications';
 import type {
   AccountGateState,
   AccountStatusResult,
@@ -91,6 +92,7 @@ import {
   RATE_LIMIT_COOLDOWN_MESSAGE,
   SAFE_QUERY_LIMITS,
   SELF_INTERACTION_ERROR_MESSAGE,
+  extractRemovedOwnedStoragePaths,
   isRateLimitError,
   isSelfInteraction,
   sanitizeProfileWritePayload,
@@ -985,10 +987,45 @@ export function saveLocalUserPhotoUrls(userId: string, photoUrls: string[]): voi
   }
 }
 
+async function cleanupRemovedOwnedProfilePhotos(
+  supabaseUserId: string,
+  previousUrls: readonly (string | null | undefined)[],
+  nextUrls: readonly (string | null | undefined)[]
+): Promise<void> {
+  const removed = extractRemovedOwnedStoragePaths({
+    userId: supabaseUserId,
+    previousUrls,
+    nextUrls,
+  });
+
+  const buckets = ['avatars', 'profile-photos'] as const;
+  for (const bucket of buckets) {
+    const paths = removed[bucket];
+    if (paths.length === 0) continue;
+    try {
+      const { error } = await supabase.storage.from(bucket).remove(paths);
+      if (error) {
+        console.warn(
+          `[Karşılaş Supabase] Best-effort removed photo cleanup failed for "${bucket}":`,
+          error.message
+        );
+      }
+    } catch (err) {
+      console.warn(
+        `[Karşılaş Supabase] Best-effort removed photo cleanup exception for "${bucket}":`,
+        err
+      );
+    }
+  }
+}
+
 export async function updateUserProfileInSupabase(
   user: CurrentUserProfile,
   _distanceBand: DistanceBand,
-  options?: { allowInitialBirthDate?: boolean }
+  options?: {
+    allowInitialBirthDate?: boolean;
+    previousPhotoUrls?: readonly (string | null | undefined)[];
+  }
 ): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(user.id || '');
   if (!supabaseUserId) {
@@ -1061,6 +1098,15 @@ export async function updateUserProfileInSupabase(
   }
 
   saveLocalUserPhotoUrls(supabaseUserId, resolvedPhotosArray);
+
+  if (options?.previousPhotoUrls && options.previousPhotoUrls.length > 0) {
+    const nextStorageUrls: (string | null)[] = [...resolvedPhotosArray, resolvedPrimaryPhoto];
+    void cleanupRemovedOwnedProfilePhotos(
+      supabaseUserId,
+      options.previousPhotoUrls,
+      nextStorageUrls
+    );
+  }
 
   try {
     const { data: sessionData } = await supabase.auth.getSession();
@@ -1435,29 +1481,55 @@ export async function fetchNearbyActiveUsersCountRpc(params: {
 export async function skipRadarProfileInSupabase(params: {
   currentUserId?: string;
   targetId: string;
-}): Promise<{ ok: boolean }> {
+}): Promise<{ ok: boolean; error?: string }> {
   const targetUuid = toSupabaseUuid(params.targetId);
   const currentUuid = toSupabaseUuid(params.currentUserId || '');
   if (!targetUuid || !currentUuid || isSelfInteraction(currentUuid, targetUuid)) {
-    return { ok: false };
+    return { ok: false, error: 'Geçersiz profil bilgisi.' };
   }
 
+  let skipTableOk = false;
+  let skipTableError: unknown = null;
   try {
-    await supabase.from('radar_skips').upsert(
+    const { error } = await supabase.from('radar_skips').upsert(
       {
         user_id: currentUuid,
         skipped_user_id: targetUuid,
       },
       { onConflict: 'user_id,skipped_user_id' }
     );
-  } catch {
-    // non-fatal if table policy differs
+    if (!error) {
+      skipTableOk = true;
+    } else {
+      skipTableError = error;
+    }
+  } catch (err) {
+    skipTableError = err;
   }
 
+  let swipeOk = false;
+  let swipeError: string | undefined;
   try {
-    await swipeUserRpc({ currentUserId: currentUuid, targetId: targetUuid, action: 'pass' });
-  } catch {
-    // ignore
+    const swipeRes = await swipeUserRpc({
+      currentUserId: currentUuid,
+      targetId: targetUuid,
+      action: 'pass',
+    });
+    swipeOk = swipeRes.ok;
+    if (!swipeRes.ok) {
+      swipeError = swipeRes.error;
+    }
+  } catch (err) {
+    swipeError = extractTurkishRpcError(err, 'Profil geçilemedi. Lütfen tekrar dene.');
+  }
+
+  if (!skipTableOk && !swipeOk) {
+    return {
+      ok: false,
+      error:
+        swipeError ??
+        extractTurkishRpcError(skipTableError, 'Profil geçilemedi. Bağlantını kontrol edip tekrar dene.'),
+    };
   }
 
   return { ok: true };
@@ -3077,7 +3149,7 @@ export async function sendMessageToSupabase(params: {
   senderId: string;
   body: string;
   replyToId?: string | null;
-}): Promise<{ ok: boolean; id?: string; deliveredAt?: string; error?: string }> {
+}): Promise<{ ok: boolean; id?: string; deliveredAt?: string; code?: string; error?: string }> {
   const senderUuid = toSupabaseUuid(params.senderId);
   if (!senderUuid) return { ok: false, error: 'Oturum bilgisi bulunamadı.' };
   try {
@@ -3125,6 +3197,7 @@ export async function sendMessageToSupabase(params: {
       console.error('[Karşılaş Supabase] sendMessageToSupabase error:', error.message);
       return {
         ok: false,
+        code: error.code ? String(error.code) : undefined,
         error: extractTurkishRpcError(error, 'Mesaj gönderilemedi. Lütfen tekrar dene.'),
       };
     }
@@ -3651,11 +3724,17 @@ export async function deleteAccountProfileAndSignOut(
     return { ok: false, error: 'Geçerli bir hesap oturumu bulunamadı.' };
   }
 
-  // Best-effort turn radar visibility off before server-side deletion
+  // Best-effort turn radar visibility off and clear browser push subscription before server-side deletion
   try {
     await setRadarVisibilityRpc({ visible: false });
   } catch {
     // non-fatal; server delete_my_account clears location rows
+  }
+
+  try {
+    await unsubscribeFromPushNotifications(supabaseUserId);
+  } catch {
+    // non-fatal; browser may not support push or subscription may already be gone
   }
 
   const apiRes = await deleteMyAccountViaApi('full');

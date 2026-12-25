@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import * as webpushModule from 'web-push';
 import { createClient } from '@supabase/supabase-js';
-import { isAllowedPushEndpoint } from '../send-push.js';
+import { isAllowedPushEndpoint } from '../../lib/pushEndpoint.js';
 
 const webpush =
   (webpushModule as unknown as { default?: typeof webpushModule }).default ?? webpushModule;
@@ -358,6 +358,7 @@ export function filterAndDeduplicateSubscriptions(params: {
 }
 
 export default async function handler(req: PushCronRequest, res: PushCronResponse) {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET' && req.method !== 'POST') {
     res.setHeader('Allow', 'GET, POST');
     return res.status(405).json({ ok: false, error: 'Method Not Allowed' });

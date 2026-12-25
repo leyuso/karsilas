@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bell, Camera, MessageCircle, Radio, X } from 'lucide-react';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import {
@@ -213,6 +213,7 @@ import {
   buildInboxMessagesMatchIdsFilter,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
+  isFrozenOrForbiddenAccountError,
   isSelfInteraction,
 } from './utils/clientSecurityGuards';
 import {
@@ -268,10 +269,11 @@ import { AuthScreen } from './components/AuthScreen';
 import { FrozenAccountScreen } from './components/FrozenAccountScreen';
 import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
 import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
-import { ProfilePhotoSetupScreen } from './components/ProfilePhotoSetupScreen';
-import { OnboardingFlow } from './components/OnboardingFlow';
-import { LegalHubModal } from './components/LegalHubModal';
 import { CURRENT_KVKK_VERSION } from './constants/legal';
+import {
+  CHAT_SAFETY_ACK_STORAGE_KEY,
+  PUSH_OPT_IN_DISMISSED_SESSION_KEY,
+} from './constants/storageKeys';
 import {
   clearPendingOAuthConsents,
   evaluatePostAuthConsentState,
@@ -281,10 +283,7 @@ import {
 } from './utils/legalConsent';
 import { RadarScreen } from './components/RadarScreen';
 import { SplashScreen } from './components/SplashScreen';
-import { CHAT_SAFETY_ACK_STORAGE_KEY, ChatScreen } from './components/ChatScreen';
-import { NotificationsScreen } from './components/NotificationsScreen';
 import { TopNotificationBanner } from './components/TopNotificationBanner';
-import { ProfileScreen } from './components/ProfileScreen';
 import { UserAvatar } from './components/UserAvatar';
 import {
   NOTIF_STORAGE_KEY,
@@ -292,8 +291,6 @@ import {
   saveNotificationPrefs,
   type NotificationPrefs,
 } from './utils/notificationPrefs';
-import { ReportSheet } from './components/ReportSheet';
-import { MatchCelebrationModal } from './components/MatchCelebrationModal';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { InAppBrowserBanner } from './components/InAppBrowserBanner';
 import { TopInstallBanner } from './components/TopInstallBanner';
@@ -304,10 +301,79 @@ import {
 } from './utils/attribution';
 
 captureFirstTouchAttribution();
-import {
-  PUSH_OPT_IN_DISMISSED_SESSION_KEY,
-  PushOptInModal,
-} from './components/PushOptInModal';
+
+const ChatScreen = lazy(() =>
+  import('./components/ChatScreen').then((m) => ({ default: m.ChatScreen }))
+);
+const ProfileScreen = lazy(() =>
+  import('./components/ProfileScreen').then((m) => ({ default: m.ProfileScreen }))
+);
+const OnboardingFlow = lazy(() =>
+  import('./components/OnboardingFlow').then((m) => ({ default: m.OnboardingFlow }))
+);
+const ProfilePhotoSetupScreen = lazy(() =>
+  import('./components/ProfilePhotoSetupScreen').then((m) => ({
+    default: m.ProfilePhotoSetupScreen,
+  }))
+);
+const NotificationsScreen = lazy(() =>
+  import('./components/NotificationsScreen').then((m) => ({ default: m.NotificationsScreen }))
+);
+const LegalHubModal = lazy(() =>
+  import('./components/LegalHubModal').then((m) => ({ default: m.LegalHubModal }))
+);
+const ReportSheet = lazy(() =>
+  import('./components/ReportSheet').then((m) => ({ default: m.ReportSheet }))
+);
+const MatchCelebrationModal = lazy(() =>
+  import('./components/MatchCelebrationModal').then((m) => ({
+    default: m.MatchCelebrationModal,
+  }))
+);
+const PushOptInModal = lazy(() =>
+  import('./components/PushOptInModal').then((m) => ({ default: m.PushOptInModal }))
+);
+
+const SCREEN_SUSPENSE_FALLBACK = (
+  <div className="flex-1 min-h-0 w-full bg-[#F5F7FA] dark:bg-[#070913]" aria-busy="true" />
+);
+
+interface PendingDeepLinkTarget {
+  tab: AppTab | null;
+  matchId: string | null;
+}
+
+function parseAppDeepLinkTarget(rawUrl: string): PendingDeepLinkTarget | null {
+  try {
+    const baseOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://karsilas.app';
+    const url = new URL(rawUrl, baseOrigin);
+    const tabParam = url.searchParams.get('tab');
+    const matchParam =
+      url.searchParams.get('chat') ||
+      url.searchParams.get('matchId') ||
+      url.searchParams.get('match');
+    if (!tabParam && !matchParam) return null;
+
+    const normalizedTab = tabParam === 'chats' ? 'chat' : tabParam;
+    const validTab: AppTab | null =
+      normalizedTab === 'radar' ||
+      normalizedTab === 'chat' ||
+      normalizedTab === 'notifications' ||
+      normalizedTab === 'profile'
+        ? normalizedTab
+        : null;
+
+    return {
+      tab: matchParam ? 'chat' : validTab,
+      matchId: matchParam ? matchParam.trim() || null : null,
+    };
+  } catch {
+    return null;
+  }
+}
 import {
   hasCompletedIntroOnboarding,
   markIntroOnboardingDone,
@@ -723,6 +789,17 @@ export default function App() {
   const lastNowStateSyncAtRef = useRef<number>(getServerNowMs());
   const firedTimerPhaseSyncKeysRef = useRef<Set<string>>(new Set());
   const isAuthenticated = Boolean(authSession?.userId);
+  const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
+  const authGateReadyRef = useRef<boolean>(authGateReady);
+  authGateReadyRef.current = authGateReady;
+  const inboxChannelSeqRef = useRef<number>(0);
+  const prevInboxMessagesFilterRef = useRef<string | null | undefined>(undefined);
+  const inboxCatchupTimerRef = useRef<number | null>(null);
+  const pendingDeepLinkRef = useRef<PendingDeepLinkTarget | null>(
+    typeof window !== 'undefined' ? parseAppDeepLinkTarget(window.location.href) : null
+  );
+  const [pendingDeepLinkVersion, setPendingDeepLinkVersion] = useState<number>(0);
 
   // Automatic Web Push opt-in modal on app entry when permission is 'default' and not dismissed this session
   useEffect(() => {
@@ -792,45 +869,9 @@ export default function App() {
     };
   }, [isAuthenticated, authSession?.userId]);
 
-  // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=notifications, ?tab=chats)
-  const applyAppDeepLink = useCallback((rawUrl: string) => {
+  const clearConsumedDeepLinkFromUrl = useCallback(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
     try {
-      const url = new URL(rawUrl, window.location.origin);
-      const tabParam = url.searchParams.get('tab');
-      const matchParam =
-        url.searchParams.get('chat') ||
-        url.searchParams.get('matchId') ||
-        url.searchParams.get('match');
-      if (!tabParam && !matchParam) return false;
-
-      const normalizedTab = tabParam === 'chats' ? 'chat' : tabParam;
-      if (
-        normalizedTab === 'radar' ||
-        normalizedTab === 'chat' ||
-        normalizedTab === 'notifications' ||
-        normalizedTab === 'profile'
-      ) {
-        setActiveTab(normalizedTab);
-        if (!matchParam) {
-          setActiveMatchId(null);
-        }
-      }
-      if (matchParam) {
-        setActiveTab('chat');
-        setActiveMatchId(matchParam);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isAuthenticated || typeof window === 'undefined') return;
-    try {
-      const handled = applyAppDeepLink(window.location.href);
-      if (!handled) return;
-
       const url = new URL(window.location.href);
       const hadChatRoute =
         url.searchParams.get('tab') === 'chat' ||
@@ -840,6 +881,14 @@ export default function App() {
             url.searchParams.get('matchId') ||
             url.searchParams.get('match')
         );
+      if (
+        !url.searchParams.has('tab') &&
+        !url.searchParams.has('chat') &&
+        !url.searchParams.has('matchId') &&
+        !url.searchParams.has('match')
+      ) {
+        return;
+      }
       url.searchParams.delete('tab');
       url.searchParams.delete('chat');
       url.searchParams.delete('matchId');
@@ -853,7 +902,63 @@ export default function App() {
     } catch {
       // ignore URL parsing errors
     }
-  }, [isAuthenticated, applyAppDeepLink]);
+  }, []);
+
+  // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=notifications, ?tab=chats).
+  // Preserves target in `pendingDeepLinkRef` until `authGateReady` confirms a live session (surviving bootstrap & re-login).
+  const applyAppDeepLink = useCallback((rawUrl: string) => {
+    const parsed = parseAppDeepLinkTarget(rawUrl);
+    if (!parsed) return false;
+
+    if (!isAuthenticatedRef.current || !authGateReadyRef.current) {
+      pendingDeepLinkRef.current = parsed;
+      setPendingDeepLinkVersion((v) => v + 1);
+      return true;
+    }
+
+    if (parsed.matchId) {
+      setActiveTab('chat');
+      setActiveMatchId(parsed.matchId);
+    } else if (parsed.tab) {
+      setActiveTab(parsed.tab);
+      setActiveMatchId(null);
+    }
+    pendingDeepLinkRef.current = null;
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      !authGateReady ||
+      accountGateState !== 'ACTIVE' ||
+      !user.onboardingCompleted ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+
+    const target = pendingDeepLinkRef.current ?? parseAppDeepLinkTarget(window.location.href);
+    if (!target) return;
+
+    if (target.matchId) {
+      setActiveTab('chat');
+      setActiveMatchId(target.matchId);
+    } else if (target.tab) {
+      setActiveTab(target.tab);
+      setActiveMatchId(null);
+    }
+
+    pendingDeepLinkRef.current = null;
+    clearConsumedDeepLinkFromUrl();
+  }, [
+    isAuthenticated,
+    authGateReady,
+    accountGateState,
+    user.onboardingCompleted,
+    pendingDeepLinkVersion,
+    clearConsumedDeepLinkFromUrl,
+  ]);
 
   const showToast = useCallback(
     (message: string, durationMs = 3800, tone: 'default' | 'warning' = 'default') => {
@@ -3154,12 +3259,21 @@ export default function App() {
   const markMatchIncomingMessagesReadRef = useRef(markMatchIncomingMessagesRead);
   markMatchIncomingMessagesReadRef.current = markMatchIncomingMessagesRead;
 
+  const activeMatchExistsInState = useMemo(
+    () => Boolean(activeMatchId && matches.some((m) => m.id === activeMatchId)),
+    [activeMatchId, matches]
+  );
+
   // 4. Server-Enforced Chat Join (`join_match_chat`) + Lossless Merge of `public.messages`
-  // Re-fetches and merges deduplicated messages whenever entering/re-entering an active chat.
+  // Gated on `authGateReady` and re-runs once `activeMatchId` appears in `matches` after bootstrap
+  // so cold-start push deep-links always load full message history cleanly.
   useEffect(() => {
-    if (!activeMatchId || !isAuthenticated || activeTab !== 'chat') return;
+    if (!activeMatchId || !isAuthenticated || !authGateReady || activeTab !== 'chat') return;
     const targetMatchId = activeMatchId;
     const activeMatch = matchesRef.current.find((m) => m.id === targetMatchId);
+    if (!activeMatch) {
+      void handleRefreshMatchesListRef.current();
+    }
     const matchCreatedAt = activeMatch?.createdAt ?? Date.now();
     const requestId = chatMessageLoadTrackerRef.current.next();
 
@@ -3232,7 +3346,7 @@ export default function App() {
       cancelled = true;
       chatMessageLoadTrackerRef.current.invalidate();
     };
-  }, [activeMatchId, activeTab, isAuthenticated]);
+  }, [activeMatchId, activeTab, isAuthenticated, authGateReady, activeMatchExistsInState]);
 
   // 4a. Dedicated, Stable Supabase Realtime Subscription for Active Chat `public.messages`
   // Isolated from radar/profile re-renders so incoming/outgoing messages are never dropped.
@@ -3612,7 +3726,7 @@ export default function App() {
   }, [isAuthenticated, authSession?.userId, accountGateState, activeTab, activeMatchId]);
 
   useEffect(() => {
-    if (!isAuthenticated || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
       return;
     }
 
@@ -3633,9 +3747,16 @@ export default function App() {
       if (!data?.type) return;
 
       if (data.type === 'KARSILAS_NAVIGATE' && typeof data.url === 'string') {
+        try {
+          event.ports?.[0]?.postMessage({ ack: true });
+        } catch {
+          // ignore MessagePort ack errors
+        }
         applyAppDeepLink(data.url);
         return;
       }
+
+      if (!isAuthenticatedRef.current) return;
 
       if (data.type === 'KARSILAS_PUSH_FOREGROUND' && data.payload) {
         const pushType = data.payload.type ?? 'message';
@@ -3677,7 +3798,7 @@ export default function App() {
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleSwMessage);
     };
-  }, [isAuthenticated, applyAppDeepLink, presentInAppNotification]);
+  }, [applyAppDeepLink, presentInAppNotification]);
 
   // 4c. Active Chat Room Typing Broadcast Channel (`chat-room:<matchId>`)
   useEffect(() => {
@@ -4337,28 +4458,50 @@ export default function App() {
   ]);
 
   // 5b. Scoped Server-Filtered Inbox Messages Realtime Subscription (`match_id=in.(...)`)
-  // Updates bottom-nav "Sohbet" & per-thread unread counts / previews for active matches without
-  // subscribing to an unfiltered table-wide `public.messages` stream.
+  // Prioritizes the 50 most recently active matches, uses a unique monotonic topic per
+  // subscription to avoid async teardown collisions, and runs a debounced catch-up refresh
+  // upon SUBSCRIBED after a mid-session filter change so a peer's first message is never missed.
   const inboxMessagesRealtimeFilter = useMemo(
     () =>
       buildInboxMessagesMatchIdsFilter(
         matches
           .filter((m) => m.status !== 'expired' && !isMatchChatEnded(m))
-          .map((m) => m.id)
+          .map((m) => {
+            const lastMsgAt =
+              m.messages.length > 0 ? m.messages[m.messages.length - 1]?.createdAt : undefined;
+            const lastActivityAt = Math.max(
+              typeof lastMsgAt === 'number' && Number.isFinite(lastMsgAt) ? lastMsgAt : 0,
+              Number.isFinite(m.createdAt) ? m.createdAt : 0
+            );
+            return { id: m.id, lastActivityAt };
+          })
       ),
     [matches]
   );
 
   useEffect(() => {
-    if (!isAuthenticated || !authGateReady || !authSession?.userId || !inboxMessagesRealtimeFilter) {
+    if (!isAuthenticated || !authGateReady || !authSession?.userId) {
+      prevInboxMessagesFilterRef.current = undefined;
+      return;
+    }
+    if (!inboxMessagesRealtimeFilter) {
+      // Mark that auth booted with 0 active matches so the first mid-session match triggers catch-up
+      prevInboxMessagesFilterRef.current = null;
       return;
     }
     const currentUid = toSupabaseUuid(authSession.userId);
     if (!currentUid) return;
 
+    const prevFilter = prevInboxMessagesFilterRef.current;
+    const filterChangedMidSession =
+      prevFilter !== undefined && prevFilter !== inboxMessagesRealtimeFilter;
+    prevInboxMessagesFilterRef.current = inboxMessagesRealtimeFilter;
+
     let cancelled = false;
+    let didRunCatchupForChannel = false;
     let inboxChannel: ReturnType<typeof supabase.channel> | null = null;
-    const inboxChannelName = `kar-inbox-messages-${realtimeReconnectKey}`;
+    const channelSeq = (inboxChannelSeqRef.current += 1);
+    const inboxChannelName = `kar-inbox-messages-${realtimeReconnectKey}-${channelSeq}`;
 
     const handleInboxRealtimeMessageEvent = (
       payload: { new?: Record<string, unknown> },
@@ -4469,12 +4612,32 @@ export default function App() {
 
       inboxChannel.subscribe((status, err) => {
         if (cancelled) return;
+        if (
+          status === 'SUBSCRIBED' &&
+          filterChangedMidSession &&
+          !didRunCatchupForChannel
+        ) {
+          didRunCatchupForChannel = true;
+          if (inboxCatchupTimerRef.current) {
+            window.clearTimeout(inboxCatchupTimerRef.current);
+          }
+          inboxCatchupTimerRef.current = window.setTimeout(() => {
+            inboxCatchupTimerRef.current = null;
+            if (!cancelled) {
+              void handleRefreshMatchesListRef.current();
+            }
+          }, 350);
+        }
         scheduleRealtimeRecovery(status, () => cancelled, inboxChannelName, err);
       });
     })();
 
     return () => {
       cancelled = true;
+      if (inboxCatchupTimerRef.current) {
+        window.clearTimeout(inboxCatchupTimerRef.current);
+        inboxCatchupTimerRef.current = null;
+      }
       if (inboxChannel) {
         void supabase.removeChannel(inboxChannel);
       }
@@ -4760,7 +4923,9 @@ export default function App() {
     setPendingPhotoSetup(false);
     setAuthSession(session);
     await hydrateLiveUserData(session);
-    setActiveTab('radar');
+    if (!pendingDeepLinkRef.current) {
+      setActiveTab('radar');
+    }
     showToast(`Hoş geldin, ${session.nickname}!`);
   };
 
@@ -5206,10 +5371,19 @@ export default function App() {
       }
       setPassedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
       if (isAuthenticated) {
-        await skipRadarProfileInSupabase({
+        const skipRes = await skipRadarProfileInSupabase({
           currentUserId: currentUid,
           targetId: profileId,
         });
+        if (!skipRes.ok) {
+          setPassedIds((prev) => removeIdFromUndoIds(prev, profileId));
+          setSkippedHistory((prev) => removeProfileFromUndoStack(prev, profileId));
+          showToast(
+            skipRes.error ?? 'Profil geçilemedi. Bağlantını kontrol edip tekrar dene.',
+            3800,
+            'warning'
+          );
+        }
       }
     } finally {
       mutationLockRef.current.release(lockKey);
@@ -5447,13 +5621,30 @@ export default function App() {
   const handleRejectMeetupRequest = async (notification: AppNotification) => {
     const lockKey = `reject-notif:${notification.id}`;
     if (!mutationLockRef.current.acquire(lockKey)) return;
+    const prevStatus = notification.status;
+    const prevIsRead = notification.isRead;
     try {
-      await respondToMeetupRequestInSupabase(notification.id, 'rejected');
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === notification.id ? { ...item, status: 'rejected', isRead: true } : item
         )
       );
+      const res = await respondToMeetupRequestInSupabase(notification.id, 'rejected');
+      if (!res.ok) {
+        setNotifications((prev) =>
+          prev.map((item) =>
+            item.id === notification.id
+              ? { ...item, status: prevStatus, isRead: prevIsRead }
+              : item
+          )
+        );
+        showToast(
+          res.error ?? 'Tanışma isteği reddedilemedi. Lütfen tekrar dene.',
+          4000,
+          'warning'
+        );
+        return;
+      }
       showToast('Tanışma isteği reddedildi.');
     } finally {
       mutationLockRef.current.release(lockKey);
@@ -5663,16 +5854,29 @@ export default function App() {
         )
       );
 
-      const sent = await sendMessageToSupabase({
-        matchId,
-        senderId: senderUid,
-        body: safeText,
-        replyToId: replyToId ?? null,
-      });
+      let sent: Awaited<ReturnType<typeof sendMessageToSupabase>>;
+      try {
+        sent = await withTimeout(
+          sendMessageToSupabase({
+            matchId,
+            senderId: senderUid,
+            body: safeText,
+            replyToId: replyToId ?? null,
+          }),
+          10_000,
+          'send_message'
+        );
+      } catch {
+        sent = {
+          ok: false,
+          error: 'Mesaj zaman aşımına uğradı. Bağlantını kontrol edip tekrar dene.',
+        };
+      }
 
       if (!sent.ok) {
         const endedErr = isEndedMatchErrorText(sent.error);
         const blockedErr = isBlockedMessageErrorText(sent.error);
+        const frozenOrForbiddenErr = isFrozenOrForbiddenAccountError(sent);
         setMatches((prev) =>
           prev.map((match) =>
             match.id === matchId
@@ -5684,6 +5888,18 @@ export default function App() {
               : match
           )
         );
+        if (frozenOrForbiddenErr) {
+          void withTimeout(checkMyAccountStatusRpc(), 6_000, 'freeze_recheck')
+            .then((status) => {
+              if (status?.account_state === 'FROZEN' || status?.is_frozen === true) {
+                setAccountGateState('FROZEN');
+                isVisibleRef.current = false;
+                setIsVisible(false);
+                savePersistedVisibility(false);
+              }
+            })
+            .catch(() => {});
+        }
         if (blockedErr || !endedErr) {
           void syncMatchBlockStatesRef.current();
         }
@@ -6466,9 +6682,16 @@ export default function App() {
       id: resolvedSupabaseUserId || userRef.current.id,
     };
 
+    const previousPhotoUrls = [
+      ...userRef.current.photos.map((photo) => photo.src),
+      authSession?.avatarUrl ?? null,
+      ...(authSession?.photoUrls ?? []),
+    ];
+
     if (isAuthenticated) {
       const res = await updateUserProfileInSupabase(nextUser, 'area', {
         allowInitialBirthDate: isSettingInitialBirthDate,
+        previousPhotoUrls,
       });
       if (!res.ok) {
         const errMsg = res.error ?? 'Bilinmeyen veritabanı hatası.';
@@ -6641,6 +6864,7 @@ export default function App() {
     lastSyncedCityDistrictRef.current = '';
     setTopBanner(null);
     savePersistedVisibility(false);
+    pendingDeepLinkRef.current = null;
     setActiveMatchId(null);
     setCelebrationMatch(null);
     setReportTarget(null);
@@ -6847,21 +7071,25 @@ export default function App() {
             onSignOut={() => void handleLogout()}
           />
         ) : pendingPhotoSetup ? (
-          <ProfilePhotoSetupScreen
-            session={authSession}
-            onComplete={(updatedSession, count) =>
-              void handleCompletePhotoSetup(updatedSession, count)
-            }
-          />
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <ProfilePhotoSetupScreen
+              session={authSession}
+              onComplete={(updatedSession, count) =>
+                void handleCompletePhotoSetup(updatedSession, count)
+              }
+            />
+          </Suspense>
         ) : accountGateState === 'NOT_REGISTERED' ||
           accountGateState === 'ONBOARDING_REQUIRED' ||
           !user.onboardingCompleted ? (
-          <OnboardingFlow
-            initialUser={user}
-            useSupabaseStorage={true}
-            needsConsentConfirmation={needsOnboardingConsent}
-            onComplete={(completedUser) => void handleCompleteOnboarding(completedUser)}
-          />
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <OnboardingFlow
+              initialUser={user}
+              useSupabaseStorage={true}
+              needsConsentConfirmation={needsOnboardingConsent}
+              onComplete={(completedUser) => void handleCompleteOnboarding(completedUser)}
+            />
+          </Suspense>
         ) : (
           <>
             <div
@@ -6918,133 +7146,139 @@ export default function App() {
               )}
 
               {activeTab === 'chat' && (
-                <ChatScreen
-                  matches={matches}
-                  profiles={profiles}
-                  activeMatchId={activeMatchId}
-                  expiredPurgedMatchName={expiredPurgedMatchName}
-                  currentUserId={user.id}
-                  currentUserAvatarSrc={
-                    user.photos[0]?.src ?? findPresetAvatar(user.selectedAvatarId)?.src ?? null
-                  }
-                  currentUserAvatarId={user.selectedAvatarId}
-                  currentUserGender={user.gender}
-                  currentUserDisplayName={user.firstName}
-                  now={now}
-                  onlineUserIds={onlineUserIds}
-                  isPartnerTyping={Boolean(activeMatchId && partnerTypingByMatch[activeMatchId])}
-                  onUserTyping={handleUserTyping}
-                  onStopTyping={handleStopTyping}
-                  onSelectMatch={(matchId) => {
-                    setExpiredPurgedMatchName(null);
-                    if (!matchId) {
-                      if (typeof window !== 'undefined') {
-                        try {
-                          const currentState =
-                            window.history.state && typeof window.history.state === 'object'
-                              ? { ...(window.history.state as Record<string, unknown>) }
-                              : {};
-                          delete currentState.karsilasHistoryId;
-                          delete currentState.karsilasScreen;
-                          const nextListUrl = buildChatListRouteUrl(window.location.href);
-                          window.history.replaceState(currentState, '', nextListUrl);
-                        } catch {
-                          // ignore restricted history API errors
-                        }
-                      }
-                      setActiveMatchId(null);
-                      setMatches((prev) => markExpiredMatchesInPlace(prev, getServerNowMs()).matches);
-                      return;
+                <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+                  <ChatScreen
+                    matches={matches}
+                    profiles={profiles}
+                    activeMatchId={activeMatchId}
+                    expiredPurgedMatchName={expiredPurgedMatchName}
+                    currentUserId={user.id}
+                    currentUserAvatarSrc={
+                      user.photos[0]?.src ?? findPresetAvatar(user.selectedAvatarId)?.src ?? null
                     }
-                    setActiveMatchId(matchId);
-                    markMatchIdAutoOpened(matchId);
-                    setMatches((prev) =>
-                      prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
-                    );
-                    void syncMatchBlockStatesRef.current();
-                  }}
-                  onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
-                  onSendMessage={(matchId, text, replyToId) =>
-                    handleSendMessage(matchId, text, replyToId)
-                  }
-                  onEditMessage={(matchId, messageId, newBody) =>
-                    handleEditChatMessage(matchId, messageId, newBody)
-                  }
-                  onDeleteMessage={(matchId, messageId) =>
-                    handleDeleteChatMessage(matchId, messageId)
-                  }
-                  onTogglePinMessage={(matchId, messageId) =>
-                    handleTogglePinChatMessage(matchId, messageId)
-                  }
-                  onSelectChatTheme={(matchId, theme) => handleSelectChatTheme(matchId, theme)}
-                  onRequestExtension={(matchId) => handleRequestChatExtension(matchId)}
-                  onEndChat={(match) => handleEndChat(match)}
-                  onClearChat={(match) => handleClearChatForUser(match)}
-                  onDeleteChat={(match) => handleDeleteChatForUser(match)}
-                  onReportUser={handleReportChatUser}
-                  onBlockUser={handleBlockChatUser}
-                  onUnblockUser={(profileId) => handleUnblockUser(profileId)}
-                  onNotify={showToast}
-                  onGoToRadar={() => handleRequestTabSwitch('radar')}
-                  onRefreshMatches={handleRefreshMatchesList}
-                  chatEnabled={appConfig.chat_enabled}
-                  chatMaintenanceMessage={appConfig.maintenance_message}
-                />
+                    currentUserAvatarId={user.selectedAvatarId}
+                    currentUserGender={user.gender}
+                    currentUserDisplayName={user.firstName}
+                    now={now}
+                    onlineUserIds={onlineUserIds}
+                    isPartnerTyping={Boolean(activeMatchId && partnerTypingByMatch[activeMatchId])}
+                    onUserTyping={handleUserTyping}
+                    onStopTyping={handleStopTyping}
+                    onSelectMatch={(matchId) => {
+                      setExpiredPurgedMatchName(null);
+                      if (!matchId) {
+                        if (typeof window !== 'undefined') {
+                          try {
+                            const currentState =
+                              window.history.state && typeof window.history.state === 'object'
+                                ? { ...(window.history.state as Record<string, unknown>) }
+                                : {};
+                            delete currentState.karsilasHistoryId;
+                            delete currentState.karsilasScreen;
+                            const nextListUrl = buildChatListRouteUrl(window.location.href);
+                            window.history.replaceState(currentState, '', nextListUrl);
+                          } catch {
+                            // ignore restricted history API errors
+                          }
+                        }
+                        setActiveMatchId(null);
+                        setMatches((prev) => markExpiredMatchesInPlace(prev, getServerNowMs()).matches);
+                        return;
+                      }
+                      setActiveMatchId(matchId);
+                      markMatchIdAutoOpened(matchId);
+                      setMatches((prev) =>
+                        prev.map((m) => (m.id === matchId ? { ...m, unreadCount: 0 } : m))
+                      );
+                      void syncMatchBlockStatesRef.current();
+                    }}
+                    onDismissExpiredNotice={() => setExpiredPurgedMatchName(null)}
+                    onSendMessage={(matchId, text, replyToId) =>
+                      handleSendMessage(matchId, text, replyToId)
+                    }
+                    onEditMessage={(matchId, messageId, newBody) =>
+                      handleEditChatMessage(matchId, messageId, newBody)
+                    }
+                    onDeleteMessage={(matchId, messageId) =>
+                      handleDeleteChatMessage(matchId, messageId)
+                    }
+                    onTogglePinMessage={(matchId, messageId) =>
+                      handleTogglePinChatMessage(matchId, messageId)
+                    }
+                    onSelectChatTheme={(matchId, theme) => handleSelectChatTheme(matchId, theme)}
+                    onRequestExtension={(matchId) => handleRequestChatExtension(matchId)}
+                    onEndChat={(match) => handleEndChat(match)}
+                    onClearChat={(match) => handleClearChatForUser(match)}
+                    onDeleteChat={(match) => handleDeleteChatForUser(match)}
+                    onReportUser={handleReportChatUser}
+                    onBlockUser={handleBlockChatUser}
+                    onUnblockUser={(profileId) => handleUnblockUser(profileId)}
+                    onNotify={showToast}
+                    onGoToRadar={() => handleRequestTabSwitch('radar')}
+                    onRefreshMatches={handleRefreshMatchesList}
+                    chatEnabled={appConfig.chat_enabled}
+                    chatMaintenanceMessage={appConfig.maintenance_message}
+                  />
+                </Suspense>
               )}
 
               {activeTab === 'notifications' && (
-                <NotificationsScreen
-                  notifications={notifications}
-                  now={now}
-                  loading={notificationsLoading}
-                  onAcceptRequest={handleAcceptMeetupRequest}
-                  onRejectRequest={handleRejectMeetupRequest}
-                  onMuteRequester={handleMuteMeetupRequester}
-                  onOpenNotification={handleOpenNotification}
-                  onDeleteNotification={handleDeleteNotification}
-                  onMarkAllRead={handleMarkAllNotificationsRead}
-                  onClearAllNotifications={handleClearAllNotifications}
-                  onGoToRadar={() => handleRequestTabSwitch('radar')}
-                  onSwipeBack={() => handleRequestTabSwitch('radar')}
-                  onRefreshNotifications={handleRefreshNotificationsList}
-                />
+                <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+                  <NotificationsScreen
+                    notifications={notifications}
+                    now={now}
+                    loading={notificationsLoading}
+                    onAcceptRequest={handleAcceptMeetupRequest}
+                    onRejectRequest={handleRejectMeetupRequest}
+                    onMuteRequester={handleMuteMeetupRequester}
+                    onOpenNotification={handleOpenNotification}
+                    onDeleteNotification={handleDeleteNotification}
+                    onMarkAllRead={handleMarkAllNotificationsRead}
+                    onClearAllNotifications={handleClearAllNotifications}
+                    onGoToRadar={() => handleRequestTabSwitch('radar')}
+                    onSwipeBack={() => handleRequestTabSwitch('radar')}
+                    onRefreshNotifications={handleRefreshNotificationsList}
+                  />
+                </Suspense>
               )}
 
               {activeTab === 'profile' && (
-                <ProfileScreen
-                  user={user}
-                  accountEmail={authSession.email}
-                  retapSignal={profileRetapSeq}
-                  autoOpenPhotoUpload={autoOpenPhotoUpload}
-                  onAutoOpenPhotoUploadHandled={() => setAutoOpenPhotoUpload(false)}
-                  hasPassword={hasPassword}
-                  onPasswordUpdated={refreshAccountStatus}
-                  blockedUsers={blockedUsersSummary}
-                  mutedMeetupRequesters={mutedMeetupRequestersSummary}
-                  notificationPrefs={notificationPrefs}
-                  themePreference={themePreference}
-                  intentFilter={intentFilter}
-                  onSelectIntentFilter={handleSelectIntentFilter}
-                  pushSyncVersion={pushSyncVersion}
-                  onChangeTheme={handleChangeTheme}
-                  onUpdateProfile={handleUpdateProfile}
-                  onHydrateProfile={handleHydrateProfile}
-                  onEditDirtyChange={(dirty) => {
-                    profileEditDirtyRef.current = dirty;
-                  }}
-                  onUnmuteMeetupRequester={(id) => handleUnmuteMeetupRequester(id)}
-                  onUnblockUser={(id) => {
-                    void handleUnblockUser(id);
-                  }}
-                  onUpdateNotificationPrefs={(next) => {
-                    setNotificationPrefs(next);
-                    saveNotificationPrefs(next);
-                  }}
-                  onDeactivateAccount={(mode) => void handleDeactivateAccount(mode)}
-                  onNotify={showToast}
-                  onBackToRadar={() => handleRequestTabSwitch('radar')}
-                  onLogout={() => void handleLogout()}
-                />
+                <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+                  <ProfileScreen
+                    user={user}
+                    accountEmail={authSession.email}
+                    retapSignal={profileRetapSeq}
+                    autoOpenPhotoUpload={autoOpenPhotoUpload}
+                    onAutoOpenPhotoUploadHandled={() => setAutoOpenPhotoUpload(false)}
+                    hasPassword={hasPassword}
+                    onPasswordUpdated={refreshAccountStatus}
+                    blockedUsers={blockedUsersSummary}
+                    mutedMeetupRequesters={mutedMeetupRequestersSummary}
+                    notificationPrefs={notificationPrefs}
+                    themePreference={themePreference}
+                    intentFilter={intentFilter}
+                    onSelectIntentFilter={handleSelectIntentFilter}
+                    pushSyncVersion={pushSyncVersion}
+                    onChangeTheme={handleChangeTheme}
+                    onUpdateProfile={handleUpdateProfile}
+                    onHydrateProfile={handleHydrateProfile}
+                    onEditDirtyChange={(dirty) => {
+                      profileEditDirtyRef.current = dirty;
+                    }}
+                    onUnmuteMeetupRequester={(id) => handleUnmuteMeetupRequester(id)}
+                    onUnblockUser={(id) => {
+                      void handleUnblockUser(id);
+                    }}
+                    onUpdateNotificationPrefs={(next) => {
+                      setNotificationPrefs(next);
+                      saveNotificationPrefs(next);
+                    }}
+                    onDeactivateAccount={(mode) => void handleDeactivateAccount(mode)}
+                    onNotify={showToast}
+                    onBackToRadar={() => handleRequestTabSwitch('radar')}
+                    onLogout={() => void handleLogout()}
+                  />
+                </Suspense>
               )}
             </div>
 
@@ -7184,41 +7418,47 @@ export default function App() {
             )}
 
             {celebrationMatch && (
-              <MatchCelebrationModal
-                match={celebrationMatch}
-                onStartChat={(matchId) => {
-                  setCelebrationMatch(null);
-                  setActiveTab('chat');
-                  setActiveMatchId(matchId);
-                }}
-                onContinueRadar={() => setCelebrationMatch(null)}
-              />
+              <Suspense fallback={null}>
+                <MatchCelebrationModal
+                  match={celebrationMatch}
+                  onStartChat={(matchId) => {
+                    setCelebrationMatch(null);
+                    setActiveTab('chat');
+                    setActiveMatchId(matchId);
+                  }}
+                  onContinueRadar={() => setCelebrationMatch(null)}
+                />
+              </Suspense>
             )}
 
             {reportTarget && (
-              <ReportSheet
-                targetName={reportTarget.name}
-                onSubmit={(category, alsoBlock, details) =>
-                  handleSubmitReport(category, alsoBlock, details)
-                }
-                onClose={() => setReportTarget(null)}
-              />
+              <Suspense fallback={null}>
+                <ReportSheet
+                  targetName={reportTarget.name}
+                  onSubmit={(category, alsoBlock, details) =>
+                    handleSubmitReport(category, alsoBlock, details)
+                  }
+                  onClose={() => setReportTarget(null)}
+                />
+              </Suspense>
             )}
 
             {showPushOptInModal && authSession?.userId && (
-              <PushOptInModal
-                userId={authSession.userId}
-                onResult={(res) => {
-                  setShowPushOptInModal(false);
-                  setPushSyncVersion((v) => v + 1);
-                  if (res.ok) {
-                    showToast('Anlık bildirimler açıldı.');
-                  } else if (res.error) {
-                    showToast(res.error);
-                  }
-                }}
-                onDismiss={() => setShowPushOptInModal(false)}
-              />
+              <Suspense fallback={null}>
+                <PushOptInModal
+                  userId={authSession.userId}
+                  onResult={(res) => {
+                    setShowPushOptInModal(false);
+                    setPushSyncVersion((v) => v + 1);
+                    if (res.ok) {
+                      showToast('Anlık bildirimler açıldı.');
+                    } else if (res.error) {
+                      showToast(res.error);
+                    }
+                  }}
+                  onDismiss={() => setShowPushOptInModal(false)}
+                />
+              </Suspense>
             )}
 
             {photoRequiredPromptOpen && (
@@ -7276,25 +7516,29 @@ export default function App() {
           </>
         )}
 
-        <LegalHubModal
-          open={publicLegalTab !== null}
-          initialTab={publicLegalTab ?? 'kvkk'}
-          requireScrollConfirm={false}
-          onClose={() => {
-            setPublicLegalTab(null);
-            if (typeof window !== 'undefined' && parseLegalHashRoute(window.location.hash)) {
-              try {
-                window.history.replaceState(
-                  window.history.state,
-                  '',
-                  `${window.location.pathname}${window.location.search}`
-                );
-              } catch {
-                // ignore history replace errors
-              }
-            }
-          }}
-        />
+        {publicLegalTab !== null && (
+          <Suspense fallback={null}>
+            <LegalHubModal
+              open={true}
+              initialTab={publicLegalTab}
+              requireScrollConfirm={false}
+              onClose={() => {
+                setPublicLegalTab(null);
+                if (typeof window !== 'undefined' && parseLegalHashRoute(window.location.hash)) {
+                  try {
+                    window.history.replaceState(
+                      window.history.state,
+                      '',
+                      `${window.location.pathname}${window.location.search}`
+                    );
+                  } catch {
+                    // ignore history replace errors
+                  }
+                }
+              }}
+            />
+          </Suspense>
+        )}
         <CookieConsentBanner onOpenPrivacyPolicy={() => setPublicLegalTab('privacy')} />
       </div>
     </div>

@@ -5,8 +5,9 @@ import {
   type PushActionResult,
 } from '../utils/pushNotifications';
 import { trackEvent } from '../utils/attribution';
+import { PUSH_OPT_IN_DISMISSED_SESSION_KEY } from '../constants/storageKeys';
 
-export const PUSH_OPT_IN_DISMISSED_SESSION_KEY = 'karsilas_push_prompt_dismissed_session_v1';
+export { PUSH_OPT_IN_DISMISSED_SESSION_KEY };
 
 interface PushOptInModalProps {
   userId: string;

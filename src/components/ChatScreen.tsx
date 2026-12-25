@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { CHAT_SAFETY_ACK_STORAGE_KEY } from '../constants/storageKeys';
 import {
   AlertTriangle,
   Ban,
@@ -298,7 +299,7 @@ const MessageReceiptTicks = memo(function MessageReceiptTicks({
   );
 });
 
-export const CHAT_SAFETY_ACK_STORAGE_KEY = 'karsilas_chat_safety_ack_v1';
+export { CHAT_SAFETY_ACK_STORAGE_KEY };
 
 function hasAcknowledgedChatSafety(): boolean {
   try {
@@ -1345,6 +1346,7 @@ export function ChatScreen({
     [activeMatch, currentUserId, now]
   );
   const isChatBlocked = isMatchChatBlocked(activeMatch);
+  const isBlockedByOther = Boolean(activeMatch?.blockedByOther);
   const isChatEnded = isMatchChatEnded(activeMatch);
   const isChatExpired = Boolean(
     activeMatch?.status === 'expired' || timerState?.phase === 'expired'
@@ -1738,6 +1740,24 @@ export function ChatScreen({
     setModerationError(null);
     setActionMessage(null);
   }, [isChatExpired]);
+
+  // Clear transient overlays, menus, and mini-games immediately if blocked mid-chat
+  useEffect(() => {
+    if (!isBlockedByOther) return;
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setEditDraft('');
+    setEditError(null);
+    setActionMessage(null);
+    setPendingLinkWarning(null);
+    setModerationError(null);
+    setDeletingMessage(null);
+    setMenuOpen(false);
+    setThemeMenuOpen(false);
+    setEndChatModalOpen(false);
+    setBlockModalOpen(false);
+    miniGames.closeSheet();
+  }, [isBlockedByOther, miniGames.closeSheet]);
 
   // 45-second DB window active-chat push silence sync: refresh every 25s while visible,
   // and immediately clear via `keepalive: true` on visibilitychange(hidden), pagehide, and unmount.

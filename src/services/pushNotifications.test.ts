@@ -17,11 +17,7 @@ import {
   resolvePushNotificationTag,
   resolvePushNotificationTitle,
 } from '../utils/pushPayload';
-import sendNotificationsHandler from '../../api/send-notifications.js';
-import sendPushHandler, {
-  WEB_PUSH_DELIVERY_OPTIONS,
-  buildServerPushPayload,
-} from '../../api/send-push.js';
+import { isAllowedPushEndpoint } from '../../lib/pushEndpoint';
 import pushSendApiHandler, {
   PUSH_DELIVERY_OPTIONS,
   buildNormalizedPushPayload,
@@ -228,43 +224,21 @@ test('getPushStatusMeta returns accurate Turkish labels and hints for all states
   assert.ok(unsupported.hint && unsupported.hint.length > 10);
 });
 
-test('send-notifications API rejects unauthorized requests and unsupported HTTP methods', async () => {
-  const prevSecret = process.env.CRON_SECRET;
+test('isAllowedPushEndpoint allows trusted HTTPS Web Push services and rejects unsafe or oversized URLs', () => {
+  assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com/fcm/send/abc123'), true);
+  assert.equal(isAllowedPushEndpoint('https://web.push.apple.com/QAbc123'), true);
+  assert.equal(isAllowedPushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/xyz'), true);
+  assert.equal(isAllowedPushEndpoint('https://wns2-bl2p.notify.windows.com/?token=abc'), true);
+  assert.equal(isAllowedPushEndpoint('https://push.samsungosp.com/token'), true);
+  assert.equal(isAllowedPushEndpoint('https://push.opera.com/sub'), true);
 
-  try {
-    // 405 on unsupported method
-    const resMethod = createMockRes();
-    await sendNotificationsHandler({ method: 'DELETE', headers: {}, query: {} }, resMethod);
-    assert.equal(resMethod.statusCode, 405);
-
-    // 401 when CRON_SECRET is unset
-    delete process.env.CRON_SECRET;
-    const resNoSecret = createMockRes();
-    await sendNotificationsHandler(
-      { method: 'GET', headers: { authorization: 'Bearer anything' }, query: {} },
-      resNoSecret
-    );
-    assert.equal(resNoSecret.statusCode, 401);
-
-    // 401 when header is missing or mismatched
-    process.env.CRON_SECRET = 'test-cron-secret-value';
-    const resMissingHeader = createMockRes();
-    await sendNotificationsHandler({ method: 'GET', headers: {}, query: {} }, resMissingHeader);
-    assert.equal(resMissingHeader.statusCode, 401);
-
-    const resWrongHeader = createMockRes();
-    await sendNotificationsHandler(
-      { method: 'GET', headers: { authorization: 'Bearer wrong-secret' }, query: {} },
-      resWrongHeader
-    );
-    assert.equal(resWrongHeader.statusCode, 401);
-  } finally {
-    if (prevSecret === undefined) {
-      delete process.env.CRON_SECRET;
-    } else {
-      process.env.CRON_SECRET = prevSecret;
-    }
-  }
+  // Reject non-HTTPS, untrusted hosts, metadata IPs, embedded credentials, and overly long URLs
+  assert.equal(isAllowedPushEndpoint('http://fcm.googleapis.com/fcm/send/abc123'), false);
+  assert.equal(isAllowedPushEndpoint('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isAllowedPushEndpoint('https://evil.example/push'), false);
+  assert.equal(isAllowedPushEndpoint('https://user:pass@fcm.googleapis.com/fcm/send/abc'), false);
+  assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com/' + 'a'.repeat(1030)), false);
+  assert.equal(isAllowedPushEndpoint('not-a-url'), false);
 });
 
 test('resolvePushNotificationTitle & resolvePushNotificationBody preserve exact server title/body with safe Karşılaş fallbacks', () => {
@@ -317,10 +291,13 @@ test('resolvePushNotificationTitle & resolvePushNotificationBody preserve exact 
   );
 });
 
-test('public/sw.js bumps CACHE_NAME to v10, uses self.location.origin, and contains zero hardcoded old domain or generic message overrides', () => {
+test('public/sw.js bumps CACHE_NAME to v11, guards against HTML cache poisoning, caps cache size, and uses self.location.origin', () => {
   const swPath = path.resolve(process.cwd(), 'public/sw.js');
   const swSource = fs.readFileSync(swPath, 'utf8');
-  assert.ok(swSource.includes("CACHE_NAME = 'karsilas-pwa-v10'"));
+  assert.ok(swSource.includes("CACHE_NAME = 'karsilas-pwa-v11'"));
+  assert.ok(swSource.includes('MAX_RUNTIME_CACHE_ENTRIES = 80'));
+  assert.ok(swSource.includes("startsWith('text/html')"));
+  assert.ok(swSource.includes('pruneCacheEntries'));
   assert.ok(swSource.includes('self.skipWaiting()'));
   assert.ok(swSource.includes('self.clients.claim()'));
   assert.ok(swSource.includes('new URL(targetUrl || \'/\', self.location.origin).href'));
@@ -351,113 +328,6 @@ test('resolvePushNotificationTag generates distinct unique tags for every sequen
   assert.equal(new Set([firstTag, secondTag, thirdTag]).size, 3);
 });
 
-test('send-push API enforces POST, Bearer auth, and UUID/type input validation', async () => {
-  const resMethod = createMockRes();
-  await sendPushHandler({ method: 'GET', headers: {}, body: {} }, resMethod);
-  assert.equal(resMethod.statusCode, 405);
-
-  const resNoAuth = createMockRes();
-  await sendPushHandler(
-    {
-      method: 'POST',
-      headers: {},
-      body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'message' },
-    },
-    resNoAuth
-  );
-  assert.equal(resNoAuth.statusCode, 401);
-
-  const resInvalidUuid = createMockRes();
-  await sendPushHandler(
-    {
-      method: 'POST',
-      headers: { authorization: 'Bearer test-token' },
-      body: { recipientId: 'not-a-uuid', type: 'message' },
-    },
-    resInvalidUuid
-  );
-  assert.equal(resInvalidUuid.statusCode, 400);
-
-  const resInvalidType = createMockRes();
-  await sendPushHandler(
-    {
-      method: 'POST',
-      headers: { authorization: 'Bearer test-token' },
-      body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'unknown' },
-    },
-    resInvalidType
-  );
-  assert.equal(resInvalidType.statusCode, 400);
-});
-
-test('WEB_PUSH_DELIVERY_OPTIONS specifies high urgency and 24-hour TTL wake-up headers', () => {
-  assert.deepEqual(WEB_PUSH_DELIVERY_OPTIONS, {
-    TTL: 86400,
-    urgency: 'high',
-    headers: {
-      Urgency: 'high',
-      TTL: '86400',
-    },
-  });
-});
-
-test('buildServerPushPayload creates exact Turkish titles, bodies, and unique per-message tags', () => {
-  const reqPayload = buildServerPushPayload({
-    type: 'request',
-    senderName: 'Selin',
-    nowMs: 1700000000000,
-    nonce: 'a1b2c3',
-  });
-  assert.equal(reqPayload.title, 'Yeni Tanışma İsteği');
-  assert.equal(reqPayload.body, 'Selin seninle tanışmak istedi.');
-  assert.equal(reqPayload.url, '/?tab=notifications');
-
-  const matchPayload = buildServerPushPayload({
-    type: 'match',
-    senderName: 'Mert',
-    matchId: 'match-99',
-    nowMs: 1700000000000,
-    nonce: 'd4e5f6',
-  });
-  assert.equal(matchPayload.title, 'Yeni Eşleşme');
-  assert.equal(matchPayload.body, 'Mert ile eşleştin! 10 dakikalık sohbet başladı.');
-  assert.equal(matchPayload.url, '/?tab=chat&match=match-99');
-
-  const msg1 = buildServerPushPayload({
-    type: 'message',
-    senderName: 'Selin',
-    messagePreview: 'Selam, neredesin?',
-    messageId: 'm1',
-    matchId: 'match-99',
-    nowMs: 1700000001000,
-    nonce: '111111',
-  });
-  const msg2 = buildServerPushPayload({
-    type: 'message',
-    senderName: 'Selin',
-    messagePreview: 'İkinci mesaj da geliyor!',
-    messageId: 'm2',
-    matchId: 'match-99',
-    nowMs: 1700000002000,
-    nonce: '222222',
-  });
-  const msgFallback = buildServerPushPayload({
-    type: 'message',
-    senderName: 'Selin',
-    messagePreview: '   ',
-    messageId: 'm3',
-    nowMs: 1700000003000,
-    nonce: '333333',
-  });
-
-  assert.equal(msg1.title, 'Selin');
-  assert.equal(msg1.body, 'Selam, neredesin?');
-  assert.equal(msg2.title, 'Selin');
-  assert.equal(msg2.body, 'İkinci mesaj da geliyor!');
-  assert.equal(msgFallback.title, 'Selin');
-  assert.equal(msgFallback.body, 'Yeni bir bildirimin var.');
-  assert.equal(new Set([msg1.tag, msg2.tag, msgFallback.tag]).size, 3);
-});
 
 test('/api/push/send reports exact missing env var names and defaults VAPID_SUBJECT', () => {
   assert.deepEqual(resolvePushEnvConfig({}), {
@@ -521,6 +391,7 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
     const resMethod = createMockRes();
     await pushSendApiHandler({ method: 'GET', headers: {}, body: {} }, resMethod);
     assert.equal(resMethod.statusCode, 405);
+    assert.equal(resMethod.headers['Cache-Control'], 'no-store');
 
     delete process.env.VAPID_PUBLIC_KEY;
     delete process.env.VITE_VAPID_PUBLIC_KEY;
@@ -808,10 +679,12 @@ test('/api/push/cron auth, Istanbul quiet hours, time slots, anti-spam filtering
     const res405 = createMockRes();
     await pushCronHandler({ method: 'DELETE' }, res405);
     assert.equal(res405.statusCode, 405);
+    assert.equal(res405.headers['Cache-Control'], 'no-store');
 
     const res401 = createMockRes();
     await pushCronHandler({ method: 'GET', headers: {} }, res401);
     assert.equal(res401.statusCode, 401);
+    assert.equal(res401.headers['Cache-Control'], 'no-store');
   } finally {
     if (prevSecret === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = prevSecret;

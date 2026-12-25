@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import * as webpushModule from 'web-push';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { isAllowedPushEndpoint } from '../send-push.js';
+import { isAllowedPushEndpoint } from '../../lib/pushEndpoint.js';
 
 const webpush =
   (webpushModule as unknown as { default?: typeof webpushModule }).default ?? webpushModule;
@@ -334,6 +334,7 @@ const INTERACTION_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
   return async function handler(req: PushApiRequest, res: PushApiResponse) {
+    res.setHeader('Cache-Control', 'no-store');
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST');
       return res.status(405).json({ ok: false, error: 'Method Not Allowed' });

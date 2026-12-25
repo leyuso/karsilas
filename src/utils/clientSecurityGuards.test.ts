@@ -9,6 +9,8 @@ import {
   buildInboxMessagesMatchIdsFilter,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
+  extractRemovedOwnedStoragePaths,
+  isFrozenOrForbiddenAccountError,
   isRateLimitError,
   isSelfInteraction,
   sanitizeExternalHttpUrl,
@@ -181,6 +183,74 @@ describe('buildInboxMessagesMatchIdsFilter', () => {
     assert.ok(filter?.startsWith('match_id=in.('));
     const listedIds = filter!.slice('match_id=in.('.length, -1).split(',');
     assert.equal(listedIds.length, MAX_REALTIME_INBOX_MATCH_FILTER_IDS);
+  });
+
+  it('prioritizes the 50 most recently active matches and keeps filter string stable within top 50', () => {
+    const candidates = Array.from({ length: 60 }, (_, idx) => {
+      const hex = idx.toString(16).padStart(12, '0');
+      // Make lexicographically HIGHER UUIDs (idx 10..59) have MORE recent timestamps
+      return {
+        id: `11111111-1111-4111-8111-${hex}`,
+        lastActivityAt: 1_700_000_000_000 + idx * 1000,
+      };
+    });
+
+    const filter1 = buildInboxMessagesMatchIdsFilter(candidates, 50);
+    assert.ok(filter1);
+    const listed1 = filter1!.slice('match_id=in.('.length, -1).split(',');
+    assert.equal(listed1.length, 50);
+    // Oldest 10 (idx 0..9) must be excluded; newest 50 (idx 10..59) must be included
+    assert.equal(listed1.includes('11111111-1111-4111-8111-000000000000'), false);
+    assert.equal(listed1.includes('11111111-1111-4111-8111-000000000009'), false);
+    assert.equal(listed1.includes('11111111-1111-4111-8111-00000000000a'), true);
+    assert.equal(listed1.includes('11111111-1111-4111-8111-00000000003b'), true);
+
+    // Updating a timestamp inside the same top-50 set must produce the EXACT same serialized string
+    const updated = candidates.map((c, idx) =>
+      idx === 12 ? { ...c, lastActivityAt: 1_800_000_000_000 } : c
+    );
+    assert.equal(buildInboxMessagesMatchIdsFilter(updated, 50), filter1);
+  });
+});
+
+describe('isFrozenOrForbiddenAccountError', () => {
+  it('detects 42501 RLS violations and Turkish/English frozen account messages', () => {
+    assert.equal(isFrozenOrForbiddenAccountError({ code: '42501', message: 'denied' }), true);
+    assert.equal(isFrozenOrForbiddenAccountError({ error: 'Hesabın donduruldu.' }), true);
+    assert.equal(isFrozenOrForbiddenAccountError({ message: 'new row violates row-level security policy' }), true);
+    assert.equal(isFrozenOrForbiddenAccountError('account_frozen'), true);
+    assert.equal(isFrozenOrForbiddenAccountError({ error: 'Bağlantı zaman aşımı' }), false);
+    assert.equal(isFrozenOrForbiddenAccountError(null), false);
+  });
+});
+
+describe('extractRemovedOwnedStoragePaths', () => {
+  const uid = '11111111-1111-4111-8111-111111111111';
+  const otherUid = '22222222-2222-4222-8222-222222222222';
+
+  it('returns only removed paths strictly owned by userId in avatars and profile-photos', () => {
+    const removed = extractRemovedOwnedStoragePaths({
+      userId: uid,
+      previousUrls: [
+        `https://demo.supabase.co/storage/v1/object/public/profile-photos/${uid}/old-1.jpg?t=123`,
+        `https://demo.supabase.co/storage/v1/object/public/profile-photos/${uid}/kept.jpg`,
+        `https://demo.supabase.co/storage/v1/object/public/avatars/${uid}/old-avatar.webp`,
+        // Must NEVER delete another user's photo, wrong bucket, preset, or traversal path
+        `https://demo.supabase.co/storage/v1/object/public/profile-photos/${otherUid}/victim.jpg`,
+        `https://demo.supabase.co/storage/v1/object/public/chat-photos/${uid}/chat-1.jpg`,
+        `https://demo.supabase.co/storage/v1/object/public/profile-photos/${uid}/../${otherUid}/escape.jpg`,
+        'preset:aurora',
+      ],
+      nextUrls: [
+        `https://demo.supabase.co/storage/v1/object/public/profile-photos/${uid}/kept.jpg?v=2`,
+        `https://demo.supabase.co/storage/v1/object/public/profile-photos/${uid}/new-2.jpg`,
+      ],
+    });
+
+    assert.deepEqual(removed, {
+      avatars: [`${uid}/old-avatar.webp`],
+      'profile-photos': [`${uid}/old-1.jpg`],
+    });
   });
 });
 

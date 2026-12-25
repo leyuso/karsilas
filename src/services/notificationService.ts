@@ -26,6 +26,11 @@ import {
   swipeUserRpc,
 } from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
+import {
+  SAFE_QUERY_LIMITS,
+  SELF_INTERACTION_ERROR_MESSAGE,
+  isSelfInteraction,
+} from '../utils/clientSecurityGuards';
 
 export interface RawNotificationRow {
   id: string;
@@ -425,6 +430,9 @@ export async function ensureMatchOnAcceptRequest(
   const currentUuid = toSupabaseUuid(currentUserId);
   const requesterUuid = toSupabaseUuid(requesterUserId);
   if (!currentUuid || !requesterUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  if (isSelfInteraction(currentUuid, requesterUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
 
   // 1. Use hardened swipe_user RPC (server controls match creation & timers)
   const swipeRes = await swipeUserRpc({
@@ -442,7 +450,11 @@ export async function ensureMatchOnAcceptRequest(
     const { data: existingRows } = await supabase
       .from('matches')
       .select('id, user_a, user_b, expires_at')
-      .gt('expires_at', nowIso);
+      .or(
+        `and(user_a.eq.${currentUuid},user_b.eq.${requesterUuid}),and(user_a.eq.${requesterUuid},user_b.eq.${currentUuid})`
+      )
+      .gt('expires_at', nowIso)
+      .limit(SAFE_QUERY_LIMITS.activeMatchLookup);
 
     if (Array.isArray(existingRows)) {
       const existing = existingRows.find(

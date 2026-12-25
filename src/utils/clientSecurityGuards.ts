@@ -1,0 +1,285 @@
+/**
+ * Pure client-side security, race-condition, and query-hygiene helpers.
+ * Zero React or Supabase SDK dependencies so every rule is fast and unit-testable.
+ */
+
+export const RATE_LIMIT_COOLDOWN_MESSAGE =
+  'Çok fazla deneme yaptın. Lütfen biraz bekleyip tekrar dene.';
+
+export const SELF_INTERACTION_ERROR_MESSAGE =
+  'Kendi profilinle bu işlemi gerçekleştiremezsin.';
+
+/**
+ * Explicit allowlist of user-editable `public.profiles` columns that the client
+ * is permitted to write directly via `.from('profiles').update(...)` / `.upsert(...)`.
+ *
+ * Protected / trigger-guarded columns (`id` on update, `is_premium`, `premium_expires_at`,
+ * `is_test`, `is_tester`, `city`, `district`, `latitude`, `longitude`, `location`,
+ * `is_frozen`, `kvkk_version`, `explicit_consent_at`, `created_at`, etc.) are NEVER allowed.
+ */
+export const ALLOWED_PROFILE_EDITABLE_COLUMNS = new Set<string>([
+  'display_name',
+  'nickname',
+  'full_name',
+  'age',
+  'birth_date',
+  'profession',
+  'category',
+  'bio',
+  'status_note',
+  'avatar_id',
+  'avatar_url',
+  'photos',
+  'gender',
+  'radar_scope',
+  'onboarding_completed',
+  'theme',
+  'kvkk_accepted_at',
+  'show_in_nationwide',
+  'neighborhood',
+  'country_code',
+  'is_online',
+  'last_seen_at',
+  'last_seen',
+  'updated_at',
+]);
+
+/**
+ * Explicit defense-in-depth denylist of protected `public.profiles` columns
+ * that must NEVER appear in any client-side profile write payload.
+ */
+export const PROTECTED_PROFILE_COLUMNS = new Set<string>([
+  'is_premium',
+  'premium_expires_at',
+  'is_test',
+  'is_tester',
+  'city',
+  'district',
+  'latitude',
+  'longitude',
+  'location',
+  'is_frozen',
+  'kvkk_version',
+  'explicit_consent_at',
+  'role',
+  'is_admin',
+]);
+
+/**
+ * Explicit column list for reading the signed-in user's own `public.profiles` row
+ * (replaces `.select('*')`). Verified against all consumers:
+ * `App.tsx`, `authService.ts`, and `ProfileScreen.tsx`.
+ */
+export const OWN_PROFILE_SELECT_COLUMNS: readonly string[] = [
+  'id',
+  'username',
+  'full_name',
+  'nickname',
+  'display_name',
+  'gender',
+  'profession',
+  'birth_date',
+  'age',
+  'category',
+  'bio',
+  'status_note',
+  'avatar_id',
+  'avatar_url',
+  'photos',
+  'city',
+  'district',
+  'neighborhood',
+  'country_code',
+  'is_visible',
+  'theme',
+  'distance_band',
+  'radar_scope',
+  'radar_radius',
+  'radius_meters',
+  'is_frozen',
+  'onboarding_completed',
+  'kvkk_version',
+  'kvkk_accepted_at',
+  'explicit_consent_at',
+  'show_in_nationwide',
+];
+
+/**
+ * Explicit column list for reading `public.chat_games` (replaces `.select('*')`).
+ * Verified against every field of `ChatGameRecord` and `chatMiniGamesLogic.ts`.
+ */
+export const CHAT_GAME_SELECT_COLUMNS = [
+  'id',
+  'match_id',
+  'game_type',
+  'status',
+  'starter_id',
+  'round_no',
+  'config',
+  'a_submitted',
+  'b_submitted',
+  'winner_id',
+  'result',
+  'created_at',
+  'completed_at',
+  'expires_at',
+].join(', ');
+
+/**
+ * Explicit upper bounds for list queries so unbounded table fetches cannot occur.
+ */
+export const SAFE_QUERY_LIMITS = {
+  matches: 100,
+  inboxMessages: 500,
+  matchMessages: 200,
+  notifications: 60,
+  mutedRequesters: 200,
+  chatGames: 5,
+  activeMatchLookup: 50,
+} as const;
+
+/**
+ * Sanitizes a `public.profiles` write payload using a strict user-editable column allowlist.
+ * - Never includes protected columns (`is_premium`, `premium_expires_at`, `is_test`, `is_tester`, etc.).
+ * - Never includes `id` in `update` mode (only attaches `id: supabaseUserId` in `upsert` mode).
+ * - Drops `birth_date` in `update` mode unless `allowInitialBirthDate` is explicitly true.
+ */
+export function sanitizeProfileWritePayload(
+  mode: 'upsert' | 'update',
+  supabaseUserId: string,
+  rawPayload: Record<string, unknown>,
+  options?: { allowInitialBirthDate?: boolean }
+): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(rawPayload)) {
+    if (value === undefined) continue;
+    if (key === 'id') continue;
+    if (PROTECTED_PROFILE_COLUMNS.has(key)) continue;
+    if (!ALLOWED_PROFILE_EDITABLE_COLUMNS.has(key)) continue;
+    if (mode === 'update' && key === 'birth_date' && !options?.allowInitialBirthDate) continue;
+    sanitized[key] = value;
+  }
+
+  if (mode === 'upsert') {
+    sanitized.id = supabaseUserId;
+  }
+
+  return sanitized;
+}
+
+/**
+ * Detects whether a user is attempting an interaction (swipe, wave, message, block, report, mute)
+ * against their own user ID.
+ */
+export function isSelfInteraction(
+  currentUserId: string | null | undefined,
+  targetUserId: string | null | undefined
+): boolean {
+  const a = typeof currentUserId === 'string' ? currentUserId.trim().toLowerCase() : '';
+  const b = typeof targetUserId === 'string' ? targetUserId.trim().toLowerCase() : '';
+  if (!a || !b) return false;
+  return a === b;
+}
+
+/**
+ * Detects HTTP 429 or Supabase/Postgres RPC rate-limit / cooldown exceptions.
+ */
+export function isRateLimitError(error: unknown): boolean {
+  if (!error) return false;
+
+  if (typeof error === 'object') {
+    const record = error as {
+      status?: unknown;
+      statusCode?: unknown;
+      code?: unknown;
+      message?: unknown;
+      error?: unknown;
+      details?: unknown;
+    };
+    if (record.status === 429 || record.statusCode === 429) return true;
+    if (record.code === 429 || String(record.code ?? '').trim() === '429') return true;
+    const combined = [record.message, record.error, record.details]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ');
+    if (combined) {
+      return isRateLimitErrorText(combined);
+    }
+    return false;
+  }
+
+  if (typeof error === 'string') {
+    return isRateLimitErrorText(error);
+  }
+
+  return false;
+}
+
+function isRateLimitErrorText(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes('429') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many') ||
+    lower.includes('cooldown') ||
+    lower.includes('throttl') ||
+    lower.includes('çok fazla istek') ||
+    lower.includes('çok hızlı')
+  );
+}
+
+/**
+ * Monotonically increasing request tracker to prevent stale async responses
+ * (e.g., slow Chat A fetch finishing after switching to Chat B) from overwriting newer state.
+ */
+export interface MonotonicRequestTracker {
+  next: () => number;
+  isLatest: (requestId: number) => boolean;
+  invalidate: () => void;
+  current: () => number;
+}
+
+export function createMonotonicRequestTracker(): MonotonicRequestTracker {
+  let latestId = 0;
+  return {
+    next: () => {
+      latestId += 1;
+      return latestId;
+    },
+    isLatest: (requestId: number) => requestId === latestId,
+    invalidate: () => {
+      latestId += 1;
+    },
+    current: () => latestId,
+  };
+}
+
+/**
+ * Synchronous key-based in-flight lock to prevent double-submit mutations on rapid double-taps.
+ */
+export interface InFlightKeyLock {
+  acquire: (key: string) => boolean;
+  release: (key: string) => void;
+  isLocked: (key: string) => boolean;
+  clear: () => void;
+}
+
+export function createInFlightKeyLock(): InFlightKeyLock {
+  const active = new Set<string>();
+  return {
+    acquire: (key: string) => {
+      if (!key || active.has(key)) return false;
+      active.add(key);
+      return true;
+    },
+    release: (key: string) => {
+      active.delete(key);
+    },
+    isLocked: (key: string) => active.has(key),
+    clear: () => {
+      active.clear();
+    },
+  };
+}

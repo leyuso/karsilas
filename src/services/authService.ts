@@ -9,6 +9,8 @@
  */
 
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { getCentralizedSession, resetCentralizedSessionGate } from './sessionGate';
+import { clearStartupCache } from '../utils/startupPerformance';
 import {
   checkProfanityOrAbuse,
   findPresetAvatar,
@@ -460,6 +462,7 @@ export async function buildSessionFromSupabaseUser(
     profession?: string;
     birthDate?: string;
     kvkkAcceptedAt?: string;
+    skipProfileFetch?: boolean;
   }
 ): Promise<AuthSession> {
   const metaNick =
@@ -488,7 +491,9 @@ export async function buildSessionFromSupabaseUser(
   const provider: 'email' | 'google' =
     user.app_metadata?.provider === 'google' ? 'google' : 'email';
 
-  const profileRow = await fetchUserProfileFromSupabase(user.id);
+  const profileRow = overrides?.skipProfileFetch
+    ? null
+    : await fetchUserProfileFromSupabase(user.id);
   const resolvedNickname =
     (profileRow?.display_name ?? '').trim() ||
     (profileRow?.full_name ?? '').trim() ||
@@ -562,6 +567,7 @@ export async function buildSessionFromSupabaseUser(
   const skipPrematureProfileCreate = pendingOAuthIntent === 'login' && !profileRow;
 
   const needsProfileSync =
+    !overrides?.skipProfileFetch &&
     !skipPrematureProfileCreate &&
     (!profileRow ||
       !(profileRow.display_name ?? '').trim() ||
@@ -732,7 +738,7 @@ export async function signInWithSupabaseGoogle(
 export async function restoreSupabaseSession(): Promise<AuthSession | null> {
   if (!isSupabaseConfigured) return null;
   try {
-    const { data, error } = await supabase.auth.getSession();
+    const { data, error } = await getCentralizedSession();
     if (!error && data.session?.user) {
       return await buildSessionFromSupabaseUser(data.session.user);
     }
@@ -1311,6 +1317,8 @@ export async function completePasswordRecovery(
 }
 
 export async function signOutAccount(): Promise<void> {
+  clearStartupCache();
+  resetCentralizedSessionGate();
   try {
     await supabase.auth.signOut();
   } catch {

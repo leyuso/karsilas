@@ -93,6 +93,7 @@ import {
   useChatMiniGames,
 } from './ChatMiniGames';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
+import { getCentralizedSession } from '../services/sessionGate';
 import { supabase } from '../lib/supabase';
 import {
   sendActiveChatScreenKeepalive,
@@ -125,6 +126,7 @@ import {
 } from '../utils/matchChatLifecycle';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { DEFAULT_CHAT_DISABLED_MESSAGE } from '../utils/appConfig';
+import { getServerNowMs } from '../utils/serverClock';
 import { PullToRefresh } from './PullToRefresh';
 
 const UserProfileCardModal = lazy(() =>
@@ -1225,11 +1227,11 @@ export function ChatScreen({
   } | null>(null);
 
   // Single shared 1-second clock driving all circular timers in the "Sohbetler" chat list
-  const [listNow, setListNow] = useState<number>(() => Math.max(now, Date.now()));
+  const [listNow, setListNow] = useState<number>(() => Math.max(now, getServerNowMs()));
   const hasListMatches = matches.length > 0;
   useEffect(() => {
     if (activeMatchId || !hasListMatches || typeof window === 'undefined') return;
-    const syncListNow = () => setListNow(Date.now());
+    const syncListNow = () => setListNow(getServerNowMs());
     syncListNow();
 
     const handleVisibility = () => {
@@ -1705,7 +1707,7 @@ export function ChatScreen({
   const latestAccessTokenRef = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
-    void supabase.auth.getSession().then(({ data }) => {
+    void getCentralizedSession().then(({ data }) => {
       if (active) {
         latestAccessTokenRef.current = data.session?.access_token ?? null;
       }

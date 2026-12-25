@@ -373,6 +373,7 @@ export function ProfilePhotoUploader({
                   <img
                     src={resolvedSrc}
                     alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                    loading="lazy"
                     decoding="async"
                     onError={() => {
                       setBrokenPhotoKeys((prev) =>

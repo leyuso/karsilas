@@ -89,7 +89,7 @@ export function UserAvatar({
   alt,
   objectPosition = 'center 20%',
   className = 'w-full h-full object-cover',
-  loading,
+  loading = 'lazy',
   decoding = 'async',
   fetchPriority,
   'data-testid': testId,

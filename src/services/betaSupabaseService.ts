@@ -4,6 +4,17 @@ import {
   isSupabaseConfigured,
   supabase,
 } from '../lib/supabase';
+import { resetCentralizedSessionGate } from './sessionGate';
+import {
+  NETWORK_REQUEST_TIMEOUT_MS,
+  clearStartupCache,
+  withTimeout,
+} from '../utils/startupPerformance';
+import {
+  parseAppBootstrapPayload,
+  type AppBootstrapData,
+} from '../utils/appBootstrap';
+import { syncServerClock } from '../utils/serverClock';
 import type {
   AccountGateState,
   AccountStatusResult,
@@ -75,6 +86,15 @@ import {
   resolveNonEmptyNickname,
   toSupabaseUuid,
 } from '../utils/userId';
+import {
+  OWN_PROFILE_SELECT_COLUMNS,
+  RATE_LIMIT_COOLDOWN_MESSAGE,
+  SAFE_QUERY_LIMITS,
+  SELF_INTERACTION_ERROR_MESSAGE,
+  isRateLimitError,
+  isSelfInteraction,
+  sanitizeProfileWritePayload,
+} from '../utils/clientSecurityGuards';
 
 const normalizeIntent = normalizeProfileIntent;
 export const normalizeGender = normalizeProfileGender;
@@ -145,6 +165,10 @@ export function validateProfilePhotoFile(file: {
  * Extracts a clean Turkish user-facing message from any Supabase RPC/PostgREST error.
  */
 export function extractTurkishRpcError(error: unknown, fallback: string): string {
+  if (isRateLimitError(error)) {
+    return RATE_LIMIT_COOLDOWN_MESSAGE;
+  }
+
   const raw =
     typeof error === 'string'
       ? error
@@ -168,7 +192,7 @@ export function extractTurkishRpcError(error: unknown, fallback: string): string
   }
 
   if (lower.includes('rate limit') || lower.includes('too many') || lower.includes('429')) {
-    return 'Çok fazla deneme yaptın. Lütfen biraz bekleyip tekrar dene.';
+    return RATE_LIMIT_COOLDOWN_MESSAGE;
   }
   if (lower.includes('limit_reached') || lower.includes('daily limit')) {
     return 'Günlük etkileşim limitine ulaştın. Yarın tekrar deneyebilirsin.';
@@ -188,18 +212,11 @@ export function extractTurkishRpcError(error: unknown, fallback: string): string
   return fallback;
 }
 
-const PROTECTED_PROFILE_COLUMNS = new Set([
-  'is_premium',
-  'premium_expires_at',
-  'city',
-  'district',
-]);
-
 /**
- * Executes an upsert/update against the signed-in user's own `public.profiles` row.
- * Never writes coordinates (`latitude`/`longitude`/`location`), `city`, `district`,
- * `is_premium`, `premium_expires_at`, or post-onboarding `birth_date` on `update` mode
- * unless `allowInitialBirthDate` is explicitly opted in for a profile whose `birth_date` was empty.
+ * Executes an upsert/update against the signed-in user's own `public.profiles` row
+ * using an explicit user-editable column whitelist (`sanitizeProfileWritePayload`).
+ * Never writes protected/trigger-guarded columns (`id` on update, `is_premium`,
+ * `premium_expires_at`, `is_test`, `is_tester`, `city`, `district`, coordinates, etc.).
  */
 async function executeProfileWrite(
   mode: 'upsert' | 'update',
@@ -212,15 +229,8 @@ async function executeProfileWrite(
     return { ok: false, error: 'Geçerli kullanıcı kimliği bulunamadı.' };
   }
 
-  const payload: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(initialPayload)) {
-    if (value === undefined) continue;
-    if (PROTECTED_PROFILE_COLUMNS.has(key)) continue;
-    if (mode === 'update' && key === 'birth_date' && !options?.allowInitialBirthDate) continue;
-    payload[key] = key === 'id' ? supabaseUserId : value;
-  }
+  const payload = sanitizeProfileWritePayload(mode, supabaseUserId, initialPayload, options);
   if (mode === 'upsert') {
-    payload.id = supabaseUserId;
     const rawNickname = typeof payload.nickname === 'string' ? payload.nickname : null;
     const rawFullName = typeof payload.full_name === 'string' ? payload.full_name : null;
     const rawDisplayName = typeof payload.display_name === 'string' ? payload.display_name : null;
@@ -229,6 +239,10 @@ async function executeProfileWrite(
       fullName: rawFullName,
       displayName: rawDisplayName,
     });
+  }
+
+  if (Object.keys(payload).length === 0) {
+    return { ok: true };
   }
 
   for (let attempt = 0; attempt < 12; attempt++) {
@@ -246,6 +260,10 @@ async function executeProfileWrite(
       code: error.code,
       message: error.message,
     });
+
+    if (isRateLimitError(error)) {
+      return { ok: false, error: RATE_LIMIT_COOLDOWN_MESSAGE };
+    }
 
     const missingCol = parseMissingColumnFromPostgrestError(error.message);
     if (missingCol && missingCol in payload && missingCol !== 'id' && missingCol !== 'nickname') {
@@ -457,16 +475,15 @@ export async function setRadarVisibilityRpc(params: {
       console.error('[Karşılaş Supabase] set_radar_visibility RPC error:', error.message);
       return {
         ok: false,
-        error: error.message,
+        error: extractTurkishRpcError(error, 'Görünürlük durumu güncellenemedi.'),
       };
     }
 
     return { ok: true };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Görünürlük durumu güncellenemedi.';
     return {
       ok: false,
-      error: msg,
+      error: extractTurkishRpcError(err, 'Görünürlük durumu güncellenemedi.'),
     };
   }
 }
@@ -589,59 +606,7 @@ export async function updateMyCityDistrictRpc(params: {
   let anySucceeded = false;
   let lastError: string | undefined;
 
-  // 1. Persist { city, district, neighborhood, country_code } on the current user's own public.profiles row
-  try {
-    let uid = toSupabaseUuid(params.userId ?? '');
-    if (!uid) {
-      const { data: userData } = await supabase.auth.getUser();
-      uid = toSupabaseUuid(userData?.user?.id ?? '');
-    }
-
-    if (uid) {
-      const tryOwnProfileUpdate = async (initialFields: Record<string, string | null>) => {
-        const payload: Record<string, string | null> = { ...initialFields };
-        for (let attempt = 0; attempt < 5; attempt++) {
-          if (Object.keys(payload).length === 0) return { ok: false, error: undefined };
-          const { error } = await supabase.from('profiles').update(payload).eq('id', uid);
-          if (!error) return { ok: true, error: undefined };
-          const missingCol = parseMissingColumnFromPostgrestError(error.message);
-          if (missingCol && missingCol in payload) {
-            delete payload[missingCol];
-            continue;
-          }
-          return { ok: false, error: error.message };
-        }
-        return { ok: false, error: undefined };
-      };
-
-      const fullFields: Record<string, string | null> = {
-        city: cleanCity,
-        district: cleanDistrict,
-        neighborhood: cleanNeighborhood,
-        country_code: cleanCountryCode,
-      };
-      const fullRes = await tryOwnProfileUpdate(fullFields);
-      if (fullRes.ok) {
-        anySucceeded = true;
-      } else {
-        // Fallback if a DB trigger restricts direct writes to city/district: still save neighborhood & country_code
-        const extraFields: Record<string, string | null> = {
-          neighborhood: cleanNeighborhood,
-          country_code: cleanCountryCode,
-        };
-        const extraRes = await tryOwnProfileUpdate(extraFields);
-        if (extraRes.ok) {
-          anySucceeded = true;
-        } else if (fullRes.error) {
-          lastError = fullRes.error;
-        }
-      }
-    }
-  } catch (err) {
-    lastError = extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.');
-  }
-
-  // 2. Also invoke hardened `update_my_city_district` RPC for city/district so trigger-protected columns always sync
+  // 1. Invoke hardened `update_my_city_district` RPC for trigger-protected city/district columns
   if (cleanCity !== null || cleanDistrict !== null) {
     try {
       const { error } = await supabase.rpc('update_my_city_district', {
@@ -655,6 +620,33 @@ export async function updateMyCityDistrictRpc(params: {
       }
     } catch (err) {
       lastError = extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.');
+    }
+  }
+
+  // 2. Persist non-protected supplementary fields (`neighborhood`, `country_code`) via whitelisted profile update
+  if (cleanNeighborhood !== null || cleanCountryCode !== null) {
+    try {
+      let uid = toSupabaseUuid(params.userId ?? '');
+      if (!uid) {
+        const { data: userData } = await supabase.auth.getUser();
+        uid = toSupabaseUuid(userData?.user?.id ?? '');
+      }
+
+      if (uid) {
+        const extraRes = await executeProfileWrite('update', uid, {
+          neighborhood: cleanNeighborhood,
+          country_code: cleanCountryCode,
+        });
+        if (extraRes.ok) {
+          anySucceeded = true;
+        } else if (extraRes.error && !lastError) {
+          lastError = extraRes.error;
+        }
+      }
+    } catch (err) {
+      if (!lastError) {
+        lastError = extractTurkishRpcError(err, 'Şehir bilgisi kaydedilemedi.');
+      }
     }
   }
 
@@ -724,19 +716,26 @@ export async function updateShowInNationwideInSupabase(
     return { ok: false, error: 'Kullanıcı oturumu doğrulanamadı.' };
   }
   try {
-    const { error } = await supabase
-      .from('profiles')
-      .update({ show_in_nationwide: showInNationwide })
-      .eq('id', supabaseUserId);
+    const res = await executeProfileWrite('update', supabaseUserId, {
+      show_in_nationwide: showInNationwide,
+    });
 
-    if (error) {
-      console.error('[Karşılaş Supabase] updateShowInNationwide error:', error.message);
-      return { ok: false, error: 'Görünürlük ayarı kaydedilemedi. Lütfen tekrar dene.' };
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(
+          res.error,
+          'Görünürlük ayarı kaydedilemedi. Lütfen tekrar dene.'
+        ),
+      };
     }
     return { ok: true };
   } catch (err) {
     console.error('[Karşılaş Supabase] updateShowInNationwide exception:', err);
-    return { ok: false, error: 'Bağlantı hatası oluştu. Lütfen tekrar dene.' };
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Bağlantı hatası oluştu. Lütfen tekrar dene.'),
+    };
   }
 }
 
@@ -802,6 +801,37 @@ export async function checkMyAccountStatusRpc(): Promise<AccountStatusResult | n
     return parseAccountStatusRpcResult(data);
   } catch (err) {
     console.error('[Karşılaş Supabase] check_my_account_status exception:', err);
+    return null;
+  }
+}
+
+/**
+ * Single-roundtrip bootstrap RPC (`get_app_bootstrap()`) for fast cold start and >2-min resume.
+ * Wrapped in try/catch + timeout; syncs server clock offset on success and returns `null`
+ * on any failure/unexpected shape so callers seamlessly fall back to legacy startup queries.
+ */
+export async function fetchAppBootstrapRpc(
+  timeoutMs: number = NETWORK_REQUEST_TIMEOUT_MS
+): Promise<AppBootstrapData | null> {
+  if (!isSupabaseConfigured) return null;
+  try {
+    const res = await withTimeout(
+      Promise.resolve(supabase.rpc('get_app_bootstrap')),
+      timeoutMs,
+      'get_app_bootstrap'
+    );
+    if (res.error) {
+      console.error('[Karşılaş Supabase] get_app_bootstrap RPC error:', res.error.message);
+      return null;
+    }
+    const parsed = parseAppBootstrapPayload(res.data);
+    if (!parsed) {
+      return null;
+    }
+    syncServerClock(parsed.server_time);
+    return parsed;
+  } catch (err) {
+    console.error('[Karşılaş Supabase] get_app_bootstrap exception:', err);
     return null;
   }
 }
@@ -878,18 +908,18 @@ export async function fetchUserProfileFromSupabase(
   const supabaseUserId = toSupabaseUuid(userId);
   if (!supabaseUserId) return null;
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', supabaseUserId)
-      .maybeSingle();
+    const { rows, error } = await selectRowsWithMissingColumnFallback<SupabaseProfileRow>(
+      'profiles',
+      [...OWN_PROFILE_SELECT_COLUMNS],
+      (cols) => supabase.from('profiles').select(cols).eq('id', supabaseUserId).limit(1)
+    );
 
     if (error) {
       console.error('[Karşılaş Supabase] fetchUserProfileFromSupabase error:', error.message);
       return null;
     }
-    if (!data) return null;
-    return data as SupabaseProfileRow;
+    if (!rows || rows.length === 0) return null;
+    return rows[0];
   } catch (err) {
     console.error('[Karşılaş Supabase] fetchUserProfileFromSupabase exception:', err);
     return null;
@@ -1408,7 +1438,9 @@ export async function skipRadarProfileInSupabase(params: {
 }): Promise<{ ok: boolean }> {
   const targetUuid = toSupabaseUuid(params.targetId);
   const currentUuid = toSupabaseUuid(params.currentUserId || '');
-  if (!targetUuid || !currentUuid) return { ok: false };
+  if (!targetUuid || !currentUuid || isSelfInteraction(currentUuid, targetUuid)) {
+    return { ok: false };
+  }
 
   try {
     await supabase.from('radar_skips').upsert(
@@ -1446,6 +1478,9 @@ export async function swipeUserRpc(params: {
   const targetUuid = toSupabaseUuid(params.targetId);
   if (!targetUuid) {
     return { ok: false, matched: false, error: 'Hedef kullanıcı bulunamadı.' };
+  }
+  if (isSelfInteraction(params.currentUserId, targetUuid)) {
+    return { ok: false, matched: false, error: SELF_INTERACTION_ERROR_MESSAGE };
   }
 
   try {
@@ -1797,7 +1832,8 @@ export async function fetchMutedMeetupRequestersFromSupabase(
       .from('meetup_request_rejections')
       .select('rejected_sender_id, created_at')
       .eq('rejector_id', supabaseUserId)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(SAFE_QUERY_LIMITS.mutedRequesters);
 
     if (error || !Array.isArray(data)) return null;
 
@@ -2207,6 +2243,7 @@ export async function fetchActiveMatchesFromSupabase(
             .select(cols)
             .or(`user_a.eq.${supabaseUserId},user_b.eq.${supabaseUserId}`)
             .order('created_at', { ascending: false })
+            .limit(SAFE_QUERY_LIMITS.matches)
       ),
       fetchMyMatchBlockStatesRpc(),
     ]);
@@ -2284,7 +2321,12 @@ export async function fetchActiveMatchesFromSupabase(
       const { rows: lifecycleRows } = await selectRowsWithMissingColumnFallback<LifecycleRow>(
         'matches',
         ['id', 'user_a', 'user_b', 'ended_by', 'ended_at', 'cleared_by_a_at', 'cleared_by_b_at'],
-        (cols) => supabase.from('matches').select(cols).in('id', matchIds)
+        (cols) =>
+          supabase
+            .from('matches')
+            .select(cols)
+            .in('id', matchIds)
+            .limit(Math.max(matchIds.length, SAFE_QUERY_LIMITS.matches))
       );
       if (Array.isArray(lifecycleRows)) {
         for (const lr of lifecycleRows) {
@@ -2336,11 +2378,13 @@ export async function fetchActiveMatchesFromSupabase(
             .from('messages')
             .select(cols)
             .in('match_id', matchIds)
-            .order('created_at', { ascending: true })
+            .order('created_at', { ascending: false })
+            .limit(SAFE_QUERY_LIMITS.inboxMessages)
       );
 
       if (!queryError && Array.isArray(rows)) {
-        for (const raw of rows) {
+        const chronologicalRows = [...rows].reverse();
+        for (const raw of chronologicalRows) {
           if (!raw.id || !raw.match_id) continue;
           const matchKey = String(raw.match_id);
           const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
@@ -2982,7 +3026,8 @@ export async function fetchMatchMessagesFromSupabase(
           .from('messages')
           .select(cols)
           .eq('match_id', matchId)
-          .order('created_at', { ascending: true })
+          .order('created_at', { ascending: false })
+          .limit(SAFE_QUERY_LIMITS.matchMessages)
     );
 
     if (queryError || !Array.isArray(rows)) {
@@ -2992,7 +3037,7 @@ export async function fetchMatchMessagesFromSupabase(
       return null;
     }
 
-    return rows.map((row) => {
+    return [...rows].reverse().map((row) => {
       const isDeleted = Boolean(row.is_deleted);
       const text = isDeleted ? '' : String(row.body ?? '');
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
@@ -3230,6 +3275,9 @@ export async function reportUserInSupabase(params: {
 }): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const targetUuid = toSupabaseUuid(params.targetId);
   if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  if (isSelfInteraction(params.reporterId, targetUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
 
   const cleanDetails = (params.details ?? '').trim().slice(0, 1000) || null;
   const alsoBlock = Boolean(params.alsoBlock);
@@ -3243,7 +3291,10 @@ export async function reportUserInSupabase(params: {
     });
     if (error) {
       console.error('[Karşılaş Supabase] create_user_report RPC error:', error);
-      return { ok: false, error: error.message || 'Şikayet gönderilemedi.' };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Şikayet gönderilemedi.'),
+      };
     }
     if (
       data &&
@@ -3255,7 +3306,9 @@ export async function reportUserInSupabase(params: {
         typeof (data as { error?: unknown }).error === 'string'
           ? ((data as { error?: string }).error ?? '').trim()
           : '';
-      const message = rpcErr || 'Şikayet gönderilemedi.';
+      const message = isRateLimitError(rpcErr)
+        ? RATE_LIMIT_COOLDOWN_MESSAGE
+        : rpcErr || 'Şikayet gönderilemedi.';
       console.error('[Karşılaş Supabase] create_user_report RPC rejected:', data);
       return { ok: false, error: message };
     }
@@ -3264,7 +3317,7 @@ export async function reportUserInSupabase(params: {
     console.error('[Karşılaş Supabase] create_user_report exception:', err);
     return {
       ok: false,
-      error: err instanceof Error && err.message ? err.message : 'Şikayet gönderilemedi.',
+      error: extractTurkishRpcError(err, 'Şikayet gönderilemedi.'),
     };
   }
 }
@@ -3342,13 +3395,19 @@ export async function blockUserInSupabase(params: {
 }): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const targetUuid = toSupabaseUuid(params.targetId);
   if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  if (isSelfInteraction(params.reporterId, targetUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
   try {
     const { data, error } = await supabase.rpc('block_user', {
       p_target_user_id: targetUuid,
     });
     if (error) {
       console.error('[Karşılaş Supabase] block_user RPC error:', error);
-      return { ok: false, error: error.message || 'Kullanıcı engellenemedi.' };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Kullanıcı engellenemedi.'),
+      };
     }
     if (
       data &&
@@ -3360,7 +3419,9 @@ export async function blockUserInSupabase(params: {
         typeof (data as { error?: unknown }).error === 'string'
           ? ((data as { error?: string }).error ?? '').trim()
           : '';
-      const message = rpcErr || 'Kullanıcı engellenemedi.';
+      const message = isRateLimitError(rpcErr)
+        ? RATE_LIMIT_COOLDOWN_MESSAGE
+        : rpcErr || 'Kullanıcı engellenemedi.';
       console.error('[Karşılaş Supabase] block_user RPC rejected:', data);
       return { ok: false, error: message };
     }
@@ -3369,7 +3430,7 @@ export async function blockUserInSupabase(params: {
     console.error('[Karşılaş Supabase] block_user exception:', err);
     return {
       ok: false,
-      error: err instanceof Error && err.message ? err.message : 'Kullanıcı engellenemedi.',
+      error: extractTurkishRpcError(err, 'Kullanıcı engellenemedi.'),
     };
   }
 }
@@ -3390,7 +3451,10 @@ export async function unblockUserInSupabase(
     });
     if (error) {
       console.error('[Karşılaş Supabase] unblock_user RPC error:', error);
-      return { ok: false, error: error.message || 'Engel kaldırılamadı.' };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Engel kaldırılamadı.'),
+      };
     }
     if (
       data &&
@@ -3603,6 +3667,8 @@ export async function deleteAccountProfileAndSignOut(
     };
   }
 
+  clearStartupCache();
+  resetCentralizedSessionGate();
   try {
     await supabase.auth.signOut();
   } catch {

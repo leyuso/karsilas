@@ -36,6 +36,12 @@ import {
   type RpsChoice,
   type VibeAnswer,
 } from '../utils/chatMiniGamesLogic';
+import {
+  CHAT_GAME_SELECT_COLUMNS,
+  RATE_LIMIT_COOLDOWN_MESSAGE,
+  SAFE_QUERY_LIMITS,
+  isRateLimitError,
+} from '../utils/clientSecurityGuards';
 
 export interface UseChatMiniGamesParams {
   matchId: string | null;
@@ -82,6 +88,8 @@ export function useChatMiniGames({
   const [cancelling, setCancelling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const focusedGameIdRef = useRef<string | null>(null);
+  const gameSubmitInFlightRef = useRef<boolean>(false);
+  const gameCancelInFlightRef = useRef<boolean>(false);
   focusedGameIdRef.current = focusedGameId;
 
   useEffect(() => {
@@ -112,14 +120,14 @@ export function useChatMiniGames({
     // 2. Fetch latest non-cancelled games for this match (limit 5, newest first)
     void supabase
       .from('chat_games')
-      .select('*')
+      .select(CHAT_GAME_SELECT_COLUMNS)
       .eq('match_id', matchId)
       .neq('status', 'cancelled')
       .order('created_at', { ascending: false })
-      .limit(5)
+      .limit(SAFE_QUERY_LIMITS.chatGames)
       .then(({ data }) => {
         if (cancelled || !Array.isArray(data)) return;
-        setGames(data as ChatGameRecord[]);
+        setGames(data as unknown as ChatGameRecord[]);
       });
 
     // 3. Realtime subscription on `public.chat_games` filtered by `match_id`
@@ -229,7 +237,8 @@ export function useChatMiniGames({
 
   const startGame = useCallback(
     async (gameType: ChatGameType) => {
-      if (!matchId || isChatLocked || submitting) return;
+      if (!matchId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
+      gameSubmitInFlightRef.current = true;
       setSubmitting(true);
       setErrorMsg(null);
       try {
@@ -250,6 +259,10 @@ export function useChatMiniGames({
           | undefined;
 
         if (error || payload?.ok === false || !payload?.game) {
+          if (isRateLimitError(error) || isRateLimitError(payload)) {
+            setErrorMsg(RATE_LIMIT_COOLDOWN_MESSAGE);
+            return;
+          }
           setErrorMsg(
             payload?.message ||
               payload?.error ||
@@ -263,9 +276,14 @@ export function useChatMiniGames({
         setGames((prev) => upsertChatGameInList(prev, startedGame, 5));
         setFocusedGameId(startedGame.id);
         setIsSheetOpen(true);
-      } catch {
-        setErrorMsg('Bağlantı hatası oluştu. Lütfen tekrar dene.');
+      } catch (err) {
+        setErrorMsg(
+          isRateLimitError(err)
+            ? RATE_LIMIT_COOLDOWN_MESSAGE
+            : 'Bağlantı hatası oluştu. Lütfen tekrar dene.'
+        );
       } finally {
+        gameSubmitInFlightRef.current = false;
         setSubmitting(false);
       }
     },
@@ -274,7 +292,8 @@ export function useChatMiniGames({
 
   const submitMove = useCallback(
     async (gameId: string, move: ChatGameMovePayload) => {
-      if (!gameId || isChatLocked || submitting) return;
+      if (!gameId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
+      gameSubmitInFlightRef.current = true;
       setSubmitting(true);
       setErrorMsg(null);
       try {
@@ -296,6 +315,10 @@ export function useChatMiniGames({
           | undefined;
 
         if (error || payload?.ok === false) {
+          if (isRateLimitError(error) || isRateLimitError(payload)) {
+            setErrorMsg(RATE_LIMIT_COOLDOWN_MESSAGE);
+            return;
+          }
           setErrorMsg(
             payload?.message ||
               payload?.error ||
@@ -309,9 +332,14 @@ export function useChatMiniGames({
           setGames((prev) => upsertChatGameInList(prev, payload.game!, 5));
           setFocusedGameId(payload.game.id);
         }
-      } catch {
-        setErrorMsg('Seçimin gönderilemedi. Bağlantını kontrol et.');
+      } catch (err) {
+        setErrorMsg(
+          isRateLimitError(err)
+            ? RATE_LIMIT_COOLDOWN_MESSAGE
+            : 'Seçimin gönderilemedi. Bağlantını kontrol et.'
+        );
       } finally {
+        gameSubmitInFlightRef.current = false;
         setSubmitting(false);
       }
     },
@@ -320,7 +348,8 @@ export function useChatMiniGames({
 
   const cancelGame = useCallback(
     async (gameId: string) => {
-      if (!gameId || cancelling) return;
+      if (!gameId || cancelling || gameCancelInFlightRef.current) return;
+      gameCancelInFlightRef.current = true;
       setCancelling(true);
       setErrorMsg(null);
       try {
@@ -328,7 +357,11 @@ export function useChatMiniGames({
           p_game_id: gameId,
         });
         if (error) {
-          setErrorMsg(error.message || 'Oyun iptal edilemedi.');
+          setErrorMsg(
+            isRateLimitError(error)
+              ? RATE_LIMIT_COOLDOWN_MESSAGE
+              : error.message || 'Oyun iptal edilemedi.'
+          );
           return;
         }
         setGames((prev) => prev.filter((g) => g.id !== gameId));
@@ -336,9 +369,12 @@ export function useChatMiniGames({
           setFocusedGameId(null);
           setIsSheetOpen(false);
         }
-      } catch {
-        setErrorMsg('Oyun iptal edilemedi.');
+      } catch (err) {
+        setErrorMsg(
+          isRateLimitError(err) ? RATE_LIMIT_COOLDOWN_MESSAGE : 'Oyun iptal edilemedi.'
+        );
       } finally {
+        gameCancelInFlightRef.current = false;
         setCancelling(false);
       }
     },

@@ -6,6 +6,7 @@ import {
   computeRemainingChatSeconds,
   resolveTotalDurationSeconds,
 } from '../utils/circularChatTimerLogic';
+import { getServerNowMs } from '../utils/serverClock';
 
 export interface CircularChatTimerProps {
   matchId: string;
@@ -31,14 +32,14 @@ export const CircularChatTimer = memo(function CircularChatTimer({
   onClick,
   title,
 }: CircularChatTimerProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getServerNowMs());
   const observedMaxRef = useRef<{ matchId: string; maxSeconds: number }>({
     matchId,
     maxSeconds: 600,
   });
 
   useEffect(() => {
-    const syncNow = () => setNowMs(Date.now());
+    const syncNow = () => setNowMs(getServerNowMs());
     syncNow();
 
     const handleVisibilityChange = () => {

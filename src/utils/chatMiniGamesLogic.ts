@@ -4,8 +4,10 @@
  * "Buz Kırıcı Oyunlar" chat mini-games.
  */
 
+import { getServerNowMs } from './serverClock';
+
 export type ChatGameType = 'rps' | 'vibe_match' | 'first_impression';
-export type ChatGameStatus = 'waiting' | 'completed' | 'cancelled';
+export type ChatGameStatus = 'waiting' | 'completed' | 'cancelled' | 'expired';
 export type RpsChoice = 'rock' | 'paper' | 'scissors';
 export type VibeAnswer = 'a' | 'b';
 export type FirstImpressionChoice = '0' | '1' | '2';
@@ -28,6 +30,7 @@ export interface ChatGameRecord {
   winner_id: string | null;
   result: Record<string, unknown> | null;
   created_at: string;
+  updated_at?: string | null;
   completed_at: string | null;
   expires_at: string | null;
 }
@@ -162,18 +165,85 @@ export function resolveGameSubmissionState(
   };
 }
 
+export function isTerminalChatGameStatus(status: ChatGameStatus): boolean {
+  return status === 'completed' || status === 'cancelled' || status === 'expired';
+}
+
+function parseTimestampMs(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isIncomingGameStaleComparedToExisting(
+  existing: ChatGameRecord,
+  incoming: ChatGameRecord
+): boolean {
+  const existingTerminal = isTerminalChatGameStatus(existing.status);
+  const incomingTerminal = isTerminalChatGameStatus(incoming.status);
+
+  // Never allow a stale non-terminal payload ('waiting') to overwrite a terminal state.
+  if (existingTerminal && !incomingTerminal) {
+    return true;
+  }
+
+  // Never allow a completed game to be regressed into cancelled/expired by an older event.
+  if (existing.status === 'completed' && incoming.status !== 'completed') {
+    return true;
+  }
+
+  const existingUpdatedMs = parseTimestampMs(existing.updated_at);
+  const incomingUpdatedMs = parseTimestampMs(incoming.updated_at);
+  if (existingUpdatedMs !== null && incomingUpdatedMs !== null && incomingUpdatedMs < existingUpdatedMs) {
+    // Allow a terminal transition even if clocks/fields lag, but block non-terminal regressions.
+    if (!incomingTerminal || existingTerminal) {
+      return true;
+    }
+  }
+
+  const existingRound = Number.isFinite(existing.round_no) ? existing.round_no : 0;
+  const incomingRound = Number.isFinite(incoming.round_no) ? incoming.round_no : 0;
+  if (incomingRound < existingRound) {
+    if (!incomingTerminal || existingTerminal) {
+      return true;
+    }
+  }
+
+  // Within the same waiting round, never regress submission count (e.g. stale out-of-order Realtime update).
+  if (
+    existing.status === 'waiting' &&
+    incoming.status === 'waiting' &&
+    incomingRound === existingRound
+  ) {
+    const existingSubmissions = (existing.a_submitted ? 1 : 0) + (existing.b_submitted ? 1 : 0);
+    const incomingSubmissions = (incoming.a_submitted ? 1 : 0) + (incoming.b_submitted ? 1 : 0);
+    if (incomingSubmissions < existingSubmissions) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
- * Upserts a Realtime or RPC `chat_games` row into local state:
- * - Drops cancelled rows from active display
- * - Keeps latest non-cancelled rows ordered by `created_at desc` (max 5)
+ * Monotonically upserts a Realtime or RPC `chat_games` row into local state:
+ * - Never lets an older `round_no` / `updated_at` or stale `'waiting'` payload
+ *   overwrite a terminal state (`'completed'`, `'cancelled'`, `'expired'`).
+ * - Drops cancelled/expired rows from active display.
+ * - Keeps latest active/completed rows ordered by `created_at desc` (max 5).
  */
 export function upsertChatGameInList(
   prevGames: readonly ChatGameRecord[],
   incoming: ChatGameRecord,
   limit = 5
 ): ChatGameRecord[] {
+  const existing = prevGames.find((g) => g.id === incoming.id) ?? null;
+  if (existing && isIncomingGameStaleComparedToExisting(existing, incoming)) {
+    return [...prevGames];
+  }
+
   const withoutId = prevGames.filter((g) => g.id !== incoming.id);
-  if (incoming.status === 'cancelled') {
+  if (incoming.status === 'cancelled' || incoming.status === 'expired') {
     return withoutId;
   }
   return [incoming, ...withoutId]
@@ -188,10 +258,69 @@ export function upsertChatGameInList(
     .slice(0, limit);
 }
 
+/**
+ * Reconciles a fresh server list fetch monotonically against local state,
+ * preserving newer local rows for the same ID while dropping rows removed/cancelled on server.
+ */
+export function reconcileFetchedChatGames(
+  prevGames: readonly ChatGameRecord[],
+  fetchedGames: readonly ChatGameRecord[],
+  limit = 5
+): ChatGameRecord[] {
+  const prevById = new Map(prevGames.map((g) => [g.id, g]));
+  let next: ChatGameRecord[] = [];
+  for (const row of fetchedGames) {
+    if (!row?.id || row.status === 'cancelled' || row.status === 'expired') continue;
+    const prev = prevById.get(row.id);
+    const chosen = prev && isIncomingGameStaleComparedToExisting(prev, row) ? prev : row;
+    next = upsertChatGameInList(next, chosen, limit);
+  }
+  return next;
+}
+
+export function isWaitingGameExpired(
+  game: Pick<ChatGameRecord, 'status' | 'expires_at'>,
+  nowMs: number = getServerNowMs()
+): boolean {
+  if (game.status !== 'waiting') return false;
+  const expiresAtMs = parseTimestampMs(game.expires_at);
+  if (expiresAtMs === null) return false;
+  return expiresAtMs <= nowMs;
+}
+
 export function findActiveWaitingGame(
-  games: readonly ChatGameRecord[]
+  games: readonly ChatGameRecord[],
+  nowMs: number = getServerNowMs()
 ): ChatGameRecord | null {
-  return games.find((g) => g.status === 'waiting') ?? null;
+  return (
+    games.find((g) => {
+      if (g.status !== 'waiting') return false;
+      const expiresAtMs = parseTimestampMs(g.expires_at);
+      return expiresAtMs === null || expiresAtMs > nowMs;
+    }) ?? null
+  );
+}
+
+/**
+ * Computes milliseconds until the next waiting game expires (for scheduling a single timeout),
+ * or `null` when no waiting game has a future `expires_at`.
+ */
+export function getNextWaitingGameExpiryDelayMs(
+  games: readonly ChatGameRecord[],
+  nowMs: number = getServerNowMs()
+): number | null {
+  let minDelay: number | null = null;
+  for (const g of games) {
+    if (g.status !== 'waiting') continue;
+    const expiresAtMs = parseTimestampMs(g.expires_at);
+    if (expiresAtMs === null) continue;
+    const delay = expiresAtMs - nowMs;
+    if (delay <= 0) continue;
+    if (minDelay === null || delay < minDelay) {
+      minDelay = delay;
+    }
+  }
+  return minDelay;
 }
 
 export interface ParsedRpsLastRound {

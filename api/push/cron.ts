@@ -525,6 +525,7 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
             await webpush.sendNotification(item.subscription, payloadJson, {
               TTL: 86400,
               urgency: 'high',
+              timeout: 8000,
             });
             return item.userId;
           } catch (err: unknown) {

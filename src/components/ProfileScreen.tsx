@@ -295,6 +295,7 @@ export function ProfileScreen({
   );
   const [editError, setEditError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+  const savingProfileRef = useRef(false);
   const [isEditDirty, setIsEditDirty] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const editDirtyRef = useRef(false);
@@ -617,7 +618,7 @@ export function ProfileScreen({
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
-    if (savingProfile) return;
+    if (savingProfile || savingProfileRef.current) return;
 
     const nameCheck = validateFullName(editNickname);
     if (!nameCheck.valid) {
@@ -697,6 +698,7 @@ export function ProfileScreen({
     }
 
     setEditError(null);
+    savingProfileRef.current = true;
     setSavingProfile(true);
     try {
       // Upload any newly staged local photo blobs atomically on Save
@@ -773,7 +775,10 @@ export function ProfileScreen({
 
       markEditDirty(false);
       setEditing(false);
+    } catch {
+      setEditError('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.');
     } finally {
+      savingProfileRef.current = false;
       setSavingProfile(false);
     }
   };

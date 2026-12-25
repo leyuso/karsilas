@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   findActiveWaitingGame,
+  getNextWaitingGameExpiryDelayMs,
+  isWaitingGameExpired,
   parseFirstImpressionConfig,
   parseFirstImpressionResult,
   parseRpsResult,
   parseVibeResult,
+  reconcileFetchedChatGames,
   resolveGameSubmissionState,
   resolveIsUserA,
   shouldAutoCloseLoserSheet,
@@ -320,4 +323,95 @@ test('parseFirstImpressionConfig and parseFirstImpressionResult map subject answ
   assert.equal(parsedRes.realIndex, 2);
   assert.equal(parsedRes.guessIndex, 2);
   assert.equal(parsedRes.matched, true);
+});
+
+test('findActiveWaitingGame filters out expired waiting games using expires_at and computes next expiry delay', () => {
+  const nowMs = Date.parse('2026-12-25T12:00:00.000Z');
+  const expiredWaiting = makeGame({
+    id: 'g-expired',
+    status: 'waiting',
+    expires_at: '2026-12-25T11:59:59.000Z',
+  });
+  const activeWaiting = makeGame({
+    id: 'g-active',
+    status: 'waiting',
+    expires_at: '2026-12-25T12:00:45.000Z',
+  });
+
+  assert.equal(isWaitingGameExpired(expiredWaiting, nowMs), true);
+  assert.equal(isWaitingGameExpired(activeWaiting, nowMs), false);
+  assert.equal(findActiveWaitingGame([expiredWaiting], nowMs), null);
+  assert.equal(findActiveWaitingGame([expiredWaiting, activeWaiting], nowMs)?.id, 'g-active');
+  assert.equal(getNextWaitingGameExpiryDelayMs([expiredWaiting, activeWaiting], nowMs), 45_000);
+});
+
+test('upsertChatGameInList is monotonic and never regresses terminal states, round_no, or updated_at', () => {
+  const completed = makeGame({
+    id: 'g-mono',
+    status: 'completed',
+    round_no: 3,
+    updated_at: '2026-12-25T12:05:00.000Z',
+    completed_at: '2026-12-25T12:05:00.000Z',
+    winner_id: 'u-a',
+  });
+
+  // Stale waiting payload must NOT overwrite completed state
+  const afterStaleWaiting = upsertChatGameInList([completed], {
+    ...completed,
+    status: 'waiting',
+    round_no: 2,
+    updated_at: '2026-12-25T12:04:00.000Z',
+    completed_at: null,
+  });
+  assert.equal(afterStaleWaiting[0].status, 'completed');
+  assert.equal(afterStaleWaiting[0].round_no, 3);
+
+  // Stale expired/cancelled payload must NOT drop a completed game
+  const afterStaleExpired = upsertChatGameInList([completed], {
+    ...completed,
+    status: 'expired',
+  });
+  assert.equal(afterStaleExpired.length, 1);
+  assert.equal(afterStaleExpired[0].status, 'completed');
+
+  // Older round_no or older updated_at must NOT overwrite newer waiting round
+  const round2Submitted = makeGame({
+    id: 'g-round',
+    status: 'waiting',
+    round_no: 2,
+    a_submitted: true,
+    b_submitted: false,
+    updated_at: '2026-12-25T12:03:00.000Z',
+  });
+  const afterOlderRound = upsertChatGameInList([round2Submitted], {
+    ...round2Submitted,
+    round_no: 1,
+    a_submitted: false,
+    updated_at: '2026-12-25T12:02:00.000Z',
+  });
+  assert.equal(afterOlderRound[0].round_no, 2);
+  assert.equal(afterOlderRound[0].a_submitted, true);
+
+  // Same round regression (fewer submissions) is ignored
+  const afterStaleUnsubmitted = upsertChatGameInList([round2Submitted], {
+    ...round2Submitted,
+    a_submitted: false,
+    updated_at: null,
+  });
+  assert.equal(afterStaleUnsubmitted[0].a_submitted, true);
+
+  // Explicit 'expired' status drops a waiting game cleanly
+  const afterExpired = upsertChatGameInList([round2Submitted], {
+    ...round2Submitted,
+    status: 'expired',
+  });
+  assert.equal(afterExpired.length, 0);
+
+  // Reconcile preserves newer local row while dropping rows removed on server
+  const reconciled = reconcileFetchedChatGames([completed, round2Submitted], [
+    { ...completed, status: 'waiting', round_no: 1 },
+  ]);
+  assert.equal(reconciled.length, 1);
+  assert.equal(reconciled[0].id, 'g-mono');
+  assert.equal(reconciled[0].status, 'completed');
 });

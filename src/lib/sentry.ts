@@ -1,6 +1,10 @@
 import * as Sentry from '@sentry/react';
 import { APP_VERSION } from '../constants/appVersion';
 
+const JWT_PATTERN = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
+const BEARER_TOKEN_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const SENSITIVE_URL_PARAM_PATTERN =
+  /([?&#](?:access_token|refresh_token|token|code|apikey|signature)=)[^&#\s]+/gi;
 const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const COORD_PAIR_PATTERN =
   /(^|[^\d-])(-?(?:[1-8]?\d(?:\.\d{3,})|90(?:\.0+)?))\s*,\s*(-?(?:1[0-7]\d(?:\.\d{3,})|[1-9]?\d(?:\.\d{3,})|180(?:\.0+)?))(?=$|[^\d])/g;
@@ -19,6 +23,8 @@ const SENSITIVE_LOCATION_KEYS = new Set([
   'longitude',
   'p_lat',
   'p_lng',
+  'grid_lat',
+  'grid_lng',
   'coords',
   'coordinates',
   'location',
@@ -41,6 +47,15 @@ const SENSITIVE_MESSAGE_KEYS = new Set([
   'tc',
   'tc_no',
   'tckn',
+  'display_name',
+  'nickname',
+  'full_name',
+  'bio',
+  'status_note',
+  'token',
+  'access_token',
+  'refresh_token',
+  'password',
 ]);
 
 const SENSITIVE_HEADER_KEYS = new Set([
@@ -49,10 +64,14 @@ const SENSITIVE_HEADER_KEYS = new Set([
   'cookies',
   'set-cookie',
   'x-api-key',
+  'apikey',
 ]);
 
 export function scrubSensitiveText(input: string): string {
   return input
+    .replace(JWT_PATTERN, '[REDACTED_JWT]')
+    .replace(BEARER_TOKEN_PATTERN, 'Bearer [REDACTED_TOKEN]')
+    .replace(SENSITIVE_URL_PARAM_PATTERN, '$1[REDACTED]')
     .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]')
     .replace(COORD_PAIR_PATTERN, '$1[REDACTED_COORDS]')
     .replace(PHONE_PATTERN, '[REDACTED_PHONE]')

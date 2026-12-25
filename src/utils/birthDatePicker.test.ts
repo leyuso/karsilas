@@ -10,6 +10,8 @@ import {
   getEligibleBirthYears,
   parseIsoBirthDate,
 } from './birthDatePicker';
+import { computeAdultAgeFromBirthDate } from '../services/radarDiscoveryService';
+import { validateBirthDate } from '../services/authService';
 
 describe('birthDatePicker helpers', () => {
   it('provides all 12 Turkish months in calendar order', () => {
@@ -98,5 +100,37 @@ describe('birthDatePicker helpers', () => {
       evaluateBirthDateSelection({ year: '1999', month: '08', day: '' }, fixedNow),
       { status: 'incomplete' }
     );
+  });
+
+  it('strictly validates 18+ age-gate, calendar dates, upper bound <= 120, and Europe/Istanbul date', () => {
+    // 2026-05-14 22:30 UTC is already 2026-05-15 01:30 in Europe/Istanbul (UTC+3)
+    const istanbulMidnightNow = new Date('2026-05-14T22:30:00Z');
+
+    // Missing / malformed / impossible calendar dates -> undefined
+    assert.equal(computeAdultAgeFromBirthDate(undefined, istanbulMidnightNow), undefined);
+    assert.equal(computeAdultAgeFromBirthDate(null, istanbulMidnightNow), undefined);
+    assert.equal(computeAdultAgeFromBirthDate('', istanbulMidnightNow), undefined);
+    assert.equal(computeAdultAgeFromBirthDate('2000-02-31', istanbulMidnightNow), undefined);
+    assert.equal(computeAdultAgeFromBirthDate('2000-99-99', istanbulMidnightNow), undefined);
+    assert.equal(computeAdultAgeFromBirthDate('2023-02-29', istanbulMidnightNow), undefined);
+    assert.equal(computeAdultAgeFromBirthDate('2000-05-15T00:00:00Z', istanbulMidnightNow), undefined);
+
+    // Over upper bound (> 120) -> undefined & invalid
+    assert.equal(computeAdultAgeFromBirthDate('1900-01-01', istanbulMidnightNow), undefined);
+    assert.equal(validateBirthDate('1900-01-01', istanbulMidnightNow).valid, false);
+    assert.equal(validateBirthDate('2000-02-31', istanbulMidnightNow).valid, false);
+
+    // Underage (turns 18 tomorrow in Istanbul) -> undefined & invalid
+    assert.equal(computeAdultAgeFromBirthDate('2008-05-16', istanbulMidnightNow), undefined);
+    assert.equal(validateBirthDate('2008-05-16', istanbulMidnightNow).valid, false);
+
+    // Exact 18th birthday in Europe/Istanbul -> 18 & valid
+    assert.equal(computeAdultAgeFromBirthDate('2008-05-15', istanbulMidnightNow), 18);
+    assert.equal(validateBirthDate('2008-05-15', istanbulMidnightNow).valid, true);
+
+    // Valid leap-year birthday & standard 18+ adult
+    assert.equal(computeAdultAgeFromBirthDate('2000-02-29', istanbulMidnightNow), 26);
+    assert.equal(computeAdultAgeFromBirthDate('1998-05-14', istanbulMidnightNow), 28);
+    assert.equal(validateBirthDate('1998-05-14', istanbulMidnightNow).valid, true);
   });
 });

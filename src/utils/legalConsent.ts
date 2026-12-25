@@ -54,12 +54,14 @@ export function parsePendingConsentPayload(
   if (!raw || typeof raw !== 'string') return null;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredPendingConsent>;
-    if (typeof parsed.kvkkVersion !== 'string' || !parsed.kvkkVersion.trim()) return null;
+    if (typeof parsed.kvkkVersion !== 'string') return null;
+    const version = parsed.kvkkVersion.trim();
+    if (!version || version !== CURRENT_KVKK_VERSION) return null;
     if (typeof parsed.ts !== 'number' || !Number.isFinite(parsed.ts)) return null;
     if (nowMs - parsed.ts > PENDING_CONSENT_TTL_MS || parsed.ts > nowMs + 60_000) {
       return null;
     }
-    return parsed.kvkkVersion.trim();
+    return version;
   } catch {
     return null;
   }

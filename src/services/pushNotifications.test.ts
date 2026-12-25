@@ -452,7 +452,7 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
 });
 
 test('/api/push/send subscription row parser, payload builder, and test message formatter', () => {
-  assert.deepEqual(PUSH_DELIVERY_OPTIONS, { TTL: 86400, urgency: 'high' });
+  assert.deepEqual(PUSH_DELIVERY_OPTIONS, { TTL: 86400, urgency: 'high', timeout: 8000 });
 
   const direct = buildPushSubscriptionFromRow({
     endpoint: 'https://web.push.apple.com/abc',

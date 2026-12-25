@@ -124,4 +124,66 @@ describe('sentry privacy hardening', () => {
     assert.equal(headers.Cookie, undefined);
     assert.equal(headers['Content-Type'], 'application/json');
   });
+
+  it('scrubs JWTs, Bearer tokens, URL token/code/apikey params, apikey header, profile PII keys, and grid coords', () => {
+    const fakeJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature_part_123';
+    const text = `Auth Bearer my_secret_tok_99 jwt=${fakeJwt} https://karsilas.app/auth?code=oauth_code_1&apikey=sb_key_123&signature=sig_xyz#access_token=acc_123&refresh_token=ref_456&token=tok_789`;
+    const scrubbed = scrubSensitiveText(text);
+
+    assert.ok(!scrubbed.includes(fakeJwt));
+    assert.ok(!scrubbed.includes('my_secret_tok_99'));
+    assert.ok(!scrubbed.includes('oauth_code_1'));
+    assert.ok(!scrubbed.includes('sb_key_123'));
+    assert.ok(!scrubbed.includes('sig_xyz'));
+    assert.ok(!scrubbed.includes('acc_123'));
+    assert.ok(!scrubbed.includes('ref_456'));
+    assert.ok(!scrubbed.includes('tok_789'));
+    assert.ok(scrubbed.includes('[REDACTED_JWT]'));
+    assert.ok(scrubbed.includes('Bearer [REDACTED_TOKEN]'));
+
+    const sanitized = sanitizeSentryEvent({
+      request: {
+        headers: {
+          apikey: 'sb_anon_secret',
+          Authorization: `Bearer ${fakeJwt}`,
+          Accept: 'application/json',
+        },
+      },
+      extra: {
+        display_name: 'Ayşe Yılmaz',
+        nickname: 'ayse',
+        full_name: 'Ayşe Yılmaz',
+        bio: 'Kadıköyde kahve',
+        status_note: 'Moda sahildeyim',
+        token: 'tok_secret',
+        access_token: 'acc_secret',
+        refresh_token: 'ref_secret',
+        password: 'MyPassword1!',
+        grid_lat: 40.987,
+        grid_lng: 29.026,
+      },
+    });
+
+    const reqHeaders = (sanitized.request as Record<string, unknown>).headers as Record<string, unknown>;
+    assert.equal(reqHeaders.apikey, undefined);
+    assert.equal(reqHeaders.Authorization, undefined);
+    assert.equal(reqHeaders.Accept, 'application/json');
+
+    const extra = sanitized.extra as Record<string, unknown>;
+    for (const key of [
+      'display_name',
+      'nickname',
+      'full_name',
+      'bio',
+      'status_note',
+      'token',
+      'access_token',
+      'refresh_token',
+      'password',
+    ]) {
+      assert.equal(extra[key], '[REDACTED_CONTENT]', `Expected ${key} to be redacted`);
+    }
+    assert.equal(extra.grid_lat, '[REDACTED_LOCATION]');
+    assert.equal(extra.grid_lng, '[REDACTED_LOCATION]');
+  });
 });

@@ -1,5 +1,44 @@
 export const MIN_BIRTH_YEAR = 1935;
 export const MIN_ADULT_AGE = 18;
+export const MAX_ADULT_AGE = 120;
+
+export interface CalendarDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+/**
+ * Resolves calendar `{ year, month, day }` in `Europe/Istanbul` using
+ * `Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' })`, with a
+ * safe fallback to the local Date fields if Intl timezone data is unavailable.
+ */
+export function getIstanbulDateParts(now: Date = new Date()): CalendarDateParts {
+  try {
+    const formatted = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Istanbul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(formatted.trim());
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      if (Number.isInteger(year) && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return { year, month, day };
+      }
+    }
+  } catch {
+    // fallback to local calendar parts below
+  }
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  };
+}
 
 export interface TurkishMonthOption {
   value: string;
@@ -68,7 +107,8 @@ export function getDaysInMonth(
  * Returns eligible 18+ birth years descending from (currentYear - 18) down to 1935.
  */
 export function getEligibleBirthYears(now: Date = new Date()): number[] {
-  const maxYear = now.getFullYear() - MIN_ADULT_AGE;
+  const { year: currentYear } = getIstanbulDateParts(now);
+  const maxYear = currentYear - MIN_ADULT_AGE;
   const years: number[] = [];
   for (let y = maxYear; y >= MIN_BIRTH_YEAR; y--) {
     years.push(y);
@@ -154,10 +194,9 @@ export function computeExactAgeYears(
   day: number,
   now: Date = new Date()
 ): number {
-  let age = now.getFullYear() - year;
-  const currentMonth = now.getMonth() + 1;
-  const currentDay = now.getDate();
-  if (currentMonth < month || (currentMonth === month && currentDay < day)) {
+  const today = getIstanbulDateParts(now);
+  let age = today.year - year;
+  if (today.month < month || (today.month === month && today.day < day)) {
     age -= 1;
   }
   return age;
@@ -195,7 +234,7 @@ export function evaluateBirthDateSelection(
   if (age < MIN_ADULT_AGE) {
     return { status: 'underage', iso, age };
   }
-  if (age >= 120) {
+  if (age > MAX_ADULT_AGE) {
     return { status: 'invalid' };
   }
 

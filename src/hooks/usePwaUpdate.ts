@@ -148,18 +148,27 @@ export function usePwaUpdate() {
 
         const versionCheckPromise = (async () => {
           if (!CURRENT_APP_VERSION) return;
-          const response = await fetch(`/version.json?t=${Date.now()}`, {
-            cache: 'no-store',
-            headers: {
-              'Cache-Control': 'no-cache',
-              Pragma: 'no-cache',
-            },
-          });
-          if (!response.ok) return;
-          const data: unknown = await response.json();
-          const parsed = parseVersionManifestPayload(data);
-          if (parsed && isRemoteVersionNewer(CURRENT_APP_VERSION, parsed.version)) {
-            markUpdateAvailable(null, parsed.version);
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutId = controller ? window.setTimeout(() => controller.abort(), 10_000) : null;
+          try {
+            const response = await fetch(`/version.json?t=${Date.now()}`, {
+              cache: 'no-store',
+              headers: {
+                'Cache-Control': 'no-cache',
+                Pragma: 'no-cache',
+              },
+              signal: controller?.signal,
+            });
+            if (!response.ok) return;
+            const data: unknown = await response.json();
+            const parsed = parseVersionManifestPayload(data);
+            if (parsed && isRemoteVersionNewer(CURRENT_APP_VERSION, parsed.version)) {
+              markUpdateAvailable(null, parsed.version);
+            }
+          } finally {
+            if (timeoutId !== null) {
+              window.clearTimeout(timeoutId);
+            }
           }
         })().catch(() => {
           // Network offline or transient fetch failure — ignore silently

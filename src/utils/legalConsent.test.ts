@@ -97,6 +97,17 @@ describe('legal constants & legalConsent pure helpers', () => {
       ),
       null
     );
+    assert.equal(
+      parsePendingConsentPayload(JSON.stringify({ kvkkVersion: 'v1.0', ts: now - 60_000 }), now),
+      null
+    );
+    assert.equal(
+      parsePendingConsentPayload(
+        JSON.stringify({ kvkkVersion: 'arbitrary-version', ts: now - 60_000 }),
+        now
+      ),
+      null
+    );
     assert.equal(parsePendingConsentPayload('invalid-json', now), null);
     assert.equal(parsePendingConsentPayload(null, now), null);
   });

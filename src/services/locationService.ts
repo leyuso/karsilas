@@ -1,5 +1,6 @@
 import type { LiveGpsCoordinate } from '../types/radar';
 import { normalizeTurkishCityName } from '../constants/turkishCities';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 
 export const DEFAULT_DEMO_COORDINATE = {
   lat: 40.9869,
@@ -11,8 +12,10 @@ export const DEFAULT_DEMO_AREA = 'Moda';
 export const LOCATION_SYNC_MIN_DISTANCE_METERS = 25;
 export const LOCATION_SYNC_MIN_INTERVAL_MS = 20_000;
 
+export const OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY = 'karsilas_osm_geocode_cache_v1';
 export const OSM_GEOCODE_CACHE_STORAGE_KEY = 'karsilas_osm_geocode_cache_v2';
 export const OSM_GEOCODE_CELL_CACHE_STORAGE_KEY = 'karsilas_osm_cell_cache_v1';
+export const MAX_PERSISTED_GEOCODE_CELL_ENTRIES = 32;
 export const OSM_GEOCODE_MIN_DISTANCE_METERS = 1_000;
 export const OSM_GEOCODE_MIN_INTERVAL_MS = 30 * 60 * 1000;
 export const RADAR_PLACE_GEOCODE_TTL_MS = 5 * 60 * 1000;
@@ -328,7 +331,7 @@ export function extractSanitizedPublicVenueName(
 
   for (const rawCandidate of candidatePool) {
     if (typeof rawCandidate !== 'string') continue;
-    const cleaned = rawCandidate.replace(/\s+/g, ' ').trim();
+    const cleaned = sanitizeDisplayUnicode(rawCandidate).replace(/\s+/g, ' ').trim();
     if (cleaned.length < 2 || cleaned.length > 80) continue;
     if (/^\d[\d\s/\-.,]*$/.test(cleaned)) continue;
     if (isGenericOrInvalidSegment(cleaned)) continue;
@@ -415,6 +418,23 @@ export function clearGeocodeCellCache(): void {
   }
 }
 
+/**
+ * Clears all client-side GPS / reverse-geocode caches (in-memory + localStorage v1/v2/cell)
+ * on sign-out and account deletion so exact coordinates never linger on shared devices.
+ */
+export function clearLocationCaches(): void {
+  inMemoryGeocodeCellCache.clear();
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(OSM_GEOCODE_CACHE_STORAGE_KEY);
+      window.localStorage.removeItem(OSM_GEOCODE_CELL_CACHE_STORAGE_KEY);
+      window.localStorage.removeItem(OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function loadCachedCellGeocode(cellKey: string, nowMs: number): CachedOsmGeocodeEntry | null {
   const mem = inMemoryGeocodeCellCache.get(cellKey);
   if (mem && nowMs - mem.timestamp < RADAR_PLACE_GEOCODE_TTL_MS) {
@@ -445,8 +465,8 @@ function loadCachedCellGeocode(cellKey: string, nowMs: number): CachedOsmGeocode
             ? entry.neighborhood.trim()
             : null,
         venue_name:
-          typeof entry.venue_name === 'string' && entry.venue_name.trim()
-            ? entry.venue_name.trim()
+          typeof entry.venue_name === 'string' && sanitizeDisplayUnicode(entry.venue_name).trim()
+            ? sanitizeDisplayUnicode(entry.venue_name).trim()
             : null,
         country_code: extractCountryCode(entry.country_code),
         timestamp: entry.timestamp,
@@ -464,7 +484,7 @@ function loadCachedCellGeocode(cellKey: string, nowMs: number): CachedOsmGeocode
 function saveCachedCellGeocode(cellKey: string, entry: CachedOsmGeocodeEntry, nowMs: number): void {
   inMemoryGeocodeCellCache.set(cellKey, entry);
   // Keep in-memory map bounded
-  if (inMemoryGeocodeCellCache.size > 32) {
+  if (inMemoryGeocodeCellCache.size > MAX_PERSISTED_GEOCODE_CELL_ENTRIES) {
     for (const [k, v] of inMemoryGeocodeCellCache.entries()) {
       if (nowMs - v.timestamp >= RADAR_PLACE_GEOCODE_TTL_MS || inMemoryGeocodeCellCache.size > 24) {
         inMemoryGeocodeCellCache.delete(k);
@@ -476,13 +496,25 @@ function saveCachedCellGeocode(cellKey: string, entry: CachedOsmGeocodeEntry, no
     if (typeof window === 'undefined') return;
     const raw = window.localStorage.getItem(OSM_GEOCODE_CELL_CACHE_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, CachedOsmGeocodeEntry>) : {};
-    const next: Record<string, CachedOsmGeocodeEntry> = {};
+    const validEntries: Array<[string, CachedOsmGeocodeEntry]> = [];
     for (const [k, v] of Object.entries(parsed)) {
-      if (v && typeof v.timestamp === 'number' && nowMs - v.timestamp < RADAR_PLACE_GEOCODE_TTL_MS) {
-        next[k] = v;
+      if (
+        k !== cellKey &&
+        v &&
+        typeof v.timestamp === 'number' &&
+        Number.isFinite(v.timestamp) &&
+        nowMs - v.timestamp < RADAR_PLACE_GEOCODE_TTL_MS
+      ) {
+        validEntries.push([k, v]);
       }
     }
-    next[cellKey] = entry;
+    validEntries.push([cellKey, entry]);
+    validEntries.sort((a, b) => b[1].timestamp - a[1].timestamp);
+    const bounded = validEntries.slice(0, MAX_PERSISTED_GEOCODE_CELL_ENTRIES);
+    const next: Record<string, CachedOsmGeocodeEntry> = {};
+    for (const [k, v] of bounded) {
+      next[k] = v;
+    }
     window.localStorage.setItem(OSM_GEOCODE_CELL_CACHE_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore storage errors

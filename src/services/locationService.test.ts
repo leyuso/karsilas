@@ -3,8 +3,13 @@ import { describe, it } from 'node:test';
 import {
   calculateHaversineDistanceMeters,
   clearGeocodeCellCache,
+  clearLocationCaches,
   formatCurrentUserLocationLabel,
   formatGeocodeCellKey,
+  MAX_PERSISTED_GEOCODE_CELL_ENTRIES,
+  OSM_GEOCODE_CACHE_STORAGE_KEY,
+  OSM_GEOCODE_CELL_CACHE_STORAGE_KEY,
+  OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY,
   parseCityAndDistrictFromNominatim,
   parseDistrictFromNominatim,
   parseRadarPlaceFromNominatim,
@@ -290,5 +295,69 @@ describe('locationService — Nominatim 3-level Turkish extraction & GPS throttl
       ),
       true
     );
+  });
+
+  it('caps persisted geocode cell cache at 32 entries and clears all GPS cache keys on clearLocationCaches', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    };
+
+    try {
+      clearLocationCaches();
+      const mockFetch: typeof fetch = async () =>
+        new Response(
+          JSON.stringify({
+            category: 'amenity',
+            type: 'cafe',
+            name: 'Moda Kahve',
+            address: {
+              province: 'İstanbul',
+              town: 'Kadıköy',
+              suburb: 'Moda Mahallesi',
+              country_code: 'tr',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+
+      const t0 = 1_750_000_000_000;
+      for (let i = 0; i < 40; i += 1) {
+        await reverseGeocodeCityAndDistrict(40.9 + i * 0.01, 29.0 + i * 0.01, {
+          fetchFn: mockFetch,
+          nowMs: t0 + i * 100,
+        });
+      }
+
+      const rawCells = store.get(OSM_GEOCODE_CELL_CACHE_STORAGE_KEY);
+      assert.ok(rawCells);
+      const parsedCells = JSON.parse(rawCells) as Record<string, unknown>;
+      assert.equal(Object.keys(parsedCells).length, MAX_PERSISTED_GEOCODE_CELL_ENTRIES);
+
+      store.set(OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY, '{"lat":40.9,"lng":29.0}');
+      assert.ok(store.has(OSM_GEOCODE_CACHE_STORAGE_KEY));
+      assert.ok(store.has(OSM_GEOCODE_CELL_CACHE_STORAGE_KEY));
+      assert.ok(store.has(OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY));
+
+      clearLocationCaches();
+      assert.equal(store.has(OSM_GEOCODE_CACHE_STORAGE_KEY), false);
+      assert.equal(store.has(OSM_GEOCODE_CELL_CACHE_STORAGE_KEY), false);
+      assert.equal(store.has(OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY), false);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 });

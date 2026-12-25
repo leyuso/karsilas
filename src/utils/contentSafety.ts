@@ -1,7 +1,28 @@
+import { detectImageMagicBytes, type SupportedImageMagicMime } from '../../lib/imageMagicBytes';
+
+export { detectImageMagicBytes, type SupportedImageMagicMime };
+
 export const TC_ID_BLOCK_ERROR = 'Güvenliğin için T.C. kimlik numarası paylaşamazsın.';
 export const PROFANITY_BLOCK_ERROR = 'Küfür, argo veya saygısız ifadeler kullanılamaz.';
 export const INVALID_PHOTO_ERROR = 'Uygunsuz veya geçersiz fotoğraf yüklenemez.';
 export const USERNAME_REGEX = /^[a-z0-9._]{3,24}$/;
+
+const BIDI_OVERRIDE_CONTROL_REGEX = /[\u202A-\u202E\u2066-\u2069]/g;
+const INVISIBLE_ZERO_WIDTH_REGEX = /[\u200B-\u200F\uFEFF]/g;
+const EXCESSIVE_COMBINING_MARKS_REGEX = /(\p{M}{2})\p{M}+/gu;
+
+/**
+ * Sanitizes untrusted user-supplied display strings against BiDi text-spoofing
+ * controls, invisible zero-width characters, and Zalgo combining-mark flooding
+ * while preserving normal Turkish diacritics, punctuation, and standard text.
+ */
+export function sanitizeDisplayUnicode(text: string): string {
+  if (typeof text !== 'string' || !text) return '';
+  return text
+    .replace(BIDI_OVERRIDE_CONTROL_REGEX, '')
+    .replace(INVISIBLE_ZERO_WIDTH_REGEX, '')
+    .replace(EXCESSIVE_COMBINING_MARKS_REGEX, '$1');
+}
 
 /**
  * Strips spaces, dots, dashes, slashes, and underscores between digits so obfuscated
@@ -435,45 +456,6 @@ export function classifyLinkRisk(rawHref: string): LinkRiskAssessment {
 
 const EXPLICIT_FILENAME_REGEX =
   /(porn|porno|xxx|nsfw|nude|nudes|naked|hentai|sex|seks|ciplak|çiplak|çıplak|erotic|erotik|fetish|fetis|penis|vagina|boobs|dickpic|onlyfans|escort|eskort)/i;
-
-export function detectImageMagicBytes(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | null {
-  if (bytes.length < 12) return null;
-
-  // JPEG: FF D8 FF
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg';
-  }
-
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return 'image/png';
-  }
-
-  // WebP: "RIFF" .... "WEBP"
-  if (
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-
-  return null;
-}
 
 export function isFilenameInappropriate(fileName: string): boolean {
   if (!fileName) return false;

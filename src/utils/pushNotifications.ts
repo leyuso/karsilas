@@ -595,23 +595,38 @@ export async function triggerServerPushNotification(
       return { ok: false, error: 'Oturum jetonu bulunamadı. Lütfen yeniden giriş yap.' };
     }
 
-    const response = await fetch('/api/push/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        recipientId: recipientUuid,
-        type: params.type,
-        title: params.title,
-        body: params.body,
-        url: params.url,
-        messageId: params.messageId,
-        senderName: params.senderName,
-      }),
-      keepalive: true,
-    });
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => {
+          controller.abort();
+        }, 10_000)
+      : null;
+
+    let response: Response;
+    try {
+      response = await fetch('/api/push/send', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          recipientId: recipientUuid,
+          type: params.type,
+          title: params.title,
+          body: params.body,
+          url: params.url,
+          messageId: params.messageId,
+          senderName: params.senderName,
+        }),
+        keepalive: true,
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    }
 
     const parsed = (await response.json().catch(() => null)) as ServerPushDeliveryResponse | null;
     if (!response.ok) {
@@ -626,7 +641,12 @@ export async function triggerServerPushNotification(
 
     return parsed ?? { ok: true, sent: 0, total: 0, failed: 0 };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Ağ hatası oluştu.';
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const message = isAbort
+      ? 'Bildirim isteği zaman aşımına uğradı.'
+      : err instanceof Error
+        ? err.message
+        : 'Ağ hatası oluştu.';
     console.error('[Karşılaş Push] triggerServerPushNotification error:', message);
     return { ok: false, error: message };
   }

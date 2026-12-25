@@ -10,14 +10,6 @@ export interface ChatPhotoValidationResult {
   error?: string;
 }
 
-export interface CompressedChatPhoto {
-  blob: Blob;
-  previewUrl: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
-}
-
 /**
  * Pure validator for selected chat photo files (image MIME type + <= 15 MB limit).
  */
@@ -129,67 +121,4 @@ export function formatChatListLastMessagePreview(message: {
     return trimmedText ? `📷 ${trimmedText}` : '📷 Fotoğraf';
   }
   return trimmedText;
-}
-
-/**
- * Compresses and resizes an image File on an offscreen HTML5 <canvas>
- * (max 1280px, JPEG quality 0.78) for fast, reliable mobile uploads.
- */
-export async function compressChatImageFile(file: File): Promise<CompressedChatPhoto> {
-  const validation = validateChatImageFile(file);
-  if (!validation.valid) {
-    throw new Error(validation.error ?? 'Geçersiz fotoğraf dosyası.');
-  }
-
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Fotoğraf işlenemedi. Lütfen başka bir görsel dene.'));
-      el.src = objectUrl;
-    });
-
-    const naturalW = img.naturalWidth || img.width || CHAT_PHOTO_MAX_DIMENSION;
-    const naturalH = img.naturalHeight || img.height || CHAT_PHOTO_MAX_DIMENSION;
-    const { width, height } = computeConstrainedImageDimensions(
-      naturalW,
-      naturalH,
-      CHAT_PHOTO_MAX_DIMENSION
-    );
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Fotoğraf sıkıştırma başlatılamadı.');
-    }
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
-
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) resolve(result);
-          else reject(new Error('Fotoğraf sıkıştırılamadı.'));
-        },
-        'image/jpeg',
-        CHAT_PHOTO_JPEG_QUALITY
-      );
-    });
-
-    const previewUrl = URL.createObjectURL(blob);
-    return {
-      blob,
-      previewUrl,
-      width,
-      height,
-      sizeBytes: blob.size,
-    };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
 }

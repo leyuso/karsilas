@@ -25,7 +25,9 @@ export function playNotificationChime(variant: 'default' | 'urgent' = 'default')
 
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
+      return;
     }
+    if (ctx.state !== 'running') return;
 
     const now = ctx.currentTime;
     const notes =
@@ -51,6 +53,19 @@ export function playNotificationChime(variant: 'default' | 'urgent' = 'default')
 
       osc.connect(gain);
       gain.connect(ctx.destination);
+
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
+        try {
+          gain.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
+      };
 
       osc.start(now + note.start);
       osc.stop(now + note.start + note.duration + 0.02);

@@ -1,5 +1,6 @@
 import { normalizeTurkishCityName } from '../constants/turkishCities';
 import type { RadarScope } from '../types/radar';
+import { sanitizeDisplayUnicode } from './contentSafety';
 
 export type RadarGenderBadgeVariant = 'male' | 'female' | 'pride';
 
@@ -22,7 +23,7 @@ const INVALID_LOCATION_LABELS = new Set([
 
 function sanitizeRawLocationSegment(val?: string | null): string | null {
   if (typeof val !== 'string') return null;
-  const trimmed = val.trim();
+  const trimmed = sanitizeDisplayUnicode(val).trim();
   if (!trimmed) return null;
   const lower = trimmed.toLocaleLowerCase('tr-TR');
   if (INVALID_LOCATION_LABELS.has(lower) || /\bnan\b/i.test(trimmed)) {
@@ -212,7 +213,7 @@ export function resolveProfileOccupation(
 
   for (const raw of candidates) {
     if (typeof raw !== 'string') continue;
-    const trimmed = raw.trim();
+    const trimmed = sanitizeDisplayUnicode(raw).trim();
     if (!trimmed) continue;
     const lower = trimmed.toLocaleLowerCase('tr-TR');
     if (lower === 'null' || lower === 'undefined') continue;
@@ -241,7 +242,7 @@ const LEGACY_BOILERPLATE_STATUS_NOTES = new Set([
  */
 export function stripLegacyBoilerplateNote(raw?: string | null): string {
   if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
+  const trimmed = sanitizeDisplayUnicode(raw).trim();
   if (!trimmed) return '';
   if (LEGACY_BOILERPLATE_STATUS_NOTES.has(trimmed.toLocaleLowerCase('tr-TR'))) {
     return '';
@@ -255,7 +256,7 @@ export function stripLegacyBoilerplateNote(raw?: string | null): string {
  */
 export function formatQuotedInstantNote(raw?: string | null): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  const trimmed = sanitizeDisplayUnicode(raw).trim();
   if (!trimmed) return null;
 
   const unwrapped =

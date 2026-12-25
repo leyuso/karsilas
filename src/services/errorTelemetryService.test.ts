@@ -42,4 +42,16 @@ describe('errorTelemetryService', () => {
     assert.ok(!payload.error_message.includes('38.43621'));
     assert.equal(payload.user_id, '11111111-2222-4333-8444-555555555555');
   });
+
+  it('captures pathname only and strips OAuth/recovery query strings and hash fragments from route', () => {
+    const payload = buildAppErrorPayload({
+      error: new Error('Auth callback crash'),
+      route: '/auth/callback?code=secret_oauth_code#access_token=eyJabc.def.ghi&type=recovery',
+      userAgent: 'TestAgent/1.0',
+    });
+
+    assert.equal(payload.route, '/auth/callback');
+    assert.ok(!payload.route.includes('access_token'));
+    assert.ok(!payload.route.includes('secret_oauth_code'));
+  });
 });

@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -45,7 +45,9 @@ import {
   clearPendingOAuthConsents,
   savePendingOAuthConsents,
 } from '../utils/legalConsent';
-import { LegalHubModal } from './LegalHubModal';
+const LegalHubModal = lazy(() =>
+  import('./LegalHubModal').then((m) => ({ default: m.LegalHubModal }))
+);
 import {
   TURKISH_EMAIL_CHAR_ERROR,
   hasTurkishEmailCharacters,
@@ -96,20 +98,41 @@ const TURNSTILE_SCRIPT_SRC =
 
 let turnstileScriptPromise: Promise<void> | null = null;
 
+const TURNSTILE_LOAD_TIMEOUT_MS = 10_000;
+
 function loadTurnstileScript(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
   if (window.turnstile) return Promise.resolve();
   if (turnstileScriptPromise) return turnstileScriptPromise;
 
   turnstileScriptPromise = new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanupAndResolve = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      resolve();
+    };
+    const cleanupAndReject = (message: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      turnstileScriptPromise = null;
+      reject(new Error(message));
+    };
+
+    const timeoutId = window.setTimeout(() => {
+      cleanupAndReject('Turnstile yükleme zaman aşımına uğradı');
+    }, TURNSTILE_LOAD_TIMEOUT_MS);
+
     const existing = document.getElementById(TURNSTILE_SCRIPT_ID) as HTMLScriptElement | null;
     if (existing) {
       if (window.turnstile) {
-        resolve();
+        cleanupAndResolve();
         return;
       }
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => reject(new Error('Turnstile yüklenemedi')), {
+      existing.addEventListener('load', cleanupAndResolve, { once: true });
+      existing.addEventListener('error', () => cleanupAndReject('Turnstile yüklenemedi'), {
         once: true,
       });
       return;
@@ -120,11 +143,8 @@ function loadTurnstileScript(): Promise<void> {
     script.src = TURNSTILE_SCRIPT_SRC;
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      turnstileScriptPromise = null;
-      reject(new Error('Turnstile yüklenemedi'));
-    };
+    script.onload = cleanupAndResolve;
+    script.onerror = () => cleanupAndReject('Turnstile yüklenemedi');
     document.head.appendChild(script);
   });
 
@@ -1653,17 +1673,21 @@ export function AuthScreen({
       </div>
 
       {/* Sign-Up KVKK Disclosure Modal (Scroll-to-bottom confirmation) */}
-      <LegalHubModal
-        open={kvkkConfirmModalOpen && tab === 'signup'}
-        initialTab="kvkk"
-        requireScrollConfirm={true}
-        onClose={() => setKvkkConfirmModalOpen(false)}
-        onConfirmRead={() => {
-          setKvkkNoticeRead(true);
-          setNoticeConsentAccepted(true);
-          setError(null);
-        }}
-      />
+      {kvkkConfirmModalOpen && tab === 'signup' && (
+        <Suspense fallback={null}>
+          <LegalHubModal
+            open={true}
+            initialTab="kvkk"
+            requireScrollConfirm={true}
+            onClose={() => setKvkkConfirmModalOpen(false)}
+            onConfirmRead={() => {
+              setKvkkNoticeRead(true);
+              setNoticeConsentAccepted(true);
+              setError(null);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

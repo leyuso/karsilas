@@ -82,6 +82,8 @@ export function AppUpdateBanner() {
       try {
         // Primary layer: Fetch fresh /index.html?_upd=... and parse with DOMParser
         const htmlCheckPromise = (async () => {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutId = controller ? window.setTimeout(() => controller.abort(), 10_000) : null;
           try {
             const response = await fetch(`${window.location.origin}/index.html?_upd=${Date.now()}`, {
               cache: 'no-store',
@@ -89,6 +91,7 @@ export function AppUpdateBanner() {
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
                 Pragma: 'no-cache',
               },
+              signal: controller?.signal,
             });
             if (!response.ok || cancelled) return;
             const html = await response.text();
@@ -102,6 +105,10 @@ export function AppUpdateBanner() {
             }
           } catch {
             // Offline or transient network hiccup — fail silently
+          } finally {
+            if (timeoutId !== null) {
+              window.clearTimeout(timeoutId);
+            }
           }
         })();
 

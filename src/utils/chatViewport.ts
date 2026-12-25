@@ -1,3 +1,5 @@
+import { sanitizeDisplayUnicode } from './contentSafety';
+
 /**
  * Pure Chat Room layout & profile display-name helpers.
  *
@@ -83,7 +85,7 @@ export function computeChatViewportState(
 const GENERIC_PLACEHOLDER_NAMES = new Set(['karşılaşma', 'karsilasma', 'kullanıcı', 'kullanici']);
 
 function cleanRealName(raw?: string | null): string {
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  const trimmed = typeof raw === 'string' ? sanitizeDisplayUnicode(raw).trim() : '';
   if (!trimmed) return '';
   if (GENERIC_PLACEHOLDER_NAMES.has(trimmed.toLocaleLowerCase('tr-TR'))) {
     return '';

@@ -64,11 +64,10 @@ export function buildAppErrorPayload(input: {
   const trimmedUid = (input.rawUserId ?? '').trim();
   const normalizedUid = trimmedUid ? toSupabaseUuid(trimmedUid) : null;
 
-  const safeRoute =
+  const rawRoute =
     input.route ??
-    (typeof window !== 'undefined'
-      ? `${window.location.pathname}${window.location.hash}`.slice(0, 120)
-      : '/');
+    (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const pathnameOnly = (rawRoute.split(/[?#]/)[0] || '/').slice(0, 120);
 
   const safeUa =
     input.userAgent ??
@@ -79,7 +78,7 @@ export function buildAppErrorPayload(input: {
     app_version: APP_VERSION,
     error_message: sanitizedMessage,
     error_stack: truncatedStack,
-    route: scrubSensitiveText(safeRoute),
+    route: scrubSensitiveText(pathnameOnly),
     user_agent: safeUa,
   };
 }

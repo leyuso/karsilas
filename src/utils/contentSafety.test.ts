@@ -10,6 +10,7 @@ import {
   extractMessageLinkSegments,
   isFilenameInappropriate,
   normalizeUsername,
+  sanitizeDisplayUnicode,
   validateUserTextSafety,
   validateUsername,
 } from './contentSafety';
@@ -121,5 +122,20 @@ describe('contentSafety — TC ID, Turkish profanity, usernames, links, and phot
     assert.equal(isFilenameInappropriate('porno_selfie.png'), true);
     assert.equal(isFilenameInappropriate('siktir.jpg'), true);
     assert.equal(isFilenameInappropriate('IMG_20260615_coffee.jpg'), false);
+  });
+
+  it('strips BiDi controls, zero-width chars, and collapses Zalgo marks while preserving Turkish text', () => {
+    // BiDi override & isolate controls stripped
+    assert.equal(sanitizeDisplayUnicode('Selam\u202Egpj.elif\u202C \u2066test\u2069'), 'Selamgpj.elif test');
+    // Zero-width invisible chars stripped
+    assert.equal(sanitizeDisplayUnicode('\uFEFFKa\u200Bfe\u200C \u200Dsoh\u200Ebet\u200F'), 'Kafe sohbet');
+    // Zalgo combining-mark flood collapsed to at most 2 marks
+    const zalgo = `A${'\u0301'.repeat(12)}b`;
+    assert.equal(sanitizeDisplayUnicode(zalgo), 'A\u0301\u0301b');
+    // Standard Turkish characters and normal diacritics untouched
+    assert.equal(
+      sanitizeDisplayUnicode('Çağrı, İstanbul Kadıköy sahilinde kahve içiyor!'),
+      'Çağrı, İstanbul Kadıköy sahilinde kahve içiyor!'
+    );
   });
 });

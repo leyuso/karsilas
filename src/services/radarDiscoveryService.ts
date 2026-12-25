@@ -11,6 +11,13 @@ import { findPresetAvatar, getDefaultAvatarForGender } from './complianceService
 import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
 import { normalizeTurkishCityName } from '../constants/turkishCities';
 import { resolveProfileOccupation } from '../utils/radarCardHelpers';
+import {
+  MAX_ADULT_AGE,
+  MIN_ADULT_AGE,
+  getDaysInMonth,
+  getIstanbulDateParts,
+} from '../utils/birthDatePicker';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 
 export { resolveAvatarUrl };
 
@@ -552,15 +559,33 @@ export function computeAdultAgeFromBirthDate(
   raw?: string | null,
   nowDate: Date = new Date()
 ): number | undefined {
-  if (!raw || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return undefined;
-  const [y, m, d] = raw.slice(0, 10).split('-').map(Number);
-  if (!y || !m || !d) return undefined;
-  let age = nowDate.getFullYear() - y;
-  const monthDiff = nowDate.getMonth() - (m - 1);
-  if (monthDiff < 0 || (monthDiff === 0 && nowDate.getDate() < d)) {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return undefined;
+
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (
+    !Number.isInteger(y) ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    y < 1900 ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > getDaysInMonth(y, m)
+  ) {
+    return undefined;
+  }
+
+  const today = getIstanbulDateParts(nowDate);
+  let age = today.year - y;
+  if (today.month < m || (today.month === m && today.day < d)) {
     age -= 1;
   }
-  return age >= 18 && age < 120 ? age : undefined;
+  return age >= MIN_ADULT_AGE && age <= MAX_ADULT_AGE ? age : undefined;
 }
 
 export function parseNumericField(raw?: number | string | null): number | null {
@@ -663,15 +688,15 @@ export function filterAndMapNearbyProfileRows(
     }
 
     const displayName =
-      (row.full_name ?? '').trim() ||
-      (row.nickname ?? '').trim() ||
+      sanitizeDisplayUnicode(row.full_name ?? '').trim() ||
+      sanitizeDisplayUnicode(row.nickname ?? '').trim() ||
       'Kullanıcı';
     const gender = normalizeProfileGender(row.gender);
     const presetAvatar = findPresetAvatar(row.avatar_id) ?? findPresetAvatar(row.avatar_url);
     const avatarSrc =
       presetAvatar?.src || resolveAvatarUrl(row.avatar_url) || getDefaultAvatarForGender(gender).src;
     const resolvedAge =
-      typeof row.age === 'number' && row.age >= 18
+      typeof row.age === 'number' && row.age >= MIN_ADULT_AGE && row.age <= MAX_ADULT_AGE
         ? Math.round(row.age)
         : computeAdultAgeFromBirthDate(row.birth_date, new Date(nowMs));
     const parsedVisibleUntil = row.visible_until ? Date.parse(row.visible_until) : NaN;
@@ -694,8 +719,8 @@ export function filterAndMapNearbyProfileRows(
       ],
       intent,
       liveNote:
-        (row.bio ?? '').trim() ||
-        (row.status_note ?? '').trim() ||
+        sanitizeDisplayUnicode(row.bio ?? '').trim() ||
+        sanitizeDisplayUnicode(row.status_note ?? '').trim() ||
         '',
       isVerified: true,
       status: 'active',
@@ -771,12 +796,12 @@ export function mapNearbyUsersRpcRows(
 
     const enriched = options.profileById?.get(uid);
     const displayName =
-      (row.display_name ?? '').trim() ||
-      (row.full_name ?? '').trim() ||
-      (row.nickname ?? '').trim() ||
-      (enriched?.display_name ?? '').trim() ||
-      (enriched?.full_name ?? '').trim() ||
-      (enriched?.nickname ?? '').trim() ||
+      sanitizeDisplayUnicode(row.display_name ?? '').trim() ||
+      sanitizeDisplayUnicode(row.full_name ?? '').trim() ||
+      sanitizeDisplayUnicode(row.nickname ?? '').trim() ||
+      sanitizeDisplayUnicode(enriched?.display_name ?? '').trim() ||
+      sanitizeDisplayUnicode(enriched?.full_name ?? '').trim() ||
+      sanitizeDisplayUnicode(enriched?.nickname ?? '').trim() ||
       'Kullanıcı';
 
     const profession =
@@ -821,7 +846,7 @@ export function mapNearbyUsersRpcRows(
       cleanNonGenericLocationLabel(row.neighbourhood) ||
       cleanNonGenericLocationLabel(enriched?.neighborhood) ||
       '';
-    const neighborhoodLabel = rawNeighborhoodLabel
+    const neighborhoodLabel = sanitizeDisplayUnicode(rawNeighborhoodLabel)
       .replace(/\s+(Mahallesi|Mah\.|Mah)$/iu, '')
       .trim();
 
@@ -917,9 +942,11 @@ export function mapNearbyUsersRpcRows(
     const parsedRpcAge = parseNumericField(row.age);
     const parsedProfileAge = parseNumericField(enriched?.age);
     const resolvedAge =
-      parsedRpcAge !== null && parsedRpcAge >= 18 && parsedRpcAge < 120
+      parsedRpcAge !== null && parsedRpcAge >= MIN_ADULT_AGE && parsedRpcAge <= MAX_ADULT_AGE
         ? Math.round(parsedRpcAge)
-        : parsedProfileAge !== null && parsedProfileAge >= 18 && parsedProfileAge < 120
+        : parsedProfileAge !== null &&
+            parsedProfileAge >= MIN_ADULT_AGE &&
+            parsedProfileAge <= MAX_ADULT_AGE
           ? Math.round(parsedProfileAge)
           : computeAdultAgeFromBirthDate(row.birth_date ?? enriched?.birth_date, new Date(nowMs));
 
@@ -928,10 +955,10 @@ export function mapNearbyUsersRpcRows(
     const intent: IntentId = parsedCategory ?? 'coffee';
 
     const liveNote =
-      (row.status_note ?? '').trim() ||
-      (row.bio ?? '').trim() ||
-      (enriched?.status_note ?? '').trim() ||
-      (enriched?.bio ?? '').trim() ||
+      sanitizeDisplayUnicode(row.status_note ?? '').trim() ||
+      sanitizeDisplayUnicode(row.bio ?? '').trim() ||
+      sanitizeDisplayUnicode(enriched?.status_note ?? '').trim() ||
+      sanitizeDisplayUnicode(enriched?.bio ?? '').trim() ||
       '';
 
     const recencyIso = row.last_seen_at ?? row.last_seen ?? row.updated_at ?? null;

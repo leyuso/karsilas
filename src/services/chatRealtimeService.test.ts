@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { ChatMessage } from '../types/radar';
 import {
   CHAT_REALTIME_FALLBACK_POLL_MS,
+  MAX_IN_MEMORY_MESSAGES_PER_MATCH,
   applyRealtimeMessageToMatchesIfChanged,
   isChatRealtimeSubscribedStatus,
   mergeChatMessages,
@@ -446,6 +447,37 @@ test('mergeMatchesPreservingMessagesIfChanged returns identical reference when n
   assert.equal(afterIncoming[0], prev[0]);
   assert.notEqual(afterIncoming[1], prev[1]);
   assert.equal(afterIncoming[1].messages.length, 2);
+});
+
+test('mergeChatMessages caps stored messages per match to the latest 200 in ascending chronological order', () => {
+  assert.equal(MAX_IN_MEMORY_MESSAGES_PER_MATCH, 200);
+
+  const initial210: ChatMessage[] = Array.from({ length: 210 }, (_, idx) =>
+    msg({
+      id: `m-${String(idx + 1).padStart(3, '0')}`,
+      text: `Mesaj ${idx + 1}`,
+      createdAt: (idx + 1) * 1000,
+    })
+  );
+
+  // Merging with empty incoming still enforces the 200-message cap
+  const cappedInitial = mergeChatMessages(initial210, []);
+  assert.equal(cappedInitial.length, 200);
+  assert.equal(cappedInitial[0].id, 'm-011');
+  assert.equal(cappedInitial[199].id, 'm-210');
+
+  // Appending 15 newer messages shifts the window forward chronologically
+  const newer15: ChatMessage[] = Array.from({ length: 15 }, (_, idx) =>
+    msg({
+      id: `m-${String(211 + idx).padStart(3, '0')}`,
+      text: `Mesaj ${211 + idx}`,
+      createdAt: (211 + idx) * 1000,
+    })
+  );
+  const afterNewer = mergeChatMessages(cappedInitial, newer15);
+  assert.equal(afterNewer.length, 200);
+  assert.equal(afterNewer[0].id, 'm-026');
+  assert.equal(afterNewer[199].id, 'm-225');
 });
 
 

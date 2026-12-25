@@ -45,6 +45,7 @@ const ALLOWED_TYPES = new Set<PushEventType>(['message', 'match', 'request', 'te
 export const PUSH_DELIVERY_OPTIONS = {
   TTL: 86400,
   urgency: 'high' as const,
+  timeout: 8000,
 };
 
 function sanitizeText(raw: unknown, maxLen: number): string {

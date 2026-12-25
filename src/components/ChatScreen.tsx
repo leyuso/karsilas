@@ -1152,6 +1152,7 @@ interface ChatScreenProps {
   onRefreshMatches?: () => Promise<void> | void;
   chatEnabled?: boolean;
   chatMaintenanceMessage?: string | null;
+  realtimeReconnectKey?: number;
 }
 
 export function ChatScreen({
@@ -1188,6 +1189,7 @@ export function ChatScreen({
   onRefreshMatches,
   chatEnabled = true,
   chatMaintenanceMessage = null,
+  realtimeReconnectKey = 0,
 }: ChatScreenProps) {
   const chatDisabledNotice =
     chatMaintenanceMessage?.trim() || DEFAULT_CHAT_DISABLED_MESSAGE;
@@ -1368,6 +1370,7 @@ export function ChatScreen({
     currentUserId,
     isChatLocked,
     fallbackIsUserA: activeMatch?.isCurrentUserA ?? null,
+    realtimeReconnectKey,
   });
 
   const latestPartnerMessageAt = useMemo(() => {

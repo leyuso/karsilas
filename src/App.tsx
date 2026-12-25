@@ -40,6 +40,7 @@ import {
 import {
   DEFAULT_DEMO_AREA,
   calculateHaversineDistanceMeters,
+  clearLocationCaches,
   createFallbackCoordinate,
   formatCurrentUserLocationLabel,
   loadCachedOsmGeocode,
@@ -104,6 +105,7 @@ import {
   blockUserInSupabase,
   buildBlockedUsersSummary,
   checkMyAccountStatusRpc,
+  clearLocalUserPhotoUrls,
   clearMatchForUserRpc,
   clearMyLocationInSupabase,
   deleteAccountProfileAndSignOut,
@@ -158,6 +160,7 @@ import {
   isPhotoRequiredMeetupError,
   stripLegacyBoilerplateNote,
 } from './utils/radarCardHelpers';
+import { sanitizeDisplayUnicode } from './utils/contentSafety';
 import {
   applyMatchBlockStates,
   filterVisibleMessagesForUser,
@@ -265,10 +268,6 @@ import {
   sanitizeProfilePhotoUrls,
   type NearbyCountPermissionState,
 } from './services/radarDiscoveryService';
-import { AuthScreen } from './components/AuthScreen';
-import { FrozenAccountScreen } from './components/FrozenAccountScreen';
-import { IntroOnboardingScreen } from './components/IntroOnboardingScreen';
-import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
 import { CURRENT_KVKK_VERSION } from './constants/legal';
 import {
   CHAT_SAFETY_ACK_STORAGE_KEY,
@@ -293,7 +292,6 @@ import {
 } from './utils/notificationPrefs';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { InAppBrowserBanner } from './components/InAppBrowserBanner';
-import { TopInstallBanner } from './components/TopInstallBanner';
 import {
   captureFirstTouchAttribution,
   recordSignupAttributionOnce,
@@ -302,6 +300,26 @@ import {
 
 captureFirstTouchAttribution();
 
+const MUTATION_RPC_TIMEOUT_MS = 12_000;
+const SHORT_RESUME_SYNC_TIMEOUT_MS = 10_000;
+
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const FrozenAccountScreen = lazy(() =>
+  import('./components/FrozenAccountScreen').then((m) => ({ default: m.FrozenAccountScreen }))
+);
+const IntroOnboardingScreen = lazy(() =>
+  import('./components/IntroOnboardingScreen').then((m) => ({ default: m.IntroOnboardingScreen }))
+);
+const PasswordRecoveryScreen = lazy(() =>
+  import('./components/PasswordRecoveryScreen').then((m) => ({
+    default: m.PasswordRecoveryScreen,
+  }))
+);
+const TopInstallBanner = lazy(() =>
+  import('./components/TopInstallBanner').then((m) => ({ default: m.TopInstallBanner }))
+);
 const ChatScreen = lazy(() =>
   import('./components/ChatScreen').then((m) => ({ default: m.ChatScreen }))
 );
@@ -682,6 +700,7 @@ export default function App() {
   const realtimeRetryCountRef = useRef<number>(0);
   const realtimeRetryTimerRef = useRef<number | null>(null);
   const profileEditDirtyRef = useRef<boolean>(false);
+  const profileUpdateInFlightRef = useRef<boolean>(false);
   const mutationLockRef = useRef(createInFlightKeyLock());
   const chatMessageLoadTrackerRef = useRef(createMonotonicRequestTracker());
 
@@ -805,6 +824,7 @@ export default function App() {
   useEffect(() => {
     if (
       showLaunchSplash ||
+      !authGateReady ||
       !isAuthenticated ||
       authLoading ||
       passwordRecoveryMode ||
@@ -839,6 +859,7 @@ export default function App() {
     setShowPushOptInModal(true);
   }, [
     showLaunchSplash,
+    authGateReady,
     isAuthenticated,
     authLoading,
     passwordRecoveryMode,
@@ -849,13 +870,13 @@ export default function App() {
 
   // First-touch attribution recording once per authenticated user (non-blocking)
   useEffect(() => {
-    if (!isAuthenticated || !authSession?.userId) return;
+    if (!authGateReady || !isAuthenticated || !authSession?.userId) return;
     recordSignupAttributionOnce(authSession.userId);
-  }, [isAuthenticated, authSession?.userId]);
+  }, [authGateReady, isAuthenticated, authSession?.userId]);
 
   // Multi-device Web Push sync (iOS PWA + Android Chrome simultaneously)
   useEffect(() => {
-    if (!isAuthenticated || !authSession?.userId) return;
+    if (!authGateReady || !isAuthenticated || !authSession?.userId) return;
     let cancelled = false;
 
     void syncPushSubscriptionIfGranted(authSession.userId).then((res) => {
@@ -867,7 +888,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, authSession?.userId]);
+  }, [authGateReady, isAuthenticated, authSession?.userId]);
 
   const clearConsumedDeepLinkFromUrl = useCallback(() => {
     if (typeof window === 'undefined' || !window.history?.replaceState) return;
@@ -1237,12 +1258,12 @@ export default function App() {
           ? normalizeProfileIntent(profileRow.category)
           : initialProfile.intent;
         const dbBio =
-          (profileRow.bio ?? '').trim() ||
-          (profileRow.status_note ?? '').trim() ||
+          sanitizeDisplayUnicode(profileRow.bio ?? '').trim() ||
+          sanitizeDisplayUnicode(profileRow.status_note ?? '').trim() ||
           initialProfile.liveNote;
         const dbProfession =
           typeof profileRow.profession === 'string'
-            ? profileRow.profession.trim() || undefined
+            ? sanitizeDisplayUnicode(profileRow.profession).trim() || undefined
             : initialProfile.occupation;
         const dbCity =
           profileRow.city !== undefined
@@ -1308,6 +1329,7 @@ export default function App() {
         let resolvedKvkkAcceptedAt = profileRow.kvkk_accepted_at ?? null;
         let resolvedExplicitConsentAt = profileRow.explicit_consent_at ?? null;
 
+        let nextNeedsOnboardingConsent = consentDecision.needsOnboardingConsentCheckboxes;
         if (consentDecision.shouldAutoRecordRpc) {
           const consentRes = await recordUserConsentsRpc(consentDecision.kvkkVersionToRecord);
           if (consentRes.ok) {
@@ -1316,11 +1338,13 @@ export default function App() {
             resolvedKvkkVersion = consentDecision.kvkkVersionToRecord;
             resolvedKvkkAcceptedAt = resolvedKvkkAcceptedAt ?? recordedAt;
             resolvedExplicitConsentAt = resolvedExplicitConsentAt ?? recordedAt;
+          } else {
+            nextNeedsOnboardingConsent = true;
           }
         } else if (consentDecision.hasDbConsents) {
           clearPendingOAuthConsents();
         }
-        setNeedsOnboardingConsent(consentDecision.needsOnboardingConsentCheckboxes);
+        setNeedsOnboardingConsent(nextNeedsOnboardingConsent);
 
         const hydratedProfile: CurrentUserProfile = {
           ...initialProfile,
@@ -1605,6 +1629,8 @@ export default function App() {
 
       if (event === 'SIGNED_OUT') {
         clearStartupCache();
+        clearLocationCaches();
+        clearLocalUserPhotoUrls(userRef.current?.id);
         resetCentralizedSessionGate();
         resetServerClock();
         initialStartupCacheRef.current = null;
@@ -2419,7 +2445,7 @@ export default function App() {
 
   // Watch GPS live updates while visible (paused automatically when backgrounded/hidden)
   useEffect(() => {
-    if (!isVisible) {
+    if (!isVisible || !authGateReady || !isAuthenticated) {
       setIsLocating(false);
       setIsRadarLoading(false);
       return;
@@ -2492,7 +2518,14 @@ export default function App() {
       window.removeEventListener('pagehide', handlePageHide);
       clearActiveWatch();
     };
-  }, [isVisible, isAuthenticated, syncGpsCoordinate, refreshNearbyProfiles, forceRadarOffFromServer]);
+  }, [
+    isVisible,
+    authGateReady,
+    isAuthenticated,
+    syncGpsCoordinate,
+    refreshNearbyProfiles,
+    forceRadarOffFromServer,
+  ]);
 
   // Türkiye Geneli discovery fetch & polling — strictly gated on isVisible === true & authGateReady
   useEffect(() => {
@@ -2765,19 +2798,31 @@ export default function App() {
       }
       lastMatchesFetchedAtRef.current = nowMs;
       lastAutoOpenResumeCheckAtRef.current = nowMs;
-      void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
-        if (!fresh) return;
-        const freshNow = getServerNowMs();
-        lastMatchesFetchedAtRef.current = Date.now();
-        setMatches((prev) => {
-          const merged = mergeMatchesPreservingMessages(prev, fresh);
-          return markExpiredMatchesInPlace(merged, freshNow).matches;
-        });
-        tryAutoOpenRecentAcceptedMatch(fresh, freshNow);
-      });
+      void withTimeout(
+        fetchActiveMatchesFromSupabase(currentUid),
+        SHORT_RESUME_SYNC_TIMEOUT_MS,
+        'resume_fetch_matches'
+      )
+        .then((fresh) => {
+          if (!fresh) return;
+          const freshNow = getServerNowMs();
+          lastMatchesFetchedAtRef.current = Date.now();
+          setMatches((prev) => {
+            const merged = mergeMatchesPreservingMessages(prev, fresh);
+            return markExpiredMatchesInPlace(merged, freshNow).matches;
+          });
+          tryAutoOpenRecentAcceptedMatch(fresh, freshNow);
+        })
+        .catch(() => {});
     };
 
-    const handleResumeSync = () => {
+    let wasOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    const handleOffline = () => {
+      wasOffline = true;
+    };
+
+    const handleResumeSync = async (options?: { fromOnlineEvent?: boolean }) => {
       const isVisible =
         typeof document === 'undefined' || document.visibilityState === 'visible';
       const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
@@ -2788,9 +2833,10 @@ export default function App() {
 
       // Mark any elapsed timers as expired in place using server-synced clock (keep visible in inbox)
       markExpiredMatchesImmediately(serverNowMs);
-      // Lightweight fallback check for freshly accepted matches (last 90s) + stale refresh
-      if (isOnline) {
-        refreshMatchesAndCheckRecentAccepted(nowMs, true);
+
+      const recoveringFromOffline = Boolean(options?.fromOnlineEvent || wasOffline);
+      if (isOnline && recoveringFromOffline) {
+        wasOffline = false;
       }
 
       if (
@@ -2802,9 +2848,35 @@ export default function App() {
           throttleMs: RESUME_SYNC_COOLDOWN_MS,
         })
       ) {
+        if (isOnline) {
+          refreshMatchesAndCheckRecentAccepted(nowMs, true);
+        }
         return;
       }
       lastResumeSyncAtRef.current = nowMs;
+
+      // Refresh auth session & Realtime token before reconnecting channels when recovering from offline
+      if (isOnline && recoveringFromOffline) {
+        try {
+          const { data: sessionData } = await getCentralizedSession({
+            force: true,
+            timeoutMs: SHORT_RESUME_SYNC_TIMEOUT_MS,
+          });
+          if (
+            sessionData.session?.access_token &&
+            typeof supabase.realtime?.setAuth === 'function'
+          ) {
+            void supabase.realtime.setAuth(sessionData.session.access_token);
+          }
+        } catch {
+          // Proceed with channel reconnect even if session refresh times out
+        }
+      }
+
+      // Lightweight fallback check for freshly accepted matches (last 90s) + stale refresh
+      if (isOnline) {
+        refreshMatchesAndCheckRecentAccepted(nowMs, true);
+      }
 
       // Reset channel retry backoff on explicit wake/reconnect and rebuild subscriptions cleanly
       realtimeRetryCountRef.current = 0;
@@ -2815,142 +2887,158 @@ export default function App() {
       if (currentOpenMatchId) {
         const currentMatch = matchesRef.current.find((m) => m.id === currentOpenMatchId);
         const wakeLoadRequestId = chatMessageLoadTrackerRef.current.next();
-        void Promise.all([
-          fetchMatchMessagesFromSupabase(
-            currentOpenMatchId,
-            currentMatch?.createdAt ?? Date.now()
-          ),
-          fetchSingleMatchStatusFromSupabase(currentOpenMatchId, currentUid),
-          syncMatchBlockStatesRef.current(),
-        ]).then(([loadedMessages, matchSnap]) => {
-          if (
-            !chatMessageLoadTrackerRef.current.isLatest(wakeLoadRequestId) ||
-            activeMatchIdRef.current !== currentOpenMatchId
-          ) {
-            return;
-          }
-          if (matchSnap?.found && matchSnap.deletedByMe) {
-            setMatches((prev) => prev.filter((m) => m.id !== currentOpenMatchId));
-            if (activeMatchIdRef.current === currentOpenMatchId) {
-              setActiveMatchId(null);
+        void withTimeout(
+          Promise.allSettled([
+            fetchMatchMessagesFromSupabase(
+              currentOpenMatchId,
+              currentMatch?.createdAt ?? Date.now()
+            ),
+            fetchSingleMatchStatusFromSupabase(currentOpenMatchId, currentUid),
+            syncMatchBlockStatesRef.current(),
+          ]),
+          SHORT_RESUME_SYNC_TIMEOUT_MS,
+          'resume_sync_active_chat'
+        )
+          .then(([messagesResult, statusResult]) => {
+            if (
+              !chatMessageLoadTrackerRef.current.isLatest(wakeLoadRequestId) ||
+              activeMatchIdRef.current !== currentOpenMatchId
+            ) {
+              return;
             }
-            return;
-          }
+            const loadedMessages =
+              messagesResult.status === 'fulfilled' ? messagesResult.value : null;
+            const matchSnap = statusResult.status === 'fulfilled' ? statusResult.value : null;
 
-          setMatches((prev) =>
-            prev.map((m) => {
-              if (m.id !== currentOpenMatchId) return m;
-              const nextMessages = loadedMessages
-                ? mergeChatMessages(m.messages, loadedMessages)
-                : m.messages;
-
-              if (matchSnap && !matchSnap.found) {
-                return { ...m, status: 'expired', messages: nextMessages };
+            if (matchSnap?.found && matchSnap.deletedByMe) {
+              setMatches((prev) => prev.filter((m) => m.id !== currentOpenMatchId));
+              if (activeMatchIdRef.current === currentOpenMatchId) {
+                setActiveMatchId(null);
               }
+              return;
+            }
 
-              const mergedTimer = matchSnap?.found
-                ? mergeMatchTimerFields(m, {
-                    status: matchSnap.status,
-                    timerStartedAt: matchSnap.timerStartedAt,
-                    expiresAt: matchSnap.expiresAt,
-                    extendedOnce: matchSnap.extendedOnce,
-                    extensionRequestedBy: matchSnap.extensionRequestedBy,
-                  })
-                : null;
-              const mergedLifecycle = matchSnap?.found
-                ? mergeMatchLifecycleFields(m, {
-                    userAId: matchSnap.userAId,
-                    userBId: matchSnap.userBId,
-                    endedBy: matchSnap.endedBy,
-                    endedAt: matchSnap.endedAt,
-                    clearedByAAt: matchSnap.clearedByAAt,
-                    clearedByBAt: matchSnap.clearedByBAt,
-                  })
-                : null;
+            setMatches((prev) =>
+              prev.map((m) => {
+                if (m.id !== currentOpenMatchId) return m;
+                const nextMessages = loadedMessages
+                  ? mergeChatMessages(m.messages, loadedMessages)
+                  : m.messages;
 
-              return {
-                ...m,
-                messages: nextMessages,
-                ...(matchSnap?.found && mergedTimer && mergedLifecycle
-                  ? {
-                      status: mergedTimer.status ?? m.status,
-                      timerStartedAt: mergedTimer.timerStartedAt,
-                      expiresAt: mergedTimer.expiresAt ?? null,
-                      extendedOnce: mergedTimer.extendedOnce,
-                      extensionRequestedBy: mergedTimer.extensionRequestedBy,
-                      userAId: mergedLifecycle.userAId,
-                      userBId: mergedLifecycle.userBId,
-                      endedBy: mergedLifecycle.endedBy,
-                      endedAt: mergedLifecycle.endedAt,
-                      clearedByAAt: mergedLifecycle.clearedByAAt,
-                      clearedByBAt: mergedLifecycle.clearedByBAt,
-                      ...(matchSnap.chatTheme !== undefined
-                        ? { chatTheme: matchSnap.chatTheme }
-                        : {}),
-                      ...(matchSnap.chatThemeA !== undefined
-                        ? { chatThemeA: matchSnap.chatThemeA }
-                        : {}),
-                      ...(matchSnap.chatThemeB !== undefined
-                        ? { chatThemeB: matchSnap.chatThemeB }
-                        : {}),
-                    }
-                  : {}),
-              };
-            })
-          );
-
-          const isViewingOpenChat =
-            activeTabRef.current === 'chat' &&
-            activeMatchIdRef.current === currentOpenMatchId &&
-            (typeof document === 'undefined' || document.visibilityState === 'visible');
-
-          const effectiveClearedAt = resolveMyClearedAtMs(
-            matchSnap?.found
-              ? {
-                  userAId: matchSnap.userAId ?? currentMatch?.userAId,
-                  userBId: matchSnap.userBId ?? currentMatch?.userBId,
-                  isCurrentUserA: currentMatch?.isCurrentUserA,
-                  clearedByAAt: matchSnap.clearedByAAt ?? currentMatch?.clearedByAAt,
-                  clearedByBAt: matchSnap.clearedByBAt ?? currentMatch?.clearedByBAt,
+                if (matchSnap && !matchSnap.found) {
+                  return { ...m, status: 'expired', messages: nextMessages };
                 }
-              : currentMatch,
-            currentUid
-          );
-          const visibleLoadedMessages = loadedMessages
-            ? filterVisibleMessagesForUser(loadedMessages, effectiveClearedAt)
-            : null;
 
-          if (
-            isViewingOpenChat &&
-            visibleLoadedMessages &&
-            hasUnreadPartnerMessages(visibleLoadedMessages, currentUid)
-          ) {
-            markMatchIncomingMessagesReadRef.current(currentOpenMatchId);
-          }
+                const mergedTimer = matchSnap?.found
+                  ? mergeMatchTimerFields(m, {
+                      status: matchSnap.status,
+                      timerStartedAt: matchSnap.timerStartedAt,
+                      expiresAt: matchSnap.expiresAt,
+                      extendedOnce: matchSnap.extendedOnce,
+                      extensionRequestedBy: matchSnap.extensionRequestedBy,
+                    })
+                  : null;
+                const mergedLifecycle = matchSnap?.found
+                  ? mergeMatchLifecycleFields(m, {
+                      userAId: matchSnap.userAId,
+                      userBId: matchSnap.userBId,
+                      endedBy: matchSnap.endedBy,
+                      endedAt: matchSnap.endedAt,
+                      clearedByAAt: matchSnap.clearedByAAt,
+                      clearedByBAt: matchSnap.clearedByBAt,
+                    })
+                  : null;
 
-          void syncAppBadge(totalUnreadBadgeCountRef.current);
-        });
+                return {
+                  ...m,
+                  messages: nextMessages,
+                  ...(matchSnap?.found && mergedTimer && mergedLifecycle
+                    ? {
+                        status: mergedTimer.status ?? m.status,
+                        timerStartedAt: mergedTimer.timerStartedAt,
+                        expiresAt: mergedTimer.expiresAt ?? null,
+                        extendedOnce: mergedTimer.extendedOnce,
+                        extensionRequestedBy: mergedTimer.extensionRequestedBy,
+                        userAId: mergedLifecycle.userAId,
+                        userBId: mergedLifecycle.userBId,
+                        endedBy: mergedLifecycle.endedBy,
+                        endedAt: mergedLifecycle.endedAt,
+                        clearedByAAt: mergedLifecycle.clearedByAAt,
+                        clearedByBAt: mergedLifecycle.clearedByBAt,
+                        ...(matchSnap.chatTheme !== undefined
+                          ? { chatTheme: matchSnap.chatTheme }
+                          : {}),
+                        ...(matchSnap.chatThemeA !== undefined
+                          ? { chatThemeA: matchSnap.chatThemeA }
+                          : {}),
+                        ...(matchSnap.chatThemeB !== undefined
+                          ? { chatThemeB: matchSnap.chatThemeB }
+                          : {}),
+                      }
+                    : {}),
+                };
+              })
+            );
+
+            const isViewingOpenChat =
+              activeTabRef.current === 'chat' &&
+              activeMatchIdRef.current === currentOpenMatchId &&
+              (typeof document === 'undefined' || document.visibilityState === 'visible');
+
+            const effectiveClearedAt = resolveMyClearedAtMs(
+              matchSnap?.found
+                ? {
+                    userAId: matchSnap.userAId ?? currentMatch?.userAId,
+                    userBId: matchSnap.userBId ?? currentMatch?.userBId,
+                    isCurrentUserA: currentMatch?.isCurrentUserA,
+                    clearedByAAt: matchSnap.clearedByAAt ?? currentMatch?.clearedByAAt,
+                    clearedByBAt: matchSnap.clearedByBAt ?? currentMatch?.clearedByBAt,
+                  }
+                : currentMatch,
+              currentUid
+            );
+            const visibleLoadedMessages = loadedMessages
+              ? filterVisibleMessagesForUser(loadedMessages, effectiveClearedAt)
+              : null;
+
+            if (
+              isViewingOpenChat &&
+              visibleLoadedMessages &&
+              hasUnreadPartnerMessages(visibleLoadedMessages, currentUid)
+            ) {
+              markMatchIncomingMessagesReadRef.current(currentOpenMatchId);
+            }
+
+            void syncAppBadge(totalUnreadBadgeCountRef.current);
+          })
+          .catch(() => {});
       }
 
       const refreshUnreadNotificationsAndBadge = () => {
         const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
-        void fetchNotificationsFromSupabase(currentUid, excluded).then((freshNotifs) => {
-          if (freshNotifs) {
-            const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
-            setNotifications(filtered);
-            const chatUnread = matchesRef.current.reduce(
-              (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
-              0
-            );
-            const nextBadge = computeTotalUnreadBadgeCount(
-              computeUnreadNotificationCount(filtered),
-              chatUnread
-            );
-            void syncAppBadge(nextBadge);
-          } else {
-            void syncAppBadge(totalUnreadBadgeCountRef.current);
-          }
-        });
+        void withTimeout(
+          fetchNotificationsFromSupabase(currentUid, excluded),
+          SHORT_RESUME_SYNC_TIMEOUT_MS,
+          'resume_fetch_notifications'
+        )
+          .then((freshNotifs) => {
+            if (freshNotifs) {
+              const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+              setNotifications(filtered);
+              const chatUnread = matchesRef.current.reduce(
+                (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
+                0
+              );
+              const nextBadge = computeTotalUnreadBadgeCount(
+                computeUnreadNotificationCount(filtered),
+                chatUnread
+              );
+              void syncAppBadge(nextBadge);
+            } else {
+              void syncAppBadge(totalUnreadBadgeCountRef.current);
+            }
+          })
+          .catch(() => {});
       };
 
       refreshUnreadNotificationsAndBadge();
@@ -2968,32 +3056,42 @@ export default function App() {
       if (nowMs - lastFocusNotifFetchAt < 2_000) return;
       lastFocusNotifFetchAt = nowMs;
       const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
-      void fetchNotificationsFromSupabase(currentUid, excluded).then((freshNotifs) => {
-        if (freshNotifs) {
-          const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
-          setNotifications(filtered);
-          const chatUnread = matchesRef.current.reduce(
-            (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
-            0
-          );
-          const nextBadge = computeTotalUnreadBadgeCount(
-            computeUnreadNotificationCount(filtered),
-            chatUnread
-          );
-          void syncAppBadge(nextBadge);
-        } else {
-          void syncAppBadge(totalUnreadBadgeCountRef.current);
-        }
-      });
+      void withTimeout(
+        fetchNotificationsFromSupabase(currentUid, excluded),
+        SHORT_RESUME_SYNC_TIMEOUT_MS,
+        'focus_fetch_notifications'
+      )
+        .then((freshNotifs) => {
+          if (freshNotifs) {
+            const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+            setNotifications(filtered);
+            const chatUnread = matchesRef.current.reduce(
+              (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
+              0
+            );
+            const nextBadge = computeTotalUnreadBadgeCount(
+              computeUnreadNotificationCount(filtered),
+              chatUnread
+            );
+            void syncAppBadge(nextBadge);
+          } else {
+            void syncAppBadge(totalUnreadBadgeCountRef.current);
+          }
+        })
+        .catch(() => {});
     };
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        handleResumeSync();
+        void handleResumeSync();
         if (typeof navigator === 'undefined' || navigator.onLine !== false) {
           refreshNotificationsOnFocus(Date.now());
         }
       }
+    };
+
+    const handleOnlineResume = () => {
+      void handleResumeSync({ fromOnlineEvent: true });
     };
 
     const handleWindowFocus = () => {
@@ -3008,11 +3106,13 @@ export default function App() {
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleWindowFocus);
-    window.addEventListener('online', handleResumeSync);
+    window.addEventListener('online', handleOnlineResume);
+    window.addEventListener('offline', handleOffline);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleWindowFocus);
-      window.removeEventListener('online', handleResumeSync);
+      window.removeEventListener('online', handleOnlineResume);
+      window.removeEventListener('offline', handleOffline);
     };
   }, [isAuthenticated, authGateReady, authSession?.userId, refreshNearbyProfiles, clearRealtimeRetryTimer]);
 
@@ -3379,7 +3479,7 @@ export default function App() {
       if (!row?.id || !row.match_id) return;
 
       const isDeleted = Boolean(row.is_deleted);
-      const body = isDeleted ? '' : String(row.body ?? '');
+      const body = isDeleted ? '' : sanitizeDisplayUnicode(String(row.body ?? ''));
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
       const scamScan = !isDeleted && body ? detectScamOrOffPlatformContent(body) : { detected: false };
@@ -4529,7 +4629,7 @@ export default function App() {
       if (activeChatMessagesSubscribedMatchIdRef.current === row.match_id) return;
 
       const isDeleted = Boolean(row.is_deleted);
-      const body = isDeleted ? '' : String(row.body ?? '');
+      const body = isDeleted ? '' : sanitizeDisplayUnicode(String(row.body ?? ''));
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
       const scamScan =
@@ -4965,15 +5065,11 @@ export default function App() {
     );
   };
 
-  const handleCompleteOnboarding = async (completedUser: CurrentUserProfile) => {
-    userRef.current = completedUser;
-    setUser(completedUser);
-    setAccountGateState('ACTIVE');
-    radarScopeRef.current = 'turkey';
-    setRadarScope('turkey');
-    intentFilterRef.current = 'all';
-    setIntentFilter('all');
-    cacheUserNickname(completedUser.id, completedUser.firstName);
+  const handleCompleteOnboarding = async (
+    completedUser: CurrentUserProfile
+  ): Promise<{ ok: boolean; error?: string }> => {
+    let finalUser: CurrentUserProfile = completedUser;
+
     if (isAuthenticated) {
       const existingProfile = await fetchUserProfileFromSupabase(completedUser.id);
       const chosenPreset = findPresetAvatar(completedUser.selectedAvatarId);
@@ -4981,7 +5077,7 @@ export default function App() {
         !existingProfile?.birth_date && completedUser.birthDate
           ? completedUser.birthDate
           : undefined;
-      await ensureUserProfileUpsert({
+      const upsertRes = await ensureUserProfileUpsert({
         userId: completedUser.id,
         nickname: completedUser.firstName,
         birthDate: initialBirthDate,
@@ -4998,37 +5094,59 @@ export default function App() {
         onboardingCompleted: true,
       });
 
+      if (!upsertRes.ok) {
+        const errMsg =
+          upsertRes.error ?? 'Profil bilgilerin kaydedilemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
       const pendingConsentVersion = readValidPendingOAuthConsents();
       const missingDbConsents =
         !existingProfile?.kvkk_accepted_at || !existingProfile?.explicit_consent_at;
       if (needsOnboardingConsent || pendingConsentVersion || missingDbConsents) {
         const versionToRecord = pendingConsentVersion ?? CURRENT_KVKK_VERSION;
         const consentRes = await recordUserConsentsRpc(versionToRecord);
-        if (consentRes.ok) {
-          clearPendingOAuthConsents();
-          setNeedsOnboardingConsent(false);
-          const recordedAt = new Date().toISOString();
-          const stampedUser: CurrentUserProfile = {
-            ...completedUser,
-            kvkkVersion: versionToRecord,
-            kvkkAcceptedAt: existingProfile?.kvkk_accepted_at ?? recordedAt,
-            explicitConsentAt: existingProfile?.explicit_consent_at ?? recordedAt,
-          };
-          userRef.current = stampedUser;
-          setUser(stampedUser);
+        if (!consentRes.ok) {
+          setNeedsOnboardingConsent(true);
+          const errMsg =
+            consentRes.error ?? 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.';
+          showToast(errMsg);
+          return { ok: false, error: errMsg };
         }
+        clearPendingOAuthConsents();
+        setNeedsOnboardingConsent(false);
+        const recordedAt = new Date().toISOString();
+        finalUser = {
+          ...completedUser,
+          kvkkVersion: versionToRecord,
+          kvkkAcceptedAt: existingProfile?.kvkk_accepted_at ?? recordedAt,
+          explicitConsentAt: existingProfile?.explicit_consent_at ?? recordedAt,
+        };
       }
 
-      if (completedUser.city || completedUser.district) {
-        const cleanCity = normalizeTurkishCityName(completedUser.city) ?? null;
-        const cleanDistrict = completedUser.district?.trim() || null;
+      if (finalUser.city || finalUser.district) {
+        const cleanCity = normalizeTurkishCityName(finalUser.city) ?? null;
+        const cleanDistrict = finalUser.district?.trim() || null;
         lastSyncedCityDistrictRef.current = `${cleanCity ?? ''}|${cleanDistrict ?? ''}`;
-        savePersistedUserPrefs(completedUser.id, {
+        savePersistedUserPrefs(finalUser.id, {
           city: cleanCity,
           district: cleanDistrict,
         });
         await updateMyCityDistrictRpc({ city: cleanCity, district: cleanDistrict });
       }
+    }
+
+    userRef.current = finalUser;
+    setUser(finalUser);
+    setAccountGateState('ACTIVE');
+    radarScopeRef.current = 'turkey';
+    setRadarScope('turkey');
+    intentFilterRef.current = 'all';
+    setIntentFilter('all');
+    cacheUserNickname(finalUser.id, finalUser.firstName);
+
+    if (isAuthenticated) {
       void refreshNearbyProfiles({
         force: true,
         syncOwnFirst: false,
@@ -5038,6 +5156,7 @@ export default function App() {
       trackEvent('signup_completed');
     }
     setActiveTab('radar');
+    return { ok: true };
   };
 
   const handleActivateVisibility = async () => {
@@ -5371,10 +5490,14 @@ export default function App() {
       }
       setPassedIds((prev) => (prev.includes(profileId) ? prev : [...prev, profileId]));
       if (isAuthenticated) {
-        const skipRes = await skipRadarProfileInSupabase({
-          currentUserId: currentUid,
-          targetId: profileId,
-        });
+        const skipRes = await withTimeout(
+          skipRadarProfileInSupabase({
+            currentUserId: currentUid,
+            targetId: profileId,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'skip_radar_profile'
+        );
         if (!skipRes.ok) {
           setPassedIds((prev) => removeIdFromUndoIds(prev, profileId));
           setSkippedHistory((prev) => removeProfileFromUndoStack(prev, profileId));
@@ -5385,6 +5508,10 @@ export default function App() {
           );
         }
       }
+    } catch {
+      setPassedIds((prev) => removeIdFromUndoIds(prev, profileId));
+      setSkippedHistory((prev) => removeProfileFromUndoStack(prev, profileId));
+      showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 3800, 'warning');
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -5408,7 +5535,11 @@ export default function App() {
     }
     const uid = userRef.current.id || authSession?.userId;
     if (isAuthenticated && uid) {
-      await undoLastPassInSupabase(uid, targetId);
+      await withTimeout(
+        undoLastPassInSupabase(uid, targetId),
+        MUTATION_RPC_TIMEOUT_MS,
+        'undo_last_pass'
+      ).catch(() => {});
     }
   };
 
@@ -5437,7 +5568,11 @@ export default function App() {
     try {
       // Use hardened `send_meetup_request` RPC so rejected/muted senders are strictly enforced
       // server-side; DB triggers handle notifications & push (NEVER call `/api/send-push` on failure).
-      const res = await sendMeetupRequestRpc(profileId);
+      const res = await withTimeout(
+        sendMeetupRequestRpc(profileId),
+        MUTATION_RPC_TIMEOUT_MS,
+        'send_meetup_request'
+      );
       if (!res.ok || res.limitReached || res.rejectedByTarget) {
         setWavedIds((prev) => prev.filter((id) => id !== profileId));
         const trimmedServerErr = res.error?.trim();
@@ -5466,11 +5601,19 @@ export default function App() {
 
       if (res.matched) {
         trackEvent('first_match');
-        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          navigator.vibrate([40, 30, 60]);
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([40, 30, 60]);
+          }
+        } catch {
+          // ignore browser vibration restriction errors
         }
 
-        const freshMatches = await fetchActiveMatchesFromSupabase(user.id);
+        const freshMatches = await withTimeout(
+          fetchActiveMatchesFromSupabase(user.id),
+          MUTATION_RPC_TIMEOUT_MS,
+          'wave_fetch_matches'
+        ).catch(() => null);
         if (freshMatches) {
           setMatches((prev) => mergeMatchesPreservingMessages(prev, freshMatches));
           const created =
@@ -5488,6 +5631,8 @@ export default function App() {
       }
 
       showToast('Tanışalım isteğin iletildi. Karşılıklı onay olduğunda sohbet açılacak.');
+    } catch {
+      showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4200, 'warning');
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -5511,7 +5656,11 @@ export default function App() {
         return;
       }
 
-      const acceptRes = await acceptMeetupRequestRpc(requesterId, notification.id);
+      const acceptRes = await withTimeout(
+        acceptMeetupRequestRpc(requesterId, notification.id),
+        MUTATION_RPC_TIMEOUT_MS,
+        'accept_meetup_request'
+      );
       if (!acceptRes.ok || !acceptRes.matchId) {
         showToast(acceptRes.error || 'İstek kabul edilemedi.', 4200, 'warning');
         return;
@@ -5551,10 +5700,14 @@ export default function App() {
       // Web Push for new matches is dispatched server-side by DB trigger `trg_queue_new_match_notification`
       // (do NOT fire a duplicate frontend push request here).
 
-      const [freshMatches, freshNotifications] = await Promise.all([
-        fetchActiveMatchesFromSupabase(user.id),
-        fetchNotificationsFromSupabase(user.id),
-      ]);
+      const [freshMatches, freshNotifications] = await withTimeout(
+        Promise.all([
+          fetchActiveMatchesFromSupabase(user.id),
+          fetchNotificationsFromSupabase(user.id),
+        ]),
+        MUTATION_RPC_TIMEOUT_MS,
+        'accept_post_refresh'
+      ).catch(() => [null, null] as const);
 
       if (freshNotifications) {
         const filteredNotifs = filterNotificationsExcludingBlocked(
@@ -5613,6 +5766,8 @@ export default function App() {
           ? `${resolvedName} ile eşleştin ✨ Sohbet açıldı.`
           : 'Tanışma isteği kabul edildi ✨ Sohbet açıldı.'
       );
+    } catch {
+      showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4200, 'warning');
     } finally {
       acceptingNotifIdsRef.current.delete(notification.id);
     }
@@ -5629,7 +5784,11 @@ export default function App() {
           item.id === notification.id ? { ...item, status: 'rejected', isRead: true } : item
         )
       );
-      const res = await respondToMeetupRequestInSupabase(notification.id, 'rejected');
+      const res = await withTimeout(
+        respondToMeetupRequestInSupabase(notification.id, 'rejected'),
+        MUTATION_RPC_TIMEOUT_MS,
+        'reject_meetup_request'
+      );
       if (!res.ok) {
         setNotifications((prev) =>
           prev.map((item) =>
@@ -5646,6 +5805,15 @@ export default function App() {
         return;
       }
       showToast('Tanışma isteği reddedildi.');
+    } catch {
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === notification.id
+            ? { ...item, status: prevStatus, isRead: prevIsRead }
+            : item
+        )
+      );
+      showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4000, 'warning');
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -5661,7 +5829,11 @@ export default function App() {
     const lockKey = `mute-notif:${notification.id}`;
     if (!mutationLockRef.current.acquire(lockKey)) return;
     try {
-      const res = await muteMeetupRequesterRpc(notification.actorId);
+      const res = await withTimeout(
+        muteMeetupRequesterRpc(notification.actorId),
+        MUTATION_RPC_TIMEOUT_MS,
+        'mute_meetup_requester'
+      );
       if (!res.ok) {
         showToast(res.error ?? 'İşlem tamamlanamadı. Lütfen tekrar dene.', 4200, 'warning');
         return;
@@ -5683,9 +5855,15 @@ export default function App() {
       setMutedRadarIds((prev) => (prev.includes(actorId) ? prev : [...prev, actorId]));
       setSkippedHistory((prev) => removeProfileFromUndoStack(prev, actorId));
       setPassedIds((prev) => removeIdFromUndoIds(prev, actorId));
-      await respondToMeetupRequestInSupabase(notification.id, 'rejected');
+      await withTimeout(
+        respondToMeetupRequestInSupabase(notification.id, 'rejected'),
+        MUTATION_RPC_TIMEOUT_MS,
+        'mute_reject_notification'
+      ).catch(() => {});
       setNotifications((prev) => prev.filter((item) => item.id !== notification.id));
       showToast('Bu kullanıcıdan gelen tanışma istekleri engellendi.');
+    } catch {
+      showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4200, 'warning');
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6346,14 +6524,18 @@ export default function App() {
       const reasonLabel =
         CHAT_REPORT_REASONS.find((item) => item.id === reasonId)?.label ?? reasonId;
       if (isAuthenticated && user.id) {
-        const res = await reportUserInSupabase({
-          reporterId: user.id,
-          targetId: match.profileId,
-          matchId: match.id,
-          reason: reasonLabel,
-          details: note || null,
-          alsoBlock,
-        });
+        const res = await withTimeout(
+          reportUserInSupabase({
+            reporterId: user.id,
+            targetId: match.profileId,
+            matchId: match.id,
+            reason: reasonLabel,
+            details: note || null,
+            alsoBlock,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'report_chat_user'
+        );
         if (!res.ok) {
           const errMsg = res.error || 'Şikayet gönderilemedi. Lütfen tekrar dene.';
           showToast(errMsg);
@@ -6372,6 +6554,10 @@ export default function App() {
         showToast('Şikayetin alındı. Ekibimiz inceleyecektir.');
       }
       return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(errMsg, 4000, 'warning');
+      return { ok: false, error: errMsg };
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6393,11 +6579,15 @@ export default function App() {
 
     try {
       if (isAuthenticated && user.id) {
-        const res = await blockUserInSupabase({
-          reporterId: user.id,
-          targetId,
-          matchId: match.id,
-        });
+        const res = await withTimeout(
+          blockUserInSupabase({
+            reporterId: user.id,
+            targetId,
+            matchId: match.id,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'block_chat_user'
+        );
         if (!res.ok) {
           const errMsg = res.error || 'Kullanıcı engellenemedi. Lütfen tekrar dene.';
           showToast(errMsg);
@@ -6412,6 +6602,10 @@ export default function App() {
       });
       showToast('Kullanıcı engellendi.');
       return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(errMsg, 4000, 'warning');
+      return { ok: false, error: errMsg };
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6439,14 +6633,18 @@ export default function App() {
         REPORT_CATEGORIES.find((item) => item.id === category)?.label ?? category;
 
       if (isAuthenticated && user.id) {
-        const res = await reportUserInSupabase({
-          reporterId: user.id,
-          targetId,
-          matchId: matchId ?? null,
-          reason: reasonLabel,
-          details: details?.trim() || null,
-          alsoBlock,
-        });
+        const res = await withTimeout(
+          reportUserInSupabase({
+            reporterId: user.id,
+            targetId,
+            matchId: matchId ?? null,
+            reason: reasonLabel,
+            details: details?.trim() || null,
+            alsoBlock,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'submit_report'
+        );
         if (!res.ok) {
           const errMsg = res.error || 'Şikayet gönderilemedi. Lütfen tekrar dene.';
           showToast(errMsg);
@@ -6465,6 +6663,10 @@ export default function App() {
         showToast('Şikayetin alındı. Ekibimiz inceleyecektir.');
       }
       return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(errMsg, 4000, 'warning');
+      return { ok: false, error: errMsg };
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6494,14 +6696,18 @@ export default function App() {
       const resolvedAvatar = profile.photos?.[0]?.src ?? null;
 
       if (isAuthenticated && user.id) {
-        const res = await reportUserInSupabase({
-          reporterId: user.id,
-          targetId,
-          matchId: null,
-          reason: 'Uygunsuz profil fotoğrafı',
-          details: null,
-          alsoBlock: true,
-        });
+        const res = await withTimeout(
+          reportUserInSupabase({
+            reporterId: user.id,
+            targetId,
+            matchId: null,
+            reason: 'Uygunsuz profil fotoğrafı',
+            details: null,
+            alsoBlock: true,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'report_inappropriate_photo'
+        );
         if (!res.ok) {
           const errMsg = res.error || 'Şikayet gönderilemedi. Lütfen tekrar dene.';
           showToast(errMsg);
@@ -6516,6 +6722,10 @@ export default function App() {
       });
       showToast('Uygunsuz fotoğraf bildirildi ve kullanıcı engellendi.');
       return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(errMsg, 4000, 'warning');
+      return { ok: false, error: errMsg };
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6545,7 +6755,11 @@ export default function App() {
       const resolvedAvatar = profile.photos?.[0]?.src ?? null;
 
       if (isAuthenticated && user.id) {
-        const res = await blockMeetupRequestsFromUserRpc(targetId);
+        const res = await withTimeout(
+          blockMeetupRequestsFromUserRpc(targetId),
+          MUTATION_RPC_TIMEOUT_MS,
+          'block_meetup_requests_radar'
+        );
         if (!res.ok) {
           const errMsg = res.error ?? 'Tanışma istekleri engellenemedi. Lütfen tekrar dene.';
           showToast(errMsg, 4400, 'warning');
@@ -6573,6 +6787,10 @@ export default function App() {
       setPassedIds((prev) => removeIdFromUndoIds(prev, targetId));
       showToast('Bu kullanıcıdan gelen tanışma istekleri engellendi.');
       return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(errMsg, 4400, 'warning');
+      return { ok: false, error: errMsg };
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6618,10 +6836,14 @@ export default function App() {
       const resolvedAvatar = profile.photos?.[0]?.src ?? null;
 
       if (isAuthenticated && user.id) {
-        const res = await blockUserInSupabase({
-          reporterId: user.id,
-          targetId,
-        });
+        const res = await withTimeout(
+          blockUserInSupabase({
+            reporterId: user.id,
+            targetId,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'block_radar_profile'
+        );
         if (!res.ok) {
           const errMsg = res.error || 'Kullanıcı engellenemedi. Lütfen tekrar dene.';
           showToast(errMsg);
@@ -6636,6 +6858,10 @@ export default function App() {
       });
       showToast('Kullanıcı engellendi.');
       return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(errMsg, 4000, 'warning');
+      return { ok: false, error: errMsg };
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -6647,15 +6873,26 @@ export default function App() {
     setMutedRadarIds((prev) => removeIdFromUndoIds(prev, targetUserId));
 
     if (isAuthenticated && user.id) {
-      const res = await unmuteMeetupRequesterInSupabase(user.id, targetUserId);
-      if (!res.ok) {
+      try {
+        const res = await withTimeout(
+          unmuteMeetupRequesterInSupabase(user.id, targetUserId),
+          MUTATION_RPC_TIMEOUT_MS,
+          'unmute_meetup_requester'
+        );
+        if (!res.ok) {
+          setMutedRequesterRecords(previousSnapshot);
+          setMutedRadarIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
+          showToast(
+            res.error ?? 'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.',
+            4200,
+            'warning'
+          );
+          return;
+        }
+      } catch {
         setMutedRequesterRecords(previousSnapshot);
         setMutedRadarIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
-        showToast(
-          res.error ?? 'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.',
-          4200,
-          'warning'
-        );
+        showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4200, 'warning');
         return;
       }
     }
@@ -6665,80 +6902,96 @@ export default function App() {
   const handleUpdateProfile = async (
     updates: Partial<CurrentUserProfile>
   ): Promise<{ ok: boolean; error?: string }> => {
-    const resolvedSupabaseUserId = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
-    const { city: _ignoredCity, district: _ignoredDistrict, ...safeUpdates } = updates;
-    void _ignoredCity;
-    void _ignoredDistrict;
-    const previousBirthDate = userRef.current.birthDate?.trim() || '';
-    const candidateNextBirthDate =
-      typeof safeUpdates.birthDate === 'string' ? safeUpdates.birthDate.trim() : '';
-    const isSettingInitialBirthDate =
-      !previousBirthDate && /^\d{4}-\d{2}-\d{2}$/.test(candidateNextBirthDate);
-
-    const nextUser: CurrentUserProfile = {
-      ...userRef.current,
-      ...safeUpdates,
-      birthDate: previousBirthDate || (isSettingInitialBirthDate ? candidateNextBirthDate : undefined),
-      id: resolvedSupabaseUserId || userRef.current.id,
-    };
-
-    const previousPhotoUrls = [
-      ...userRef.current.photos.map((photo) => photo.src),
-      authSession?.avatarUrl ?? null,
-      ...(authSession?.photoUrls ?? []),
-    ];
-
-    if (isAuthenticated) {
-      const res = await updateUserProfileInSupabase(nextUser, 'area', {
-        allowInitialBirthDate: isSettingInitialBirthDate,
-        previousPhotoUrls,
-      });
-      if (!res.ok) {
-        const errMsg = res.error ?? 'Bilinmeyen veritabanı hatası.';
-        console.error('[Karşılaş] Profil Supabase kaydı başarısız:', errMsg);
-        showToast(`Değişiklikler kaydedilemedi: ${errMsg}`);
-        return { ok: false, error: errMsg };
-      }
+    if (profileUpdateInFlightRef.current) {
+      return { ok: false, error: 'Profil kaydediliyor, lütfen bekle.' };
     }
+    profileUpdateInFlightRef.current = true;
+    try {
+      const resolvedSupabaseUserId = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+      const { city: _ignoredCity, district: _ignoredDistrict, ...safeUpdates } = updates;
+      void _ignoredCity;
+      void _ignoredDistrict;
+      const previousBirthDate = userRef.current.birthDate?.trim() || '';
+      const candidateNextBirthDate =
+        typeof safeUpdates.birthDate === 'string' ? safeUpdates.birthDate.trim() : '';
+      const isSettingInitialBirthDate =
+        !previousBirthDate && /^\d{4}-\d{2}-\d{2}$/.test(candidateNextBirthDate);
 
-    const uploadedPhotoUrls = nextUser.photos
-      .map((photo) => resolveUploadedPhotoUrl(photo.src))
-      .filter((url): url is string => Boolean(url));
-    const selectedPreset =
-      findPresetAvatar(nextUser.selectedAvatarId) ??
-      (uploadedPhotoUrls.length === 0 ? findPresetAvatar(nextUser.photos[0]?.src) : null);
-    const persistedAvatarValue = selectedPreset
-      ? formatPresetAvatarValue(selectedPreset.id)
-      : uploadedPhotoUrls[0];
+      const nextUser: CurrentUserProfile = {
+        ...userRef.current,
+        ...safeUpdates,
+        birthDate: previousBirthDate || (isSettingInitialBirthDate ? candidateNextBirthDate : undefined),
+        id: resolvedSupabaseUserId || userRef.current.id,
+      };
 
-    userRef.current = nextUser;
-    setUser(nextUser);
-    cacheUserNickname(nextUser.id, nextUser.firstName);
-    savePersistedUserPrefs(nextUser.id, {
-      nickname: nextUser.firstName,
-      gender: nextUser.gender,
-      category: nextUser.intent,
-      city: nextUser.city ?? null,
-      district: nextUser.district ?? null,
-      selectedAvatarId: selectedPreset ? selectedPreset.id : null,
-    });
+      const previousPhotoUrls = [
+        ...userRef.current.photos.map((photo) => photo.src),
+        authSession?.avatarUrl ?? null,
+        ...(authSession?.photoUrls ?? []),
+      ];
 
-    const sessionPatch: Partial<AuthSession> = {
-      userId: nextUser.id,
-      nickname: nextUser.firstName,
-      age: nextUser.age,
-      birthDate: nextUser.birthDate,
-      gender: nextUser.gender,
-      profession: nextUser.occupation,
-      category: nextUser.intent,
-      statusNote: nextUser.liveNote,
-      avatarUrl: persistedAvatarValue,
-      photoUrls: uploadedPhotoUrls,
-    };
-    setAuthSession((prev) => (prev ? { ...prev, ...sessionPatch } : prev));
+      if (isAuthenticated) {
+        const res = await withTimeout(
+          updateUserProfileInSupabase(nextUser, 'area', {
+            allowInitialBirthDate: isSettingInitialBirthDate,
+            previousPhotoUrls,
+          }),
+          MUTATION_RPC_TIMEOUT_MS,
+          'update_user_profile'
+        );
+        if (!res.ok) {
+          const errMsg = res.error ?? 'Bilinmeyen veritabanı hatası.';
+          console.error('[Karşılaş] Profil Supabase kaydı başarısız:', errMsg);
+          showToast(`Değişiklikler kaydedilemedi: ${errMsg}`);
+          return { ok: false, error: errMsg };
+        }
+      }
 
-    showToast('Profilin güncellendi!');
-    return { ok: true };
+      const uploadedPhotoUrls = nextUser.photos
+        .map((photo) => resolveUploadedPhotoUrl(photo.src))
+        .filter((url): url is string => Boolean(url));
+      const selectedPreset =
+        findPresetAvatar(nextUser.selectedAvatarId) ??
+        (uploadedPhotoUrls.length === 0 ? findPresetAvatar(nextUser.photos[0]?.src) : null);
+      const persistedAvatarValue = selectedPreset
+        ? formatPresetAvatarValue(selectedPreset.id)
+        : uploadedPhotoUrls[0];
+
+      userRef.current = nextUser;
+      setUser(nextUser);
+      cacheUserNickname(nextUser.id, nextUser.firstName);
+      savePersistedUserPrefs(nextUser.id, {
+        nickname: nextUser.firstName,
+        gender: nextUser.gender,
+        category: nextUser.intent,
+        city: nextUser.city ?? null,
+        district: nextUser.district ?? null,
+        selectedAvatarId: selectedPreset ? selectedPreset.id : null,
+      });
+
+      const sessionPatch: Partial<AuthSession> = {
+        userId: nextUser.id,
+        nickname: nextUser.firstName,
+        age: nextUser.age,
+        birthDate: nextUser.birthDate,
+        gender: nextUser.gender,
+        profession: nextUser.occupation,
+        category: nextUser.intent,
+        statusNote: nextUser.liveNote,
+        avatarUrl: persistedAvatarValue,
+        photoUrls: uploadedPhotoUrls,
+      };
+      setAuthSession((prev) => (prev ? { ...prev, ...sessionPatch } : prev));
+
+      showToast('Profilin güncellendi!');
+      return { ok: true };
+    } catch {
+      const errMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.';
+      showToast(`Değişiklikler kaydedilemedi: ${errMsg}`, 4200, 'warning');
+      return { ok: false, error: errMsg };
+    } finally {
+      profileUpdateInFlightRef.current = false;
+    }
   };
 
   const handleHydrateProfile = useCallback((hydrated: Partial<CurrentUserProfile>) => {
@@ -6918,6 +7171,8 @@ export default function App() {
       }
     }
     clearStartupCache();
+    clearLocationCaches();
+    clearLocalUserPhotoUrls(user.id);
     resetServerClock();
     resetCentralizedSessionGate();
     initialStartupCacheRef.current = null;
@@ -6927,7 +7182,6 @@ export default function App() {
       window.localStorage.removeItem(NOTIF_STORAGE_KEY);
       window.localStorage.removeItem(CHAT_SAFETY_ACK_STORAGE_KEY);
       window.localStorage.removeItem(FEEDBACK_STORAGE_KEY);
-      window.localStorage.removeItem('karsilas_osm_geocode_cache_v1');
     } catch {
       // ignore
     }
@@ -6991,7 +7245,9 @@ export default function App() {
       <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-[#F5F7FA] dark:bg-[#070913] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
         <OfflineIndicator />
         <InAppBrowserBanner />
-        <TopInstallBanner isSplashActive={showLaunchSplash} />
+        <Suspense fallback={null}>
+          <TopInstallBanner isSplashActive={showLaunchSplash} />
+        </Suspense>
 
         <TopNotificationBanner
           banner={topBanner}
@@ -7042,34 +7298,42 @@ export default function App() {
             <p className="text-xs text-slate-500 dark:text-[#94A3B8]">Oturum kontrol ediliyor...</p>
           </div>
         ) : passwordRecoveryMode ? (
-          <PasswordRecoveryScreen
-            onSuccess={handlePasswordRecoverySuccess}
-            onCancelToLogin={handleCancelPasswordRecovery}
-          />
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <PasswordRecoveryScreen
+              onSuccess={handlePasswordRecoverySuccess}
+              onCancelToLogin={handleCancelPasswordRecovery}
+            />
+          </Suspense>
         ) : !authSession && !introDone && !recoveryAuthError ? (
-          <IntroOnboardingScreen onComplete={handleCompleteIntro} />
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <IntroOnboardingScreen onComplete={handleCompleteIntro} />
+          </Suspense>
         ) : !authSession ? (
-          <AuthScreen
-            initialTab={authInitialTab}
-            initialError={recoveryAuthError}
-            onClearInitialError={() => setRecoveryAuthError(null)}
-            signupsEnabled={appConfig.signups_enabled}
-            maintenanceMessage={appConfig.maintenance_message}
-            onAuthenticated={(session) => void handleAuthenticated(session)}
-            onSignedUp={(session) => void handleSignedUp(session)}
-            onBeginSignUp={() => {
-              isSigningUpRef.current = true;
-            }}
-            onSignUpFailed={() => {
-              isSigningUpRef.current = false;
-            }}
-          />
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <AuthScreen
+              initialTab={authInitialTab}
+              initialError={recoveryAuthError}
+              onClearInitialError={() => setRecoveryAuthError(null)}
+              signupsEnabled={appConfig.signups_enabled}
+              maintenanceMessage={appConfig.maintenance_message}
+              onAuthenticated={(session) => void handleAuthenticated(session)}
+              onSignedUp={(session) => void handleSignedUp(session)}
+              onBeginSignUp={() => {
+                isSigningUpRef.current = true;
+              }}
+              onSignUpFailed={() => {
+                isSigningUpRef.current = false;
+              }}
+            />
+          </Suspense>
         ) : accountGateState === 'FROZEN' ? (
-          <FrozenAccountScreen
-            displayName={user.firstName}
-            onUnfreeze={handleUnfreezeAccount}
-            onSignOut={() => void handleLogout()}
-          />
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <FrozenAccountScreen
+              displayName={user.firstName}
+              onUnfreeze={handleUnfreezeAccount}
+              onSignOut={() => void handleLogout()}
+            />
+          </Suspense>
         ) : pendingPhotoSetup ? (
           <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
             <ProfilePhotoSetupScreen
@@ -7087,7 +7351,7 @@ export default function App() {
               initialUser={user}
               useSupabaseStorage={true}
               needsConsentConfirmation={needsOnboardingConsent}
-              onComplete={(completedUser) => void handleCompleteOnboarding(completedUser)}
+              onComplete={(completedUser) => handleCompleteOnboarding(completedUser)}
             />
           </Suspense>
         ) : (
@@ -7161,6 +7425,7 @@ export default function App() {
                     currentUserDisplayName={user.firstName}
                     now={now}
                     onlineUserIds={onlineUserIds}
+                    realtimeReconnectKey={realtimeReconnectKey}
                     isPartnerTyping={Boolean(activeMatchId && partnerTypingByMatch[activeMatchId])}
                     onUserTyping={handleUserTyping}
                     onStopTyping={handleStopTyping}

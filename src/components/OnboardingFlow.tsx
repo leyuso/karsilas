@@ -1,4 +1,4 @@
-import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -36,7 +36,9 @@ import {
   subscribeToPushNotifications,
 } from '../utils/pushNotifications';
 import { IntentIcon } from './IntentIcon';
-import { LegalHubModal } from './LegalHubModal';
+const LegalHubModal = lazy(() =>
+  import('./LegalHubModal').then((m) => ({ default: m.LegalHubModal }))
+);
 import { type CroppedPhotoResult, PhotoCropperModal } from './PhotoCropperModal';
 import { UserAvatar } from './UserAvatar';
 import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
@@ -52,7 +54,10 @@ interface OnboardingFlowProps {
   initialUser: CurrentUserProfile;
   useSupabaseStorage: boolean;
   needsConsentConfirmation?: boolean;
-  onComplete: (completedUser: CurrentUserProfile, enableVisibilityNow: boolean) => void;
+  onComplete: (
+    completedUser: CurrentUserProfile,
+    enableVisibilityNow: boolean
+  ) => void | Promise<{ ok: boolean; error?: string } | void>;
 }
 
 export function OnboardingFlow({
@@ -170,7 +175,7 @@ export function OnboardingFlow({
     setStep(2);
   };
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
     if (finishLockRef.current) return;
     const trimmedNote = liveNote.trim();
     if (trimmedNote.length < 4) {
@@ -188,6 +193,7 @@ export function OnboardingFlow({
       return;
     }
 
+    setError(null);
     finishLockRef.current = true;
     setSubmittingFinish(true);
 
@@ -201,7 +207,7 @@ export function OnboardingFlow({
     const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
 
     try {
-      onComplete(
+      const result = await onComplete(
         {
           ...initialUser,
           firstName: nickname.trim(),
@@ -227,10 +233,19 @@ export function OnboardingFlow({
         },
         false
       );
+      if (result && typeof result === 'object' && result.ok === false) {
+        finishLockRef.current = false;
+        setSubmittingFinish(false);
+        setError(result.error ?? 'Profilin kaydedilemedi. Lütfen tekrar dene.');
+      }
     } catch (err) {
       finishLockRef.current = false;
       setSubmittingFinish(false);
-      throw err;
+      setError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Profilin kaydedilemedi. Lütfen tekrar dene.'
+      );
     }
   };
 
@@ -658,17 +673,21 @@ export function OnboardingFlow({
         onConfirm={handleConfirmCrop}
       />
 
-      <LegalHubModal
-        open={kvkkConfirmModalOpen}
-        initialTab="kvkk"
-        requireScrollConfirm={true}
-        onClose={() => setKvkkConfirmModalOpen(false)}
-        onConfirmRead={() => {
-          setKvkkNoticeRead(true);
-          setNoticeConsentAccepted(true);
-          setError(null);
-        }}
-      />
+      {kvkkConfirmModalOpen && (
+        <Suspense fallback={null}>
+          <LegalHubModal
+            open={true}
+            initialTab="kvkk"
+            requireScrollConfirm={true}
+            onClose={() => setKvkkConfirmModalOpen(false)}
+            onConfirmRead={() => {
+              setKvkkNoticeRead(true);
+              setNoticeConsentAccepted(true);
+              setError(null);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

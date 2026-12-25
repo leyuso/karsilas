@@ -3,6 +3,8 @@
  * nickname resolution, and per-user local preference persistence helpers.
  */
 
+import { sanitizeDisplayUnicode } from './contentSafety';
+
 export const STANDARD_UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -55,7 +57,7 @@ export function resolveNonEmptyNickname(inputs: NicknameCandidateInputs): string
   ];
   for (const candidate of ordered) {
     if (typeof candidate === 'string') {
-      const trimmed = candidate.trim();
+      const trimmed = sanitizeDisplayUnicode(candidate).trim();
       if (trimmed.length > 0) {
         return trimmed;
       }
@@ -89,7 +91,7 @@ function normalizeCacheKey(rawUserId: string): string {
 
 export function cacheUserNickname(rawUserId: string, nickname: string | null | undefined): void {
   const key = normalizeCacheKey(rawUserId);
-  const clean = typeof nickname === 'string' ? nickname.trim() : '';
+  const clean = typeof nickname === 'string' ? sanitizeDisplayUnicode(nickname).trim() : '';
   if (!key || !clean) return;
   nicknameMemoryCache.set(key, clean);
   savePersistedUserPrefs(key, { nickname: clean });

@@ -1,6 +1,9 @@
 import type { ChatMessage } from '../types/radar';
 import { mergeMatchTimerFields } from '../utils/acceptMeetupFlow';
+import { SAFE_QUERY_LIMITS } from '../utils/clientSecurityGuards';
 import { mergeMatchLifecycleFields } from '../utils/matchChatLifecycle';
+
+export const MAX_IN_MEMORY_MESSAGES_PER_MATCH = SAFE_QUERY_LIMITS.matchMessages;
 
 export const GLOBAL_PRESENCE_CHANNEL_NAME = 'kar-presence-global';
 export const ONLINE_RECENCY_WINDOW_MS = 60_000;
@@ -161,20 +164,33 @@ function mergeSingleMessageMetadata(prev: ChatMessage, incoming: ChatMessage): C
   };
 }
 
+function capChronologicalMessages(
+  sortedMessages: ChatMessage[],
+  maxMessages: number = MAX_IN_MEMORY_MESSAGES_PER_MATCH
+): ChatMessage[] {
+  const limit = Math.max(1, Math.floor(maxMessages));
+  if (sortedMessages.length <= limit) {
+    return sortedMessages;
+  }
+  return sortedMessages.slice(sortedMessages.length - limit);
+}
+
 /**
  * Pure, lossless merge of existing chat messages with one or more incoming messages
  * (from Realtime `INSERT`/`UPDATE`, optimistic send, or server history fetches).
- * - NEVER drops messages from `existing` (except replacing a matching `temp_out_*` optimistic message
+ * - NEVER drops recent messages from `existing` (except replacing a matching `temp_out_*` optimistic message
  *   once the confirmed server row arrives).
  * - Deduplicates strictly by `id` and preserves read/delivered flags monotonically.
- * - Always returns messages sorted ascending by `createdAt`.
+ * - Always returns messages sorted ascending by `createdAt`, capped to the latest `maxMessages` (default 200)
+ *   so multi-hour chats remain bounded in memory.
  */
 export function mergeChatMessages(
   existing: readonly ChatMessage[],
-  incomingList: readonly ChatMessage[]
+  incomingList: readonly ChatMessage[],
+  maxMessages: number = MAX_IN_MEMORY_MESSAGES_PER_MATCH
 ): ChatMessage[] {
   if (incomingList.length === 0) {
-    return [...existing].sort(compareMessagesAscending);
+    return capChronologicalMessages([...existing].sort(compareMessagesAscending), maxMessages);
   }
 
   const byId = new Map<string, ChatMessage>();
@@ -221,7 +237,10 @@ export function mergeChatMessages(
     byId.set(incoming.id, incoming);
   }
 
-  return Array.from(byId.values()).sort(compareMessagesAscending);
+  return capChronologicalMessages(
+    Array.from(byId.values()).sort(compareMessagesAscending),
+    maxMessages
+  );
 }
 
 /**

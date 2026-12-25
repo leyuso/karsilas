@@ -81,6 +81,7 @@ import {
   parsePublicProfilesRpcRows,
   resolveProfileDisplayName,
 } from '../utils/chatViewport';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 import {
   cacheUserNickname,
   getCachedUserNickname,
@@ -307,15 +308,23 @@ export async function ensureUserProfileUpsert(params: {
     const cleanName = resolveProfileNickname(supabaseUserId, {
       formNickname: params.displayName ?? params.nickname,
     });
-    const cleanNote = params.statusNote?.trim() || null;
-    const cleanBirthDate =
+    const cleanNote = sanitizeDisplayUnicode(params.statusNote ?? '').trim() || null;
+    const cleanProfession = sanitizeDisplayUnicode(params.profession ?? '').trim() || null;
+    const candidateBirthDate =
       typeof params.birthDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.birthDate.trim())
         ? params.birthDate.trim()
         : undefined;
+    const birthDateAdultAge = candidateBirthDate
+      ? computeAdultAgeFromBirthDate(candidateBirthDate)
+      : undefined;
+    const cleanBirthDate =
+      typeof birthDateAdultAge === 'number' ? candidateBirthDate : undefined;
     const parsedAge =
-      typeof params.age === 'number' && params.age >= 18 && params.age < 120
-        ? Math.round(params.age)
-        : (computeAdultAgeFromBirthDate(cleanBirthDate) ?? undefined);
+      typeof birthDateAdultAge === 'number'
+        ? birthDateAdultAge
+        : typeof params.age === 'number' && params.age >= 18 && params.age <= 120
+          ? Math.round(params.age)
+          : undefined;
 
     const hasPhotoArgs =
       params.photos !== undefined ||
@@ -345,7 +354,7 @@ export async function ensureUserProfileUpsert(params: {
       full_name: cleanName,
       ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       ...(cleanBirthDate ? { birth_date: cleanBirthDate } : {}),
-      profession: params.profession?.trim() || null,
+      profession: cleanProfession,
       category: params.category ?? 'coffee',
       bio: cleanNote,
       status_note: cleanNote,
@@ -680,8 +689,8 @@ export async function updateMyRadarPlaceRpc(params: {
       ? params.neighborhood.trim()
       : null;
   const p_venue_name =
-    typeof params.venueName === 'string' && params.venueName.trim()
-      ? params.venueName.trim()
+    typeof params.venueName === 'string' && sanitizeDisplayUnicode(params.venueName).trim()
+      ? sanitizeDisplayUnicode(params.venueName).trim()
       : null;
 
   try {
@@ -987,6 +996,21 @@ export function saveLocalUserPhotoUrls(userId: string, photoUrls: string[]): voi
   }
 }
 
+export function clearLocalUserPhotoUrls(userId?: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !userId) return;
+    const raw = userId.trim();
+    if (!raw) return;
+    window.localStorage.removeItem(`karsilas_user_photos_${raw}`);
+    const normalized = toSupabaseUuid(raw);
+    if (normalized && normalized !== raw) {
+      window.localStorage.removeItem(`karsilas_user_photos_${normalized}`);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function cleanupRemovedOwnedProfilePhotos(
   supabaseUserId: string,
   previousUrls: readonly (string | null | undefined)[],
@@ -1051,16 +1075,18 @@ export async function updateUserProfileInSupabase(
       : undefined;
   const birthDateAdultAge = candidateBirthDate
     ? computeAdultAgeFromBirthDate(candidateBirthDate)
-    : null;
-  const safeInitialBirthDate = birthDateAdultAge !== null ? candidateBirthDate : undefined;
+    : undefined;
+  const safeInitialBirthDate =
+    typeof birthDateAdultAge === 'number' ? candidateBirthDate : undefined;
 
   const parsedAge =
-    birthDateAdultAge !== null
+    typeof birthDateAdultAge === 'number'
       ? birthDateAdultAge
-      : typeof user.age === 'number' && user.age >= 18 && user.age < 120
+      : typeof user.age === 'number' && user.age >= 18 && user.age <= 120
         ? Math.round(user.age)
         : (computeAdultAgeFromBirthDate(user.birthDate) ?? null);
-  const cleanBio = user.liveNote.trim() || null;
+  const cleanBio = sanitizeDisplayUnicode(user.liveNote ?? '').trim() || null;
+  const cleanProfession = sanitizeDisplayUnicode(user.occupation ?? '').trim() || null;
   const safeNickname = resolveProfileNickname(supabaseUserId, {
     formNickname: user.firstName,
   });
@@ -1076,7 +1102,7 @@ export async function updateUserProfileInSupabase(
       full_name: safeNickname,
       age: parsedAge,
       ...(safeInitialBirthDate ? { birth_date: safeInitialBirthDate } : {}),
-      profession: user.occupation?.trim() || null,
+      profession: cleanProfession,
       category: user.intent,
       bio: cleanBio,
       status_note: cleanBio,
@@ -1116,7 +1142,7 @@ export async function updateUserProfileInSupabase(
           full_name: safeNickname,
           gender: user.gender ?? null,
           ...(safeInitialBirthDate ? { birth_date: safeInitialBirthDate } : {}),
-          profession: user.occupation?.trim() || null,
+          profession: cleanProfession,
           avatar_url: resolvedPrimaryPhoto,
           photo_urls: resolvedPhotosArray,
         },
@@ -1239,18 +1265,28 @@ export async function uploadModeratedPhotoViaApi(
     const fileBase64 = await blobToRawBase64(blob);
     const mimeType = normalizeUploadMime(blob.type || 'image/jpeg');
 
-    const response = await fetch('/api/media/upload', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        bucket,
-        fileBase64,
-        mimeType,
-      }),
-    });
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+    let response: Response;
+    try {
+      response = await fetch('/api/media/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          bucket,
+          fileBase64,
+          mimeType,
+        }),
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    }
 
     const payload = (await response.json().catch(() => ({}))) as {
       publicUrl?: string;
@@ -2466,7 +2502,7 @@ export async function fetchActiveMatchesFromSupabase(
           list.push({
             id: String(raw.id),
             senderId: String(raw.sender_id ?? ''),
-            text: isDeleted ? '' : String(raw.body ?? ''),
+            text: isDeleted ? '' : sanitizeDisplayUnicode(String(raw.body ?? '')),
             imageUrl: null,
             createdAt: safeCreatedAt,
             deliveredAt: raw.delivered_at ?? raw.created_at ?? new Date(safeCreatedAt).toISOString(),
@@ -2528,7 +2564,8 @@ export async function fetchActiveMatchesFromSupabase(
 
       const resolvedDisplayName = peer
         ? resolveProfileDisplayName(peer)
-        : blockState?.peer_display_name?.trim() || resolveProfileDisplayName(peer);
+        : sanitizeDisplayUnicode(blockState?.peer_display_name ?? '').trim() ||
+          resolveProfileDisplayName(peer);
 
       const rawStatus = row.status ? String(row.status).trim().toLowerCase() : 'active';
       const resolvedStatus =
@@ -2547,7 +2584,7 @@ export async function fetchActiveMatchesFromSupabase(
         peerGender,
         peerAvatarId: peerPresetAvatar?.id ?? null,
         intent: normalizeIntent(peer?.category),
-        quotedLiveNote: peer?.status_note || peer?.bio || '',
+        quotedLiveNote: sanitizeDisplayUnicode(peer?.status_note || peer?.bio || '').trim(),
         createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
         timerStartedAt: parsedTimerStart,
         expiresAt: parsedExpires === undefined ? null : parsedExpires,
@@ -3111,7 +3148,7 @@ export async function fetchMatchMessagesFromSupabase(
 
     return [...rows].reverse().map((row) => {
       const isDeleted = Boolean(row.is_deleted);
-      const text = isDeleted ? '' : String(row.body ?? '');
+      const text = isDeleted ? '' : sanitizeDisplayUnicode(String(row.body ?? ''));
       const createdAt = row.created_at ? Date.parse(row.created_at) : Date.now();
       const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
       const scamScan = !isDeleted && text ? detectScamOrOffPlatformContent(text) : { detected: false };
@@ -3154,7 +3191,8 @@ export async function sendMessageToSupabase(params: {
   if (!senderUuid) return { ok: false, error: 'Oturum bilgisi bulunamadı.' };
   try {
     const nowIso = new Date().toISOString();
-    const safeBody = typeof params.body === 'string' ? params.body.trim() : '';
+    const safeBody =
+      typeof params.body === 'string' ? sanitizeDisplayUnicode(params.body).trim() : '';
     if (!safeBody) return { ok: false, error: 'Boş mesaj gönderilemez.' };
 
     const payload: Record<string, unknown> = {
@@ -3216,7 +3254,7 @@ export async function editMessageRpc(
   messageId: string,
   newBody: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const trimmed = newBody.trim();
+  const trimmed = sanitizeDisplayUnicode(newBody).trim();
   if (!messageId || !trimmed) return { ok: false, error: 'Mesaj metni boş olamaz.' };
   try {
     const { error } = await supabase.rpc('edit_message', {
@@ -3684,14 +3722,24 @@ export async function deleteMyAccountViaApi(
       };
     }
 
-    const response = await fetch('/api/account/delete', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ mode }),
-    });
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+    let response: Response;
+    try {
+      response = await fetch('/api/account/delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ mode }),
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    }
 
     const payload = (await response.json().catch(() => null)) as
       | { deleted?: boolean; error?: string }

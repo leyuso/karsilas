@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { detectImageMagicBytes } from '../../src/utils/contentSafety.js';
+import { detectImageMagicBytes } from '../../lib/imageMagicBytes.js';
 export interface ApiRequest {
   method?: string;
   headers?: Record<string, string | string[] | undefined>;

@@ -44,6 +44,12 @@ import {
   hasTurkishEmailCharacters,
   translateAuthError,
 } from '../utils/authErrors';
+import {
+  MAX_ADULT_AGE,
+  MIN_ADULT_AGE,
+  getDaysInMonth,
+  getIstanbulDateParts,
+} from '../utils/birthDatePicker';
 
 export interface AuthSession {
   userId: string;
@@ -236,25 +242,29 @@ export function calculateAgeFromBirthDate(
   const month = Number(monthStr);
   const day = Number(dayStr);
 
-  const parsed = new Date(year, month - 1, day);
   if (
-    Number.isNaN(parsed.getTime()) ||
-    parsed.getFullYear() !== year ||
-    parsed.getMonth() !== month - 1 ||
-    parsed.getDate() !== day ||
-    year < 1900
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1900 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > getDaysInMonth(year, month)
   ) {
     return null;
   }
 
-  const today = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-  if (parsed > today) {
+  const today = getIstanbulDateParts(nowDate);
+  if (
+    year > today.year ||
+    (year === today.year && (month > today.month || (month === today.month && day > today.day)))
+  ) {
     return -1;
   }
 
-  let age = today.getFullYear() - year;
-  const monthDiff = today.getMonth() - (month - 1);
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+  let age = today.year - year;
+  if (today.month < month || (today.month === month && today.day < day)) {
     age -= 1;
   }
   return age;
@@ -275,7 +285,10 @@ export function validateBirthDate(
   if (age < 0) {
     return { valid: false, error: 'Doğum tarihi ileri bir tarih olamaz.' };
   }
-  if (age < 18) {
+  if (age > MAX_ADULT_AGE) {
+    return { valid: false, error: 'Lütfen geçerli bir doğum tarihi girin.' };
+  }
+  if (age < MIN_ADULT_AGE) {
     return { valid: false, error: UNDERAGE_WARNING_MESSAGE };
   }
   return { valid: true };

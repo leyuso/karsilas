@@ -63,17 +63,6 @@ create policy "Users can delete own profile"
   to authenticated
   using (auth.uid() = id);
 
--- 5. Enable Supabase Realtime on public.profiles (safe idempotent block)
-do $$
-begin
-  if not exists (
-    select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'profiles'
-  ) then
-    alter publication supabase_realtime add table public.profiles;
-  end if;
-end
-$$;
+-- 5. Supabase Realtime on public.profiles is intentionally disabled to avoid WAL/RLS fan-out at scale.
+-- Online presence uses the dedicated Realtime Presence channel, and Radar discovery polls every 30s.
+-- (Previously: alter publication supabase_realtime add table public.profiles;)

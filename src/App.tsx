@@ -234,7 +234,6 @@ import {
   TYPING_BROADCAST_THROTTLE_MS,
   TYPING_INACTIVITY_STOP_MS,
   TYPING_PARTNER_STALE_MS,
-  applyProfileUpdateToMatchesIfChanged,
   applyRealtimeMessageToMatchesIfChanged,
   extractOnlineUserIdsFromPresenceState,
   isChatRealtimeSubscribedStatus,
@@ -346,7 +345,6 @@ const LOCATION_UPLOAD_THROTTLE_MS = 2 * 60 * 1000;
 const LOCATION_MIN_INTERVAL_MS = 15 * 1000;
 const NEARBY_REFRESH_DEBOUNCE_MS = 3500;
 const RESUME_SYNC_COOLDOWN_MS = RESUME_RESYNC_THROTTLE_MS;
-const REALTIME_RADAR_DEBOUNCE_MS = 2500;
 
 function createEmptyUserProfile(): CurrentUserProfile {
   return {
@@ -723,7 +721,6 @@ export default function App() {
   const partnerTypingTimerRef = useRef<number | null>(null);
   const lastNowStateSyncAtRef = useRef<number>(getServerNowMs());
   const firedTimerPhaseSyncKeysRef = useRef<Set<string>>(new Set());
-  const realtimeRefreshTimerRef = useRef<number | null>(null);
   const isAuthenticated = Boolean(authSession?.userId);
 
   // Automatic Web Push opt-in modal on app entry when permission is 'default' and not dismissed this session
@@ -3814,7 +3811,7 @@ export default function App() {
     [authSession?.userId]
   );
 
-  // 5. Supabase Realtime Subscriptions (`radar-profiles-live` + `matches` + `messages` + `notifications`)
+  // 5. Supabase Realtime Subscriptions (`matches` + `messages` + `notifications` + `meetup_requests` + `user_blocks`)
   useEffect(() => {
     if (!isAuthenticated || !authGateReady || !authSession?.userId) {
       hasChatRealtimeSubscribedOnceRef.current = false;
@@ -3826,9 +3823,7 @@ export default function App() {
     if (!currentUid) return;
 
     let cancelled = false;
-    let radarProfilesChannel: ReturnType<typeof supabase.channel> | null = null;
     let channel: ReturnType<typeof supabase.channel> | null = null;
-    const radarChannelName = `radar-profiles-live-${realtimeReconnectKey}`;
     const mainChannelName = `karsilas-live-${realtimeReconnectKey}`;
 
     void (async () => {
@@ -3846,91 +3841,7 @@ export default function App() {
         void supabase.realtime.setAuth(sessionData.session.access_token);
       }
 
-      radarProfilesChannel = supabase.channel(radarChannelName);
       channel = supabase.channel(mainChannelName);
-
-    // Subscribe to live presence/location/profile updates on `public.profiles`
-    // Strictly debounced and active only while Radar is ON and user is viewing Radar tab
-    const handleRemotePresenceChange = (changedUid: string) => {
-      if (changedUid && changedUid === currentUid) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!isVisibleRef.current || activeTabRef.current !== 'radar') return;
-
-      if (realtimeRefreshTimerRef.current) {
-        window.clearTimeout(realtimeRefreshTimerRef.current);
-      }
-      realtimeRefreshTimerRef.current = window.setTimeout(() => {
-        if (isVisibleRef.current && activeTabRef.current === 'radar') {
-          void refreshNearbyProfiles({ syncOwnFirst: false });
-        }
-      }, REALTIME_RADAR_DEBOUNCE_MS);
-    };
-
-    const handleLiveProfileRowUpdate = (payload: { new?: Record<string, unknown>; old?: Record<string, unknown> }) => {
-      const changed = (payload.new || payload.old) as
-        | {
-            id?: string;
-            nickname?: string | null;
-            full_name?: string | null;
-            display_name?: string | null;
-            avatar_id?: string | null;
-            avatar_url?: string | null;
-            photos?: string[] | null;
-            category?: string | null;
-            bio?: string | null;
-            status_note?: string | null;
-            is_online?: boolean | null;
-            last_seen_at?: string | null;
-            last_seen?: string | null;
-          }
-        | undefined;
-      const changedUid = String(changed?.id ?? '');
-      if (!changedUid) return;
-
-      // Live-update active Chat match cards ONLY when a visible peer profile field actually changed
-      // (ignores pure `last_seen_at` presence heartbeat ticks and never refetches the matches list)
-      if (changedUid !== currentUid && payload.new) {
-        const nextName =
-          (changed?.nickname ?? '').trim() ||
-          (changed?.full_name ?? '').trim() ||
-          (changed?.display_name ?? '').trim();
-        const nextPreset =
-          findPresetAvatar(changed?.avatar_id) ?? findPresetAvatar(changed?.avatar_url);
-        const cleanPhotos = sanitizeProfilePhotoUrls(changed?.photos, changed?.avatar_url, 3);
-        const nextAvatar = nextPreset?.src ?? resolveAvatarUrl(cleanPhotos[0]) ?? null;
-        const nextBio = (changed?.bio ?? '').trim() || (changed?.status_note ?? '').trim();
-        const nextIntent = changed?.category ? normalizeProfileIntent(changed.category) : null;
-        const hasOnlineField = typeof changed?.is_online === 'boolean';
-
-        setMatches((prev) =>
-          applyProfileUpdateToMatchesIfChanged(prev, changedUid, {
-            displayName: nextName || null,
-            avatarSrc: nextAvatar,
-            quotedLiveNote: nextBio || null,
-            intent: nextIntent,
-            ...(hasOnlineField ? { partnerIsOnline: Boolean(changed?.is_online) } : {}),
-          })
-        );
-      }
-
-      handleRemotePresenceChange(changedUid);
-    };
-
-    radarProfilesChannel.on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'profiles' },
-      handleLiveProfileRowUpdate
-    );
-
-    radarProfilesChannel.on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'profiles' },
-      handleLiveProfileRowUpdate
-    );
-
-    radarProfilesChannel.subscribe((status, err) => {
-      scheduleRealtimeRecovery(status, () => cancelled, radarChannelName, err);
-    });
 
     // Global auto-redirect listener for newly created matches (`user_a` or `user_b` = currentUid)
     const handleRealtimeMatchInsert = (payload: { new?: Record<string, unknown> }) => {
@@ -4424,13 +4335,6 @@ export default function App() {
       cancelled = true;
       isChatRealtimeConnectedRef.current = false;
       setIsChatRealtimeConnected(false);
-      if (realtimeRefreshTimerRef.current) {
-        window.clearTimeout(realtimeRefreshTimerRef.current);
-        realtimeRefreshTimerRef.current = null;
-      }
-      if (radarProfilesChannel) {
-        void supabase.removeChannel(radarProfilesChannel);
-      }
       if (channel) {
         void supabase.removeChannel(channel);
       }

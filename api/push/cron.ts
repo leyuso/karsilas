@@ -20,6 +20,7 @@ export interface PushCronResponse {
 }
 
 export type EngagementTimeSlot = 'morning' | 'afternoon' | 'evening';
+export type CronSkipReason = 'opted_out' | 'cooldown';
 
 export interface PushCampaignTemplate {
   id: string | number | null;
@@ -98,10 +99,6 @@ function safeEqualString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-/**
- * Authorizes scheduled cron invocations strictly via `Authorization: Bearer <CRON_SECRET>`
- * header (never via URL query string). Uses constant-time comparison to prevent timing leaks.
- */
 export function isAuthorizedCronRequest(
   req: PushCronRequest,
   cronSecret?: string | null
@@ -121,9 +118,6 @@ export function isAuthorizedCronRequest(
   return false;
 }
 
-/**
- * Returns the current hour (0-23) in Europe/Istanbul (UTC+3).
- */
 export function getIstanbulHour(now: Date = new Date()): number {
   const formatted = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Istanbul',
@@ -137,19 +131,10 @@ export function getIstanbulHour(now: Date = new Date()): number {
   return parsed === 24 ? 0 : parsed;
 }
 
-/**
- * Automatic engagement pushes run only between 10:00 and 22:00 Istanbul time (inclusive).
- */
 export function isWithinAllowedCronWindow(istanbulHour: number): boolean {
   return istanbulHour >= 10 && istanbulHour <= 22;
 }
 
-/**
- * Maps an Istanbul hour to its campaign template time slot:
- * - 10–12: morning
- * - 13–17: afternoon
- * - 18–22: evening
- */
 export function resolveEngagementTimeSlot(istanbulHour: number): EngagementTimeSlot {
   if (istanbulHour <= 12) return 'morning';
   if (istanbulHour <= 17) return 'afternoon';
@@ -319,17 +304,29 @@ export function filterAndDeduplicateSubscriptions(params: {
   const invalidEndpoints: string[] = [];
   const seenEndpoints = new Set<string>();
   const skippedUserIds = new Set<string>();
+  const skipReasons: Record<CronSkipReason, number> = {
+    opted_out: 0,
+    cooldown: 0,
+  };
 
   for (const row of params.rows) {
     const userId = typeof row?.user_id === 'string' && row.user_id.trim() ? row.user_id.trim() : null;
 
     if (userId && params.optedOutUserIds.has(userId)) {
-      skippedUserIds.add(userId);
+      if (!skippedUserIds.has(userId)) {
+        skippedUserIds.add(userId);
+        skipReasons.opted_out += 1;
+        console.warn('[Karşılaş /api/push/cron] skipped user', { userId, reason: 'opted_out' });
+      }
       continue;
     }
 
     if (!params.force && userId && params.recentlySentUserIds.has(userId)) {
-      skippedUserIds.add(userId);
+      if (!skippedUserIds.has(userId)) {
+        skippedUserIds.add(userId);
+        skipReasons.cooldown += 1;
+        console.warn('[Karşılaş /api/push/cron] skipped user', { userId, reason: 'cooldown' });
+      }
       continue;
     }
 
@@ -354,6 +351,7 @@ export function filterAndDeduplicateSubscriptions(params: {
     eligible,
     invalidEndpoints,
     skippedUsers: skippedUserIds.size,
+    skipReasons,
   };
 }
 
@@ -376,6 +374,7 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
   }
 
   const force = readQueryParam(req, 'force').toLowerCase() === 'true';
+  const debug = readQueryParam(req, 'debug') === '1';
   const now = new Date();
   const istanbulHour = getIstanbulHour(now);
 
@@ -395,7 +394,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // 1. Pick least-recently-used active campaign template for the current Istanbul time slot
     let selectedTemplate: PushCampaignTemplate = { ...DEFAULT_ENGAGEMENT_TEMPLATE };
     try {
       const { data: templateRows, error: tplErr } = await supabaseAdmin
@@ -423,7 +421,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       // Fallback cleanly to DEFAULT_ENGAGEMENT_TEMPLATE
     }
 
-    // 2. Fetch all active push subscriptions
     const { data: subRows, error: subErr } = await supabaseAdmin
       .from('push_subscriptions')
       .select('*');
@@ -445,7 +442,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       )
     );
 
-    // 3. Respect opt-out flags on profiles if present
     const optedOutUserIds = new Set<string>();
     if (distinctUserIds.length > 0) {
       try {
@@ -469,7 +465,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       }
     }
 
-    // 4. Anti-spam cooldown: exclude users sent a campaign within the last 110 minutes (unless force=true)
     const recentlySentUserIds = new Set<string>();
     if (!force) {
       try {
@@ -495,12 +490,13 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       }
     }
 
-    const { eligible, invalidEndpoints, skippedUsers } = filterAndDeduplicateSubscriptions({
-      rows: allSubRows,
-      optedOutUserIds,
-      recentlySentUserIds,
-      force,
-    });
+    const { eligible, invalidEndpoints, skippedUsers, skipReasons } =
+      filterAndDeduplicateSubscriptions({
+        rows: allSubRows,
+        optedOutUserIds,
+        recentlySentUserIds,
+        force,
+      });
 
     webpush.setVapidDetails(
       envConfig.vapidSubject,
@@ -516,7 +512,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
     const expiredEndpoints: string[] = [...invalidEndpoints];
     const deliveredUserIds = new Set<string>();
 
-    // 5. Deliver in bounded concurrent batches
     for (let i = 0; i < eligible.length; i += SEND_BATCH_SIZE) {
       const batch = eligible.slice(i, i + SEND_BATCH_SIZE);
       const batchResults = await Promise.allSettled(
@@ -556,7 +551,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       }
     }
 
-    // 6. Clean up permanently expired / revoked subscriptions (404 / 410)
     const uniqueExpired = Array.from(new Set(expiredEndpoints));
     let cleanedUp = 0;
     if (uniqueExpired.length > 0) {
@@ -571,7 +565,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       }
     }
 
-    // 7. Record push_campaign_logs for users with >= 1 successful delivery
     const sentAtIso = new Date().toISOString();
     if (deliveredUserIds.size > 0) {
       const logPayload = Array.from(deliveredUserIds).map((userId) => ({
@@ -591,8 +584,7 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       }
     }
 
-    // 8. Mark chosen template as used now so the rotation advances
-    if (selectedTemplate.id !== null) {
+    if (selectedTemplate.id !== null && sent > 0) {
       try {
         const { error: updateErr } = await supabaseAdmin
           .from('push_campaign_templates')
@@ -617,6 +609,7 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       failed,
       cleanedUp,
       skippedUsers,
+      ...(debug ? { skipReasons } : {}),
       istanbulHour,
     });
   } catch (err: unknown) {

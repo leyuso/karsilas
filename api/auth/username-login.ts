@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  RATE_LIMIT_UNAVAILABLE_ERROR,
   extractClientIp,
   hashClientIp,
   type ApiRequest,
@@ -9,6 +10,8 @@ import {
 export const LOGIN_RATE_LIMIT_ERROR =
   'Çok fazla başarısız giriş denemesi. Lütfen biraz sonra tekrar dene.';
 export const GENERIC_LOGIN_ERROR = 'Kullanıcı adı veya şifre hatalı.';
+export const MAX_LOGIN_IDENTIFIER_LENGTH = 128;
+export const MAX_LOGIN_PASSWORD_LENGTH = 256;
 
 function parseJsonBody(rawBody: unknown): Record<string, unknown> | null {
   if (!rawBody) return null;
@@ -54,6 +57,13 @@ export function createUsernameLoginHandler(deps: UsernameLoginHandlerDeps = {}) 
       return res.status(400).json({ error: 'Lütfen kullanıcı adı ve şifreni gir.' });
     }
 
+    if (
+      identifier.length > MAX_LOGIN_IDENTIFIER_LENGTH ||
+      password.length > MAX_LOGIN_PASSWORD_LENGTH
+    ) {
+      return res.status(400).json({ error: 'Kullanıcı adı veya şifre geçersiz uzunlukta.' });
+    }
+
     const env = deps.env ?? process.env;
     const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim();
     const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -74,14 +84,19 @@ export function createUsernameLoginHandler(deps: UsernameLoginHandlerDeps = {}) 
 
     // IP-based brute-force protection: max 15 attempts per 10 minutes
     const ipHash = hashClientIp(extractClientIp(req.headers), ipHashSalt);
-    const { data: allowed } = await adminClient.rpc('check_ip_rate_limit', {
+    const { data: allowed, error: rateError } = await adminClient.rpc('check_ip_rate_limit', {
       p_ip_hash: ipHash,
       p_action: 'login',
       p_max_requests: 15,
       p_window_seconds: 600,
     });
 
-    if (allowed === false) {
+    if (rateError) {
+      console.error('[Karşılaş /api/auth/username-login] IP rate-limit check failed:', rateError.message);
+      return res.status(503).json({ error: RATE_LIMIT_UNAVAILABLE_ERROR });
+    }
+
+    if (allowed !== true) {
       return res.status(429).json({ error: LOGIN_RATE_LIMIT_ERROR });
     }
 

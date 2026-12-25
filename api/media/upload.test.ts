@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  MAX_MEDIA_BASE64_CHARS,
   MEDIA_RATE_LIMIT_ERROR,
-  UNSAFE_PHOTO_ERROR,
   createMediaUploadHandler,
-  parseGeminiModerationResponse,
 } from './upload';
 
 function createMockRes() {
@@ -40,42 +39,10 @@ const VALID_JPEG_BASE64 = Buffer.from([
 const TEST_ENV = {
   SUPABASE_URL: 'https://demo.supabase.co',
   SUPABASE_SERVICE_ROLE_KEY: 'service-role-secret',
-  GEMINI_API_KEY: 'test-gemini-key',
 };
 
-describe('api/media/upload — JWT auth, rate limit, magic bytes, and fail-closed Gemini moderation', () => {
-  it('parses Gemini moderation JSON safely and fails closed on safety blocks or invalid JSON', () => {
-    assert.equal(
-      parseGeminiModerationResponse({
-        candidates: [{ content: { parts: [{ text: '{"safe": true, "reason": "portrait"}' }] } }],
-      }).safe,
-      true
-    );
-    assert.equal(
-      parseGeminiModerationResponse({
-        candidates: [{ content: { parts: [{ text: '{"safe": false, "reason": "nudity"}' }] } }],
-      }).safe,
-      false
-    );
-    assert.equal(
-      parseGeminiModerationResponse({ promptFeedback: { blockReason: 'SAFETY' } }).safe,
-      false
-    );
-    assert.equal(
-      parseGeminiModerationResponse({
-        candidates: [{ finishReason: 'SAFETY', content: { parts: [] } }],
-      }).safe,
-      false
-    );
-    assert.equal(
-      parseGeminiModerationResponse({
-        candidates: [{ content: { parts: [{ text: 'not json' }] } }],
-      }).safe,
-      false
-    );
-  });
-
-  it('rejects unauthenticated requests, spoofed magic bytes, and rate-limited users', async () => {
+describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate limit, and magic bytes', () => {
+  it('rejects unauthenticated requests, oversized base64 before decoding, spoofed magic bytes, and rate-limited users', async () => {
     const handler = createMediaUploadHandler({ env: TEST_ENV });
 
     const noAuth = createMockRes();
@@ -88,6 +55,21 @@ describe('api/media/upload — JWT auth, rate limit, magic bytes, and fail-close
       noAuth
     );
     assert.equal(noAuth.statusCode, 401);
+
+    const oversized = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok' },
+        body: {
+          bucket: 'avatars',
+          fileBase64: 'A'.repeat(MAX_MEDIA_BASE64_CHARS + 1),
+          mimeType: 'image/jpeg',
+        },
+      },
+      oversized
+    );
+    assert.equal(oversized.statusCode, 413);
 
     const fakeSvg = createMockRes();
     await handler(
@@ -105,7 +87,6 @@ describe('api/media/upload — JWT auth, rate limit, magic bytes, and fail-close
       fakeSvg
     );
     assert.equal(fakeSvg.statusCode, 422);
-    assert.equal(fakeSvg.body.error, UNSAFE_PHOTO_ERROR);
 
     const mockAdminRateLimited = {
       auth: {
@@ -130,61 +111,32 @@ describe('api/media/upload — JWT auth, rate limit, magic bytes, and fail-close
     );
     assert.equal(rateRes.statusCode, 429);
     assert.equal(rateRes.body.error, MEDIA_RATE_LIMIT_ERROR);
-  });
 
-  it('fails closed (422) when GEMINI_API_KEY is missing, API fails, or image is flagged unsafe', async () => {
-    const mockAdmin = {
+    const mockAdminRateError = {
       auth: {
         getUser: async () => ({ data: { user: { id: 'u-verified-2' } }, error: null }),
       },
-      rpc: async () => ({ data: true, error: null }),
+      rpc: async () => ({ data: null, error: { message: 'rpc down' } }),
     } as unknown as SupabaseClient;
 
-    // Missing GEMINI_API_KEY
-    const missingKeyHandler = createMediaUploadHandler({
-      env: { SUPABASE_URL: TEST_ENV.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: TEST_ENV.SUPABASE_SERVICE_ROLE_KEY },
-      createAdminClient: () => mockAdmin,
-    });
-    const resMissingKey = createMockRes();
-    await missingKeyHandler(
-      {
-        method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
-        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
-      },
-      resMissingKey
-    );
-    assert.equal(resMissingKey.statusCode, 422);
-    assert.equal(resMissingKey.body.error, UNSAFE_PHOTO_ERROR);
-
-    // Unsafe verdict from Gemini
-    const unsafeHandler = createMediaUploadHandler({
+    const rateErrHandler = createMediaUploadHandler({
       env: TEST_ENV,
-      createAdminClient: () => mockAdmin,
-      fetchImpl: (async () =>
-        new Response(
-          JSON.stringify({
-            candidates: [
-              { content: { parts: [{ text: JSON.stringify({ safe: false, reason: 'explicit' }) }] } },
-            ],
-          }),
-          { status: 200 }
-        )) as typeof fetch,
+      createAdminClient: () => mockAdminRateError,
     });
-    const resUnsafe = createMockRes();
-    await unsafeHandler(
+
+    const rateErrRes = createMockRes();
+    await rateErrHandler(
       {
         method: 'POST',
         headers: { authorization: 'Bearer valid-jwt' },
         body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
-      resUnsafe
+      rateErrRes
     );
-    assert.equal(resUnsafe.statusCode, 422);
-    assert.equal(resUnsafe.body.error, UNSAFE_PHOTO_ERROR);
+    assert.equal(rateErrRes.statusCode, 503);
   });
 
-  it('uploads safe photo under verified JWT user folder and returns publicUrl + path', async () => {
+  it('uploads safe photo under verified JWT user folder with collision-resistant suffix', async () => {
     let uploadedBucket = '';
     let uploadedPath = '';
     let uploadedContentType = '';
@@ -213,15 +165,7 @@ describe('api/media/upload — JWT auth, rate limit, magic bytes, and fail-close
       env: TEST_ENV,
       createAdminClient: () => mockAdmin,
       nowMs: () => 1700000000123,
-      fetchImpl: (async () =>
-        new Response(
-          JSON.stringify({
-            candidates: [
-              { content: { parts: [{ text: JSON.stringify({ safe: true, reason: 'clean portrait' }) }] } },
-            ],
-          }),
-          { status: 200 }
-        )) as typeof fetch,
+      randomSuffix: () => 'abcd1234',
     });
 
     const res = createMockRes();
@@ -236,12 +180,12 @@ describe('api/media/upload — JWT auth, rate limit, magic bytes, and fail-close
 
     assert.equal(res.statusCode, 200);
     assert.equal(uploadedBucket, 'avatars');
-    assert.equal(uploadedPath, 'u-verified-99/1700000000123.jpg');
+    assert.equal(uploadedPath, 'u-verified-99/1700000000123-abcd1234.jpg');
     assert.equal(uploadedContentType, 'image/jpeg');
     assert.deepEqual(res.body, {
       publicUrl:
-        'https://demo.supabase.co/storage/v1/object/public/avatars/u-verified-99/1700000000123.jpg',
-      path: 'u-verified-99/1700000000123.jpg',
+        'https://demo.supabase.co/storage/v1/object/public/avatars/u-verified-99/1700000000123-abcd1234.jpg',
+      path: 'u-verified-99/1700000000123-abcd1234.jpg',
     });
   });
 });

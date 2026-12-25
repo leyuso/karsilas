@@ -365,6 +365,7 @@ export function ProfileScreen({
   useEffect(() => {
     if (!editing) return;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       setNotePlaceholderIndex(
         (prev) => (prev + 1) % ROTATING_STATUS_NOTE_PLACEHOLDERS.length
       );

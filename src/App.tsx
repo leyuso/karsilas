@@ -210,6 +210,7 @@ import {
 } from './utils/realtimeRecoveryLogic';
 import {
   SELF_INTERACTION_ERROR_MESSAGE,
+  buildInboxMessagesMatchIdsFilter,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
   isSelfInteraction,
@@ -1500,6 +1501,7 @@ export default function App() {
       if (event === 'SIGNED_OUT') {
         clearStartupCache();
         resetCentralizedSessionGate();
+        resetServerClock();
         initialStartupCacheRef.current = null;
         isSigningUpRef.current = false;
         isPasswordRecoveryRef.current = false;
@@ -2310,7 +2312,7 @@ export default function App() {
     syncOwnOsmLocation,
   ]);
 
-  // Watch GPS live updates while visible (throttled via 20m / 2-min drift guard inside syncGpsCoordinate)
+  // Watch GPS live updates while visible (paused automatically when backgrounded/hidden)
   useEffect(() => {
     if (!isVisible) {
       setIsLocating(false);
@@ -2319,34 +2321,71 @@ export default function App() {
     }
 
     let cancelled = false;
-    setIsLocating(true);
+    let stopCurrentWatch: (() => void) | null = null;
 
-    const stopWatch = startHighAccuracyWatch({
-      onPosition: (coord) => {
-        if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
-        void syncGpsCoordinate(coord, { fetchAfter: true, forceUpload: false });
-      },
-      onPermissionDenied: () => {
-        if (cancelled) return;
+    const clearActiveWatch = () => {
+      if (stopCurrentWatch) {
+        stopCurrentWatch();
+        stopCurrentWatch = null;
+      }
+      setIsLocating(false);
+    };
+
+    const startActiveWatch = () => {
+      if (cancelled || stopCurrentWatch || !isVisibleRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) {
         setIsLocating(false);
-        if (isAuthenticated) {
-          setLocationPermissionDenied(true);
-          forceRadarOffFromServer();
-          void setRadarVisibilityRpc({ visible: false });
-        }
-      },
-      onFallback: () => {
-        if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
-        setIsLocating(false);
-        if (isAuthenticated) {
-          void refreshNearbyProfiles({ syncOwnFirst: false });
-        }
-      },
-    });
+        return;
+      }
+
+      setIsLocating(true);
+      stopCurrentWatch = startHighAccuracyWatch({
+        onPosition: (coord) => {
+          if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
+          if (typeof document !== 'undefined' && document.hidden) return;
+          void syncGpsCoordinate(coord, { fetchAfter: true, forceUpload: false });
+        },
+        onPermissionDenied: () => {
+          if (cancelled) return;
+          setIsLocating(false);
+          if (isAuthenticated) {
+            setLocationPermissionDenied(true);
+            forceRadarOffFromServer();
+            void setRadarVisibilityRpc({ visible: false });
+          }
+        },
+        onFallback: () => {
+          if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
+          setIsLocating(false);
+          if (isAuthenticated) {
+            void refreshNearbyProfiles({ syncOwnFirst: false });
+          }
+        },
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (cancelled) return;
+      if (document.hidden) {
+        clearActiveWatch();
+      } else if (isVisibleRef.current) {
+        startActiveWatch();
+      }
+    };
+
+    const handlePageHide = () => {
+      clearActiveWatch();
+    };
+
+    startActiveWatch();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       cancelled = true;
-      stopWatch();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      clearActiveWatch();
     };
   }, [isVisible, isAuthenticated, syncGpsCoordinate, refreshNearbyProfiles, forceRadarOffFromServer]);
 
@@ -3951,109 +3990,127 @@ export default function App() {
       }
     );
 
+    const handleRealtimeMatchUpdate = (payload: { new?: Record<string, unknown> }) => {
+      const row = payload.new as
+        | {
+            id?: string;
+            user_a?: string;
+            user_b?: string;
+            status?: string | null;
+            timer_started_at?: string | null;
+            expires_at?: string | null;
+            extended_once?: boolean | null;
+            extension_requested_by?: string | null;
+            chat_theme_a?: string | null;
+            chat_theme_b?: string | null;
+            deleted_by_a_at?: string | null;
+            deleted_by_b_at?: string | null;
+            cleared_by_a_at?: string | null;
+            cleared_by_b_at?: string | null;
+            ended_by?: string | null;
+            ended_at?: string | null;
+          }
+        | undefined;
+      if (!row?.id) return;
+      if (row.user_a !== currentUid && row.user_b !== currentUid) return;
+
+      const isUserA = row.user_a === currentUid;
+      const deletedByMe = isUserA ? Boolean(row.deleted_by_a_at) : Boolean(row.deleted_by_b_at);
+      if (deletedByMe) {
+        setMatches((prev) => prev.filter((m) => m.id !== row.id));
+        if (activeMatchIdRef.current === row.id) {
+          setActiveMatchId(null);
+        }
+        return;
+      }
+
+      // Refresh block states on every match UPDATE so mutual/peer blocks surface immediately
+      void syncMatchBlockStatesRef.current();
+
+      const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
+
+      const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
+      const parsedExpires = parseNullableTimestampMs(row.expires_at);
+      const parsedEndedAt = parseNullableTimestampMs(row.ended_at);
+      const parsedClearedByA = parseNullableTimestampMs(row.cleared_by_a_at);
+      const parsedClearedByB = parseNullableTimestampMs(row.cleared_by_b_at);
+
+      setMatches((prev) =>
+        prev.map((m) => {
+          if (m.id !== row.id) return m;
+          const mergedTimer = mergeMatchTimerFields(m, {
+            status: row.status !== undefined && row.status !== null ? String(row.status) : undefined,
+            timerStartedAt: parsedTimerStart,
+            expiresAt: parsedExpires,
+            extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
+            extensionRequestedBy:
+              row.extension_requested_by !== undefined ? row.extension_requested_by : undefined,
+          });
+          const mergedLifecycle = mergeMatchLifecycleFields(m, {
+            userAId: row.user_a ?? m.userAId,
+            userBId: row.user_b ?? m.userBId,
+            endedBy:
+              row.ended_by !== undefined
+                ? row.ended_by
+                  ? String(row.ended_by)
+                  : null
+                : undefined,
+            endedAt: parsedEndedAt,
+            clearedByAAt: parsedClearedByA,
+            clearedByBAt: parsedClearedByB,
+          });
+          const myClearedAtChanged = isUserA
+            ? mergedLifecycle.clearedByAAt !== (m.clearedByAAt ?? null)
+            : mergedLifecycle.clearedByBAt !== (m.clearedByBAt ?? null);
+          return {
+            ...m,
+            isCurrentUserA: isUserA,
+            status: mergedTimer.status ?? m.status,
+            timerStartedAt: mergedTimer.timerStartedAt,
+            expiresAt: mergedTimer.expiresAt ?? null,
+            extendedOnce: mergedTimer.extendedOnce,
+            extensionRequestedBy: mergedTimer.extensionRequestedBy,
+            userAId: mergedLifecycle.userAId,
+            userBId: mergedLifecycle.userBId,
+            endedBy: mergedLifecycle.endedBy,
+            endedAt: mergedLifecycle.endedAt,
+            clearedByAAt: mergedLifecycle.clearedByAAt,
+            clearedByBAt: mergedLifecycle.clearedByBAt,
+            ...(myClearedAtChanged ? { unreadCount: 0 } : {}),
+            ...(myThemeRaw !== undefined
+              ? { chatTheme: normalizeChatThemeKey(myThemeRaw) }
+              : {}),
+            ...(row.chat_theme_a !== undefined
+              ? { chatThemeA: normalizeChatThemeKey(row.chat_theme_a) }
+              : {}),
+            ...(row.chat_theme_b !== undefined
+              ? { chatThemeB: normalizeChatThemeKey(row.chat_theme_b) }
+              : {}),
+          };
+        })
+      );
+    };
+
     channel.on(
       'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'matches' },
-      (payload) => {
-        const row = payload.new as
-          | {
-              id?: string;
-              user_a?: string;
-              user_b?: string;
-              status?: string | null;
-              timer_started_at?: string | null;
-              expires_at?: string | null;
-              extended_once?: boolean | null;
-              extension_requested_by?: string | null;
-              chat_theme_a?: string | null;
-              chat_theme_b?: string | null;
-              deleted_by_a_at?: string | null;
-              deleted_by_b_at?: string | null;
-              cleared_by_a_at?: string | null;
-              cleared_by_b_at?: string | null;
-              ended_by?: string | null;
-              ended_at?: string | null;
-            }
-          | undefined;
-        if (!row?.id) return;
-        if (row.user_a !== currentUid && row.user_b !== currentUid) return;
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'matches',
+        filter: `user_a=eq.${currentUid}`,
+      },
+      handleRealtimeMatchUpdate
+    );
 
-        const isUserA = row.user_a === currentUid;
-        const deletedByMe = isUserA ? Boolean(row.deleted_by_a_at) : Boolean(row.deleted_by_b_at);
-        if (deletedByMe) {
-          setMatches((prev) => prev.filter((m) => m.id !== row.id));
-          if (activeMatchIdRef.current === row.id) {
-            setActiveMatchId(null);
-          }
-          return;
-        }
-
-        // Refresh block states on every match UPDATE so mutual/peer blocks surface immediately
-        void syncMatchBlockStatesRef.current();
-
-        const myThemeRaw = isUserA ? row.chat_theme_a : row.chat_theme_b;
-
-        const parsedTimerStart = parseNullableTimestampMs(row.timer_started_at);
-        const parsedExpires = parseNullableTimestampMs(row.expires_at);
-        const parsedEndedAt = parseNullableTimestampMs(row.ended_at);
-        const parsedClearedByA = parseNullableTimestampMs(row.cleared_by_a_at);
-        const parsedClearedByB = parseNullableTimestampMs(row.cleared_by_b_at);
-
-        setMatches((prev) =>
-          prev.map((m) => {
-            if (m.id !== row.id) return m;
-            const mergedTimer = mergeMatchTimerFields(m, {
-              status: row.status !== undefined && row.status !== null ? String(row.status) : undefined,
-              timerStartedAt: parsedTimerStart,
-              expiresAt: parsedExpires,
-              extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
-              extensionRequestedBy:
-                row.extension_requested_by !== undefined ? row.extension_requested_by : undefined,
-            });
-            const mergedLifecycle = mergeMatchLifecycleFields(m, {
-              userAId: row.user_a ?? m.userAId,
-              userBId: row.user_b ?? m.userBId,
-              endedBy:
-                row.ended_by !== undefined
-                  ? row.ended_by
-                    ? String(row.ended_by)
-                    : null
-                  : undefined,
-              endedAt: parsedEndedAt,
-              clearedByAAt: parsedClearedByA,
-              clearedByBAt: parsedClearedByB,
-            });
-            const myClearedAtChanged = isUserA
-              ? mergedLifecycle.clearedByAAt !== (m.clearedByAAt ?? null)
-              : mergedLifecycle.clearedByBAt !== (m.clearedByBAt ?? null);
-            return {
-              ...m,
-              isCurrentUserA: isUserA,
-              status: mergedTimer.status ?? m.status,
-              timerStartedAt: mergedTimer.timerStartedAt,
-              expiresAt: mergedTimer.expiresAt ?? null,
-              extendedOnce: mergedTimer.extendedOnce,
-              extensionRequestedBy: mergedTimer.extensionRequestedBy,
-              userAId: mergedLifecycle.userAId,
-              userBId: mergedLifecycle.userBId,
-              endedBy: mergedLifecycle.endedBy,
-              endedAt: mergedLifecycle.endedAt,
-              clearedByAAt: mergedLifecycle.clearedByAAt,
-              clearedByBAt: mergedLifecycle.clearedByBAt,
-              ...(myClearedAtChanged ? { unreadCount: 0 } : {}),
-              ...(myThemeRaw !== undefined
-                ? { chatTheme: normalizeChatThemeKey(myThemeRaw) }
-                : {}),
-              ...(row.chat_theme_a !== undefined
-                ? { chatThemeA: normalizeChatThemeKey(row.chat_theme_a) }
-                : {}),
-              ...(row.chat_theme_b !== undefined
-                ? { chatThemeB: normalizeChatThemeKey(row.chat_theme_b) }
-                : {}),
-            };
-          })
-        );
-      }
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'matches',
+        filter: `user_b=eq.${currentUid}`,
+      },
+      handleRealtimeMatchUpdate
     );
 
     channel.on(
@@ -4144,10 +4201,27 @@ export default function App() {
 
     channel.on(
       'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'user_blocks' },
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'user_blocks',
+        filter: `blocker_id=eq.${currentUid}`,
+      },
       (payload) => handleUserBlocksRealtimeEvent('INSERT', payload)
     );
 
+    channel.on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'user_blocks',
+        filter: `blocked_id=eq.${currentUid}`,
+      },
+      (payload) => handleUserBlocksRealtimeEvent('INSERT', payload)
+    );
+
+    // Keep DELETE unfiltered: `user_blocks` uses REPLICA IDENTITY DEFAULT (only carries `id`)
     channel.on(
       'postgres_changes',
       { event: 'DELETE', schema: 'public', table: 'user_blocks' },
@@ -4224,9 +4298,69 @@ export default function App() {
       }
     );
 
-    // Global Real-Time Messages subscription (`public.messages` INSERT/UPDATE across all matches)
-    // Primary driver for bottom-nav "Sohbet" & per-thread unread counts without polling.
-    const handleGlobalRealtimeMessageEvent = (
+    channel.subscribe((status, err) => {
+      if (cancelled) return;
+      const connected = isChatRealtimeSubscribedStatus(status);
+      const wasConnected = isChatRealtimeConnectedRef.current;
+      isChatRealtimeConnectedRef.current = connected;
+      setIsChatRealtimeConnected(connected);
+
+      if (connected) {
+        if (!wasConnected && hasChatRealtimeSubscribedOnceRef.current) {
+          void handleRefreshMatchesListRef.current();
+          void handleRefreshNotificationsListRef.current();
+        }
+        hasChatRealtimeSubscribedOnceRef.current = true;
+      }
+
+      scheduleRealtimeRecovery(status, () => cancelled, mainChannelName, err);
+    });
+    })();
+
+    return () => {
+      cancelled = true;
+      isChatRealtimeConnectedRef.current = false;
+      setIsChatRealtimeConnected(false);
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
+    };
+  }, [
+    isAuthenticated,
+    authGateReady,
+    authSession?.userId,
+    realtimeReconnectKey,
+    refreshNearbyProfiles,
+    presentInAppNotification,
+    showToast,
+    scheduleRealtimeRecovery,
+  ]);
+
+  // 5b. Scoped Server-Filtered Inbox Messages Realtime Subscription (`match_id=in.(...)`)
+  // Updates bottom-nav "Sohbet" & per-thread unread counts / previews for active matches without
+  // subscribing to an unfiltered table-wide `public.messages` stream.
+  const inboxMessagesRealtimeFilter = useMemo(
+    () =>
+      buildInboxMessagesMatchIdsFilter(
+        matches
+          .filter((m) => m.status !== 'expired' && !isMatchChatEnded(m))
+          .map((m) => m.id)
+      ),
+    [matches]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !authGateReady || !authSession?.userId || !inboxMessagesRealtimeFilter) {
+      return;
+    }
+    const currentUid = toSupabaseUuid(authSession.userId);
+    if (!currentUid) return;
+
+    let cancelled = false;
+    let inboxChannel: ReturnType<typeof supabase.channel> | null = null;
+    const inboxChannelName = `kar-inbox-messages-${realtimeReconnectKey}`;
+
+    const handleInboxRealtimeMessageEvent = (
       payload: { new?: Record<string, unknown> },
       eventType: 'INSERT' | 'UPDATE'
     ) => {
@@ -4300,43 +4434,49 @@ export default function App() {
       }
     };
 
-    channel.on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'messages' },
-      (payload) => handleGlobalRealtimeMessageEvent(payload, 'INSERT')
-    );
-
-    channel.on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'messages' },
-      (payload) => handleGlobalRealtimeMessageEvent(payload, 'UPDATE')
-    );
-
-    channel.subscribe((status, err) => {
-      if (cancelled) return;
-      const connected = isChatRealtimeSubscribedStatus(status);
-      const wasConnected = isChatRealtimeConnectedRef.current;
-      isChatRealtimeConnectedRef.current = connected;
-      setIsChatRealtimeConnected(connected);
-
-      if (connected) {
-        if (!wasConnected && hasChatRealtimeSubscribedOnceRef.current) {
-          void handleRefreshMatchesListRef.current();
-          void handleRefreshNotificationsListRef.current();
-        }
-        hasChatRealtimeSubscribedOnceRef.current = true;
+    void (async () => {
+      const { data: sessionData, error: sessionError } = await getCentralizedSession();
+      if (cancelled || sessionError) return;
+      const sessionUid = toSupabaseUuid(sessionData.session?.user?.id ?? '');
+      if (!sessionUid) return;
+      if (sessionData.session?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+        void supabase.realtime.setAuth(sessionData.session.access_token);
       }
 
-      scheduleRealtimeRecovery(status, () => cancelled, mainChannelName, err);
-    });
+      inboxChannel = supabase.channel(inboxChannelName);
+
+      inboxChannel.on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: inboxMessagesRealtimeFilter,
+        },
+        (payload) => handleInboxRealtimeMessageEvent(payload, 'INSERT')
+      );
+
+      inboxChannel.on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: inboxMessagesRealtimeFilter,
+        },
+        (payload) => handleInboxRealtimeMessageEvent(payload, 'UPDATE')
+      );
+
+      inboxChannel.subscribe((status, err) => {
+        if (cancelled) return;
+        scheduleRealtimeRecovery(status, () => cancelled, inboxChannelName, err);
+      });
     })();
 
     return () => {
       cancelled = true;
-      isChatRealtimeConnectedRef.current = false;
-      setIsChatRealtimeConnected(false);
-      if (channel) {
-        void supabase.removeChannel(channel);
+      if (inboxChannel) {
+        void supabase.removeChannel(inboxChannel);
       }
     };
   }, [
@@ -4344,18 +4484,16 @@ export default function App() {
     authGateReady,
     authSession?.userId,
     realtimeReconnectKey,
-    refreshNearbyProfiles,
-    presentInAppNotification,
-    showToast,
+    inboxMessagesRealtimeFilter,
     scheduleRealtimeRecovery,
   ]);
 
   // 6. Background 1-Second Check for Ephemeral Chat Expiry & 5m / 1m Countdown Warnings
-  // (Does NOT trigger root `setNow` every second — the visual countdown lives in memoized `CircularChatTimer`!)
+  // (Skips work while `document.hidden === true` and recalculates immediately on foreground.)
   useEffect(() => {
-    const interval = window.setInterval(() => {
+    const runCountdownTick = (forceSyncNow: boolean) => {
       const tick = getServerNowMs();
-      let shouldSyncNowState = tick - lastNowStateSyncAtRef.current >= 30_000;
+      let shouldSyncNowState = forceSyncNow || tick - lastNowStateSyncAtRef.current >= 30_000;
 
       for (const match of matchesRef.current) {
         // Don't warn on chats whose server timer hasn't started yet or already ended/blocked
@@ -4423,9 +4561,24 @@ export default function App() {
         const { matches: next, changed } = markExpiredMatchesInPlace(prev, tick);
         return changed ? next : prev;
       });
+    };
+
+    const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      runCountdownTick(false);
     }, 1000);
 
-    return () => window.clearInterval(interval);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        runCountdownTick(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [activeMatchId, presentInAppNotification, forceRadarOffFromServer]);
 
   const activeMatchedProfileIdsKey = matches

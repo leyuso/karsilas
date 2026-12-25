@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import * as webpushModule from 'web-push';
 import { createClient } from '@supabase/supabase-js';
+import { isAllowedPushEndpoint } from './send-push.js';
 
 const webpush = webpushModule.default ?? webpushModule;
 
@@ -191,11 +192,15 @@ export default async function handler(req, res) {
     const results = await Promise.allSettled(
       rows.map(async (row) => {
         const pushSub = buildPushSubscriptionObject(row);
-        if (!pushSub) {
+        if (!pushSub || !isAllowedPushEndpoint(pushSub.endpoint)) {
           if (typeof row?.endpoint === 'string' && row.endpoint.trim()) {
             expiredEndpoints.push(row.endpoint.trim());
+          } else if (pushSub?.endpoint) {
+            expiredEndpoints.push(pushSub.endpoint);
           }
-          throw Object.assign(new Error('Invalid subscription shape'), { statusCode: 410 });
+          throw Object.assign(new Error('Invalid or disallowed subscription endpoint'), {
+            statusCode: 410,
+          });
         }
 
         try {

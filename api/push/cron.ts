@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import * as webpushModule from 'web-push';
 import { createClient } from '@supabase/supabase-js';
+import { isAllowedPushEndpoint } from '../send-push.js';
 
 const webpush =
   (webpushModule as unknown as { default?: typeof webpushModule }).default ?? webpushModule;
@@ -98,10 +99,8 @@ function safeEqualString(a: string, b: string): boolean {
 }
 
 /**
- * Authorizes scheduled cron invocations via EITHER:
- * - `Authorization: Bearer <CRON_SECRET>` header
- * - `?secret=<CRON_SECRET>` query parameter
- * Uses constant-time comparison to prevent timing leaks.
+ * Authorizes scheduled cron invocations strictly via `Authorization: Bearer <CRON_SECRET>`
+ * header (never via URL query string). Uses constant-time comparison to prevent timing leaks.
  */
 export function isAuthorizedCronRequest(
   req: PushCronRequest,
@@ -117,11 +116,6 @@ export function isAuthorizedCronRequest(
     if (match && safeEqualString(match[1].trim(), expected)) {
       return true;
     }
-  }
-
-  const querySecret = readQueryParam(req, 'secret');
-  if (querySecret && safeEqualString(querySecret, expected)) {
-    return true;
   }
 
   return false;
@@ -340,9 +334,11 @@ export function filterAndDeduplicateSubscriptions(params: {
     }
 
     const pushSub = buildCronPushSubscription(row);
-    if (!pushSub) {
+    if (!pushSub || !isAllowedPushEndpoint(pushSub.endpoint)) {
       if (typeof row?.endpoint === 'string' && row.endpoint.trim()) {
         invalidEndpoints.push(row.endpoint.trim());
+      } else if (pushSub?.endpoint) {
+        invalidEndpoints.push(pushSub.endpoint);
       }
       continue;
     }
@@ -375,7 +371,7 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
   const envConfig = resolveCronEnvConfig(process.env);
   if (!envConfig.ok) {
     console.error('[Karşılaş /api/push/cron]', envConfig.error);
-    return res.status(500).json({ ok: false, error: envConfig.error });
+    return res.status(500).json({ ok: false, error: 'Server push configuration incomplete' });
   }
 
   const force = readQueryParam(req, 'force').toLowerCase() === 'true';
@@ -435,7 +431,7 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
       console.error('[Karşılaş /api/push/cron] Failed to query push_subscriptions:', subErr.message);
       return res.status(500).json({
         ok: false,
-        error: `Failed to query push_subscriptions: ${subErr.message}`,
+        error: 'Failed to load push subscriptions',
       });
     }
 
@@ -624,6 +620,6 @@ export default async function handler(req: PushCronRequest, res: PushCronRespons
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Internal Server Error';
     console.error('[Karşılaş /api/push/cron] Unhandled error:', message);
-    return res.status(500).json({ ok: false, error: message });
+    return res.status(500).json({ ok: false, error: 'Internal Server Error' });
   }
 }

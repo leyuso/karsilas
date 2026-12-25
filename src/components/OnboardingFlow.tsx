@@ -1,4 +1,4 @@
-import { type ChangeEvent, useEffect, useState } from 'react';
+import { type ChangeEvent, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -83,10 +83,13 @@ export function OnboardingFlow({
   const [kvkkConfirmModalOpen, setKvkkConfirmModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
+  const [submittingFinish, setSubmittingFinish] = useState(false);
+  const finishLockRef = useRef(false);
 
   useEffect(() => {
     if (step !== 2) return;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       setPlaceholderIndex((prev) => (prev + 1) % ROTATING_STATUS_NOTE_PLACEHOLDERS.length);
     }, 3500);
     return () => window.clearInterval(timer);
@@ -168,6 +171,7 @@ export function OnboardingFlow({
   };
 
   const handleFinish = () => {
+    if (finishLockRef.current) return;
     const trimmedNote = liveNote.trim();
     if (trimmedNote.length < 4) {
       setError('Kısa bir anlık not yaz (en az 4 karakter).');
@@ -184,6 +188,9 @@ export function OnboardingFlow({
       return;
     }
 
+    finishLockRef.current = true;
+    setSubmittingFinish(true);
+
     // Request Web Push opt-in directly inside the user tap gesture (iOS Safari/PWA compatible)
     if (isPushSupported() && Notification.permission === 'default') {
       void subscribeToPushNotifications(initialUser.id);
@@ -193,32 +200,38 @@ export function OnboardingFlow({
     const resolvedBirthDate = (birthDate.trim() || initialUser.birthDate || '').trim() || undefined;
     const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
 
-    onComplete(
-      {
-        ...initialUser,
-        firstName: nickname.trim(),
-        lastInitial: '',
-        birthDate: resolvedBirthDate,
-        age: computedAge !== null && computedAge >= 18 ? computedAge : initialUser.age,
-        occupation: occupation.trim() || undefined,
-        city: normalizeTurkishCityName(city) ?? null,
-        selectedAvatarId: matchedPreset ? matchedPreset.id : null,
-        photos: [
-          {
-            id: `avatar_${Date.now()}`,
-            src: avatarSrc,
-            alt: `${nickname.trim()} profil görseli`,
-            objectPosition: 'center 20%',
-          },
-        ],
-        intent,
-        liveNote: trimmedNote,
-        isVerified: true,
-        onboardingCompleted: true,
-        locationPermissionGranted: true,
-      },
-      false
-    );
+    try {
+      onComplete(
+        {
+          ...initialUser,
+          firstName: nickname.trim(),
+          lastInitial: '',
+          birthDate: resolvedBirthDate,
+          age: computedAge !== null && computedAge >= 18 ? computedAge : initialUser.age,
+          occupation: occupation.trim() || undefined,
+          city: normalizeTurkishCityName(city) ?? null,
+          selectedAvatarId: matchedPreset ? matchedPreset.id : null,
+          photos: [
+            {
+              id: `avatar_${Date.now()}`,
+              src: avatarSrc,
+              alt: `${nickname.trim()} profil görseli`,
+              objectPosition: 'center 20%',
+            },
+          ],
+          intent,
+          liveNote: trimmedNote,
+          isVerified: true,
+          onboardingCompleted: true,
+          locationPermissionGranted: true,
+        },
+        false
+      );
+    } catch (err) {
+      finishLockRef.current = false;
+      setSubmittingFinish(false);
+      throw err;
+    }
   };
 
   return (
@@ -617,7 +630,8 @@ export function OnboardingFlow({
               <button
                 type="button"
                 disabled={
-                  needsConsentConfirmation && (!noticeConsentAccepted || !explicitConsentAccepted)
+                  submittingFinish ||
+                  (needsConsentConfirmation && (!noticeConsentAccepted || !explicitConsentAccepted))
                 }
                 onClick={handleFinish}
                 className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none"

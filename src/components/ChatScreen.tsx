@@ -126,6 +126,7 @@ import {
 } from '../utils/matchChatLifecycle';
 import type { InitialUserProfilePreview } from '../services/publicProfileCardService';
 import { DEFAULT_CHAT_DISABLED_MESSAGE } from '../utils/appConfig';
+import { sanitizeExternalHttpUrl } from '../utils/clientSecurityGuards';
 import { getServerNowMs } from '../utils/serverClock';
 import { PullToRefresh } from './PullToRefresh';
 
@@ -1240,7 +1241,10 @@ export function ChatScreen({
       }
     };
 
-    const intervalId = window.setInterval(syncListNow, 1000);
+    const intervalId = window.setInterval(() => {
+      if (document.hidden) return;
+      syncListNow();
+    }, 1000);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.clearInterval(intervalId);
@@ -3599,21 +3603,36 @@ export function ChatScreen({
                   >
                     Vazgeç
                   </button>
-                  <a
-                    href={pendingLinkWarning.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="chat-link-warning-open"
-                    onClick={() => setPendingLinkWarning(null)}
-                    className={`min-h-[44px] rounded-2xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold text-white transition-colors ${
-                      pendingLinkWarning.isHighRisk
-                        ? 'bg-[#EF4444] hover:bg-[#DC2626]'
-                        : 'bg-amber-600 hover:bg-amber-700'
-                    }`}
-                  >
-                    <span>Riski Anlıyorum, Aç</span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                  </a>
+                  {(() => {
+                    const safeHref = sanitizeExternalHttpUrl(pendingLinkWarning.href);
+                    if (!safeHref) {
+                      return (
+                        <span
+                          data-testid="chat-link-warning-invalid"
+                          className="min-h-[44px] rounded-2xl px-3 flex items-center justify-center text-xs font-bold text-slate-500 dark:text-[#94A3B8] bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 select-none"
+                        >
+                          Geçersiz Bağlantı
+                        </span>
+                      );
+                    }
+                    return (
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="chat-link-warning-open"
+                        onClick={() => setPendingLinkWarning(null)}
+                        className={`min-h-[44px] rounded-2xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold text-white transition-colors ${
+                          pendingLinkWarning.isHighRisk
+                            ? 'bg-[#EF4444] hover:bg-[#DC2626]'
+                            : 'bg-amber-600 hover:bg-amber-700'
+                        }`}
+                      >
+                        <span>Riski Anlıyorum, Aç</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                      </a>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

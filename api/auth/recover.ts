@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  RATE_LIMIT_UNAVAILABLE_ERROR,
   extractClientIp,
   generateRecoveryCode,
   hashClientIp,
@@ -64,7 +65,12 @@ export function createRecoverHandler(deps: RecoverHandlerDeps = {}) {
     const rawRecoveryCode = typeof body.recovery_code === 'string' ? body.recovery_code : '';
     const newPassword = typeof body.new_password === 'string' ? body.new_password : '';
 
-    if (!rawUsername || !normalizeRecoveryCode(rawRecoveryCode)) {
+    if (
+      !rawUsername ||
+      rawUsername.length > 128 ||
+      rawRecoveryCode.length > 64 ||
+      !normalizeRecoveryCode(rawRecoveryCode)
+    ) {
       return res.status(400).json({ error: 'Lütfen kullanıcı adını ve kurtarma kodunu gir.' });
     }
 
@@ -91,14 +97,19 @@ export function createRecoverHandler(deps: RecoverHandlerDeps = {}) {
 
     // IP-based brute-force protection: max 5 attempts per 15 minutes
     const ipHash = hashClientIp(extractClientIp(req.headers), ipHashSalt);
-    const { data: allowed } = await adminClient.rpc('check_ip_rate_limit', {
+    const { data: allowed, error: rateError } = await adminClient.rpc('check_ip_rate_limit', {
       p_ip_hash: ipHash,
       p_action: 'recover',
       p_max_requests: 5,
       p_window_seconds: 900,
     });
 
-    if (allowed === false) {
+    if (rateError) {
+      console.error('[Karşılaş /api/auth/recover] IP rate-limit check failed:', rateError.message);
+      return res.status(503).json({ error: RATE_LIMIT_UNAVAILABLE_ERROR });
+    }
+
+    if (allowed !== true) {
       return res.status(429).json({ error: RECOVER_RATE_LIMIT_ERROR });
     }
 

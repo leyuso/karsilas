@@ -283,3 +283,51 @@ export function createInFlightKeyLock(): InFlightKeyLock {
     },
   };
 }
+
+const SAFE_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const MAX_REALTIME_INBOX_MATCH_FILTER_IDS = 50;
+
+/**
+ * Builds a bounded, server-side Supabase Realtime `in` filter (`match_id=in.(...)`)
+ * scoped strictly to the user's current active match UUIDs so we never subscribe to
+ * an unfiltered table-wide `public.messages` stream.
+ * Returns `null` when there are no valid match IDs to subscribe to.
+ */
+export function buildInboxMessagesMatchIdsFilter(
+  matchIds: readonly string[],
+  maxIds: number = MAX_REALTIME_INBOX_MATCH_FILTER_IDS
+): string | null {
+  const uniqueValid = new Set<string>();
+  for (const rawId of matchIds) {
+    const trimmed = typeof rawId === 'string' ? rawId.trim().toLowerCase() : '';
+    if (trimmed && SAFE_UUID_PATTERN.test(trimmed)) {
+      uniqueValid.add(trimmed);
+    }
+  }
+  if (uniqueValid.size === 0) return null;
+  const bounded = Array.from(uniqueValid)
+    .sort()
+    .slice(0, Math.max(1, maxIds));
+  return `match_id=in.(${bounded.join(',')})`;
+}
+
+/**
+ * Strictly validates that an external URL uses `http:` or `https:` before rendering `<a href>`.
+ * Returns the normalized URL string if safe, or `null` for `javascript:`, `data:`, or malformed URLs.
+ */
+export function sanitizeExternalHttpUrl(rawUrl: string | null | undefined): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

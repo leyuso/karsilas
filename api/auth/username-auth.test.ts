@@ -2,15 +2,20 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  RATE_LIMIT_UNAVAILABLE_ERROR,
+  SIGNUPS_DISABLED_ERROR,
   SIGNUP_RATE_LIMIT_ERROR,
   UNDERAGE_SIGNUP_ERROR,
   USERNAME_TAKEN_ERROR,
   createUsernameSignupHandler,
+  extractClientIp,
   hashRecoveryCode,
 } from './username-signup';
 import {
   GENERIC_LOGIN_ERROR,
   LOGIN_RATE_LIMIT_ERROR,
+  MAX_LOGIN_IDENTIFIER_LENGTH,
+  MAX_LOGIN_PASSWORD_LENGTH,
   createUsernameLoginHandler,
 } from './username-login';
 import {
@@ -293,6 +298,96 @@ describe('api/auth/username-signup', () => {
     assert.equal('district' in (upsertedPayload as Record<string, unknown>), false);
     assert.equal(rpcCalls.length, 2);
   });
+
+  it('resists leftmost X-Forwarded-For spoofing and prefers trusted edge headers', () => {
+    assert.equal(
+      extractClientIp({
+        'x-forwarded-for': '1.1.1.1, 198.51.100.42',
+        'x-vercel-forwarded-for': '203.0.113.77',
+      }),
+      '203.0.113.77'
+    );
+    assert.equal(
+      extractClientIp({
+        'x-forwarded-for': '1.2.3.4, 203.0.113.88, 10.0.0.5',
+      }),
+      '203.0.113.88'
+    );
+    assert.equal(
+      extractClientIp({
+        'cf-connecting-ip': '198.51.100.9',
+        'x-forwarded-for': '9.9.9.9',
+      }),
+      '198.51.100.9'
+    );
+  });
+
+  it('fails closed (503) when check_ip_rate_limit errors and enforces app_config.signups_enabled = false (403)', async () => {
+    const errAdmin = {
+      rpc: async () => ({ data: null, error: { message: 'rpc down' } }),
+    } as unknown as SupabaseClient;
+
+    const errRes = createMockRes();
+    await createUsernameSignupHandler({
+      env: TEST_ENV,
+      createAdminClient: () => errAdmin,
+      nowDate: () => new Date('2026-06-15T12:00:00Z'),
+    })(
+      {
+        method: 'POST',
+        headers: { 'x-vercel-forwarded-for': '203.0.113.55' },
+        body: {
+          username: 'ece.k',
+          password: 'password123',
+          birth_date: '1998-05-10',
+          kvkk_accepted: true,
+        },
+      },
+      errRes
+    );
+    assert.equal(errRes.statusCode, 503);
+    assert.equal(errRes.body.error, RATE_LIMIT_UNAVAILABLE_ERROR);
+
+    const disabledAdmin = {
+      rpc: async () => ({ data: true, error: null }),
+      from: (table: string) => {
+        if (table === 'app_config') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { signups_enabled: false, maintenance_message: '' },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Should not query ${table} when signups are disabled`);
+      },
+    } as unknown as SupabaseClient;
+
+    const disabledRes = createMockRes();
+    await createUsernameSignupHandler({
+      env: TEST_ENV,
+      createAdminClient: () => disabledAdmin,
+      nowDate: () => new Date('2026-06-15T12:00:00Z'),
+    })(
+      {
+        method: 'POST',
+        headers: { 'x-vercel-forwarded-for': '203.0.113.56' },
+        body: {
+          username: 'ece.k',
+          password: 'password123',
+          birth_date: '1998-05-10',
+          kvkk_accepted: true,
+        },
+      },
+      disabledRes
+    );
+    assert.equal(disabledRes.statusCode, 403);
+    assert.equal(disabledRes.body.error, SIGNUPS_DISABLED_ERROR);
+  });
 });
 
 describe('api/auth/username-login', () => {
@@ -457,6 +552,40 @@ describe('api/auth/username-login', () => {
     assert.equal(resEmail.statusCode, 200);
     assert.equal(signedInEmail, 'legacy@example.com');
   });
+
+  it('rejects oversized login inputs (400) and fails closed (503) on rate-limit RPC error', async () => {
+    const handler = createUsernameLoginHandler({ env: TEST_ENV });
+
+    const longIdRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: { identifier: 'a'.repeat(MAX_LOGIN_IDENTIFIER_LENGTH + 1), password: 'secret' },
+      },
+      longIdRes
+    );
+    assert.equal(longIdRes.statusCode, 400);
+
+    const longPwRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: { identifier: 'ece.k', password: 'p'.repeat(MAX_LOGIN_PASSWORD_LENGTH + 1) },
+      },
+      longPwRes
+    );
+    assert.equal(longPwRes.statusCode, 400);
+
+    const errAdmin = {
+      rpc: async () => ({ data: null, error: { message: 'rate limit unavailable' } }),
+    } as unknown as SupabaseClient;
+    const errRes = createMockRes();
+    await createUsernameLoginHandler({ env: TEST_ENV, createAdminClient: () => errAdmin })(
+      { method: 'POST', body: { identifier: 'ece.k', password: 'secret' } },
+      errRes
+    );
+    assert.equal(errRes.statusCode, 503);
+  });
 });
 
 describe('api/auth/recover', () => {
@@ -592,5 +721,25 @@ describe('api/auth/recover', () => {
     assert.equal(updatedPassword, 'freshPassword99');
     assert.deepEqual(res.body, { ok: true, new_recovery_code: 'KRS-NEXT-CODE-9876' });
     assert.equal(rotatedHash, hashRecoveryCode('KRS-NEXT-CODE-9876', TEST_ENV.IP_HASH_SALT));
+  });
+
+  it('fails closed (503) when check_ip_rate_limit RPC errors during account recovery', async () => {
+    const errAdmin = {
+      rpc: async () => ({ data: null, error: { message: 'rpc failed' } }),
+    } as unknown as SupabaseClient;
+
+    const errRes = createMockRes();
+    await createRecoverHandler({ env: TEST_ENV, createAdminClient: () => errAdmin })(
+      {
+        method: 'POST',
+        body: {
+          username: 'ece.k',
+          recovery_code: 'KRS-AAAA-BBBB-CCCC',
+          new_password: 'newpassword123',
+        },
+      },
+      errRes
+    );
+    assert.equal(errRes.statusCode, 503);
   });
 });

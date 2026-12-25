@@ -2,13 +2,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CHAT_GAME_SELECT_COLUMNS,
+  MAX_REALTIME_INBOX_MATCH_FILTER_IDS,
   OWN_PROFILE_SELECT_COLUMNS,
   RATE_LIMIT_COOLDOWN_MESSAGE,
   SAFE_QUERY_LIMITS,
+  buildInboxMessagesMatchIdsFilter,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
   isRateLimitError,
   isSelfInteraction,
+  sanitizeExternalHttpUrl,
   sanitizeProfileWritePayload,
 } from './clientSecurityGuards';
 
@@ -153,5 +156,45 @@ describe('explicit query columns and limits', () => {
     assert.ok(SAFE_QUERY_LIMITS.matches > 0 && SAFE_QUERY_LIMITS.matches <= 200);
     assert.ok(SAFE_QUERY_LIMITS.matchMessages > 0 && SAFE_QUERY_LIMITS.matchMessages <= 500);
     assert.ok(SAFE_QUERY_LIMITS.inboxMessages > 0 && SAFE_QUERY_LIMITS.inboxMessages <= 1000);
+  });
+});
+
+describe('buildInboxMessagesMatchIdsFilter', () => {
+  it('returns null when empty or containing only non-UUID values', () => {
+    assert.equal(buildInboxMessagesMatchIdsFilter([]), null);
+    assert.equal(buildInboxMessagesMatchIdsFilter(['not-a-uuid', 'match_123', '']), null);
+  });
+
+  it('deduplicates, sorts deterministically, and caps match IDs safely', () => {
+    const idA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const idB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    assert.equal(
+      buildInboxMessagesMatchIdsFilter([idB.toUpperCase(), idA, idB, 'invalid']),
+      `match_id=in.(${idA},${idB})`
+    );
+
+    const many = Array.from({ length: 65 }, (_, idx) => {
+      const hex = idx.toString(16).padStart(12, '0');
+      return `11111111-1111-4111-8111-${hex}`;
+    });
+    const filter = buildInboxMessagesMatchIdsFilter(many);
+    assert.ok(filter?.startsWith('match_id=in.('));
+    const listedIds = filter!.slice('match_id=in.('.length, -1).split(',');
+    assert.equal(listedIds.length, MAX_REALTIME_INBOX_MATCH_FILTER_IDS);
+  });
+});
+
+describe('sanitizeExternalHttpUrl', () => {
+  it('permits only http and https URLs and rejects unsafe schemes', () => {
+    assert.equal(sanitizeExternalHttpUrl('https://karsilas.app/test?a=1'), 'https://karsilas.app/test?a=1');
+    assert.equal(sanitizeExternalHttpUrl('http://example.com'), 'http://example.com/');
+    assert.equal(sanitizeExternalHttpUrl('javascript:alert(1)'), null);
+    assert.equal(sanitizeExternalHttpUrl('JAVASCRIPT:alert(1)'), null);
+    assert.equal(sanitizeExternalHttpUrl('data:text/html,<script>alert(1)</script>'), null);
+    assert.equal(sanitizeExternalHttpUrl('vbscript:msgbox(1)'), null);
+    assert.equal(sanitizeExternalHttpUrl('file:///etc/passwd'), null);
+    assert.equal(sanitizeExternalHttpUrl('not a url'), null);
+    assert.equal(sanitizeExternalHttpUrl(''), null);
+    assert.equal(sanitizeExternalHttpUrl(null), null);
   });
 });

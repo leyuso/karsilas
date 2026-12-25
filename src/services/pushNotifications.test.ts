@@ -26,6 +26,7 @@ import pushSendApiHandler, {
   PUSH_DELIVERY_OPTIONS,
   buildNormalizedPushPayload,
   buildPushSubscriptionFromRow,
+  createPushSendHandler,
   resolvePushEnvConfig,
 } from '../../api/push/send';
 import pushCronHandler, {
@@ -526,7 +527,10 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
     const resMissingEnv = createMockRes();
     await pushSendApiHandler({ method: 'POST', headers: {}, body: {} }, resMissingEnv);
     assert.equal(resMissingEnv.statusCode, 500);
-    assert.deepEqual(resMissingEnv.body, { ok: false, error: 'Missing env var: VAPID_PUBLIC_KEY' });
+    assert.deepEqual(resMissingEnv.body, {
+      ok: false,
+      error: 'Server push configuration incomplete',
+    });
 
     process.env.VAPID_PUBLIC_KEY = 'pub';
     process.env.VAPID_PRIVATE_KEY = 'priv';
@@ -684,18 +688,18 @@ test('/api/push/send uses sender name as chat title, strips duplicate prefix, an
 });
 
 test('/api/push/cron auth, Istanbul quiet hours, time slots, anti-spam filtering, and payload', async () => {
-  // Authorization via Bearer header or ?secret= query param
+  // Authorization strictly via Bearer header (query-string secret is rejected)
   assert.equal(
     isAuthorizedCronRequest({ headers: { authorization: 'Bearer top-secret' } }, 'top-secret'),
     true
   );
   assert.equal(
     isAuthorizedCronRequest({ query: { secret: 'top-secret' } }, 'top-secret'),
-    true
+    false
   );
   assert.equal(
     isAuthorizedCronRequest({ url: '/api/push/cron?secret=top-secret&force=true' }, 'top-secret'),
-    true
+    false
   );
   assert.equal(
     isAuthorizedCronRequest({ headers: { authorization: 'Bearer wrong' } }, 'top-secret'),
@@ -719,17 +723,38 @@ test('/api/push/cron auth, Istanbul quiet hours, time slots, anti-spam filtering
   assert.equal(resolveEngagementTimeSlot(18), 'evening');
   assert.equal(resolveEngagementTimeSlot(22), 'evening');
 
-  // Opt-out + 110-minute cooldown + endpoint deduplication
+  // Opt-out + 110-minute cooldown + endpoint deduplication + trusted push host check
   assert.equal(isProfileOptedOutOfPush({ notifications_enabled: false }), true);
   assert.equal(isProfileOptedOutOfPush({ notification_prefs: { push: false } }), true);
   assert.equal(isProfileOptedOutOfPush({ notifications_enabled: true }), false);
 
   const filtered = filterAndDeduplicateSubscriptions({
     rows: [
-      { user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'P1', auth: 'A1' },
-      { user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'P1', auth: 'A1' }, // duplicate endpoint
-      { user_id: 'u2', endpoint: 'https://push.example/2', p256dh: 'P2', auth: 'A2' }, // opted out
-      { user_id: 'u3', endpoint: 'https://push.example/3', p256dh: 'P3', auth: 'A3' }, // recent cooldown
+      {
+        user_id: 'u1',
+        endpoint: 'https://fcm.googleapis.com/fcm/send/1',
+        p256dh: 'P1',
+        auth: 'A1',
+      },
+      {
+        user_id: 'u1',
+        endpoint: 'https://fcm.googleapis.com/fcm/send/1',
+        p256dh: 'P1',
+        auth: 'A1',
+      }, // duplicate endpoint
+      {
+        user_id: 'u1',
+        endpoint: 'https://evil.example/ssrf',
+        p256dh: 'P_EVIL',
+        auth: 'A_EVIL',
+      }, // disallowed push host
+      { user_id: 'u2', endpoint: 'https://web.push.apple.com/2', p256dh: 'P2', auth: 'A2' }, // opted out
+      {
+        user_id: 'u3',
+        endpoint: 'https://updates.push.services.mozilla.com/wpush/v2/3',
+        p256dh: 'P3',
+        auth: 'A3',
+      }, // recent cooldown
     ],
     optedOutUserIds: new Set(['u2']),
     recentlySentUserIds: new Set(['u3']),
@@ -738,13 +763,24 @@ test('/api/push/cron auth, Istanbul quiet hours, time slots, anti-spam filtering
   assert.equal(filtered.eligible.length, 1);
   assert.equal(filtered.eligible[0].userId, 'u1');
   assert.equal(filtered.skippedUsers, 2);
+  assert.deepEqual(filtered.invalidEndpoints, ['https://evil.example/ssrf']);
 
   // When force=true, cooldown is bypassed while opt-out is still respected
   const forced = filterAndDeduplicateSubscriptions({
     rows: [
-      { user_id: 'u1', endpoint: 'https://push.example/1', p256dh: 'P1', auth: 'A1' },
-      { user_id: 'u2', endpoint: 'https://push.example/2', p256dh: 'P2', auth: 'A2' },
-      { user_id: 'u3', endpoint: 'https://push.example/3', p256dh: 'P3', auth: 'A3' },
+      {
+        user_id: 'u1',
+        endpoint: 'https://fcm.googleapis.com/fcm/send/1',
+        p256dh: 'P1',
+        auth: 'A1',
+      },
+      { user_id: 'u2', endpoint: 'https://web.push.apple.com/2', p256dh: 'P2', auth: 'A2' },
+      {
+        user_id: 'u3',
+        endpoint: 'https://updates.push.services.mozilla.com/wpush/v2/3',
+        p256dh: 'P3',
+        auth: 'A3',
+      },
     ],
     optedOutUserIds: new Set(['u2']),
     recentlySentUserIds: new Set(['u3']),
@@ -780,6 +816,275 @@ test('/api/push/cron auth, Istanbul quiet hours, time slots, anti-spam filtering
     if (prevSecret === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = prevSecret;
   }
+});
+
+test('/api/push/send enforces fail-closed rate limits, user_blocks, request/match verification, and allowed push hosts', async () => {
+  const SENDER_ID = '11111111-1111-4111-8111-111111111111';
+  const RECIPIENT_ID = '22222222-2222-4222-8222-222222222222';
+  const PUSH_ENV = {
+    VAPID_PUBLIC_KEY: 'pub',
+    VAPID_PRIVATE_KEY: 'priv',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'srk',
+  };
+  const NOW = Date.parse('2026-06-15T12:00:00Z');
+
+  function makeAdminClient(opts: {
+    rateResult?: { data: unknown; error: { message: string } | null };
+    blocksResult?: { data: unknown; error: { message: string } | null };
+    meetupRequestsResult?: { data: unknown; error: { message: string } | null };
+    interactionsResult?: { data: unknown; error: { message: string } | null };
+    rejectionsResult?: { data: unknown; error: { message: string } | null };
+    matchesResult?: { data: unknown; error: { message: string } | null };
+    subscriptionsResult?: { data: unknown; error: { message: string } | null };
+    deletedEndpoints?: string[];
+  }) {
+    const chain = (res: { data: unknown; error: { message: string } | null }) => {
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        or: () => builder,
+        eq: () => builder,
+        in: () => builder,
+        gte: () => builder,
+        limit: async () => res,
+        maybeSingle: async () => res,
+        then: (onFulfilled: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) =>
+          Promise.resolve(res).then(onFulfilled, onRejected),
+      };
+      return builder;
+    };
+
+    return {
+      auth: {
+        getUser: async () => ({ data: { user: { id: SENDER_ID } }, error: null }),
+      },
+      rpc: async () => opts.rateResult ?? { data: true, error: null },
+      from: (table: string) => {
+        if (table === 'user_blocks') {
+          return chain(opts.blocksResult ?? { data: [], error: null });
+        }
+        if (table === 'meetup_requests') {
+          return chain(opts.meetupRequestsResult ?? { data: [], error: null });
+        }
+        if (table === 'interactions') {
+          return chain(opts.interactionsResult ?? { data: [], error: null });
+        }
+        if (table === 'meetup_request_rejections') {
+          return chain(opts.rejectionsResult ?? { data: [], error: null });
+        }
+        if (table === 'matches') {
+          return chain(opts.matchesResult ?? { data: [], error: null });
+        }
+        if (table === 'profiles') {
+          return chain({ data: null, error: null });
+        }
+        if (table === 'push_subscriptions') {
+          return {
+            ...chain(opts.subscriptionsResult ?? { data: [], error: null }),
+            delete: () => ({
+              in: async (_col: string, endpoints: string[]) => {
+                opts.deletedEndpoints?.push(...endpoints);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        throw new Error(`Unexpected table queried: ${table}`);
+      },
+    };
+  }
+
+  // 1. Fail-closed rate limit error (503) & denial (429)
+  const rateErrHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        rateResult: { data: null, error: { message: 'rpc offline' } },
+      }) as never,
+  });
+  const resRateErr = createMockRes();
+  await rateErrHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    resRateErr
+  );
+  assert.equal(resRateErr.statusCode, 503);
+
+  const rateDeniedHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({ rateResult: { data: false, error: null } }) as never,
+  });
+  const resRateDenied = createMockRes();
+  await rateDeniedHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    resRateDenied
+  );
+  assert.equal(resRateDenied.statusCode, 429);
+
+  // 2. user_blocks fail-closed (503) & blocked suppression (200 reason: 'blocked')
+  const blockErrHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        blocksResult: { data: null, error: { message: 'db timeout' } },
+      }) as never,
+  });
+  const resBlockErr = createMockRes();
+  await blockErrHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    resBlockErr
+  );
+  assert.equal(resBlockErr.statusCode, 503);
+
+  const blockedHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({ blocksResult: { data: [{ id: 'blk-1' }], error: null } }) as never,
+  });
+  const resBlocked = createMockRes();
+  await blockedHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    resBlocked
+  );
+  assert.equal(resBlocked.statusCode, 200);
+  assert.equal((resBlocked.body as { reason?: string }).reason, 'blocked');
+
+  // 3. type: 'request' requires pending meetup_request or recent interaction
+  const noReqHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () => makeAdminClient({}) as never,
+  });
+  const resNoReq = createMockRes();
+  await noReqHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    resNoReq
+  );
+  assert.equal(resNoReq.statusCode, 403);
+
+  // 4. type: 'message' fails closed on DB error and rejects ended or expired matches
+  const matchErrHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        matchesResult: { data: null, error: { message: 'matches down' } },
+      }) as never,
+  });
+  const resMatchErr = createMockRes();
+  await matchErrHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'message', body: 'Selam' },
+    },
+    resMatchErr
+  );
+  assert.equal(resMatchErr.statusCode, 503);
+
+  const expiredMatchHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        matchesResult: {
+          data: [
+            {
+              id: 'm-ended',
+              status: 'active',
+              ended_at: '2026-06-15T11:55:00Z',
+              expires_at: '2026-06-15T12:30:00Z',
+            },
+            {
+              id: 'm-expired',
+              status: 'active',
+              ended_at: null,
+              expires_at: '2026-06-15T11:59:00Z',
+            },
+          ],
+          error: null,
+        },
+      }) as never,
+  });
+  const resExpiredMatch = createMockRes();
+  await expiredMatchHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'message', body: 'Selam' },
+    },
+    resExpiredMatch
+  );
+  assert.equal(resExpiredMatch.statusCode, 403);
+
+  // 5. Untrusted push endpoint is blocked & pruned without calling sendNotification
+  const deliveredEndpoints: string[] = [];
+  const prunedEndpoints: string[] = [];
+  const ssrfGuardHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        meetupRequestsResult: { data: [{ id: 'req-1', status: 'pending' }], error: null },
+        subscriptionsResult: {
+          data: [
+            {
+              user_id: RECIPIENT_ID,
+              endpoint: 'https://169.254.169.254/latest/meta-data',
+              p256dh: 'P_EVIL',
+              auth: 'A_EVIL',
+            },
+            {
+              user_id: RECIPIENT_ID,
+              endpoint: 'https://fcm.googleapis.com/fcm/send/trusted-1',
+              p256dh: 'P_OK',
+              auth: 'A_OK',
+            },
+          ],
+          error: null,
+        },
+        deletedEndpoints: prunedEndpoints,
+      }) as never,
+    sendNotification: async (sub) => {
+      deliveredEndpoints.push(sub.endpoint);
+    },
+  });
+  const resDelivery = createMockRes();
+  await ssrfGuardHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: { recipientId: RECIPIENT_ID, type: 'request', body: 'Tanışalım mı?' },
+    },
+    resDelivery
+  );
+  assert.equal(resDelivery.statusCode, 200);
+  assert.deepEqual(deliveredEndpoints, ['https://fcm.googleapis.com/fcm/send/trusted-1']);
+  assert.deepEqual(prunedEndpoints, ['https://169.254.169.254/latest/meta-data']);
 });
 
 

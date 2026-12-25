@@ -24,21 +24,79 @@ export const USERNAME_TAKEN_ERROR = 'Bu kullanıcı adı zaten kullanılıyor.';
 export const UNDERAGE_SIGNUP_ERROR =
   "Karşılaş'a katılabilmek için en az 18 yaşında olmalısın.";
 
+export const SIGNUPS_DISABLED_ERROR = 'Yeni kayıtlar kısa süreliğine durduruldu.';
+export const RATE_LIMIT_UNAVAILABLE_ERROR =
+  'Güvenlik kontrolü şu an yapılamıyor. Lütfen biraz sonra tekrar dene.';
+
+function readHeaderValue(
+  headers: Record<string, string | string[] | undefined> | undefined,
+  name: string
+): string {
+  if (!headers) return '';
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== target) continue;
+    const raw = Array.isArray(value) ? value[0] : value;
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  return '';
+}
+
+function isPrivateOrLoopbackIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^::ffff:/, '');
+  if (!ip) return true;
+  if (ip === '::1' || ip === '0.0.0.0' || ip === 'localhost') return true;
+  if (ip.startsWith('10.') || ip.startsWith('127.') || ip.startsWith('169.254.') || ip.startsWith('192.168.')) {
+    return true;
+  }
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) {
+    return true;
+  }
+  if (ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:')) {
+    return true;
+  }
+  return false;
+}
+
+function pickRightmostTrustedIp(rawList: string): string {
+  const parts = rawList
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length === 0) return '';
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (!isPrivateOrLoopbackIp(parts[i])) {
+      return parts[i];
+    }
+  }
+  return parts[parts.length - 1];
+}
+
 export function extractClientIp(
   headers?: Record<string, string | string[] | undefined>
 ): string {
   if (!headers) return 'unknown';
-  const rawForwarded = headers['x-forwarded-for'] ?? headers['X-Forwarded-For'];
-  const forwarded = Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded;
-  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
+
+  // Prefer trusted platform-injected edge headers over client-spoofable leftmost XFF
+  const vercelForwarded = readHeaderValue(headers, 'x-vercel-forwarded-for');
+  if (vercelForwarded) {
+    const picked = pickRightmostTrustedIp(vercelForwarded);
+    if (picked) return picked;
   }
 
-  const rawRealIp = headers['x-real-ip'] ?? headers['X-Real-Ip'];
-  const realIp = Array.isArray(rawRealIp) ? rawRealIp[0] : rawRealIp;
-  if (typeof realIp === 'string' && realIp.trim().length > 0) {
-    return realIp.trim();
+  const cfConnectingIp = readHeaderValue(headers, 'cf-connecting-ip');
+  if (cfConnectingIp) return cfConnectingIp;
+
+  const realIp = readHeaderValue(headers, 'x-real-ip');
+  if (realIp) return realIp;
+
+  // Fallback to rightmost non-private proxy hop in X-Forwarded-For (resists leftmost client spoofing)
+  const forwarded = readHeaderValue(headers, 'x-forwarded-for');
+  if (forwarded) {
+    const picked = pickRightmostTrustedIp(forwarded);
+    if (picked) return picked;
   }
 
   return 'unknown';
@@ -226,8 +284,37 @@ export function createUsernameSignupHandler(deps: UsernameSignupHandlerDeps = {}
       }),
     ]);
 
-    if (dailyLimitRes.data === false || burstLimitRes.data === false) {
+    if (dailyLimitRes.error || burstLimitRes.error) {
+      console.error(
+        '[Karşılaş /api/auth/username-signup] IP rate-limit check failed:',
+        dailyLimitRes.error?.message ?? burstLimitRes.error?.message
+      );
+      return res.status(503).json({ error: RATE_LIMIT_UNAVAILABLE_ERROR });
+    }
+
+    if (dailyLimitRes.data !== true || burstLimitRes.data !== true) {
       return res.status(429).json({ error: SIGNUP_RATE_LIMIT_ERROR });
+    }
+
+    // Enforce server-side `app_config.signups_enabled` gate before creating a new account
+    try {
+      const appConfigQuery = adminClient
+        .from('app_config')
+        .select('signups_enabled, maintenance_message');
+      if (typeof appConfigQuery?.eq === 'function') {
+        const { data: configRow } = await appConfigQuery.eq('id', true).maybeSingle();
+        if (configRow && (configRow as { signups_enabled?: unknown }).signups_enabled === false) {
+          const customMessage =
+            typeof (configRow as { maintenance_message?: unknown }).maintenance_message === 'string'
+              ? ((configRow as { maintenance_message: string }).maintenance_message).trim()
+              : '';
+          return res.status(403).json({
+            error: customMessage || SIGNUPS_DISABLED_ERROR,
+          });
+        }
+      }
+    } catch {
+      // Allow signup to proceed if app_config table/row is not yet seeded
     }
 
     // Check username uniqueness against public.profiles (case-insensitive)

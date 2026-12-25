@@ -56,7 +56,10 @@ export const CircularChatTimer = memo(function CircularChatTimer({
       };
     }
 
-    const intervalId = window.setInterval(syncNow, 1000);
+    const intervalId = window.setInterval(() => {
+      if (document.hidden) return;
+      syncNow();
+    }, 1000);
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { detectImageMagicBytes } from '../../src/utils/contentSafety.js';
 import type { ApiRequest, ApiResponse } from '../auth/username-signup';
@@ -5,6 +6,7 @@ import type { ApiRequest, ApiResponse } from '../auth/username-signup';
 export const ALLOWED_MEDIA_BUCKETS = new Set(['avatars', 'profile-photos']);
 export const ALLOWED_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export const MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024;
+export const MAX_MEDIA_BASE64_CHARS = 7_500_000;
 export const UNSAFE_PHOTO_ERROR = 'Uygunsuz veya sakıncalı fotoğraf yüklenemez.';
 export const MEDIA_RATE_LIMIT_ERROR =
   'Kısa sürede çok fazla fotoğraf yükledin. Lütfen birkaç dakika sonra tekrar dene.';
@@ -54,6 +56,7 @@ export interface MediaUploadHandlerDeps {
   createAdminClient?: (url: string, serviceRoleKey: string) => SupabaseClient;
   fetchImpl?: typeof fetch;
   nowMs?: () => number;
+  randomSuffix?: () => string;
 }
 
 export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
@@ -90,11 +93,21 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
     if (!rawBase64) {
       return res.status(400).json({ error: 'Fotoğraf verisi eksik.' });
     }
+    if (rawBase64.length > MAX_MEDIA_BASE64_CHARS) {
+      return res
+        .status(413)
+        .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
+    }
 
     // Strip optional data URI prefix
     const cleanBase64 = rawBase64
       .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
       .replace(/\s+/g, '');
+    if (cleanBase64.length > MAX_MEDIA_BASE64_CHARS) {
+      return res
+        .status(413)
+        .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
+    }
     if (!cleanBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
       return res.status(422).json({ error: 'Geçersiz fotoğraf verisi.' });
     }
@@ -140,22 +153,38 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       return res.status(401).json({ error: 'Oturum geçersiz veya süresi dolmuş.' });
     }
 
-    // Per-user upload rate limit: max 10 uploads per 10 minutes
-    const { data: rateLimitAllowed } = await adminClient.rpc('check_rpc_rate_limit', {
-      p_user_id: verifiedUserId,
-      p_action: 'media_upload',
-      p_max_requests: 10,
-      p_window_seconds: 600,
-    });
+    // Fail-closed per-user upload rate limit: max 10 uploads per 10 minutes
+    const { data: rateLimitAllowed, error: rateLimitError } = await adminClient.rpc(
+      'check_rpc_rate_limit',
+      {
+        p_user_id: verifiedUserId,
+        p_action: 'media_upload',
+        p_max_requests: 10,
+        p_window_seconds: 600,
+      }
+    );
 
-    if (rateLimitAllowed === false) {
+    if (rateLimitError) {
+      console.error(
+        '[Karşılaş /api/media/upload] Upload rate-limit check failed:',
+        rateLimitError.message
+      );
+      return res
+        .status(503)
+        .json({ error: 'Yükleme kontrolü şu an yapılamıyor. Lütfen tekrar dene.' });
+    }
+
+    if (rateLimitAllowed !== true) {
       return res.status(429).json({ error: MEDIA_RATE_LIMIT_ERROR });
     }
 
-    // Upload using service-role client under verified user's folder
+    // Upload using service-role client under verified user's folder with collision-resistant suffix
     const ext = extensionForMime(detectedMime);
     const timestamp = deps.nowMs ? deps.nowMs() : Date.now();
-    const path = `${verifiedUserId}/${timestamp}.${ext}`;
+    const suffix = deps.randomSuffix
+      ? deps.randomSuffix()
+      : crypto.randomBytes(4).toString('hex');
+    const path = `${verifiedUserId}/${timestamp}-${suffix}.${ext}`;
 
     const { error: uploadError } = await adminClient.storage.from(bucket).upload(path, buffer, {
       contentType: detectedMime,

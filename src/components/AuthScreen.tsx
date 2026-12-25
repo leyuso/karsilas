@@ -605,21 +605,32 @@ export function AuthScreen({
       savePendingOAuthConsents(CURRENT_KVKK_VERSION);
     }
 
+    submitLockRef.current = true;
     setGoogleLoading(true);
 
-    const res = await signInWithSupabaseGoogle(mode);
-    if (!res.ok) {
+    try {
+      const res = await signInWithSupabaseGoogle(mode);
+      if (!res.ok) {
+        if (mode === 'signup') {
+          clearPendingOAuthConsents();
+        }
+        setGoogleLoading(false);
+        setError(translateAuthError(res.error));
+        return;
+      }
+
+      if (res.session) {
+        setGoogleLoading(false);
+        onAuthenticated(res.session);
+      }
+    } catch (err) {
       if (mode === 'signup') {
         clearPendingOAuthConsents();
       }
       setGoogleLoading(false);
-      setError(translateAuthError(res.error));
-      return;
-    }
-
-    if (res.session) {
-      setGoogleLoading(false);
-      onAuthenticated(res.session);
+      setError(translateAuthError(err instanceof Error ? err.message : undefined));
+    } finally {
+      submitLockRef.current = false;
     }
   };
 

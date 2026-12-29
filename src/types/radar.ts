@@ -17,6 +17,8 @@ export const RADAR_SCOPE_OPTIONS: readonly {
 ];
 
 export type AccountGateState =
+  | 'VERIFYING'
+  | 'STATUS_UNAVAILABLE'
   | 'UNAUTHENTICATED'
   | 'NOT_REGISTERED'
   | 'FROZEN'

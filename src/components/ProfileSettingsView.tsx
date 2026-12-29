@@ -60,13 +60,13 @@ export interface ProfileSettingsViewProps {
   onCloseSettings: () => void;
   onChangeTheme: (next: ThemePreference) => void;
   onToggleWebPush: () => Promise<void> | void;
-  onUnblockUser: (profileId: string) => void;
-  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
+  onUnblockUser: (profileId: string) => Promise<unknown> | void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<unknown> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
   onPasswordUpdated?: () => Promise<void> | void;
-  onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
+  onDeactivateAccount: (mode: 'freeze' | 'delete') => Promise<boolean | { ok?: boolean } | void> | void;
   onNotify: (message: string) => void;
 }
 

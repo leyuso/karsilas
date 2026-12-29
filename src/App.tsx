@@ -62,11 +62,13 @@ import { useLongIdleResume } from './hooks/useLongIdleResume';
 import {
   buildStartupCacheSnapshot,
   clearStartupCache,
+  computeJitteredIntervalMs,
   hydrateCachedMatches,
   hydrateCachedSessionStub,
   hydrateCachedUserProfile,
   NETWORK_REQUEST_TIMEOUT_MS,
   readStartupCache,
+  STARTUP_CACHE_STORAGE_KEY,
   type StartupCacheV1,
   withTimeout,
   writeStartupCache,
@@ -536,7 +538,8 @@ export default function App() {
       ? hydrateCachedSessionStub(initialStartupCacheRef.current)
       : null
   );
-  const [accountGateState, setAccountGateState] = useState<AccountGateState>('ACTIVE');
+  const [accountGateState, setAccountGateState] = useState<AccountGateState>('VERIFYING');
+  const [accountStatusRetrying, setAccountStatusRetrying] = useState<boolean>(false);
   const [hasPassword, setHasPassword] = useState<boolean>(true);
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
   const [needsOnboardingConsent, setNeedsOnboardingConsent] = useState<boolean>(false);
@@ -759,6 +762,7 @@ export default function App() {
   useEffect(() => clearRealtimeRetryTimer, [clearRealtimeRetryTimer]);
   const [pendingTabSwitch, setPendingTabSwitch] = useState<AppTab | null>(null);
   const lastLocationUploadRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
+  const lastRadarFetchCoordRef = useRef<{ lat: number; lng: number } | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const lastSyncedCityDistrictRef = useRef<string>('');
@@ -808,6 +812,10 @@ export default function App() {
   const isAuthenticated = Boolean(authSession?.userId);
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
   isAuthenticatedRef.current = isAuthenticated;
+  const activeAuthUidRef = useRef<string | null>(null);
+  activeAuthUidRef.current = isAuthenticated
+    ? toSupabaseUuid(user.id || authSession?.userId || '')
+    : null;
   const authGateReadyRef = useRef<boolean>(authGateReady);
   authGateReadyRef.current = authGateReady;
   const inboxChannelSeqRef = useRef<number>(0);
@@ -1059,13 +1067,18 @@ export default function App() {
     }
     const pending = pendingStartupCacheSnapshotRef.current;
     pendingStartupCacheSnapshotRef.current = null;
-    if (pending) {
+    const activeUid = activeAuthUidRef.current;
+    if (pending && activeUid && pending.userId === activeUid) {
       writeStartupCache(pending);
     }
   }, []);
 
   const scheduleStartupCacheWrite = useCallback(
     (snapshot: NonNullable<ReturnType<typeof buildStartupCacheSnapshot>>) => {
+      const currentActiveUid = activeAuthUidRef.current;
+      if (!currentActiveUid || snapshot.userId !== currentActiveUid) {
+        return;
+      }
       pendingStartupCacheSnapshotRef.current = snapshot;
       if (startupCacheTimerRef.current !== null) {
         window.clearTimeout(startupCacheTimerRef.current);
@@ -1074,7 +1087,8 @@ export default function App() {
         startupCacheTimerRef.current = null;
         const latest = pendingStartupCacheSnapshotRef.current;
         pendingStartupCacheSnapshotRef.current = null;
-        if (latest) {
+        const activeUid = activeAuthUidRef.current;
+        if (latest && activeUid && latest.userId === activeUid) {
           writeStartupCache(latest);
         }
       }, 1_500);
@@ -1084,15 +1098,131 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const applyCrossTabSignOut = () => {
+      const previousUid = activeAuthUidRef.current;
+      cancelPendingStartupCache();
+      const cached = readStartupCache();
+      if (!cached || (previousUid && cached.userId === previousUid)) {
+        clearStartupCache();
+      }
+      clearLocationCaches();
+      clearLocalUserPhotoUrls(userRef.current?.id);
+      resetCentralizedSessionGate();
+      resetServerClock();
+      firedCountdownWarningsRef.current.clear();
+      firedTimerPhaseSyncKeysRef.current.clear();
+      lastRadarFetchCoordRef.current = null;
+      initialStartupCacheRef.current = null;
+      lastAuthHydratedRef.current = null;
+      setPasswordRecoveryMode(false);
+      setPendingPhotoSetup(false);
+      setAccountGateState('UNAUTHENTICATED');
+      radarScopeRef.current = 'turkey';
+      setRadarScope('turkey');
+      intentFilterRef.current = 'all';
+      setIntentFilter('all');
+      setAuthSession(null);
+      setIsVisible(false);
+      savePersistedVisibility(false);
+      setProfiles([]);
+      setMatches([]);
+      setNotifications([]);
+      setCachedUnreadNotificationsCount(0);
+      setTopBanner(null);
+      setActiveMatchId(null);
+    };
+
+    const verifyLiveSessionAfterCrossTabChange = () => {
+      const previousUid = activeAuthUidRef.current;
+      if (!previousUid) return;
+      void getCentralizedSession({ force: true })
+        .then(({ data }) => {
+          const liveUid = data.session?.user?.id ? toSupabaseUuid(data.session.user.id) : null;
+          if (!liveUid) {
+            applyCrossTabSignOut();
+          } else if (liveUid !== previousUid) {
+            cancelPendingStartupCache();
+            resetCentralizedSessionGate();
+            window.location.reload();
+          }
+        })
+        .catch(() => {
+          // Transient session check error; leave current tab state intact until next check
+        });
+    };
+
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.storageArea && e.storageArea !== window.localStorage) return;
+      const isAuthTokenKey =
+        typeof e.key === 'string' && e.key.startsWith('sb-') && e.key.endsWith('-auth-token');
+      const isStartupCacheKey = e.key === STARTUP_CACHE_STORAGE_KEY;
+      if (e.key !== null && !isAuthTokenKey && !isStartupCacheKey) return;
+
+      const currentUid = activeAuthUidRef.current;
+      if (e.key === null) {
+        if (currentUid) {
+          applyCrossTabSignOut();
+        }
+        return;
+      }
+
+      if (isAuthTokenKey) {
+        if (!e.newValue) {
+          if (currentUid) {
+            applyCrossTabSignOut();
+          }
+          return;
+        }
+        try {
+          const parsed = JSON.parse(e.newValue) as { user?: { id?: string } } | null;
+          const nextUid = parsed?.user?.id ? toSupabaseUuid(parsed.user.id) : null;
+          if (currentUid && nextUid && nextUid !== currentUid) {
+            cancelPendingStartupCache();
+            resetCentralizedSessionGate();
+            window.location.reload();
+            return;
+          }
+        } catch {
+          // Fall back to live session verification if storage payload is non-JSON
+        }
+        if (currentUid) {
+          verifyLiveSessionAfterCrossTabChange();
+        }
+        return;
+      }
+
+      if (isStartupCacheKey) {
+        if (!e.newValue) {
+          cancelPendingStartupCache();
+          if (currentUid) {
+            verifyLiveSessionAfterCrossTabChange();
+          }
+          return;
+        }
+        try {
+          const parsed = JSON.parse(e.newValue) as { userId?: string } | null;
+          const cachedUid = parsed?.userId ? toSupabaseUuid(parsed.userId) : null;
+          if (currentUid && cachedUid && cachedUid !== currentUid) {
+            cancelPendingStartupCache();
+            verifyLiveSessionAfterCrossTabChange();
+          }
+        } catch {
+          // Ignore malformed cache payload written externally
+        }
+      }
+    };
+
     window.addEventListener('pagehide', flushPendingStartupCache);
+    window.addEventListener('storage', handleStorageSync);
     return () => {
       window.removeEventListener('pagehide', flushPendingStartupCache);
+      window.removeEventListener('storage', handleStorageSync);
       cancelPendingStartupCache();
     };
   }, [flushPendingStartupCache, cancelPendingStartupCache]);
 
   const hydrateLiveUserData = useCallback(
-    async (session: AuthSession) => {
+    async (session: AuthSession): Promise<AccountGateState> => {
       const supabaseUid = toSupabaseUuid(session.userId);
       cacheUserNickname(supabaseUid, session.nickname);
       const localPrefs = loadPersistedUserPrefs(supabaseUid);
@@ -1247,7 +1377,7 @@ export default function App() {
         setCachedUnreadNotificationsCount(0);
         await signOutAccount();
         setAuthSession(null);
-        setAccountGateState('ACTIVE');
+        setAccountGateState('UNAUTHENTICATED');
         setHasPassword(true);
         setUser(createEmptyUserProfile());
         isVisibleRef.current = false;
@@ -1268,7 +1398,7 @@ export default function App() {
         setRecoveryAuthError(
           "Bu Google hesabıyla kayıtlı bir üyelik bulunamadı. Önce 'Kayıt Ol' sekmesinden üye olmalısın."
         );
-        return;
+        return 'UNAUTHENTICATED';
       }
 
       // Initialize launch/login Radar scope to Türkiye Geneli ('turkey') and restore user's saved Radar category filter (default 'all')
@@ -1282,6 +1412,17 @@ export default function App() {
       intentFilterRef.current = persistedIntentFilter;
       setIntentFilter(persistedIntentFilter);
 
+      const hasAuthoritativeStatus = Boolean(
+        bootstrap !== null || accountStatus !== null || profileRow !== null
+      );
+
+      if (!hasAuthoritativeStatus) {
+        setAccountGateState('STATUS_UNAVAILABLE');
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        return 'STATUS_UNAVAILABLE';
+      }
+
       const isServerFrozen =
         accountStatus?.account_state === 'FROZEN' ||
         accountStatus?.is_frozen === true ||
@@ -1292,18 +1433,21 @@ export default function App() {
           accountStatus?.account_state === 'ONBOARDING_REQUIRED' ||
           accountStatus?.onboarding_completed === false;
 
+      let resolvedAccountGateState: AccountGateState = 'ACTIVE';
       if (isServerFrozen) {
+        resolvedAccountGateState = 'FROZEN';
         setAccountGateState('FROZEN');
         isVisibleRef.current = false;
         setIsVisible(false);
         savePersistedVisibility(false);
       } else if (needsOnboardingFromServer) {
-        setAccountGateState(
+        resolvedAccountGateState =
           accountStatus?.account_state === 'NOT_REGISTERED' || (bootstrap && !bootstrap.profile)
             ? 'NOT_REGISTERED'
-            : 'ONBOARDING_REQUIRED'
-        );
+            : 'ONBOARDING_REQUIRED';
+        setAccountGateState(resolvedAccountGateState);
       } else {
+        resolvedAccountGateState = 'ACTIVE';
         setAccountGateState('ACTIVE');
       }
 
@@ -1595,6 +1739,8 @@ export default function App() {
           });
         });
       }
+
+      return resolvedAccountGateState;
     },
     [setThemePreference]
   );
@@ -1670,9 +1816,10 @@ export default function App() {
         if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
         setAuthSession(built);
         if (hasWarmCacheForUser) {
-          // Warm SWR cache is already painted: release auth gate immediately & revalidate silently
+          // Hold non-ACTIVE gate until authoritative server status confirms is_frozen before unlocking UI
+          setAccountGateState('VERIFYING');
+          await hydrateLiveUserData(built);
           finishAuthLoading();
-          void hydrateLiveUserData(built);
         } else {
           // Cold uncached start: run concurrent Promise.allSettled hydration (8s timeout) then reveal UI
           await hydrateLiveUserData(built);
@@ -1699,13 +1846,14 @@ export default function App() {
         resetServerClock();
         firedCountdownWarningsRef.current.clear();
         firedTimerPhaseSyncKeysRef.current.clear();
+        lastRadarFetchCoordRef.current = null;
         initialStartupCacheRef.current = null;
         isSigningUpRef.current = false;
         isPasswordRecoveryRef.current = false;
         lastAuthHydratedRef.current = null;
         setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
-        setAccountGateState('ACTIVE');
+        setAccountGateState('UNAUTHENTICATED');
         radarScopeRef.current = 'turkey';
         setRadarScope('turkey');
         intentFilterRef.current = 'all';
@@ -2379,6 +2527,7 @@ export default function App() {
         });
         if (locRes.radarClosed) return;
         if (options?.fetchAfter !== false) {
+          lastRadarFetchCoordRef.current = { lat: coord.lat, lng: coord.lng };
           await refreshNearbyProfiles({
             coords: coord,
             syncOwnFirst: false,
@@ -2502,6 +2651,7 @@ export default function App() {
     };
   }, [
     isAuthenticated,
+    authGateReady,
     authSession?.userId,
     isVisible,
     pushUserLocationToServer,
@@ -2540,7 +2690,13 @@ export default function App() {
         onPosition: (coord) => {
           if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
           if (typeof document !== 'undefined' && document.hidden) return;
-          void syncGpsCoordinate(coord, { fetchAfter: true, forceUpload: false });
+          const prevFetchCoord = lastRadarFetchCoordRef.current;
+          const movedMeters = prevFetchCoord
+            ? calculateHaversineDistanceMeters(prevFetchCoord, coord)
+            : Infinity;
+          const shouldFetchAfter =
+            !prevFetchCoord || movedMeters >= LOCATION_DRIFT_THRESHOLD_METERS;
+          void syncGpsCoordinate(coord, { fetchAfter: shouldFetchAfter, forceUpload: false });
         },
         onPermissionDenied: () => {
           if (cancelled) return;
@@ -2624,7 +2780,7 @@ export default function App() {
       if (activeTabRef.current !== 'radar') return;
       if (radarScopeRef.current !== 'turkey') return;
       void refreshNearbyProfiles({ syncOwnFirst: false, scopeOverride: 'turkey' });
-    }, RADAR_POLL_INTERVAL_MS);
+    }, computeJitteredIntervalMs(RADAR_POLL_INTERVAL_MS));
 
     return () => {
       window.clearInterval(turkeyPollTimer);
@@ -2655,14 +2811,17 @@ export default function App() {
       }
       // 1. Immediately refresh Radar using last known location state without blocking on navigator.geolocation
       const lastKnownCoord = liveCoordsRef.current;
+      let didInitialFetch = false;
       if (Number.isFinite(lastKnownCoord.lat) && Number.isFinite(lastKnownCoord.lng)) {
+        didInitialFetch = true;
+        lastRadarFetchCoordRef.current = { lat: lastKnownCoord.lat, lng: lastKnownCoord.lng };
         void refreshNearbyProfiles({
           coords: lastKnownCoord,
           syncOwnFirst: false,
           forceLocationUpload: false,
         });
       }
-      // 2. Request fresh GPS asynchronously and update Radar once fresh coordinates arrive
+      // 2. Request fresh GPS asynchronously and update Radar only if no initial fetch ran or movement >= threshold
       void requestCurrentGpsPosition().then((posRes) => {
         if (cancelled || !isVisibleRef.current) return;
         if (posRes.ok && posRes.coord) {
@@ -2670,11 +2829,21 @@ export default function App() {
           countCoordsRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
           setNearbyCountPermission('granted');
           setLiveCoords(posRes.coord);
-          void refreshNearbyProfiles({
-            coords: posRes.coord,
-            syncOwnFirst: true,
-            forceLocationUpload: false,
-          });
+          const baselineCoord =
+            lastRadarFetchCoordRef.current ?? (didInitialFetch ? lastKnownCoord : null);
+          const movedMeters = baselineCoord
+            ? calculateHaversineDistanceMeters(baselineCoord, posRes.coord)
+            : Infinity;
+          if (!didInitialFetch || movedMeters >= LOCATION_DRIFT_THRESHOLD_METERS) {
+            lastRadarFetchCoordRef.current = { lat: posRes.coord.lat, lng: posRes.coord.lng };
+            void refreshNearbyProfiles({
+              coords: posRes.coord,
+              syncOwnFirst: true,
+              forceLocationUpload: false,
+            });
+          } else {
+            void pushUserLocationToServer(posRes.coord, { force: false, silent: true });
+          }
         }
       });
     };
@@ -2686,13 +2855,21 @@ export default function App() {
       if (!isVisibleRef.current) return;
       if (activeTabRef.current !== 'radar') return;
       void refreshNearbyProfiles({ syncOwnFirst: false });
-    }, RADAR_POLL_INTERVAL_MS);
+    }, computeJitteredIntervalMs(RADAR_POLL_INTERVAL_MS));
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isVisible, isAuthenticated, authGateReady, authSession?.userId, radarScope, refreshNearbyProfiles]);
+  }, [
+    isVisible,
+    isAuthenticated,
+    authGateReady,
+    authSession?.userId,
+    radarScope,
+    refreshNearbyProfiles,
+    pushUserLocationToServer,
+  ]);
 
   const syncBlockedUsersFromServer = useCallback(async (uid?: string | null) => {
     const resolvedUid = toSupabaseUuid(uid || userRef.current.id || '');
@@ -3043,6 +3220,7 @@ export default function App() {
                 const mergedTimer = matchSnap?.found
                   ? mergeMatchTimerFields(m, {
                       status: matchSnap.status,
+                      endedAt: matchSnap.endedAt,
                       timerStartedAt: matchSnap.timerStartedAt,
                       expiresAt: matchSnap.expiresAt,
                       extendedOnce: matchSnap.extendedOnce,
@@ -3051,6 +3229,8 @@ export default function App() {
                   : null;
                 const mergedLifecycle = matchSnap?.found
                   ? mergeMatchLifecycleFields(m, {
+                      status: matchSnap.status,
+                      expiresAt: matchSnap.expiresAt,
                       userAId: matchSnap.userAId,
                       userBId: matchSnap.userBId,
                       endedBy: matchSnap.endedBy,
@@ -3373,12 +3553,10 @@ export default function App() {
   });
 
   const isFetchingMatchesRef = useRef<boolean>(false);
-  const activeAuthUidRef = useRef<string | null>(null);
-  activeAuthUidRef.current = isAuthenticated
-    ? toSupabaseUuid(user.id || authSession?.userId || '')
-    : null;
+  const queuedForceMatchesRefreshRef = useRef<boolean>(false);
+  const pendingMatchesRefreshCallbacksRef = useRef<Array<(fresh: MatchThread[]) => void>>([]);
   const handleRefreshMatchesListRef = useRef<
-    (options?: { onFreshMatches?: (fresh: MatchThread[]) => void }) => Promise<void>
+    (options?: { force?: boolean; onFreshMatches?: (fresh: MatchThread[]) => void }) => Promise<void>
   >(async () => {});
   const handleRefreshNotificationsListRef = useRef<() => Promise<void>>(async () => {});
 
@@ -3900,7 +4078,7 @@ export default function App() {
     const intervalId = window.setInterval(() => {
       if (cancelled || !isVisibleNow()) return;
       sendOnlineThrottled();
-    }, 60_000);
+    }, computeJitteredIntervalMs(60_000));
 
     const handleVisibility = () => {
       if (cancelled) return;
@@ -4243,18 +4421,19 @@ export default function App() {
       const deletedByMe = isUserA ? Boolean(row.deleted_by_a_at) : Boolean(row.deleted_by_b_at);
       if (deletedByMe) return;
 
-      void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
-        if (!fresh) return;
-        setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
-        const insertedMatch = fresh.find((m) => m.id === row.id);
-        if (insertedMatch) {
-          autoOpenAcceptedMatchRef.current(insertedMatch, {
-            toastMessage:
-              insertedMatch.displayName && insertedMatch.displayName !== 'Kullanıcı'
-                ? `${insertedMatch.displayName} ile eşleştin ✨ Sohbet açıldı.`
-                : 'Yeni eşleşme ✨ Sohbet açıldı.',
-          });
-        }
+      void handleRefreshMatchesListRef.current({
+        force: true,
+        onFreshMatches: (fresh) => {
+          const insertedMatch = fresh.find((m) => m.id === row.id);
+          if (insertedMatch) {
+            autoOpenAcceptedMatchRef.current(insertedMatch, {
+              toastMessage:
+                insertedMatch.displayName && insertedMatch.displayName !== 'Kullanıcı'
+                  ? `${insertedMatch.displayName} ile eşleştin ✨ Sohbet açıldı.`
+                  : 'Yeni eşleşme ✨ Sohbet açıldı.',
+            });
+          }
+        },
       });
     };
 
@@ -4306,27 +4485,28 @@ export default function App() {
         const receiverId = row.receiver_id ? String(row.receiver_id) : '';
         const explicitMatchId = row.match_id ? String(row.match_id) : '';
 
-        void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
-          if (!fresh) return;
-          setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
-          const sortedFresh = [...fresh].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-          const targetMatch =
-            (explicitMatchId ? sortedFresh.find((m) => m.id === explicitMatchId) : undefined) ??
-            sortedFresh.find(
-              (m) =>
-                (!receiverId || m.profileId === receiverId) &&
-                (m.status ?? 'active') === 'active' &&
-                !isMatchChatEnded(m) &&
-                !isMatchChatBlocked(m)
-            );
-          if (targetMatch) {
-            autoOpenAcceptedMatchRef.current(targetMatch, {
-              toastMessage:
-                targetMatch.displayName && targetMatch.displayName !== 'Kullanıcı'
-                  ? `${targetMatch.displayName} tanışma isteğini kabul etti ✨ Sohbet açıldı.`
-                  : 'Tanışma isteğin kabul edildi ✨ Sohbet açıldı.',
-            });
-          }
+        void handleRefreshMatchesListRef.current({
+          force: true,
+          onFreshMatches: (fresh) => {
+            const sortedFresh = [...fresh].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+            const targetMatch =
+              (explicitMatchId ? sortedFresh.find((m) => m.id === explicitMatchId) : undefined) ??
+              sortedFresh.find(
+                (m) =>
+                  (!receiverId || m.profileId === receiverId) &&
+                  (m.status ?? 'active') === 'active' &&
+                  !isMatchChatEnded(m) &&
+                  !isMatchChatBlocked(m)
+              );
+            if (targetMatch) {
+              autoOpenAcceptedMatchRef.current(targetMatch, {
+                toastMessage:
+                  targetMatch.displayName && targetMatch.displayName !== 'Kullanıcı'
+                    ? `${targetMatch.displayName} tanışma isteğini kabul etti ✨ Sohbet açıldı.`
+                    : 'Tanışma isteğin kabul edildi ✨ Sohbet açıldı.',
+              });
+            }
+          },
         });
       }
     );
@@ -4394,12 +4574,16 @@ export default function App() {
       if (!existingMatch || statusChanged || endedByChanged || endedAtChanged || peerDeleted) {
         void syncMatchBlockStatesRef.current();
       }
+      if (!existingMatch) {
+        void handleRefreshMatchesListRef.current({ force: true });
+      }
 
       setMatches((prev) =>
         prev.map((m) => {
           if (m.id !== row.id) return m;
           const mergedTimer = mergeMatchTimerFields(m, {
             status: row.status !== undefined && row.status !== null ? String(row.status) : undefined,
+            endedAt: parsedEndedAt,
             timerStartedAt: parsedTimerStart,
             expiresAt: parsedExpires,
             extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
@@ -4407,6 +4591,8 @@ export default function App() {
               row.extension_requested_by !== undefined ? row.extension_requested_by : undefined,
           });
           const mergedLifecycle = mergeMatchLifecycleFields(m, {
+            status: row.status !== undefined && row.status !== null ? String(row.status) : undefined,
+            expiresAt: parsedExpires,
             userAId: row.user_a ?? m.userAId,
             userBId: row.user_b ?? m.userBId,
             endedBy:
@@ -4649,10 +4835,7 @@ export default function App() {
           }
 
           if (enriched.type === 'match') {
-            void fetchActiveMatchesFromSupabase(currentUid).then((fresh) => {
-              if (!fresh) return;
-              setMatches((prev) => mergeMatchesPreservingMessages(prev, fresh));
-            });
+            void handleRefreshMatchesListRef.current({ force: true });
           }
         });
       }
@@ -4921,12 +5104,28 @@ export default function App() {
     scheduleRealtimeRecovery,
   ]);
 
+  const hasActiveTimedMatch = useMemo(
+    () =>
+      matches.some(
+        (m) =>
+          m.status !== 'expired' &&
+          !isMatchChatEnded(m) &&
+          !isMatchChatBlocked(m) &&
+          Boolean(m.timerStartedAt) &&
+          typeof m.expiresAt === 'number' &&
+          Number.isFinite(m.expiresAt)
+      ),
+    [matches]
+  );
+
   // 6. Background 1-Second Check for Ephemeral Chat Expiry & 5m / 1m Countdown Warnings
-  // (Skips work while `document.hidden === true` and recalculates immediately on foreground.)
+  // (Runs only when authenticated with an active timed match; updates root `now` only on phase/expiry boundaries or foreground resume.)
   useEffect(() => {
+    if (!isAuthenticated || !hasActiveTimedMatch) return;
+
     const runCountdownTick = (forceSyncNow: boolean) => {
       const tick = getServerNowMs();
-      let shouldSyncNowState = forceSyncNow || tick - lastNowStateSyncAtRef.current >= 30_000;
+      let shouldSyncNowState = forceSyncNow;
 
       for (const match of matchesRef.current) {
         // Don't warn on chats whose server timer hasn't started yet or already ended/blocked
@@ -5012,7 +5211,7 @@ export default function App() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [activeMatchId, presentInAppNotification, forceRadarOffFromServer]);
+  }, [isAuthenticated, hasActiveTimedMatch, presentInAppNotification]);
 
   const activeMatchedProfileIdsKey = matches
     .filter((m) => isMatchActiveForRadarExclusion(m, now))
@@ -5449,8 +5648,21 @@ export default function App() {
   };
 
   const handleRefreshMatchesList = useCallback(
-    async (options?: { onFreshMatches?: (fresh: MatchThread[]) => void }): Promise<void> => {
+    async (options?: {
+      force?: boolean;
+      onFreshMatches?: (fresh: MatchThread[]) => void;
+    }): Promise<void> => {
       const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
+      if (isFetchingMatchesRef.current) {
+        if (options?.onFreshMatches) {
+          pendingMatchesRefreshCallbacksRef.current.push(options.onFreshMatches);
+        }
+        if (options?.force) {
+          queuedForceMatchesRefreshRef.current = true;
+        }
+        return;
+      }
+
       if (
         !shouldRunSilentChatRefresh({
           isAuthenticated,
@@ -5464,6 +5676,7 @@ export default function App() {
       }
 
       isFetchingMatchesRef.current = true;
+      let shouldTriggerQueuedRefresh = false;
       try {
         lastMatchesFetchedAtRef.current = Date.now();
         const freshMatches = await fetchActiveMatchesFromSupabase(uid!);
@@ -5485,9 +5698,24 @@ export default function App() {
             }
           }
           options?.onFreshMatches?.(freshMatches);
+          if (!queuedForceMatchesRefreshRef.current && pendingMatchesRefreshCallbacksRef.current.length > 0) {
+            const queuedCallbacks = pendingMatchesRefreshCallbacksRef.current.splice(0);
+            for (const cb of queuedCallbacks) {
+              cb(freshMatches);
+            }
+          }
         }
       } finally {
+        shouldTriggerQueuedRefresh = queuedForceMatchesRefreshRef.current;
+        queuedForceMatchesRefreshRef.current = false;
+        if (!shouldTriggerQueuedRefresh && pendingMatchesRefreshCallbacksRef.current.length > 0) {
+          pendingMatchesRefreshCallbacksRef.current = [];
+        }
         isFetchingMatchesRef.current = false;
+      }
+
+      if (shouldTriggerQueuedRefresh) {
+        void handleRefreshMatchesListRef.current({ force: false });
       }
     },
     [authSession?.userId, isAuthenticated]
@@ -5516,7 +5744,7 @@ export default function App() {
         return;
       }
       void handleRefreshMatchesListRef.current();
-    }, CHAT_REALTIME_FALLBACK_POLL_MS);
+    }, computeJitteredIntervalMs(CHAT_REALTIME_FALLBACK_POLL_MS));
 
     return () => {
       window.clearInterval(intervalId);
@@ -6196,6 +6424,11 @@ export default function App() {
       );
 
       let sent: Awaited<ReturnType<typeof sendMessageToSupabase>>;
+      const sendAbortController =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const sendAbortTimer = setTimeout(() => {
+        sendAbortController?.abort();
+      }, 10_000);
       try {
         sent = await withTimeout(
           sendMessageToSupabase({
@@ -6203,15 +6436,19 @@ export default function App() {
             senderId: senderUid,
             body: safeText,
             replyToId: replyToId ?? null,
+            signal: sendAbortController?.signal,
           }),
           10_000,
           'send_message'
         );
       } catch {
+        sendAbortController?.abort();
         sent = {
           ok: false,
           error: 'Mesaj zaman aşımına uğradı. Bağlantını kontrol edip tekrar dene.',
         };
+      } finally {
+        clearTimeout(sendAbortTimer);
       }
 
       if (!sent.ok) {
@@ -6456,98 +6693,122 @@ export default function App() {
   const handleEndChat = async (
     match: MatchThread
   ): Promise<{ ok: boolean; error?: string }> => {
-    const activeUid = authSession?.userId || user.id;
-    let endedBy: string | null = activeUid;
-    let endedAt = Date.now();
-    let nextStatus: string = 'ended';
-
-    if (isAuthenticated) {
-      const res = await endMatchChatRpc(match.id);
-      if (!res.ok) {
-        const errorMsg = res.error?.trim() || 'Sohbet bitirilemedi. Lütfen tekrar dene.';
-        showToast(errorMsg, 4500, 'warning');
-        return { ok: false, error: errorMsg };
-      }
-      if (res.status) nextStatus = res.status;
-      if (res.endedBy) endedBy = res.endedBy;
-      if (typeof res.endedAt === 'number' && Number.isFinite(res.endedAt)) {
-        endedAt = res.endedAt;
-      }
+    const lockKey = `end-chat:${match.id}`;
+    if (!mutationLockRef.current.acquire(lockKey)) {
+      return { ok: false, error: 'İşlem devam ediyor, lütfen bekle.' };
     }
+    try {
+      const activeUid = authSession?.userId || user.id;
+      let endedBy: string | null = activeUid;
+      let endedAt = Date.now();
+      let nextStatus: string = 'ended';
 
-    handleStopTyping(match.id);
-    setMatches((prev) =>
-      prev.map((m) =>
-        m.id === match.id
-          ? {
-              ...m,
-              status: nextStatus === 'ended' ? 'ended' : 'ended',
-              endedBy: endedBy ?? m.endedBy ?? null,
-              endedAt: endedAt ?? m.endedAt ?? Date.now(),
-            }
-          : m
-      )
-    );
-    showToast('Sohbet bitirildi.');
-    return { ok: true };
+      if (isAuthenticated) {
+        const res = await endMatchChatRpc(match.id);
+        if (!res.ok) {
+          const errorMsg = res.error?.trim() || 'Sohbet bitirilemedi. Lütfen tekrar dene.';
+          showToast(errorMsg, 4500, 'warning');
+          return { ok: false, error: errorMsg };
+        }
+        if (res.status) nextStatus = res.status;
+        if (res.endedBy) endedBy = res.endedBy;
+        if (typeof res.endedAt === 'number' && Number.isFinite(res.endedAt)) {
+          endedAt = res.endedAt;
+        }
+      }
+
+      handleStopTyping(match.id);
+      setMatches((prev) =>
+        prev.map((m) =>
+          m.id === match.id
+            ? {
+                ...m,
+                status: nextStatus === 'ended' ? 'ended' : 'ended',
+                endedBy: endedBy ?? m.endedBy ?? null,
+                endedAt: endedAt ?? m.endedAt ?? Date.now(),
+              }
+            : m
+        )
+      );
+      showToast('Sohbet bitirildi.');
+      return { ok: true };
+    } finally {
+      mutationLockRef.current.release(lockKey);
+    }
   };
 
   const handleClearChatForUser = async (
     match: MatchThread
   ): Promise<{ ok: boolean; error?: string }> => {
-    const activeUid = authSession?.userId || user.id;
-    let clearedAt = Date.now();
-
-    if (isAuthenticated) {
-      const res = await clearMatchForUserRpc(match.id);
-      if (!res.ok) {
-        const errorMsg = res.error?.trim() || 'Sohbet temizlenemedi. Lütfen tekrar dene.';
-        showToast(errorMsg, 4500, 'warning');
-        return { ok: false, error: errorMsg };
-      }
-      if (typeof res.clearedAt === 'number' && Number.isFinite(res.clearedAt)) {
-        clearedAt = res.clearedAt;
-      }
+    const lockKey = `clear-chat:${match.id}`;
+    if (!mutationLockRef.current.acquire(lockKey)) {
+      return { ok: false, error: 'İşlem devam ediyor, lütfen bekle.' };
     }
+    try {
+      const activeUid = authSession?.userId || user.id;
+      let clearedAt = Date.now();
 
-    setMatches((prev) =>
-      prev.map((m) => {
-        if (m.id !== match.id) return m;
-        const isUserA = m.userAId
-          ? m.userAId === activeUid
-          : m.userBId
-            ? m.userBId !== activeUid
-            : m.isCurrentUserA !== false;
-        return {
-          ...m,
-          unreadCount: 0,
-          ...(isUserA ? { clearedByAAt: clearedAt } : { clearedByBAt: clearedAt }),
-        };
-      })
-    );
-    showToast('Sohbet geçmişin temizlendi.');
-    return { ok: true };
+      if (isAuthenticated) {
+        const res = await clearMatchForUserRpc(match.id);
+        if (!res.ok) {
+          const errorMsg = res.error?.trim() || 'Sohbet temizlenemedi. Lütfen tekrar dene.';
+          showToast(errorMsg, 4500, 'warning');
+          return { ok: false, error: errorMsg };
+        }
+        if (typeof res.clearedAt === 'number' && Number.isFinite(res.clearedAt)) {
+          clearedAt = res.clearedAt;
+        }
+      }
+
+      setMatches((prev) =>
+        prev.map((m) => {
+          if (m.id !== match.id) return m;
+          const isUserA = m.userAId
+            ? m.userAId === activeUid
+            : m.userBId
+              ? m.userBId !== activeUid
+              : m.isCurrentUserA !== false;
+          return {
+            ...m,
+            unreadCount: 0,
+            ...(isUserA ? { clearedByAAt: clearedAt } : { clearedByBAt: clearedAt }),
+          };
+        })
+      );
+      showToast('Sohbet geçmişin temizlendi.');
+      return { ok: true };
+    } finally {
+      mutationLockRef.current.release(lockKey);
+    }
   };
 
   const handleDeleteChatForUser = async (
     match: MatchThread
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (isAuthenticated) {
-      const res = await deleteMatchForUserRpc(match.id);
-      if (!res.ok) {
-        const errorMsg = res.error?.trim() || 'Sohbet silinemedi. Lütfen tekrar dene.';
-        showToast(errorMsg, 4500, 'warning');
-        return { ok: false, error: errorMsg };
+    const lockKey = `delete-chat:${match.id}`;
+    if (!mutationLockRef.current.acquire(lockKey)) {
+      return { ok: false, error: 'İşlem devam ediyor, lütfen bekle.' };
+    }
+    try {
+      if (isAuthenticated) {
+        const res = await deleteMatchForUserRpc(match.id);
+        if (!res.ok) {
+          const errorMsg = res.error?.trim() || 'Sohbet silinemedi. Lütfen tekrar dene.';
+          showToast(errorMsg, 4500, 'warning');
+          return { ok: false, error: errorMsg };
+        }
       }
-    }
 
-    handleStopTyping(match.id);
-    setMatches((prev) => prev.filter((m) => m.id !== match.id));
-    if (activeMatchIdRef.current === match.id) {
-      setActiveMatchId(null);
+      handleStopTyping(match.id);
+      setMatches((prev) => prev.filter((m) => m.id !== match.id));
+      if (activeMatchIdRef.current === match.id) {
+        setActiveMatchId(null);
+      }
+      showToast('Sohbet listenden silindi.');
+      return { ok: true };
+    } finally {
+      mutationLockRef.current.release(lockKey);
     }
-    showToast('Sohbet listenden silindi.');
-    return { ok: true };
   };
 
   const clearLocalNotificationsForBlockedUser = useCallback(
@@ -6640,41 +6901,49 @@ export default function App() {
   const handleUnblockUser = async (
     targetId: string
   ): Promise<{ ok: boolean; error?: string }> => {
-    if (isAuthenticated && user.id) {
-      const res = await unblockUserInSupabase(user.id, targetId);
-      if (!res.ok) {
-        const errMsg = res.error || 'Engel kaldırılamadı. Lütfen tekrar dene.';
-        showToast(errMsg);
-        return { ok: false, error: errMsg };
+    const lockKey = `unblock:${targetId}`;
+    if (!mutationLockRef.current.acquire(lockKey)) {
+      return { ok: false, error: 'İşlem devam ediyor, lütfen bekle.' };
+    }
+    try {
+      if (isAuthenticated && user.id) {
+        const res = await unblockUserInSupabase(user.id, targetId);
+        if (!res.ok) {
+          const errMsg = res.error || 'Engel kaldırılamadı. Lütfen tekrar dene.';
+          showToast(errMsg);
+          return { ok: false, error: errMsg };
+        }
       }
+
+      blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== targetId);
+      blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter((item) => item !== targetId);
+      setBlockedIds((prev) => prev.filter((item) => item !== targetId));
+      setPassedIds((prev) => prev.filter((item) => item !== targetId));
+      setSkippedHistory((prev) => prev.filter((item) => item.id !== targetId));
+      setWavedIds((prev) => prev.filter((item) => item !== targetId));
+      setBlockedUserRecords((prev) => {
+        if (!(targetId in prev)) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      setMatches((prev) =>
+        prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: false } : m))
+      );
+
+      if (isAuthenticated && user.id) {
+        await Promise.all([
+          syncMatchBlockStatesRef.current(),
+          syncBlockedUsersFromServerRef.current(user.id),
+        ]);
+        void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
+      }
+
+      showToast('Kullanıcının engeli kaldırıldı.');
+      return { ok: true };
+    } finally {
+      mutationLockRef.current.release(lockKey);
     }
-
-    blockedIdsRef.current = blockedIdsRef.current.filter((item) => item !== targetId);
-    blockedPeerIdsRef.current = blockedPeerIdsRef.current.filter((item) => item !== targetId);
-    setBlockedIds((prev) => prev.filter((item) => item !== targetId));
-    setPassedIds((prev) => prev.filter((item) => item !== targetId));
-    setSkippedHistory((prev) => prev.filter((item) => item.id !== targetId));
-    setWavedIds((prev) => prev.filter((item) => item !== targetId));
-    setBlockedUserRecords((prev) => {
-      if (!(targetId in prev)) return prev;
-      const next = { ...prev };
-      delete next[targetId];
-      return next;
-    });
-    setMatches((prev) =>
-      prev.map((m) => (m.profileId === targetId ? { ...m, blockedByMe: false } : m))
-    );
-
-    if (isAuthenticated && user.id) {
-      await Promise.all([
-        syncMatchBlockStatesRef.current(),
-        syncBlockedUsersFromServerRef.current(user.id),
-      ]);
-      void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
-    }
-
-    showToast('Kullanıcının engeli kaldırıldı.');
-    return { ok: true };
   };
 
   const handleReportChatUser = async (
@@ -7041,35 +7310,41 @@ export default function App() {
   };
 
   const handleUnmuteMeetupRequester = async (targetUserId: string) => {
-    const previousSnapshot = mutedRequesterRecords;
-    setMutedRequesterRecords((prev) => prev.filter((item) => item.id !== targetUserId));
-    setMutedRadarIds((prev) => removeIdFromUndoIds(prev, targetUserId));
+    const lockKey = `unmute:${targetUserId}`;
+    if (!mutationLockRef.current.acquire(lockKey)) return;
+    try {
+      const previousSnapshot = mutedRequesterRecords;
+      setMutedRequesterRecords((prev) => prev.filter((item) => item.id !== targetUserId));
+      setMutedRadarIds((prev) => removeIdFromUndoIds(prev, targetUserId));
 
-    if (isAuthenticated && user.id) {
-      try {
-        const res = await withTimeout(
-          unmuteMeetupRequesterInSupabase(user.id, targetUserId),
-          MUTATION_RPC_TIMEOUT_MS,
-          'unmute_meetup_requester'
-        );
-        if (!res.ok) {
+      if (isAuthenticated && user.id) {
+        try {
+          const res = await withTimeout(
+            unmuteMeetupRequesterInSupabase(user.id, targetUserId),
+            MUTATION_RPC_TIMEOUT_MS,
+            'unmute_meetup_requester'
+          );
+          if (!res.ok) {
+            setMutedRequesterRecords(previousSnapshot);
+            setMutedRadarIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
+            showToast(
+              res.error ?? 'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.',
+              4200,
+              'warning'
+            );
+            return;
+          }
+        } catch {
           setMutedRequesterRecords(previousSnapshot);
           setMutedRadarIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
-          showToast(
-            res.error ?? 'Tanışma isteği engeli kaldırılamadı. Lütfen tekrar dene.',
-            4200,
-            'warning'
-          );
+          showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4200, 'warning');
           return;
         }
-      } catch {
-        setMutedRequesterRecords(previousSnapshot);
-        setMutedRadarIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
-        showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 4200, 'warning');
-        return;
       }
+      showToast('Tanışma isteği engeli kaldırıldı.');
+    } finally {
+      mutationLockRef.current.release(lockKey);
     }
-    showToast('Tanışma isteği engeli kaldırıldı.');
   };
 
   const handleUpdateProfile = async (
@@ -7270,7 +7545,7 @@ export default function App() {
       await signOutAccount();
     }
     setAuthSession(null);
-    setAccountGateState('ACTIVE');
+    setAccountGateState('UNAUTHENTICATED');
     setHasPassword(true);
     radarScopeRef.current = 'turkey';
     setRadarScope('turkey');
@@ -7302,25 +7577,42 @@ export default function App() {
   };
 
   const handleUnfreezeAccount = async (): Promise<{ ok: boolean; error?: string }> => {
-    const res = await setAccountFrozenRpc(false);
-    if (!res.ok) {
-      const errMsg = res.error ?? 'Hesabın şu an aktifleştirilemedi. Lütfen tekrar dene.';
-      showToast(errMsg);
-      return { ok: false, error: errMsg };
+    const lockKey = 'account-lifecycle';
+    if (!mutationLockRef.current.acquire(lockKey)) {
+      return { ok: false, error: 'İşlem devam ediyor, lütfen bekle.' };
     }
+    try {
+      const res = await setAccountFrozenRpc(false);
+      if (!res.ok) {
+        const errMsg = res.error ?? 'Hesabın şu an aktifleştirilemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
 
-    if (authSession) {
-      await hydrateLiveUserData(authSession);
-    } else {
-      setAccountGateState('ACTIVE');
+      if (authSession) {
+        const nextGateState = await hydrateLiveUserData(authSession);
+        if (
+          nextGateState === 'FROZEN' ||
+          nextGateState === 'STATUS_UNAVAILABLE' ||
+          nextGateState === 'UNAUTHENTICATED'
+        ) {
+          const errMsg = 'Hesap durumun henüz doğrulanamadı. Lütfen tekrar dene.';
+          showToast(errMsg, 4200, 'warning');
+          return { ok: false, error: errMsg };
+        }
+      } else {
+        setAccountGateState('ACTIVE');
+      }
+      showToast('Hesabın yeniden aktifleştirildi. Tekrar hoş geldin!');
+      return { ok: true };
+    } finally {
+      mutationLockRef.current.release(lockKey);
     }
-    showToast('Hesabın yeniden aktifleştirildi. Tekrar hoş geldin!');
-    return { ok: true };
   };
 
-  const handleDeactivateAccount = async (mode: 'freeze' | 'delete') => {
-    const lockKey = 'account-deactivate';
-    if (!mutationLockRef.current.acquire(lockKey)) return;
+  const handleDeactivateAccount = async (mode: 'freeze' | 'delete'): Promise<boolean> => {
+    const lockKey = 'account-lifecycle';
+    if (!mutationLockRef.current.acquire(lockKey)) return false;
 
     try {
       if (mode === 'freeze') {
@@ -7328,7 +7620,7 @@ export default function App() {
           const freezeRes = await setAccountFrozenRpc(true);
           if (!freezeRes.ok) {
             showToast(freezeRes.error ?? 'Hesabın şu an dondurulamadı. Lütfen tekrar dene.');
-            return;
+            return false;
           }
           await clearMyLocationInSupabase(user.id);
         }
@@ -7339,7 +7631,7 @@ export default function App() {
         setAccountGateState('FROZEN');
         void clearAppBadge();
         showToast('Hesabın geçici olarak donduruldu. Görünürlüğün ve konumun kapatıldı.');
-        return;
+        return true;
       }
 
       // Hard Delete: call verified server API `/api/account/delete` (RPC + Storage + auth.users)
@@ -7347,7 +7639,7 @@ export default function App() {
         const delRes = await deleteAccountProfileAndSignOut(user.id);
         if (!delRes.ok) {
           showToast(delRes.error ?? 'Hesabın şu an silinemedi. Lütfen tekrar dene.');
-          return;
+          return false;
         }
       }
       cancelPendingStartupCache();
@@ -7369,7 +7661,7 @@ export default function App() {
         // ignore
       }
       setAuthSession(null);
-      setAccountGateState('ACTIVE');
+      setAccountGateState('UNAUTHENTICATED');
       setHasPassword(true);
       setUser(createEmptyUserProfile());
       isVisibleRef.current = false;
@@ -7387,6 +7679,7 @@ export default function App() {
       setActiveMatchId(null);
       setActiveTab('radar');
       showToast('Hesabın ve tüm verilerin kalıcı olarak silindi.');
+      return true;
     } finally {
       mutationLockRef.current.release(lockKey);
     }
@@ -7512,6 +7805,63 @@ export default function App() {
               }}
             />
           </Suspense>
+        ) : accountGateState === 'VERIFYING' ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3.5 bg-[#F5F7FA] dark:bg-[#070913]">
+            <div className="w-[92px] h-[92px] rounded-[23px] shadow-neon-dual overflow-hidden flex items-center justify-center">
+              <img
+                src="/logo.png"
+                alt="Karşılaş"
+                className="w-full h-full object-cover scale-[1.03] block"
+              />
+            </div>
+            <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
+              Hesap durumu doğrulanıyor...
+            </p>
+          </div>
+        ) : accountGateState === 'STATUS_UNAVAILABLE' ? (
+          <div className="flex-1 flex flex-col items-center justify-center px-6 text-center gap-4 bg-[#F5F7FA] dark:bg-[#070913]">
+            <div className="w-[76px] h-[76px] rounded-[20px] shadow-neon-dual overflow-hidden flex items-center justify-center">
+              <img
+                src="/logo.png"
+                alt="Karşılaş"
+                className="w-full h-full object-cover scale-[1.03] block"
+              />
+            </div>
+            <div className="space-y-1.5 max-w-xs">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                Hesap durumu doğrulanamadı
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-500 dark:text-[#94A3B8]">
+                Sunucuyla bağlantı kurulamadı. İnternet bağlantını kontrol edip tekrar dene.
+              </p>
+            </div>
+            <div className="flex flex-col w-full max-w-xs gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={accountStatusRetrying}
+                onClick={async () => {
+                  if (!authSession || accountStatusRetrying) return;
+                  setAccountStatusRetrying(true);
+                  try {
+                    await hydrateLiveUserData(authSession);
+                  } finally {
+                    setAccountStatusRetrying(false);
+                  }
+                }}
+                className="w-full py-3 rounded-2xl text-sm font-semibold text-white bg-gradient-to-r from-[#FF4F87] to-[#8A4FFF] disabled:opacity-60 cursor-pointer"
+              >
+                {accountStatusRetrying ? 'Kontrol ediliyor...' : 'Tekrar Dene'}
+              </button>
+              <button
+                type="button"
+                disabled={accountStatusRetrying}
+                onClick={() => void handleLogout()}
+                className="w-full py-2.5 rounded-2xl text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-white/10 disabled:opacity-60 cursor-pointer"
+              >
+                Çıkış Yap
+              </button>
+            </div>
+          </div>
         ) : accountGateState === 'FROZEN' ? (
           <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
             <FrozenAccountScreen
@@ -7717,14 +8067,12 @@ export default function App() {
                       profileEditDirtyRef.current = dirty;
                     }}
                     onUnmuteMeetupRequester={(id) => handleUnmuteMeetupRequester(id)}
-                    onUnblockUser={(id) => {
-                      void handleUnblockUser(id);
-                    }}
+                    onUnblockUser={(id) => handleUnblockUser(id)}
                     onUpdateNotificationPrefs={(next) => {
                       setNotificationPrefs(next);
                       saveNotificationPrefs(next);
                     }}
-                    onDeactivateAccount={(mode) => void handleDeactivateAccount(mode)}
+                    onDeactivateAccount={(mode) => handleDeactivateAccount(mode)}
                     onNotify={showToast}
                     onBackToRadar={() => handleRequestTabSwitch('radar')}
                     onLogout={() => void handleLogout()}

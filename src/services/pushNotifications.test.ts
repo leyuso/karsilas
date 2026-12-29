@@ -709,6 +709,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     interactionsResult?: { data: unknown; error: { message: string } | null };
     rejectionsResult?: { data: unknown; error: { message: string } | null };
     matchesResult?: { data: unknown; error: { message: string } | null };
+    messagesResult?: { data: unknown; error: { message: string } | null };
     profilesResult?: { data: unknown; error: { message: string } | null };
     subscriptionsResult?: { data: unknown; error: { message: string } | null };
     deletedEndpoints?: string[];
@@ -733,7 +734,10 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
       auth: {
         getUser: async () => ({ data: { user: { id: SENDER_ID } }, error: null }),
       },
-      rpc: async () => opts.rateResult ?? { data: true, error: null },
+      rpc: async (fnName?: string) =>
+        fnName === 'check_ip_rate_limit'
+          ? { data: true, error: null }
+          : (opts.rateResult ?? { data: true, error: null }),
       from: (table: string) => {
         if (table === 'user_blocks') {
           return chain(opts.blocksResult ?? { data: [], error: null });
@@ -749,6 +753,9 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
         }
         if (table === 'matches') {
           return chain(opts.matchesResult ?? { data: [], error: null });
+        }
+        if (table === 'messages') {
+          return chain(opts.messagesResult ?? { data: null, error: null });
         }
         if (table === 'profiles') {
           return chain(opts.profilesResult ?? { data: null, error: null });
@@ -813,7 +820,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   );
   assert.equal(resRateDenied.statusCode, 429);
 
-  // 2. user_blocks fail-closed (503) & blocked suppression (200 reason: 'blocked')
+  // 2. user_blocks fail-closed (503) & blocked suppression (uniform { ok: true, sent: 0 })
   const blockErrHandler = createPushSendHandler({
     env: PUSH_ENV,
     nowMs: () => NOW,
@@ -849,7 +856,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     resBlocked
   );
   assert.equal(resBlocked.statusCode, 200);
-  assert.equal((resBlocked.body as { reason?: string }).reason, 'blocked');
+  assert.deepEqual(resBlocked.body, { ok: true, sent: 0 });
 
   // 3. type: 'request' requires pending meetup_request or recent interaction
   const noReqHandler = createPushSendHandler({
@@ -981,9 +988,10 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   assert.deepEqual(prunedUserIds, [RECIPIENT_ID]);
   assert.equal(deliveredPayloads[0]?.title, 'Yeni Karşılaşma! ✨');
   assert.equal(deliveredPayloads[0]?.url, '/?tab=notifications');
-  assert.equal(deliveredPayloads[0]?.body, 'Tanışalım mı?');
+  assert.equal(deliveredPayloads[0]?.body, 'Yeni bir tanışma isteğin var.');
 
-  // 6. Message push derives senderName strictly from profiles & ignores client title/senderName/url
+  // 6. Message push verifies public.messages row, derives senderName from profiles & ignores client title/senderName/url/body
+  const VERIFIED_MESSAGE_ID = '33333333-3333-4333-8333-333333333333';
   const msgPayloads: Array<Record<string, unknown>> = [];
   const msgHandler = createPushSendHandler({
     env: PUSH_ENV,
@@ -1001,8 +1009,19 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
           ],
           error: null,
         },
+        messagesResult: {
+          data: {
+            id: VERIFIED_MESSAGE_ID,
+            match_id: 'match-verified-77',
+            sender_id: SENDER_ID,
+            body: 'Kahve hazır mı?',
+            image_url: null,
+            is_deleted: false,
+          },
+          error: null,
+        },
         profilesResult: {
-          data: { display_name: 'Deniz', nickname: null, full_name: null },
+          data: { is_frozen: false, display_name: 'Deniz', nickname: null, full_name: null },
           error: null,
         },
         subscriptionsResult: {
@@ -1029,10 +1048,11 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
       body: {
         recipientId: RECIPIENT_ID,
         type: 'message',
+        messageId: VERIFIED_MESSAGE_ID,
         title: 'Fake Bank Alert',
         senderName: 'Spoofed Name',
         url: '/?tab=chat&matchId=forged-other-match',
-        body: 'Deniz: Kahve hazır mı?',
+        body: 'Spoofed Client Preview',
       },
     },
     resMsg
@@ -1042,6 +1062,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   assert.equal(msgPayloads[0]?.senderName, 'Deniz');
   assert.equal(msgPayloads[0]?.url, '/?tab=chat&matchId=match-verified-77');
   assert.equal(msgPayloads[0]?.body, 'Kahve hazır mı?');
+  assert.equal(msgPayloads[0]?.messageId, VERIFIED_MESSAGE_ID);
 });
 
 test('/api/push/cron skip warning logs omit raw userId UUIDs', () => {

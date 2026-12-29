@@ -12,7 +12,10 @@ export type MatchLifecycleFields = Pick<
   | 'clearedByBAt'
   | 'blockedByMe'
   | 'blockedByOther'
->;
+> & {
+  status?: string | null;
+  expiresAt?: number | null;
+};
 
 export interface MatchBlockStateRow {
   match_id: string;
@@ -413,9 +416,15 @@ export function mergeMatchLifecycleFields(
   const freshEndedAt =
     typeof fresh.endedAt === 'number' && Number.isFinite(fresh.endedAt) ? fresh.endedAt : null;
 
-  const endedAt = freshEndedAt ?? prevEndedAt;
-  const endedBy =
-    endedAt !== null
+  const isReopenedFromEnded =
+    fresh.status === 'active' &&
+    fresh.endedAt === null &&
+    (prev.status === 'ended' || (prevEndedAt !== null && fresh.expiresAt === null));
+
+  const endedAt = isReopenedFromEnded ? null : (freshEndedAt ?? prevEndedAt);
+  const endedBy = isReopenedFromEnded
+    ? null
+    : endedAt !== null
       ? (fresh.endedBy ?? prev.endedBy ?? null)
       : null;
 

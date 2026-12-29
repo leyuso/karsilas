@@ -217,10 +217,10 @@ interface ProfileScreenProps {
   onUpdateCity?: (city: string | null) => Promise<void> | void;
   onHydrateProfile?: (hydrated: Partial<CurrentUserProfile>) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
-  onUnblockUser: (profileId: string) => void;
-  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
+  onUnblockUser: (profileId: string) => Promise<unknown> | void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<unknown> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
-  onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
+  onDeactivateAccount: (mode: 'freeze' | 'delete') => Promise<boolean | { ok?: boolean } | void> | void;
   onNotify: (message: string) => void;
   onBackToRadar: () => void;
   onLogout: () => void;
@@ -701,7 +701,7 @@ export function ProfileScreen({
     savingProfileRef.current = true;
     setSavingProfile(true);
     try {
-      // Upload any newly staged local photo blobs atomically on Save
+      // Upload any newly staged local photo blobs and swap each with its publicUrl immediately so retries never duplicate-upload
       const finalUploadedUrls: string[] = [];
       for (let idx = 0; idx < editPhotos.length; idx++) {
         const item = editPhotos[idx];
@@ -715,7 +715,13 @@ export function ProfileScreen({
             setEditError(uploadRes.error ?? 'Fotoğraf yüklenemedi. Lütfen tekrar dene.');
             return;
           }
-          finalUploadedUrls.push(uploadRes.publicUrl);
+          const uploadedUrl = uploadRes.publicUrl;
+          setEditPhotos((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id ? { ...entry, src: uploadedUrl, blob: undefined } : entry
+            )
+          );
+          finalUploadedUrls.push(uploadedUrl);
         } else if (isValidPersistablePhotoUrl(item.src)) {
           finalUploadedUrls.push(item.src.trim());
         }

@@ -215,6 +215,21 @@ export function extractTurkishRpcError(error: unknown, fallback: string): string
   return fallback;
 }
 
+const knownMissingColsByTable = new Map<string, Set<string>>();
+
+function getKnownMissingCols(table: string): Set<string> | undefined {
+  return knownMissingColsByTable.get(table);
+}
+
+function rememberMissingColumn(table: string, col: string): void {
+  let missingSet = knownMissingColsByTable.get(table);
+  if (!missingSet) {
+    missingSet = new Set<string>();
+    knownMissingColsByTable.set(table, missingSet);
+  }
+  missingSet.add(col);
+}
+
 /**
  * Executes an upsert/update against the signed-in user's own `public.profiles` row
  * using an explicit user-editable column whitelist (`sanitizeProfileWritePayload`).
@@ -244,6 +259,15 @@ async function executeProfileWrite(
     });
   }
 
+  const knownMissingProfileCols = getKnownMissingCols('profiles');
+  if (knownMissingProfileCols) {
+    for (const col of knownMissingProfileCols) {
+      if (col in payload && col !== 'id' && col !== 'nickname') {
+        delete payload[col];
+      }
+    }
+  }
+
   if (Object.keys(payload).length === 0) {
     return { ok: true };
   }
@@ -270,6 +294,7 @@ async function executeProfileWrite(
 
     const missingCol = parseMissingColumnFromPostgrestError(error.message);
     if (missingCol && missingCol in payload && missingCol !== 'id' && missingCol !== 'nickname') {
+      rememberMissingColumn('profiles', missingCol);
       delete payload[missingCol];
       if (Object.keys(payload).length === 0) {
         return { ok: false, error: error.message };
@@ -1759,6 +1784,15 @@ export async function sendInteractionRpc(params: {
   }
 }
 
+async function getCurrentSessionUserId(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data?.session?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendMeetupRequestRpc(targetId: string): Promise<{
   ok: boolean;
   matched?: boolean;
@@ -1770,6 +1804,10 @@ export async function sendMeetupRequestRpc(targetId: string): Promise<{
 }> {
   const targetUuid = toSupabaseUuid(targetId);
   if (!targetUuid) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
+  const currentUid = await getCurrentSessionUserId();
+  if (isSelfInteraction(currentUid, targetUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
 
   try {
     const { data, error } = await supabase.rpc('send_meetup_request', {
@@ -1856,6 +1894,10 @@ export async function blockMeetupRequestsFromUserRpc(
 ): Promise<{ ok: boolean; error?: string }> {
   const targetUuid = toSupabaseUuid(targetUserId);
   if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği bulunamadı.' };
+  const currentUid = await getCurrentSessionUserId();
+  if (isSelfInteraction(currentUid, targetUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
 
   try {
     const { data, error } = await supabase.rpc('block_meetup_requests_from_user', {
@@ -1904,6 +1946,10 @@ export async function muteMeetupRequesterRpc(
 ): Promise<{ ok: boolean; error?: string }> {
   const senderUuid = toSupabaseUuid(senderId);
   if (!senderUuid) return { ok: false, error: 'Kullanıcı kimliği bulunamadı.' };
+  const currentUid = await getCurrentSessionUserId();
+  if (isSelfInteraction(currentUid, senderUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
 
   try {
     const { error } = await supabase.rpc('mute_meetup_requester', {
@@ -2253,14 +2299,22 @@ async function selectRowsWithMissingColumnFallback<T>(
   initialColumns: string[],
   buildQuery: (columnsCsv: string) => PromiseLike<{ data: unknown; error: { message?: string } | null }>
 ): Promise<{ rows: T[] | null; error: { message?: string } | null }> {
-  const cols = [...initialColumns];
-  for (let attempt = 0; attempt < initialColumns.length; attempt++) {
+  const knownMissing = getKnownMissingCols(table);
+  const cols = knownMissing
+    ? initialColumns.filter((col) => !knownMissing.has(col))
+    : [...initialColumns];
+  if (cols.length === 0) {
+    return { rows: null, error: { message: `${table} sorgulanamadı.` } };
+  }
+  const maxAttempts = cols.length;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const res = await buildQuery(cols.join(', '));
     if (!res.error) {
       return { rows: (res.data as T[] | null) ?? [], error: null };
     }
     const missingCol = parseMissingColumnFromPostgrestError(res.error.message ?? '');
     if (missingCol && cols.includes(missingCol)) {
+      rememberMissingColumn(table, missingCol);
       const idx = cols.indexOf(missingCol);
       cols.splice(idx, 1);
       if (cols.length === 0) return { rows: null, error: res.error };
@@ -2399,10 +2453,6 @@ export async function fetchActiveMatchesFromSupabase(
     };
 
     const peerIds = Array.from(new Set(myMatches.map(resolveRowPeerId).filter(Boolean)));
-
-    // Strictly use hardened `get_public_profiles` RPC (never direct `.from('profiles').select` for other users)
-    const peerMap = await fetchPublicProfilesRpc(peerIds);
-
     const matchIds = myMatches.map(resolveRowMatchId).filter(Boolean);
 
     // If a fallback RPC omits `ended_by`/`ended_at`/`cleared_by_*_at` or participant IDs,
@@ -2416,6 +2466,78 @@ export async function fetchActiveMatchesFromSupabase(
           !('cleared_by_b_at' in row) ||
           (!row.user_a && !row.user_b)
       );
+
+    type LifecycleRow = {
+      id?: string;
+      user_a?: string | null;
+      user_b?: string | null;
+      ended_by?: string | null;
+      ended_at?: string | null;
+      cleared_by_a_at?: string | null;
+      cleared_by_b_at?: string | null;
+    };
+
+    type RawMessageRow = {
+      id?: string;
+      match_id?: string;
+      sender_id?: string;
+      body?: string | null;
+      image_url?: string | null;
+      created_at?: string | null;
+      delivered_at?: string | null;
+      is_read?: boolean | null;
+      read_at?: string | null;
+      edited_at?: string | null;
+      is_deleted?: boolean | null;
+      is_pinned?: boolean | null;
+      reply_to_id?: string | null;
+    };
+
+    // PF-08: Run hardened `get_public_profiles` RPC, inbox messages query, and optional
+    // lifecycle hydration concurrently to eliminate sequential round-trip waterfalls.
+    const [peerMap, messagesRes, lifecycleRes] = await Promise.all([
+      fetchPublicProfilesRpc(peerIds),
+      matchIds.length > 0
+        ? selectRowsWithMissingColumnFallback<RawMessageRow>(
+            'messages',
+            [
+              'id',
+              'match_id',
+              'sender_id',
+              'body',
+              'image_url',
+              'created_at',
+              'delivered_at',
+              'is_read',
+              'read_at',
+              'edited_at',
+              'is_deleted',
+              'is_pinned',
+              'reply_to_id',
+            ],
+            (cols) =>
+              supabase
+                .from('messages')
+                .select(cols)
+                .in('match_id', matchIds)
+                .order('created_at', { ascending: false })
+                .limit(SAFE_QUERY_LIMITS.inboxMessages)
+          )
+        : Promise.resolve({ rows: null as RawMessageRow[] | null, error: null }),
+      needsLifecycleHydration
+        ? selectRowsWithMissingColumnFallback<LifecycleRow>(
+            'matches',
+            ['id', 'user_a', 'user_b', 'ended_by', 'ended_at', 'cleared_by_a_at', 'cleared_by_b_at'],
+            (cols) =>
+              supabase
+                .from('matches')
+                .select(cols)
+                .in('id', matchIds)
+                .limit(Math.max(matchIds.length, SAFE_QUERY_LIMITS.matches))
+          )
+        : Promise.resolve({ rows: null as LifecycleRow[] | null, error: null }),
+    ]);
+
     const lifecycleByMatchId = new Map<
       string,
       {
@@ -2427,105 +2549,39 @@ export async function fetchActiveMatchesFromSupabase(
         cleared_by_b_at?: string | null;
       }
     >();
-    if (needsLifecycleHydration) {
-      type LifecycleRow = {
-        id?: string;
-        user_a?: string | null;
-        user_b?: string | null;
-        ended_by?: string | null;
-        ended_at?: string | null;
-        cleared_by_a_at?: string | null;
-        cleared_by_b_at?: string | null;
-      };
-      const { rows: lifecycleRows } = await selectRowsWithMissingColumnFallback<LifecycleRow>(
-        'matches',
-        ['id', 'user_a', 'user_b', 'ended_by', 'ended_at', 'cleared_by_a_at', 'cleared_by_b_at'],
-        (cols) =>
-          supabase
-            .from('matches')
-            .select(cols)
-            .in('id', matchIds)
-            .limit(Math.max(matchIds.length, SAFE_QUERY_LIMITS.matches))
-      );
-      if (Array.isArray(lifecycleRows)) {
-        for (const lr of lifecycleRows) {
-          if (lr?.id) {
-            lifecycleByMatchId.set(String(lr.id), lr);
-          }
+    if (Array.isArray(lifecycleRes.rows)) {
+      for (const lr of lifecycleRes.rows) {
+        if (lr?.id) {
+          lifecycleByMatchId.set(String(lr.id), lr);
         }
       }
     }
 
     const messagesByMatch = new Map<string, ChatMessage[]>();
-
-    if (matchIds.length > 0) {
-      type RawMessageRow = {
-        id?: string;
-        match_id?: string;
-        sender_id?: string;
-        body?: string | null;
-        image_url?: string | null;
-        created_at?: string | null;
-        delivered_at?: string | null;
-        is_read?: boolean | null;
-        read_at?: string | null;
-        edited_at?: string | null;
-        is_deleted?: boolean | null;
-        is_pinned?: boolean | null;
-        reply_to_id?: string | null;
-      };
-
-      const { rows, error: queryError } = await selectRowsWithMissingColumnFallback<RawMessageRow>(
-        'messages',
-        [
-          'id',
-          'match_id',
-          'sender_id',
-          'body',
-          'image_url',
-          'created_at',
-          'delivered_at',
-          'is_read',
-          'read_at',
-          'edited_at',
-          'is_deleted',
-          'is_pinned',
-          'reply_to_id',
-        ],
-        (cols) =>
-          supabase
-            .from('messages')
-            .select(cols)
-            .in('match_id', matchIds)
-            .order('created_at', { ascending: false })
-            .limit(SAFE_QUERY_LIMITS.inboxMessages)
-      );
-
-      if (!queryError && Array.isArray(rows)) {
-        const chronologicalRows = [...rows].reverse();
-        for (const raw of chronologicalRows) {
-          if (!raw.id || !raw.match_id) continue;
-          const matchKey = String(raw.match_id);
-          const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
-          const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
-          const isDeleted = Boolean(raw.is_deleted);
-          const list = messagesByMatch.get(matchKey) ?? [];
-          list.push({
-            id: String(raw.id),
-            senderId: String(raw.sender_id ?? ''),
-            text: isDeleted ? '' : sanitizeDisplayUnicode(String(raw.body ?? '')),
-            imageUrl: null,
-            createdAt: safeCreatedAt,
-            deliveredAt: raw.delivered_at ?? raw.created_at ?? new Date(safeCreatedAt).toISOString(),
-            isRead: Boolean(raw.is_read || raw.read_at),
-            readAt: raw.read_at ?? null,
-            editedAt: raw.edited_at ?? null,
-            isDeleted,
-            isPinned: isDeleted ? false : Boolean(raw.is_pinned),
-            replyToId: raw.reply_to_id ? String(raw.reply_to_id) : null,
-          });
-          messagesByMatch.set(matchKey, list);
-        }
+    if (!messagesRes.error && Array.isArray(messagesRes.rows)) {
+      const chronologicalRows = [...messagesRes.rows].reverse();
+      for (const raw of chronologicalRows) {
+        if (!raw.id || !raw.match_id) continue;
+        const matchKey = String(raw.match_id);
+        const createdAt = raw.created_at ? Date.parse(raw.created_at) : Date.now();
+        const safeCreatedAt = Number.isFinite(createdAt) ? createdAt : Date.now();
+        const isDeleted = Boolean(raw.is_deleted);
+        const list = messagesByMatch.get(matchKey) ?? [];
+        list.push({
+          id: String(raw.id),
+          senderId: String(raw.sender_id ?? ''),
+          text: isDeleted ? '' : sanitizeDisplayUnicode(String(raw.body ?? '')),
+          imageUrl: null,
+          createdAt: safeCreatedAt,
+          deliveredAt: raw.delivered_at ?? raw.created_at ?? new Date(safeCreatedAt).toISOString(),
+          isRead: Boolean(raw.is_read || raw.read_at),
+          readAt: raw.read_at ?? null,
+          editedAt: raw.edited_at ?? null,
+          isDeleted,
+          isPinned: isDeleted ? false : Boolean(raw.is_pinned),
+          replyToId: raw.reply_to_id ? String(raw.reply_to_id) : null,
+        });
+        messagesByMatch.set(matchKey, list);
       }
     }
 
@@ -3213,6 +3269,7 @@ export async function sendMessageToSupabase(params: {
   senderId: string;
   body: string;
   replyToId?: string | null;
+  signal?: AbortSignal;
 }): Promise<{ ok: boolean; id?: string; deliveredAt?: string; code?: string; error?: string }> {
   const senderUuid = toSupabaseUuid(params.senderId);
   if (!senderUuid) return { ok: false, error: 'Oturum bilgisi bulunamadı.' };
@@ -3232,18 +3289,42 @@ export async function sendMessageToSupabase(params: {
       ...(params.replyToId ? { reply_to_id: params.replyToId } : {}),
     };
 
+    const knownMissingMessageCols = getKnownMissingCols('messages');
+    if (knownMissingMessageCols) {
+      for (const col of knownMissingMessageCols) {
+        if (col in payload && col !== 'match_id' && col !== 'sender_id' && col !== 'body') {
+          delete payload[col];
+        }
+      }
+    }
+
     for (let attempt = 0; attempt < 6; attempt++) {
-      const { data, error } = await supabase
-        .from('messages')
-        .insert(payload)
-        .select('id')
-        .single();
+      if (params.signal?.aborted) {
+        return {
+          ok: false,
+          error: 'Mesaj zaman aşımına uğradı. Bağlantını kontrol edip tekrar dene.',
+        };
+      }
+
+      let insertQuery = supabase.from('messages').insert(payload).select('id');
+      if (params.signal) {
+        insertQuery = insertQuery.abortSignal(params.signal);
+      }
+
+      const { data, error } = await insertQuery.single();
 
       if (!error) {
         return {
           ok: true,
           id: data?.id ? String(data.id) : undefined,
           deliveredAt: nowIso,
+        };
+      }
+
+      if (params.signal?.aborted) {
+        return {
+          ok: false,
+          error: 'Mesaj zaman aşımına uğradı. Bağlantını kontrol edip tekrar dene.',
         };
       }
 
@@ -3255,6 +3336,7 @@ export async function sendMessageToSupabase(params: {
         missingCol !== 'sender_id' &&
         missingCol !== 'body'
       ) {
+        rememberMissingColumn('messages', missingCol);
         delete payload[missingCol];
         continue;
       }
@@ -3269,6 +3351,12 @@ export async function sendMessageToSupabase(params: {
 
     return { ok: false, error: 'Mesaj gönderilemedi.' };
   } catch (err) {
+    if (params.signal?.aborted) {
+      return {
+        ok: false,
+        error: 'Mesaj zaman aşımına uğradı. Bağlantını kontrol edip tekrar dene.',
+      };
+    }
     console.error('[Karşılaş Supabase] sendMessageToSupabase exception:', err);
     return {
       ok: false,
@@ -3583,6 +3671,10 @@ export async function unblockUserInSupabase(
 ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   const targetUuid = toSupabaseUuid(blockedId);
   if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  const actorUid = toSupabaseUuid(_blockerId) ?? (await getCurrentSessionUserId());
+  if (isSelfInteraction(actorUid, targetUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
   try {
     const { data, error } = await supabase.rpc('unblock_user', {
       p_target_user_id: targetUuid,

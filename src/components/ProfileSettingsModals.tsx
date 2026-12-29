@@ -91,14 +91,14 @@ interface ProfileSettingsModalsProps {
   };
   onToggleWebPush?: () => Promise<void> | void;
   onClose: () => void;
-  onUnblockUser: (profileId: string) => void;
-  onUnmuteMeetupRequester?: (profileId: string) => Promise<void> | void;
+  onUnblockUser: (profileId: string) => Promise<unknown> | void;
+  onUnmuteMeetupRequester?: (profileId: string) => Promise<unknown> | void;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => void;
   onOpenEditProfile: () => void;
   onUpdateCity?: (city: string | null) => Promise<void> | void;
   hasPassword?: boolean;
   onPasswordUpdated?: () => Promise<void> | void;
-  onDeactivateAccount: (mode: 'freeze' | 'delete') => void;
+  onDeactivateAccount: (mode: 'freeze' | 'delete') => Promise<boolean | { ok?: boolean } | void> | void;
   onNotify: (message: string) => void;
 }
 
@@ -135,6 +135,9 @@ export function ProfileSettingsModals({
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSuccess, setPwSuccess] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [busyUnblockIds, setBusyUnblockIds] = useState<Record<string, boolean>>({});
+  const [busyUnmuteIds, setBusyUnmuteIds] = useState<Record<string, boolean>>({});
+  const [deactivatingMode, setDeactivatingMode] = useState<'freeze' | 'delete' | null>(null);
 
   // 2-tab legal hub (KVKK stays exclusively on Sign Up)
   const [legalTab, setLegalTab] = useState<LegalHubTab>('policy5651');
@@ -186,26 +189,81 @@ export function ProfileSettingsModals({
 
   const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (pwLoading) return;
     setPwError(null);
     setPwSuccess(null);
     setPwLoading(true);
-    const result = hasPassword
-      ? await updateAccountPassword(newPassword, confirmPassword)
-      : await createAccountPassword(newPassword, confirmPassword);
-    setPwLoading(false);
+    try {
+      const result = hasPassword
+        ? await updateAccountPassword(newPassword, confirmPassword)
+        : await createAccountPassword(newPassword, confirmPassword);
 
-    if (!result.ok) {
-      setPwError(translateAuthError(result.error));
-      return;
+      if (!result.ok) {
+        setPwError(translateAuthError(result.error));
+        return;
+      }
+
+      const msg =
+        result.message ?? (hasPassword ? 'Şifren başarıyla güncellendi.' : 'Şifren oluşturuldu.');
+      setPwSuccess(msg);
+      setNewPassword('');
+      setConfirmPassword('');
+      onNotify(msg);
+      await onPasswordUpdated?.();
+    } catch (err) {
+      setPwError(
+        err instanceof Error && err.message.trim()
+          ? translateAuthError(err.message)
+          : 'Şifre güncellenemedi. Lütfen tekrar dene.'
+      );
+    } finally {
+      setPwLoading(false);
     }
+  };
 
-    const msg =
-      result.message ?? (hasPassword ? 'Şifren başarıyla güncellendi.' : 'Şifren oluşturuldu.');
-    setPwSuccess(msg);
-    setNewPassword('');
-    setConfirmPassword('');
-    onNotify(msg);
-    await onPasswordUpdated?.();
+  const handleUnblockClick = async (profileId: string) => {
+    if (busyUnblockIds[profileId]) return;
+    setBusyUnblockIds((prev) => ({ ...prev, [profileId]: true }));
+    try {
+      await onUnblockUser(profileId);
+    } finally {
+      setBusyUnblockIds((prev) => {
+        const next = { ...prev };
+        delete next[profileId];
+        return next;
+      });
+    }
+  };
+
+  const handleUnmuteClick = async (profileId: string) => {
+    if (!onUnmuteMeetupRequester || busyUnmuteIds[profileId]) return;
+    setBusyUnmuteIds((prev) => ({ ...prev, [profileId]: true }));
+    try {
+      await onUnmuteMeetupRequester(profileId);
+    } finally {
+      setBusyUnmuteIds((prev) => {
+        const next = { ...prev };
+        delete next[profileId];
+        return next;
+      });
+    }
+  };
+
+  const handleDeactivateClick = async (mode: 'freeze' | 'delete') => {
+    if (deactivatingMode !== null) return;
+    if (mode === 'delete' && !isHardDeleteConfirmed) return;
+    setDeactivatingMode(mode);
+    try {
+      const result = await onDeactivateAccount(mode);
+      const failed =
+        result === false ||
+        (typeof result === 'object' && result !== null && result.ok === false);
+      if (!failed) {
+        handleClose();
+      }
+    } finally {
+      setDeactivatingMode(null);
+    }
   };
 
   const handleToggleNotif = (key: keyof NotificationPrefs) => {
@@ -335,10 +393,11 @@ export function ProfileSettingsModals({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onUnblockUser(person.id)}
-                          className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                          disabled={Boolean(busyUnblockIds[person.id])}
+                          onClick={() => void handleUnblockClick(person.id)}
+                          className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                         >
-                          Engeli Kaldır
+                          {busyUnblockIds[person.id] ? 'Kaldırılıyor...' : 'Engeli Kaldır'}
                         </button>
                       </div>
                     ))}
@@ -408,10 +467,11 @@ export function ProfileSettingsModals({
                           <button
                             type="button"
                             data-testid={`unmute-requester-btn-${person.id}`}
-                            onClick={() => void onUnmuteMeetupRequester(person.id)}
-                            className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer shrink-0"
+                            disabled={Boolean(busyUnmuteIds[person.id])}
+                            onClick={() => void handleUnmuteClick(person.id)}
+                            className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
                           >
-                            Kısıtlamayı Kaldır
+                            {busyUnmuteIds[person.id] ? 'Kaldırılıyor...' : 'Kısıtlamayı Kaldır'}
                           </button>
                         )}
                       </div>
@@ -1164,13 +1224,11 @@ export function ProfileSettingsModals({
                 <button
                   type="button"
                   data-testid="account-freeze-btn"
-                  onClick={() => {
-                    handleClose();
-                    onDeactivateAccount('freeze');
-                  }}
-                  className="w-full min-h-[42px] rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer"
+                  disabled={deactivatingMode !== null}
+                  onClick={() => void handleDeactivateClick('freeze')}
+                  className="w-full min-h-[42px] rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 dark:bg-white/[0.07] dark:hover:bg-white/12 dark:border-white/12 text-xs font-semibold dark:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Hesabı Geçici Dondur
+                  {deactivatingMode === 'freeze' ? 'Donduruluyor...' : 'Hesabı Geçici Dondur'}
                 </button>
               </div>
 
@@ -1205,31 +1263,32 @@ export function ProfileSettingsModals({
                     id="hard-delete-confirm-input"
                     data-testid="hard-delete-confirm-input"
                     type="text"
+                    disabled={deactivatingMode !== null}
                     value={deleteConfirmText}
                     onChange={(e) => setDeleteConfirmText(e.target.value)}
                     placeholder="SİL"
                     autoComplete="off"
-                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-white dark:bg-[#070913] border border-red-300 dark:border-[#EF4444]/40 px-3 text-base font-bold tracking-wider text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/40 focus:outline-none focus:border-red-500 dark:focus:border-[#EF4444]"
+                    className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-white dark:bg-[#070913] border border-red-300 dark:border-[#EF4444]/40 px-3 text-base font-bold tracking-wider text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/40 focus:outline-none focus:border-red-500 dark:focus:border-[#EF4444] disabled:opacity-50"
                   />
                 </div>
 
                 <button
                   type="button"
                   data-testid="account-hard-delete-btn"
-                  disabled={!isHardDeleteConfirmed}
-                  onClick={() => {
-                    if (!isHardDeleteConfirmed) return;
-                    handleClose();
-                    onDeactivateAccount('delete');
-                  }}
+                  disabled={!isHardDeleteConfirmed || deactivatingMode !== null}
+                  onClick={() => void handleDeactivateClick('delete')}
                   className={`w-full min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
-                    isHardDeleteConfirmed
+                    isHardDeleteConfirmed && deactivatingMode === null
                       ? 'bg-[#EF4444] hover:bg-[#DC2626] text-white cursor-pointer'
                       : 'bg-slate-200 dark:bg-[#161B2E] border border-slate-300/70 dark:border-white/10 text-slate-500 dark:text-[#94A3B8] cursor-not-allowed'
                   }`}
                 >
                   <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
-                  <span>Hesabı ve Tüm Verileri Kalıcı Sil</span>
+                  <span>
+                    {deactivatingMode === 'delete'
+                      ? 'Siliniyor...'
+                      : 'Hesabı ve Tüm Verileri Kalıcı Sil'}
+                  </span>
                 </button>
               </div>
             </div>

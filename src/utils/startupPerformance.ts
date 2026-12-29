@@ -39,6 +39,10 @@ export interface CachedMatchSummary {
   extendedOnce: boolean;
   endedAt: number | null;
   endedBy: string | null;
+  blockedByMe?: boolean;
+  blockedByOther?: boolean;
+  clearedByAAt?: number | null;
+  clearedByBAt?: number | null;
   isCurrentUserA?: boolean;
   unreadCount: number;
   lastMessageText: string | null;
@@ -176,6 +180,10 @@ export function readStartupCache(
               extendedOnce: m.extendedOnce === true,
               endedAt: sanitizeFiniteNumber(m.endedAt),
               endedBy: sanitizeOptionalString(m.endedBy, 64),
+              blockedByMe: m.blockedByMe === true,
+              blockedByOther: m.blockedByOther === true,
+              clearedByAAt: sanitizeFiniteNumber(m.clearedByAAt),
+              clearedByBAt: sanitizeFiniteNumber(m.clearedByBAt),
               isCurrentUserA: typeof m.isCurrentUserA === 'boolean' ? m.isCurrentUserA : undefined,
               unreadCount:
                 typeof m.unreadCount === 'number' && Number.isFinite(m.unreadCount) && m.unreadCount > 0
@@ -260,7 +268,21 @@ export function buildStartupCacheSnapshot(params: {
     .filter((m) => m && m.id && m.profileId)
     .slice(0, 20)
     .map((m) => {
+      const clearedByAAt = sanitizeFiniteNumber(m.clearedByAAt);
+      const clearedByBAt = sanitizeFiniteNumber(m.clearedByBAt);
+      const isUserA =
+        typeof m.isCurrentUserA === 'boolean'
+          ? m.isCurrentUserA
+          : m.userAId
+            ? m.userAId === userId
+            : m.userBId
+              ? m.userBId !== userId
+              : true;
+      const myClearedAt = isUserA ? clearedByAAt : clearedByBAt;
       const lastMsg = m.messages.length > 0 ? m.messages[m.messages.length - 1] : null;
+      const lastMsgAt = lastMsg ? sanitizeFiniteNumber(lastMsg.createdAt) : null;
+      const isPreviewCleared =
+        myClearedAt !== null && lastMsgAt !== null && myClearedAt >= lastMsgAt;
       return {
         id: m.id,
         profileId: m.profileId,
@@ -275,17 +297,21 @@ export function buildStartupCacheSnapshot(params: {
         extendedOnce: Boolean(m.extendedOnce),
         endedAt: sanitizeFiniteNumber(m.endedAt),
         endedBy: sanitizeOptionalString(m.endedBy, 64),
+        blockedByMe: Boolean(m.blockedByMe),
+        blockedByOther: Boolean(m.blockedByOther),
+        clearedByAAt,
+        clearedByBAt,
         isCurrentUserA: typeof m.isCurrentUserA === 'boolean' ? m.isCurrentUserA : undefined,
         unreadCount:
           typeof m.unreadCount === 'number' && Number.isFinite(m.unreadCount) && m.unreadCount > 0
             ? Math.min(999, Math.floor(m.unreadCount))
             : 0,
-        lastMessageText: sanitizeOptionalString(
-          lastMsg && !lastMsg.isDeleted ? lastMsg.text : null,
-          160
-        ),
-        lastMessageAt: lastMsg ? sanitizeFiniteNumber(lastMsg.createdAt) : null,
-        lastMessageSenderId: lastMsg ? sanitizeOptionalString(lastMsg.senderId, 64) : null,
+        lastMessageText: isPreviewCleared
+          ? null
+          : sanitizeOptionalString(lastMsg && !lastMsg.isDeleted ? lastMsg.text : null, 160),
+        lastMessageAt: isPreviewCleared ? null : lastMsgAt,
+        lastMessageSenderId:
+          isPreviewCleared || !lastMsg ? null : sanitizeOptionalString(lastMsg.senderId, 64),
       };
     });
 
@@ -414,38 +440,63 @@ export function hydrateCachedUserProfile(cache: StartupCacheV1): CurrentUserProf
 }
 
 export function hydrateCachedMatches(cache: StartupCacheV1): MatchThread[] {
-  return cache.recentMatches.map((m) => ({
-    id: m.id,
-    profileId: m.profileId,
-    displayName: m.displayName,
-    peerGender: m.gender,
-    peerAvatarId: m.avatarId,
-    intent: 'coffee',
-    quotedLiveNote: '',
-    avatarSrc: m.avatarSrc,
-    createdAt: m.createdAt,
-    status: m.status,
-    timerStartedAt: m.timerStartedAt,
-    expiresAt: m.expiresAt,
-    extendedOnce: m.extendedOnce,
-    endedAt: m.endedAt,
-    endedBy: m.endedBy,
-    isCurrentUserA: m.isCurrentUserA,
-    unreadCount: m.unreadCount,
-    anomalyWarningActive: false,
-    isSupabaseMatch: true,
-    messages:
-      m.lastMessageText && m.lastMessageAt
-        ? [
-            {
-              id: `cached_preview_${m.id}`,
-              senderId: m.lastMessageSenderId ?? m.profileId,
-              text: m.lastMessageText,
-              createdAt: m.lastMessageAt,
-            },
-          ]
-        : [],
-  }));
+  return cache.recentMatches.map((m) => {
+    const clearedByAAt = sanitizeFiniteNumber(m.clearedByAAt);
+    const clearedByBAt = sanitizeFiniteNumber(m.clearedByBAt);
+    const myClearedAt = m.isCurrentUserA === false ? clearedByBAt : clearedByAAt;
+    const isPreviewCleared =
+      myClearedAt !== null && m.lastMessageAt !== null && myClearedAt >= m.lastMessageAt;
+    return {
+      id: m.id,
+      profileId: m.profileId,
+      displayName: m.displayName,
+      peerGender: m.gender,
+      peerAvatarId: m.avatarId,
+      intent: 'coffee',
+      quotedLiveNote: '',
+      avatarSrc: m.avatarSrc,
+      createdAt: m.createdAt,
+      status: m.status,
+      timerStartedAt: m.timerStartedAt,
+      expiresAt: m.expiresAt,
+      extendedOnce: m.extendedOnce,
+      endedAt: m.endedAt,
+      endedBy: m.endedBy,
+      blockedByMe: m.blockedByMe === true,
+      blockedByOther: m.blockedByOther === true,
+      clearedByAAt,
+      clearedByBAt,
+      isCurrentUserA: m.isCurrentUserA,
+      unreadCount: m.unreadCount,
+      anomalyWarningActive: false,
+      isSupabaseMatch: true,
+      messages:
+        !isPreviewCleared && m.lastMessageText && m.lastMessageAt
+          ? [
+              {
+                id: `cached_preview_${m.id}`,
+                senderId: m.lastMessageSenderId ?? m.profileId,
+                text: m.lastMessageText,
+                createdAt: m.lastMessageAt,
+              },
+            ]
+          : [],
+    };
+  });
+}
+
+/**
+ * Applies symmetric per-client random jitter (default ±18%) to a foreground polling interval
+ * so hundreds of concurrent clients do not hit Supabase in synchronized bursts.
+ */
+export function computeJitteredIntervalMs(
+  baseMs: number,
+  jitterRatio = 0.18,
+  randomFn: () => number = Math.random
+): number {
+  const clampedRatio = Math.max(0, Math.min(0.5, jitterRatio));
+  const offset = (randomFn() * 2 - 1) * clampedRatio;
+  return Math.max(1_000, Math.round(baseMs * (1 + offset)));
 }
 
 /**

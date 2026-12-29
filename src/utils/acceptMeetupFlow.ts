@@ -1,4 +1,5 @@
 import type { Gender, IntentId, MatchThread } from '../types/radar';
+import { isMatchChatEnded } from './matchChatLifecycle';
 
 export interface AcceptMeetupRpcResult {
   ok: boolean;
@@ -167,6 +168,7 @@ export function parseJoinMatchChatPayload(
 
 export interface MatchTimerFields {
   status?: string | null;
+  endedAt?: number | null;
   timerStartedAt?: number | null;
   expiresAt?: number | null;
   extendedOnce?: boolean;
@@ -179,8 +181,9 @@ function isPositiveTimestamp(value: unknown): value is number {
 
 /**
  * Monotonic merge for active match timer fields:
- * - If a previously expired match is reopened (`prev.status === 'expired'` -> `incoming.status !== 'expired'`),
- *   accepts the incoming reset state cleanly (including `timerStartedAt: null`, `expiresAt: null`).
+ * - If a previously expired or ended match is reopened (`prev.status === 'expired'` -> `incoming.status !== 'expired'`,
+ *   or `(prev.status === 'ended' || prev.endedAt != null)` -> `incoming.status === 'active' && incoming.endedAt === null`),
+ *   accepts the incoming reset state cleanly (including `timerStartedAt: null`, `expiresAt: null`, `endedAt: null`).
  * - Otherwise, an already non-null `prev.timerStartedAt` is NEVER overwritten by `null` or `undefined`
  *   from a stale list refresh, racing `get_my_active_matches()`, or partial Realtime payload.
  */
@@ -193,9 +196,16 @@ export function mergeMatchTimerFields(
     incoming.status !== undefined &&
     incoming.status !== 'expired';
 
-  if (isReopenedFromExpired) {
+  const prevHasEndedAt = typeof prev.endedAt === 'number' && Number.isFinite(prev.endedAt);
+  const isReopenedFromEnded =
+    incoming.status === 'active' &&
+    incoming.endedAt === null &&
+    (prev.status === 'ended' || (prevHasEndedAt && incoming.expiresAt === null));
+
+  if (isReopenedFromExpired || isReopenedFromEnded) {
     return {
       status: incoming.status,
+      endedAt: isReopenedFromEnded ? null : incoming.endedAt,
       timerStartedAt: incoming.timerStartedAt !== undefined ? incoming.timerStartedAt : null,
       expiresAt: incoming.expiresAt !== undefined ? incoming.expiresAt : null,
       extendedOnce: Boolean(incoming.extendedOnce),
@@ -435,12 +445,14 @@ export function ensureAcceptedMatchInList(
 ): MatchThread[] {
   const existing = matches.find((m) => m.id === seed.matchId);
   if (existing) {
-    if (existing.status === 'expired') {
+    if (existing.status === 'expired' || isMatchChatEnded(existing)) {
       return matches.map((m) =>
         m.id === seed.matchId
           ? {
               ...m,
               status: 'active',
+              endedAt: null,
+              endedBy: null,
               timerStartedAt: null,
               expiresAt: null,
               extendedOnce: false,

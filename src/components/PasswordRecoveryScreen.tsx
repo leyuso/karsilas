@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock } from 'lucide-react';
 import { completePasswordRecovery } from '../services/authService';
 import {
@@ -22,6 +22,7 @@ export function PasswordRecoveryScreen({
   const [showNewPw, setShowNewPw] = useState(false);
   const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -31,6 +32,7 @@ export function PasswordRecoveryScreen({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitting) return;
     setError(null);
 
     const validation = validateRecoveryNewPassword(newPassword, confirmPassword);
@@ -39,17 +41,28 @@ export function PasswordRecoveryScreen({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
-    const res = await completePasswordRecovery(newPassword, confirmPassword);
-    setSubmitting(false);
+    try {
+      const res = await completePasswordRecovery(newPassword, confirmPassword);
 
-    if (!res.ok) {
-      setError(translateAuthError(res.error));
-      return;
+      if (!res.ok) {
+        setError(translateAuthError(res.error));
+        return;
+      }
+
+      setSuccessMessage(res.message ?? PASSWORD_UPDATED_SUCCESS_MESSAGE);
+      await onSuccess();
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message.trim()
+          ? translateAuthError(err.message)
+          : 'Şifre güncellenemedi. Lütfen tekrar dene.'
+      );
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-
-    setSuccessMessage(res.message ?? PASSWORD_UPDATED_SUCCESS_MESSAGE);
-    await onSuccess();
   };
 
   return (
@@ -252,9 +265,13 @@ export function PasswordRecoveryScreen({
           <div className="mt-4 flex justify-center">
             <button
               type="button"
+              disabled={submitting}
               data-testid="recovery-back-login-btn"
-              onClick={onCancelToLogin}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] transition-colors cursor-pointer"
+              onClick={() => {
+                if (submitting || submittingRef.current) return;
+                onCancelToLogin();
+              }}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.2} />
               <span>Giriş Ekranına Dön</span>

@@ -102,6 +102,7 @@ import {
 } from '../services/betaSupabaseService';
 import { useSwipeBack } from '../hooks/useSwipeBack';
 import { buildChatRouteUrl } from '../utils/acceptMeetupFlow';
+import { computeJitteredIntervalMs } from '../utils/startupPerformance';
 import {
   classifyLinkRisk,
   extractMessageLinkSegments,
@@ -1389,6 +1390,7 @@ export function ChatScreen({
     matchId: activeMatch?.id ?? null,
     currentUserId,
     isChatLocked,
+    initialUserAId: activeMatch?.userAId ?? null,
     fallbackIsUserA: activeMatch?.isCurrentUserA ?? null,
     realtimeReconnectKey,
   });
@@ -1803,7 +1805,7 @@ export function ChatScreen({
     const intervalId = window.setInterval(() => {
       if (!isVisibleNow()) return;
       void setActiveChatScreenRpc(openMatchId);
-    }, 25_000);
+    }, computeJitteredIntervalMs(25_000));
 
     const clearWithKeepalive = () => {
       const token = latestAccessTokenRef.current;

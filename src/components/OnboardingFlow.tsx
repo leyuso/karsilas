@@ -159,6 +159,7 @@ export function OnboardingFlow({
   };
 
   const handleNext = () => {
+    if (uploading) return;
     const nameCheck = validateFullName(nickname);
     if (!nameCheck.valid) {
       setError(nameCheck.error ?? 'Ad Soyad en az 2 karakter olmalıdır.');
@@ -176,7 +177,22 @@ export function OnboardingFlow({
   };
 
   const handleFinish = async () => {
-    if (finishLockRef.current) return;
+    if (finishLockRef.current || uploading) return;
+
+    const nameCheck = validateFullName(nickname);
+    if (!nameCheck.valid) {
+      setError(nameCheck.error ?? 'Ad Soyad en az 2 karakter olmalıdır.');
+      return;
+    }
+
+    const resolvedBirthDate = (birthDate.trim() || initialUser.birthDate || '').trim();
+    const birthCheck = validateBirthDate(resolvedBirthDate);
+    const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
+    if (!birthCheck.valid || computedAge === null || computedAge < 18) {
+      setError(birthCheck.error ?? 'Devam etmek için 18 yaşından büyük olmalısın.');
+      return;
+    }
+
     const trimmedNote = liveNote.trim();
     if (trimmedNote.length < 4) {
       setError('Kısa bir anlık not yaz (en az 4 karakter).');
@@ -203,8 +219,6 @@ export function OnboardingFlow({
     }
 
     const matchedPreset = findPresetAvatar(avatarSrc);
-    const resolvedBirthDate = (birthDate.trim() || initialUser.birthDate || '').trim() || undefined;
-    const computedAge = resolvedBirthDate ? calculateAgeFromBirthDate(resolvedBirthDate) : null;
 
     try {
       const result = await onComplete(
@@ -213,7 +227,7 @@ export function OnboardingFlow({
           firstName: nickname.trim(),
           lastInitial: '',
           birthDate: resolvedBirthDate,
-          age: computedAge !== null && computedAge >= 18 ? computedAge : initialUser.age,
+          age: computedAge,
           occupation: occupation.trim() || undefined,
           city: normalizeTurkishCityName(city) ?? null,
           selectedAvatarId: matchedPreset ? matchedPreset.id : null,
@@ -233,10 +247,14 @@ export function OnboardingFlow({
         },
         false
       );
-      if (result && typeof result === 'object' && result.ok === false) {
+      const isExplicitSuccess =
+        result && typeof result === 'object' && 'ok' in result && result.ok === true;
+      if (!isExplicitSuccess) {
         finishLockRef.current = false;
         setSubmittingFinish(false);
-        setError(result.error ?? 'Profilin kaydedilemedi. Lütfen tekrar dene.');
+        if (result && typeof result === 'object' && result.ok === false) {
+          setError(result.error ?? 'Profilin kaydedilemedi. Lütfen tekrar dene.');
+        }
       }
     } catch (err) {
       finishLockRef.current = false;
@@ -493,10 +511,11 @@ export function OnboardingFlow({
             <div className="mt-auto pt-4 pb-safe">
               <button
                 type="button"
+                disabled={uploading}
                 onClick={handleNext}
-                className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm cursor-pointer"
+                className="w-full min-h-[48px] rounded-xl bg-neon-gradient hover:brightness-110 shadow-neon-dual text-white font-semibold text-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none"
               >
-                Devam Et
+                {uploading ? 'Fotoğraf yükleniyor...' : 'Devam Et'}
               </button>
             </div>
           </div>
@@ -645,6 +664,7 @@ export function OnboardingFlow({
               <button
                 type="button"
                 disabled={
+                  uploading ||
                   submittingFinish ||
                   (needsConsentConfirmation && (!noticeConsentAccepted || !explicitConsentAccepted))
                 }

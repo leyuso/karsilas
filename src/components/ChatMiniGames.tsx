@@ -54,6 +54,7 @@ export interface UseChatMiniGamesParams {
   matchId: string | null;
   currentUserId: string;
   isChatLocked: boolean;
+  initialUserAId?: string | null;
   fallbackIsUserA?: boolean | null;
   realtimeReconnectKey?: number;
 }
@@ -87,35 +88,44 @@ export function useChatMiniGames({
   matchId,
   currentUserId,
   isChatLocked,
+  initialUserAId = null,
   fallbackIsUserA = null,
   realtimeReconnectKey = 0,
 }: UseChatMiniGamesParams): ChatMiniGamesController {
   const [games, setGames] = useState<ChatGameRecord[]>([]);
-  const [userAId, setUserAId] = useState<string | null>(null);
+  const [userAId, setUserAId] = useState<string | null>(initialUserAId);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [focusedGameId, setFocusedGameId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [localReconnectKey, setLocalReconnectKey] = useState(0);
   const [expiryTick, setExpiryTick] = useState(0);
+  const activeMatchIdRef = useRef<string | null>(matchId);
+  const initialUserAIdRef = useRef<string | null>(initialUserAId);
   const focusedGameIdRef = useRef<string | null>(null);
   const gameSubmitInFlightRef = useRef<boolean>(false);
   const gameCancelInFlightRef = useRef<boolean>(false);
+  activeMatchIdRef.current = matchId;
+  initialUserAIdRef.current = initialUserAId;
   focusedGameIdRef.current = focusedGameId;
 
   // Reset per-match UI state only when switching matches or signed-in user
   useEffect(() => {
     setGames([]);
-    setUserAId(null);
+    setUserAId(initialUserAIdRef.current ?? null);
     setFocusedGameId(null);
     setIsSheetOpen(false);
     setErrorMsg(null);
-    setLocalReconnectKey(0);
   }, [matchId, currentUserId]);
 
   useEffect(() => {
-    if (!matchId || !currentUserId) return;
+    if (initialUserAId) {
+      setUserAId((prev) => (prev === initialUserAId ? prev : initialUserAId));
+    }
+  }, [initialUserAId]);
+
+  useEffect(() => {
+    if (!matchId || !currentUserId || isChatLocked) return;
 
     let cancelled = false;
     let fetchInFlight = false;
@@ -148,30 +158,33 @@ export function useChatMiniGames({
       }
     };
 
-    // 1. Fetch ground-truth `user_a` from the match record so `a_submitted` vs `b_submitted` is always exact
-    void withTimeout(
-      Promise.resolve(
-        supabase.from('matches').select('user_a').eq('id', matchId).maybeSingle()
-      ),
-      CHAT_GAME_RPC_TIMEOUT_MS,
-      'chat_games_match_user_a'
-    )
-      .then(({ data }) => {
-        if (cancelled) return;
-        const row = data as { user_a?: string | null } | null;
-        if (row?.user_a) {
-          setUserAId(String(row.user_a));
-        }
-      })
-      .catch(() => {});
+    // 1. Reuse activeMatch.userAId when available; only query matches.user_a as a fallback
+    if (initialUserAIdRef.current) {
+      setUserAId(initialUserAIdRef.current);
+    } else {
+      void withTimeout(
+        Promise.resolve(
+          supabase.from('matches').select('user_a').eq('id', matchId).maybeSingle()
+        ),
+        CHAT_GAME_RPC_TIMEOUT_MS,
+        'chat_games_match_user_a'
+      )
+        .then(({ data }) => {
+          if (cancelled) return;
+          const row = data as { user_a?: string | null } | null;
+          if (row?.user_a) {
+            setUserAId(String(row.user_a));
+          }
+        })
+        .catch(() => {});
+    }
 
     // 2. Fetch latest non-cancelled games for this match (limit 5, newest first)
     void fetchLatestGames();
 
     // 3. Realtime subscription on `public.chat_games` filtered by `match_id`
-    const effectiveReconnectKey = `${realtimeReconnectKey}-${localReconnectKey}`;
     const channel = supabase
-      .channel(`chat-games-${matchId}-${effectiveReconnectKey}`)
+      .channel(`chat-games-${matchId}-${realtimeReconnectKey}`)
       .on(
         'postgres_changes',
         {
@@ -218,13 +231,6 @@ export function useChatMiniGames({
         }
       });
 
-    const handleOnline = () => {
-      if (cancelled) return;
-      needsBackfillOnSubscribe = true;
-      setLocalReconnectKey((prev) => prev + 1);
-      void fetchLatestGames();
-    };
-
     const handleVisibilityChange = () => {
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -232,24 +238,18 @@ export function useChatMiniGames({
       }
     };
 
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', handleOnline);
-    }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
     return () => {
       cancelled = true;
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('online', handleOnline);
-      }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       void supabase.removeChannel(channel);
     };
-  }, [matchId, currentUserId, realtimeReconnectKey, localReconnectKey]);
+  }, [matchId, currentUserId, isChatLocked, realtimeReconnectKey]);
 
   // Lightweight expiry timer so expired waiting games disappear cleanly without waiting for a failed RPC
   useEffect(() => {
@@ -357,7 +357,8 @@ export function useChatMiniGames({
 
   const startGame = useCallback(
     async (gameType: ChatGameType) => {
-      if (!matchId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
+      const callMatchId = matchId;
+      if (!callMatchId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
       gameSubmitInFlightRef.current = true;
       setSubmitting(true);
       setErrorMsg(null);
@@ -365,13 +366,15 @@ export function useChatMiniGames({
         const { data, error } = await withTimeout(
           Promise.resolve(
             supabase.rpc('start_chat_game', {
-              p_match_id: matchId,
+              p_match_id: callMatchId,
               p_game_type: gameType,
             })
           ),
           CHAT_GAME_RPC_TIMEOUT_MS,
           'start_chat_game'
         );
+
+        if (activeMatchIdRef.current !== callMatchId) return;
 
         const payload = (Array.isArray(data) ? data[0] : data) as
           | {
@@ -384,7 +387,7 @@ export function useChatMiniGames({
           | null
           | undefined;
 
-        if (error || payload?.ok === false || !payload?.game) {
+        if (error || payload?.ok !== true || !payload?.game) {
           if (isRateLimitError(error) || isRateLimitError(payload)) {
             setErrorMsg(RATE_LIMIT_COOLDOWN_MESSAGE);
             return;
@@ -403,6 +406,7 @@ export function useChatMiniGames({
         setFocusedGameId(startedGame.id);
         setIsSheetOpen(true);
       } catch (err) {
+        if (activeMatchIdRef.current !== callMatchId) return;
         setErrorMsg(
           isRateLimitError(err)
             ? RATE_LIMIT_COOLDOWN_MESSAGE
@@ -418,7 +422,8 @@ export function useChatMiniGames({
 
   const submitMove = useCallback(
     async (gameId: string, move: ChatGameMovePayload) => {
-      if (!gameId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
+      const callMatchId = matchId;
+      if (!callMatchId || !gameId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
       gameSubmitInFlightRef.current = true;
       setSubmitting(true);
       setErrorMsg(null);
@@ -434,6 +439,8 @@ export function useChatMiniGames({
           'submit_chat_game_move'
         );
 
+        if (activeMatchIdRef.current !== callMatchId) return;
+
         const payload = (Array.isArray(data) ? data[0] : data) as
           | {
               ok?: boolean;
@@ -446,7 +453,7 @@ export function useChatMiniGames({
           | null
           | undefined;
 
-        if (error || payload?.ok === false) {
+        if (error || payload?.ok !== true) {
           if (isRateLimitError(error) || isRateLimitError(payload)) {
             setErrorMsg(RATE_LIMIT_COOLDOWN_MESSAGE);
             return;
@@ -465,6 +472,7 @@ export function useChatMiniGames({
           setFocusedGameId(payload.game.id);
         }
       } catch (err) {
+        if (activeMatchIdRef.current !== callMatchId) return;
         setErrorMsg(
           isRateLimitError(err)
             ? RATE_LIMIT_COOLDOWN_MESSAGE
@@ -475,12 +483,13 @@ export function useChatMiniGames({
         setSubmitting(false);
       }
     },
-    [isChatLocked, submitting]
+    [matchId, isChatLocked, submitting]
   );
 
   const cancelGame = useCallback(
     async (gameId: string) => {
-      if (isChatLocked) return;
+      const callMatchId = matchId;
+      if (!callMatchId || isChatLocked) return;
       if (!gameId || cancelling || gameCancelInFlightRef.current) return;
       gameCancelInFlightRef.current = true;
       setCancelling(true);
@@ -495,6 +504,7 @@ export function useChatMiniGames({
           CHAT_GAME_RPC_TIMEOUT_MS,
           'cancel_chat_game'
         );
+        if (activeMatchIdRef.current !== callMatchId) return;
         if (error) {
           setErrorMsg(
             isRateLimitError(error)
@@ -509,6 +519,7 @@ export function useChatMiniGames({
           setIsSheetOpen(false);
         }
       } catch (err) {
+        if (activeMatchIdRef.current !== callMatchId) return;
         setErrorMsg(
           isRateLimitError(err) ? RATE_LIMIT_COOLDOWN_MESSAGE : 'Oyun iptal edilemedi.'
         );
@@ -517,7 +528,7 @@ export function useChatMiniGames({
         setCancelling(false);
       }
     },
-    [cancelling, isChatLocked]
+    [matchId, cancelling, isChatLocked]
   );
 
   return {

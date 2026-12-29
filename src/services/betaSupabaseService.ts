@@ -94,10 +94,13 @@ import {
   SAFE_QUERY_LIMITS,
   SELF_INTERACTION_ERROR_MESSAGE,
   extractRemovedOwnedStoragePaths,
+  extractTurkishRpcError,
   isRateLimitError,
   isSelfInteraction,
   sanitizeProfileWritePayload,
 } from '../utils/clientSecurityGuards';
+
+export { extractTurkishRpcError };
 
 const normalizeIntent = normalizeProfileIntent;
 export const normalizeGender = normalizeProfileGender;
@@ -164,56 +167,7 @@ export function validateProfilePhotoFile(file: {
   return { valid: true };
 }
 
-/**
- * Extracts a clean Turkish user-facing message from any Supabase RPC/PostgREST error.
- */
-export function extractTurkishRpcError(error: unknown, fallback: string): string {
-  if (isRateLimitError(error)) {
-    return RATE_LIMIT_COOLDOWN_MESSAGE;
-  }
 
-  const raw =
-    typeof error === 'string'
-      ? error
-      : error && typeof error === 'object' && 'message' in error
-        ? String((error as { message?: unknown }).message ?? '')
-        : '';
-  const msg = raw.trim();
-  if (!msg) return fallback;
-
-  const lower = msg.toLowerCase();
-  // Preserve already-Turkish backend messages (containing Turkish characters or Turkish phrases)
-  if (
-    /[çğıöşüÇĞİÖŞÜ]/.test(msg) ||
-    lower.includes('limit') && lower.includes('günlük') ||
-    lower.includes('engell') ||
-    lower.includes('gecersiz') ||
-    lower.includes('dondur') ||
-    lower.includes('radar')
-  ) {
-    return msg;
-  }
-
-  if (lower.includes('rate limit') || lower.includes('too many') || lower.includes('429')) {
-    return RATE_LIMIT_COOLDOWN_MESSAGE;
-  }
-  if (lower.includes('limit_reached') || lower.includes('daily limit')) {
-    return 'Günlük etkileşim limitine ulaştın. Yarın tekrar deneyebilirsin.';
-  }
-  if (lower.includes('blocked') || lower.includes('user_block')) {
-    return 'Bu kullanıcı ile etkileşim kurulamaz.';
-  }
-  if (lower.includes('frozen')) {
-    return 'Hesabın şu an dondurulmuş durumda.';
-  }
-  if (lower.includes('permission denied') || lower.includes('row-level security') || lower.includes('rls')) {
-    return 'Bu işlem için yetkin bulunmuyor.';
-  }
-  if (lower.includes('failed to fetch') || lower.includes('network')) {
-    return 'İnternet bağlantını kontrol edip tekrar dene.';
-  }
-  return fallback;
-}
 
 const knownMissingColsByTable = new Map<string, Set<string>>();
 
@@ -297,12 +251,18 @@ async function executeProfileWrite(
       rememberMissingColumn('profiles', missingCol);
       delete payload[missingCol];
       if (Object.keys(payload).length === 0) {
-        return { ok: false, error: error.message };
+        return {
+          ok: false,
+          error: extractTurkishRpcError(error, 'Profil kaydedilemedi. Lütfen tekrar dene.'),
+        };
       }
       continue;
     }
 
-    return { ok: false, error: error.message };
+    return {
+      ok: false,
+      error: extractTurkishRpcError(error, 'Profil kaydedilemedi. Lütfen tekrar dene.'),
+    };
   }
 
   return { ok: false, error: 'Profil kaydedilemedi (şema uyuşmazlığı).' };
@@ -2139,32 +2099,68 @@ export function parseRedeemPremiumCodePayload(
   };
 }
 
+const PREMIUM_CODE_PATTERN = /^[A-Z0-9-]{4,32}$/;
+const REDEEM_PREMIUM_FAILURE_COOLDOWN_MS = 3_000;
+let redeemPremiumCodeInFlight = false;
+let redeemPremiumCodeCooldownUntilMs = 0;
+
+export function resetRedeemPremiumCodeGuardForTests(): void {
+  redeemPremiumCodeInFlight = false;
+  redeemPremiumCodeCooldownUntilMs = 0;
+}
+
 export async function redeemPremiumCodeRpc(
   code: string
 ): Promise<{ ok: boolean; message: string }> {
-  const cleanCode = code.trim();
-  if (!cleanCode) {
-    return { ok: false, message: 'Lütfen geçerli bir kod gir.' };
+  const cleanCode = code.trim().toUpperCase();
+  if (!PREMIUM_CODE_PATTERN.test(cleanCode)) {
+    return {
+      ok: false,
+      message: 'Lütfen geçerli bir kod gir (4-32 karakter, harf, rakam veya tire).',
+    };
   }
 
+  if (redeemPremiumCodeInFlight) {
+    return { ok: false, message: 'Kod doğrulanıyor. Lütfen bekle.' };
+  }
+
+  const nowMs = Date.now();
+  if (nowMs < redeemPremiumCodeCooldownUntilMs) {
+    return {
+      ok: false,
+      message: 'Çok sık deneme yaptın. Lütfen birkaç saniye bekleyip tekrar dene.',
+    };
+  }
+
+  redeemPremiumCodeInFlight = true;
   try {
     const { data, error } = await supabase.rpc('redeem_premium_code', {
       p_code: cleanCode,
     });
 
     if (error) {
+      redeemPremiumCodeCooldownUntilMs = Date.now() + REDEEM_PREMIUM_FAILURE_COOLDOWN_MS;
       return {
         ok: false,
         message: extractTurkishRpcError(error, 'Kod doğrulanamadı. Lütfen tekrar dene.'),
       };
     }
 
-    return parseRedeemPremiumCodePayload(data);
+    const parsed = parseRedeemPremiumCodePayload(data);
+    if (!parsed.ok) {
+      redeemPremiumCodeCooldownUntilMs = Date.now() + REDEEM_PREMIUM_FAILURE_COOLDOWN_MS;
+    } else {
+      redeemPremiumCodeCooldownUntilMs = 0;
+    }
+    return parsed;
   } catch (err) {
+    redeemPremiumCodeCooldownUntilMs = Date.now() + REDEEM_PREMIUM_FAILURE_COOLDOWN_MS;
     return {
       ok: false,
       message: extractTurkishRpcError(err, 'Kod doğrulanamadı. Lütfen tekrar dene.'),
     };
+  } finally {
+    redeemPremiumCodeInFlight = false;
   }
 }
 
@@ -2177,23 +2173,29 @@ export async function undoLastPassInSupabase(
   if (!fromUuid || !toUuid) return;
 
   try {
-    await supabase
+    const { error: skipDeleteError } = await supabase
       .from('radar_skips')
       .delete()
       .match({ user_id: fromUuid, skipped_user_id: toUuid });
-  } catch {
-    // ignore
+    if (skipDeleteError) {
+      console.error('[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete error:', skipDeleteError);
+    }
+  } catch (err) {
+    console.error('[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete exception:', err);
   }
 
   try {
-    await supabase
+    const { error: swipeDeleteError } = await supabase
       .from('swipes')
       .delete()
       .eq('from_user', fromUuid)
       .eq('to_user', toUuid)
       .eq('action', 'pass');
-  } catch {
-    // ignore
+    if (swipeDeleteError) {
+      console.error('[Karşılaş Supabase] undoLastPassInSupabase swipes delete error:', swipeDeleteError);
+    }
+  } catch (err) {
+    console.error('[Karşılaş Supabase] undoLastPassInSupabase swipes delete exception:', err);
   }
 }
 
@@ -2209,7 +2211,10 @@ export async function heartbeatMyPresenceRpc(
       p_online: online,
     });
     if (error) {
-      return { ok: false, error: error.message };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Çevrimiçi durumu güncellenemedi.'),
+      };
     }
     return { ok: true };
   } catch (err) {
@@ -2960,12 +2965,18 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
 
     if (error) {
       console.error('[Karşılaş Supabase] handle_chat_extension RPC error:', error.message);
-      return { ok: false, error: error.message };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Süre uzatma başarısız.'),
+      };
     }
 
     return parseChatExtensionPayload(data);
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Süre uzatma başarısız.' };
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Süre uzatma başarısız.'),
+    };
   }
 }
 
@@ -2991,13 +3002,9 @@ export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcR
     });
     if (error) {
       console.error('end_match_chat failed:', error);
-      const rawMessage =
-        typeof error.message === 'string' && error.message.trim()
-          ? error.message.trim()
-          : extractTurkishRpcError(error, 'Sohbet bitirilemedi. Lütfen tekrar dene.');
       return {
         ok: false,
-        error: rawMessage,
+        error: extractTurkishRpcError(error, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
       };
     }
 
@@ -3023,17 +3030,9 @@ export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcR
     };
   } catch (err) {
     console.error('end_match_chat failed:', err);
-    const rawMessage =
-      err &&
-      typeof err === 'object' &&
-      'message' in err &&
-      typeof (err as { message?: unknown }).message === 'string' &&
-      (err as { message: string }).message.trim()
-        ? (err as { message: string }).message.trim()
-        : extractTurkishRpcError(err, 'Sohbet bitirilemedi. Lütfen tekrar dene.');
     return {
       ok: false,
-      error: rawMessage,
+      error: extractTurkishRpcError(err, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
     };
   }
 }
@@ -3059,13 +3058,9 @@ export async function clearMatchForUserRpc(
     });
     if (error) {
       console.error('clear_match_for_user failed:', error);
-      const rawMessage =
-        typeof error.message === 'string' && error.message.trim()
-          ? error.message.trim()
-          : extractTurkishRpcError(error, 'Sohbet temizlenemedi. Lütfen tekrar dene.');
       return {
         ok: false,
-        error: rawMessage,
+        error: extractTurkishRpcError(error, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
       };
     }
 
@@ -3091,17 +3086,9 @@ export async function clearMatchForUserRpc(
     };
   } catch (err) {
     console.error('clear_match_for_user failed:', err);
-    const rawMessage =
-      err &&
-      typeof err === 'object' &&
-      'message' in err &&
-      typeof (err as { message?: unknown }).message === 'string' &&
-      (err as { message: string }).message.trim()
-        ? (err as { message: string }).message.trim()
-        : extractTurkishRpcError(err, 'Sohbet temizlenemedi. Lütfen tekrar dene.');
     return {
       ok: false,
-      error: rawMessage,
+      error: extractTurkishRpcError(err, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
     };
   }
 }
@@ -3121,29 +3108,17 @@ export async function deleteMatchForUserRpc(
     });
     if (error) {
       console.error('delete_match_for_user failed:', error);
-      const rawMessage =
-        typeof error.message === 'string' && error.message.trim()
-          ? error.message.trim()
-          : extractTurkishRpcError(error, 'Sohbet silinemedi. Lütfen tekrar dene.');
       return {
         ok: false,
-        error: rawMessage,
+        error: extractTurkishRpcError(error, 'Sohbet silinemedi. Lütfen tekrar dene.'),
       };
     }
     return { ok: true };
   } catch (err) {
     console.error('delete_match_for_user failed:', err);
-    const rawMessage =
-      err &&
-      typeof err === 'object' &&
-      'message' in err &&
-      typeof (err as { message?: unknown }).message === 'string' &&
-      (err as { message: string }).message.trim()
-        ? (err as { message: string }).message.trim()
-        : extractTurkishRpcError(err, 'Sohbet silinemedi. Lütfen tekrar dene.');
     return {
       ok: false,
-      error: rawMessage,
+      error: extractTurkishRpcError(err, 'Sohbet silinemedi. Lütfen tekrar dene.'),
     };
   }
 }
@@ -3696,7 +3671,7 @@ export async function unblockUserInSupabase(
         typeof (data as { error?: unknown }).error === 'string'
           ? ((data as { error?: string }).error ?? '').trim()
           : '';
-      const message = rpcErr || 'Engel kaldırılamadı.';
+      const message = extractTurkishRpcError(rpcErr, 'Engel kaldırılamadı.');
       console.error('[Karşılaş Supabase] unblock_user RPC rejected:', data);
       return { ok: false, error: message };
     }
@@ -3705,7 +3680,7 @@ export async function unblockUserInSupabase(
     console.error('[Karşılaş Supabase] unblock_user exception:', err);
     return {
       ok: false,
-      error: err instanceof Error && err.message ? err.message : 'Engel kaldırılamadı.',
+      error: extractTurkishRpcError(err, 'Engel kaldırılamadı.'),
     };
   }
 }

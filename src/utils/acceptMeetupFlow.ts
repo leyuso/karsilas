@@ -1,4 +1,5 @@
 import type { Gender, IntentId, MatchThread } from '../types/radar';
+import { extractTurkishRpcError } from './clientSecurityGuards';
 import { isMatchChatEnded } from './matchChatLifecycle';
 
 export interface AcceptMeetupRpcResult {
@@ -39,7 +40,9 @@ export function parseAcceptMeetupResponse(
   if (error) {
     return {
       ok: false,
-      error: payloadMessage || errorMessage || DEFAULT_ACCEPT_MEETUP_ERROR,
+      error: payloadMessage
+        ? extractTurkishRpcError(payloadMessage, DEFAULT_ACCEPT_MEETUP_ERROR)
+        : extractTurkishRpcError(error, DEFAULT_ACCEPT_MEETUP_ERROR),
     };
   }
 
@@ -49,7 +52,9 @@ export function parseAcceptMeetupResponse(
   if (payload?.success !== true || !rawMatchId) {
     return {
       ok: false,
-      error: payloadMessage || errorMessage || DEFAULT_ACCEPT_MEETUP_ERROR,
+      error: payloadMessage
+        ? extractTurkishRpcError(payloadMessage, DEFAULT_ACCEPT_MEETUP_ERROR)
+        : extractTurkishRpcError(errorMessage ?? null, DEFAULT_ACCEPT_MEETUP_ERROR),
     };
   }
 
@@ -112,7 +117,7 @@ export function parseJoinMatchChatPayload(
   if (error) {
     return {
       ok: false,
-      error: error.message?.trim() || 'Sohbete katılınamadı.',
+      error: extractTurkishRpcError(error, 'Sohbete katılınamadı.'),
     };
   }
 
@@ -137,11 +142,14 @@ export function parseJoinMatchChatPayload(
   }
 
   if (row.ok === false) {
-    const errMsg =
+    const rawErr =
       (typeof row.message === 'string' && row.message.trim()) ||
       (typeof row.error === 'string' && row.error.trim()) ||
-      'Sohbete katılınamadı.';
-    return { ok: false, error: errMsg };
+      '';
+    return {
+      ok: false,
+      error: extractTurkishRpcError(rawErr, 'Sohbete katılınamadı.'),
+    };
   }
 
   const parsedUserAJoined = parseNullableTimestampMs(row.user_a_joined_at);

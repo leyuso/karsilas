@@ -33,14 +33,28 @@ test('parseAcceptMeetupResponse supports single-row array RPC return', () => {
   assert.equal(res.matchId, 'match-arr-1');
 });
 
-test('parseAcceptMeetupResponse rejects transport/RPC error even if data is present', () => {
+test('parseAcceptMeetupResponse rejects transport/RPC error even if data is present and sanitizes raw RLS/SQL text', () => {
   const res = parseAcceptMeetupResponse(
     { success: true, match_id: 'match-123' },
     { message: 'RLS policy violation' }
   );
   assert.equal(res.ok, false);
   assert.equal(res.matchId, undefined);
-  assert.equal(res.error, 'RLS policy violation');
+  assert.equal(res.error, 'Bu işlem için yetkin bulunmuyor.');
+
+  const sqlRes = parseAcceptMeetupResponse(
+    null,
+    { message: 'permission denied for table radar_locations (42501)' }
+  );
+  assert.equal(sqlRes.ok, false);
+  assert.equal(sqlRes.error, 'Bu işlem için yetkin bulunmuyor.');
+
+  const constraintRes = parseAcceptMeetupResponse(
+    null,
+    { message: 'duplicate key value violates unique constraint "radar_skips_pkey" (23505)' }
+  );
+  assert.equal(constraintRes.ok, false);
+  assert.equal(constraintRes.error, DEFAULT_ACCEPT_MEETUP_ERROR);
 });
 
 test('parseAcceptMeetupResponse rejects success: false and surfaces server message', () => {

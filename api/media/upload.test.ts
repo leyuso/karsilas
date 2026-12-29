@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAX_MEDIA_BASE64_CHARS,
+  MAX_MEDIA_OBJECTS_PER_USER_BUCKET,
   MEDIA_RATE_LIMIT_ERROR,
+  MEDIA_STORAGE_QUOTA_ERROR,
   createMediaUploadHandler,
 } from './upload';
 
@@ -235,6 +237,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
       }),
       storage: {
         from: (bucket: string) => ({
+          list: async () => ({ data: [{ name: 'existing-1.jpg' }], error: null }),
           upload: async (path: string, _buf: Buffer, opts: { contentType: string }) => {
             uploadedBucket = bucket;
             uploadedPath = path;
@@ -274,5 +277,92 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
         'https://demo.supabase.co/storage/v1/object/public/avatars/u-verified-99/1700000000123-abcd1234.jpg',
       path: 'u-verified-99/1700000000123-abcd1234.jpg',
     });
+  });
+
+  it('IDOR-07 enforces hard per-user 20-object bucket cap (HTTP 429) and fails closed on list error (HTTP 503)', async () => {
+    let uploadCalls = 0;
+    const quotaFullAdmin = {
+      auth: {
+        getUser: async () => ({ data: { user: { id: 'u-quota-full' } }, error: null }),
+      },
+      rpc: async () => ({ data: true, error: null }),
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { is_frozen: false }, error: null }),
+          }),
+        }),
+      }),
+      storage: {
+        from: () => ({
+          list: async (prefix: string, opts?: { limit?: number }) => {
+            assert.equal(prefix, 'u-quota-full');
+            assert.equal(opts?.limit, 25);
+            return {
+              data: Array.from({ length: MAX_MEDIA_OBJECTS_PER_USER_BUCKET }, (_, i) => ({
+                name: `photo-${i}.jpg`,
+              })),
+              error: null,
+            };
+          },
+          upload: async () => {
+            uploadCalls += 1;
+            return { error: null };
+          },
+          getPublicUrl: () => ({ data: { publicUrl: '' } }),
+        }),
+      },
+    } as unknown as SupabaseClient;
+
+    const quotaRes = createMockRes();
+    await createMediaUploadHandler({
+      env: TEST_ENV,
+      createAdminClient: () => quotaFullAdmin,
+    })(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer valid-jwt' },
+        body: { bucket: 'profile-photos', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+      },
+      quotaRes
+    );
+    assert.equal(quotaRes.statusCode, 429);
+    assert.equal(quotaRes.body.error, MEDIA_STORAGE_QUOTA_ERROR);
+    assert.equal(uploadCalls, 0);
+
+    const listErrAdmin = {
+      auth: {
+        getUser: async () => ({ data: { user: { id: 'u-list-err' } }, error: null }),
+      },
+      rpc: async () => ({ data: true, error: null }),
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { is_frozen: false }, error: null }),
+          }),
+        }),
+      }),
+      storage: {
+        from: () => ({
+          list: async () => ({ data: null, error: { message: 'storage unavailable' } }),
+          upload: async () => ({ error: null }),
+          getPublicUrl: () => ({ data: { publicUrl: '' } }),
+        }),
+      },
+    } as unknown as SupabaseClient;
+
+    const listErrRes = createMockRes();
+    await createMediaUploadHandler({
+      env: TEST_ENV,
+      createAdminClient: () => listErrAdmin,
+    })(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer valid-jwt' },
+        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+      },
+      listErrRes
+    );
+    assert.equal(listErrRes.statusCode, 503);
   });
 });

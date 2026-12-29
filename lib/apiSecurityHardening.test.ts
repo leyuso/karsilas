@@ -129,7 +129,7 @@ test('RL-01 /api/push/send enforces IP rate limit before auth.getUser and RPC ra
   assert.equal(testRpcCalls[1]?.p_window_seconds, 600);
 });
 
-test('PE-01, OR-02, IDOR-03 /api/push/send rejects frozen callers, verifies messages row, uses fixed non-message copy, and returns uniform { ok: true, sent: 0 }', async () => {
+test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, verifies messages row, uses fixed non-message copy, and returns uniform { ok: true }', async () => {
   resetIpRateLimitParamCacheForTests();
   const NOW = Date.parse('2026-06-15T12:00:00Z');
 
@@ -258,7 +258,7 @@ test('PE-01, OR-02, IDOR-03 /api/push/send rejects frozen callers, verifies mess
   );
   assert.equal(frozenRes.statusCode, 403);
 
-  // 2. Non-test skip paths (blocked, rejected, active chat, no_subscriptions) return uniform { ok: true, sent: 0 }
+  // 2. Non-test skip paths (blocked, rejected, active chat, no_subscriptions) return uniform { ok: true }
   for (const scenario of [
     { name: 'blocked', opts: { blocked: true }, body: { recipientId: RECIPIENT_ID, type: 'request' } },
     { name: 'rejected', opts: { rejected: true }, body: { recipientId: RECIPIENT_ID, type: 'request' } },
@@ -290,7 +290,7 @@ test('PE-01, OR-02, IDOR-03 /api/push/send rejects frozen callers, verifies mess
       res as PushApiResponse
     );
     assert.equal(res.statusCode, 200, scenario.name);
-    assert.deepEqual(res.body, { ok: true, sent: 0 }, scenario.name);
+    assert.deepEqual(res.body, { ok: true }, scenario.name);
   }
 
   // 3. Test push preserves reason: 'no_subscriptions' for formatPushTestResultMessage compatibility
@@ -338,6 +338,7 @@ test('PE-01, OR-02, IDOR-03 /api/push/send rejects frozen callers, verifies mess
     reqRes as PushApiResponse
   );
   assert.equal(reqRes.statusCode, 200);
+  assert.deepEqual(reqRes.body, { ok: true });
   assert.equal(requestPayloads[0]?.body, 'Yeni bir tanışma isteğin var.');
 
   // 5. 'message' push rejects missing/unverified messageId and derives body strictly from DB row
@@ -398,6 +399,7 @@ test('PE-01, OR-02, IDOR-03 /api/push/send rejects frozen callers, verifies mess
     okMsgRes as PushApiResponse
   );
   assert.equal(okMsgRes.statusCode, 200);
+  assert.deepEqual(okMsgRes.body, { ok: true });
   assert.deepEqual(msgFilters, {
     id: MESSAGE_ID,
     match_id: 'match-77',

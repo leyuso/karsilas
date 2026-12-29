@@ -30,6 +30,7 @@ import { getServerNowMs } from '../utils/serverClock';
 import {
   SAFE_QUERY_LIMITS,
   SELF_INTERACTION_ERROR_MESSAGE,
+  extractTurkishRpcError,
   isSelfInteraction,
 } from '../utils/clientSecurityGuards';
 
@@ -313,15 +314,29 @@ export async function createNotificationInSupabase(params: {
 
     if (error) {
       console.error('[Karşılaş Supabase] createNotificationInSupabase error:', error);
-      return { ok: false, error: error.message };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Bildirim oluşturulamadı.'),
+      };
     }
     return { ok: true, id: data?.id ? String(data.id) : undefined };
   } catch (err) {
     console.error('[Karşılaş Supabase] createNotificationInSupabase exception:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Bildirim oluşturulamadı.',
+      error: extractTurkishRpcError(err, 'Bildirim oluşturulamadı.'),
     };
+  }
+}
+
+async function resolveNotificationOwnerUid(userId?: string): Promise<string> {
+  const directUid = userId ? toSupabaseUuid(userId) : '';
+  if (directUid) return directUid;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return toSupabaseUuid(data.session?.user?.id ?? '');
+  } catch {
+    return '';
   }
 }
 
@@ -330,32 +345,36 @@ export async function markNotificationReadInSupabase(
   userId?: string
 ): Promise<void> {
   if (!notificationId) return;
-  const currentUid = userId ? toSupabaseUuid(userId) : '';
+  const currentUid = await resolveNotificationOwnerUid(userId);
+  if (!currentUid) return;
   try {
-    let query = supabase
+    const { error } = await supabase
       .from('notifications')
       .update({ is_read: true })
-      .eq('id', notificationId);
-    if (currentUid) {
-      query = query.eq('user_id', currentUid);
+      .eq('id', notificationId)
+      .eq('user_id', currentUid);
+    if (error) {
+      console.error('[Karşılaş Supabase] markNotificationReadInSupabase error:', error);
     }
-    await query;
-  } catch {
-    // ignore transient update failure
+  } catch (err) {
+    console.error('[Karşılaş Supabase] markNotificationReadInSupabase exception:', err);
   }
 }
 
 export async function markAllNotificationsReadInSupabase(userId: string): Promise<void> {
-  const supabaseUserId = toSupabaseUuid(userId);
+  const supabaseUserId = await resolveNotificationOwnerUid(userId);
   if (!supabaseUserId) return;
   try {
-    await supabase
+    const { error } = await supabase
       .from('notifications')
       .update({ is_read: true })
       .eq('user_id', supabaseUserId)
       .eq('is_read', false);
-  } catch {
-    // ignore transient update failure
+    if (error) {
+      console.error('[Karşılaş Supabase] markAllNotificationsReadInSupabase error:', error);
+    }
+  } catch (err) {
+    console.error('[Karşılaş Supabase] markAllNotificationsReadInSupabase exception:', err);
   }
 }
 
@@ -364,24 +383,27 @@ export async function deleteNotificationInSupabase(
   userId?: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!notificationId) return { ok: false, error: 'Bildirim kimliği eksik.' };
-  const currentUid = userId ? toSupabaseUuid(userId) : '';
+  const currentUid = await resolveNotificationOwnerUid(userId);
+  if (!currentUid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
-    let query = supabase
+    const { error } = await supabase
       .from('notifications')
       .delete()
-      .eq('id', notificationId);
-    if (currentUid) {
-      query = query.eq('user_id', currentUid);
-    }
-    const { error } = await query;
+      .eq('id', notificationId)
+      .eq('user_id', currentUid);
     if (error) {
-      return { ok: false, error: error.message };
+      console.error('[Karşılaş Supabase] deleteNotificationInSupabase error:', error);
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Bildirim silinemedi.'),
+      };
     }
     return { ok: true };
   } catch (err) {
+    console.error('[Karşılaş Supabase] deleteNotificationInSupabase exception:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Bildirim silinemedi.',
+      error: extractTurkishRpcError(err, 'Bildirim silinemedi.'),
     };
   }
 }
@@ -389,7 +411,7 @@ export async function deleteNotificationInSupabase(
 export async function clearAllNotificationsInSupabase(
   userId: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const supabaseUserId = toSupabaseUuid(userId);
+  const supabaseUserId = await resolveNotificationOwnerUid(userId);
   if (!supabaseUserId) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
     const { error } = await supabase
@@ -398,14 +420,17 @@ export async function clearAllNotificationsInSupabase(
       .eq('user_id', supabaseUserId);
     if (error) {
       console.error('[Karşılaş Supabase] clearAllNotificationsInSupabase error:', error);
-      return { ok: false, error: error.message };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Bildirimler temizlenemedi.'),
+      };
     }
     return { ok: true };
   } catch (err) {
     console.error('[Karşılaş Supabase] clearAllNotificationsInSupabase exception:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Bildirimler temizlenemedi.',
+      error: extractTurkishRpcError(err, 'Bildirimler temizlenemedi.'),
     };
   }
 }
@@ -416,25 +441,27 @@ export async function respondToMeetupRequestInSupabase(
   userId?: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!notificationId) return { ok: false, error: 'Bildirim kimliği eksik.' };
-  const currentUid = userId ? toSupabaseUuid(userId) : '';
+  const currentUid = await resolveNotificationOwnerUid(userId);
+  if (!currentUid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
-    let query = supabase
+    const { error } = await supabase
       .from('notifications')
       .update({ status, is_read: true })
-      .eq('id', notificationId);
-    if (currentUid) {
-      query = query.eq('user_id', currentUid);
-    }
-    const { error } = await query;
+      .eq('id', notificationId)
+      .eq('user_id', currentUid);
     if (error) {
       console.error('[Karşılaş Supabase] respondToMeetupRequestInSupabase error:', error);
-      return { ok: false, error: error.message };
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'İstek güncellenemedi.'),
+      };
     }
     return { ok: true };
   } catch (err) {
+    console.error('[Karşılaş Supabase] respondToMeetupRequestInSupabase exception:', err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'İstek güncellenemedi.',
+      error: extractTurkishRpcError(err, 'İstek güncellenemedi.'),
     };
   }
 }

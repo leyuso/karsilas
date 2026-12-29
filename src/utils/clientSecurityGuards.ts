@@ -497,3 +497,98 @@ export function sanitizeExternalHttpUrl(rawUrl: string | null | undefined): stri
     return null;
   }
 }
+
+const RAW_SQL_OR_POSTGREST_ERROR_PATTERNS = [
+  'permission denied',
+  'row-level security',
+  'relation "',
+  'violates',
+  'pgrst',
+  '42501',
+  '23505',
+  '23514',
+  '23503',
+] as const;
+
+const RAW_SQL_ERROR_CODES = new Set(['23505', '23514', '23503']);
+
+/**
+ * Extracts a clean Turkish user-facing message from any Supabase RPC/PostgREST error.
+ * Rejects raw SQL/PostgREST technical errors BEFORE the Turkish/keyword allowlist
+ * so internal schema/RLS details (even when mentioning `radar`) never leak to toasts.
+ */
+export function extractTurkishRpcError(error: unknown, fallback: string): string {
+  if (isRateLimitError(error)) {
+    return RATE_LIMIT_COOLDOWN_MESSAGE;
+  }
+
+  const raw =
+    typeof error === 'string'
+      ? error
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as { message?: unknown }).message ?? '')
+        : '';
+  const msg = raw.trim();
+  const errorCode =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').trim().toLowerCase()
+      : '';
+
+  if (!msg) {
+    if (errorCode === '42501') {
+      return 'Bu işlem için yetkin bulunmuyor.';
+    }
+    return fallback;
+  }
+
+  const lower = msg.toLowerCase();
+
+  // Reject permission / RLS / raw SQL / PostgREST errors BEFORE the Turkish allowlist
+  if (
+    errorCode === '42501' ||
+    lower.includes('permission denied') ||
+    lower.includes('row-level security') ||
+    lower.includes('42501') ||
+    /\brls\b/.test(lower)
+  ) {
+    return 'Bu işlem için yetkin bulunmuyor.';
+  }
+
+  if (
+    errorCode.startsWith('pgrst') ||
+    RAW_SQL_ERROR_CODES.has(errorCode) ||
+    RAW_SQL_OR_POSTGREST_ERROR_PATTERNS.some((pattern) => lower.includes(pattern))
+  ) {
+    return fallback;
+  }
+
+  // Preserve already-Turkish backend messages (containing Turkish characters or Turkish phrases)
+  if (
+    /[çğıöşüÇĞİÖŞÜ]/.test(msg) ||
+    (lower.includes('limit') && lower.includes('günlük')) ||
+    lower.includes('engell') ||
+    lower.includes('gecersiz') ||
+    lower.includes('dondur') ||
+    lower.includes('radar')
+  ) {
+    return msg;
+  }
+
+  if (lower.includes('rate limit') || lower.includes('too many') || lower.includes('429')) {
+    return RATE_LIMIT_COOLDOWN_MESSAGE;
+  }
+  if (lower.includes('limit_reached') || lower.includes('daily limit')) {
+    return 'Günlük etkileşim limitine ulaştın. Yarın tekrar deneyebilirsin.';
+  }
+  if (lower.includes('blocked') || lower.includes('user_block')) {
+    return 'Bu kullanıcı ile etkileşim kurulamaz.';
+  }
+  if (lower.includes('frozen')) {
+    return 'Hesabın şu an dondurulmuş durumda.';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('network')) {
+    return 'İnternet bağlantını kontrol edip tekrar dene.';
+  }
+  return fallback;
+}
+

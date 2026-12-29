@@ -18,9 +18,12 @@ export const ALLOWED_MEDIA_BUCKETS = new Set(['avatars', 'profile-photos']);
 export const ALLOWED_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export const MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024;
 export const MAX_MEDIA_BASE64_CHARS = 7_500_000;
+export const MAX_MEDIA_OBJECTS_PER_USER_BUCKET = 20;
 export const UNSAFE_PHOTO_ERROR = 'Uygunsuz veya sakıncalı fotoğraf yüklenemez.';
 export const MEDIA_RATE_LIMIT_ERROR =
   'Kısa sürede çok fazla fotoğraf yükledin. Lütfen birkaç dakika sonra tekrar dene.';
+export const MEDIA_STORAGE_QUOTA_ERROR =
+  'Bu alanda çok fazla fotoğraf birikti. Lütfen eski fotoğrafları temizleyip tekrar dene.';
 
 function parseJsonBody(rawBody: unknown): Record<string, unknown> | null {
   if (!rawBody) return null;
@@ -235,6 +238,25 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
         .json({ error: 'Desteklenmeyen veya bozuk görsel formatı. Lütfen JPEG, PNG veya WebP seç.' });
     }
 
+    // IDOR-07: Enforce hard per-user object cap (20 objects per bucket) before upload
+    const storageBucket = adminClient.storage.from(bucket);
+    const { data: existingObjects, error: listError } = await storageBucket.list(verifiedUserId, {
+      limit: 25,
+    });
+    if (listError) {
+      console.error('[Karşılaş /api/media/upload] Storage quota list failed:', listError.message);
+      return res
+        .status(503)
+        .json({ error: 'Depolama kotası şu an doğrulanamıyor. Lütfen tekrar dene.' });
+    }
+    const existingCount = Array.isArray(existingObjects)
+      ? existingObjects.filter((item) => Boolean(item && typeof item.name === 'string' && item.name.trim()))
+          .length
+      : 0;
+    if (existingCount >= MAX_MEDIA_OBJECTS_PER_USER_BUCKET) {
+      return res.status(429).json({ error: MEDIA_STORAGE_QUOTA_ERROR });
+    }
+
     // Upload using service-role client under verified user's folder with collision-resistant suffix
     const ext = extensionForMime(detectedMime);
     const timestamp = deps.nowMs ? deps.nowMs() : Date.now();
@@ -243,7 +265,7 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       : crypto.randomBytes(4).toString('hex');
     const path = `${verifiedUserId}/${timestamp}-${suffix}.${ext}`;
 
-    const { error: uploadError } = await adminClient.storage.from(bucket).upload(path, buffer, {
+    const { error: uploadError } = await storageBucket.upload(path, buffer, {
       contentType: detectedMime,
       upsert: true,
     });
@@ -254,7 +276,7 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       });
     }
 
-    const { data: urlData } = adminClient.storage.from(bucket).getPublicUrl(path);
+    const { data: urlData } = storageBucket.getPublicUrl(path);
     const publicUrl = urlData?.publicUrl ?? '';
     if (!publicUrl) {
       return res.status(500).json({ error: 'Fotoğraf bağlantısı oluşturulamadı.' });

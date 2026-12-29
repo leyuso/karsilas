@@ -94,9 +94,19 @@ export async function reportAppErrorSilently(
   options?: { rawUserId?: string | null; route?: string }
 ): Promise<boolean> {
   try {
+    let resolvedRawUserId = options?.rawUserId ?? null;
+    if (!resolvedRawUserId || !toSupabaseUuid(resolvedRawUserId)) {
+      try {
+        const { data } = await supabase.auth.getSession();
+        resolvedRawUserId = data.session?.user?.id ?? null;
+      } catch {
+        resolvedRawUserId = null;
+      }
+    }
+
     const payload = buildAppErrorPayload({
       error,
-      rawUserId: options?.rawUserId ?? null,
+      rawUserId: resolvedRawUserId,
       route: options?.route,
     });
 
@@ -106,7 +116,15 @@ export async function reportAppErrorSilently(
 
     captureSafeSentryException(error);
 
-    await supabase.from('app_errors').insert(payload);
+    // RL-07: Skip DB insert when unauthenticated (live RLS blocks anon inserts to app_errors)
+    if (!payload.user_id) {
+      return false;
+    }
+
+    const { error: insertError } = await supabase.from('app_errors').insert(payload);
+    if (insertError) {
+      return false;
+    }
     return true;
   } catch {
     return false;

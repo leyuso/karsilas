@@ -506,7 +506,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         }
 
         if (Array.isArray(blockRows) && blockRows.length > 0) {
-          return res.status(200).json({ ok: true, sent: 0 });
+          return res.status(200).json({ ok: true });
         }
 
         // For `request` pushes, verify a real pending meetup_requests row (or recent 24h interaction)
@@ -546,7 +546,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
           }
 
           if (Array.isArray(rejRows) && rejRows.length > 0) {
-            return res.status(200).json({ ok: true, sent: 0 });
+            return res.status(200).json({ ok: true });
           }
 
           const hasPendingMeetupReq = !reqErr && Array.isArray(reqRows) && reqRows.length > 0;
@@ -668,7 +668,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
             }
 
             if (messageRow.is_deleted === true) {
-              return res.status(200).json({ ok: true, sent: 0 });
+              return res.status(200).json({ ok: true });
             }
 
             verifiedMessageId = String(messageRow.id ?? candidateMessageId);
@@ -696,7 +696,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
               const isFreshHeartbeat =
                 Number.isFinite(lastSeenMs) && nowMs - lastSeenMs <= 120_000;
               if (activeChatId === verifiedMatchId && isFreshHeartbeat) {
-                return res.status(200).json({ ok: true, sent: 0 });
+                return res.status(200).json({ ok: true });
               }
             } catch {
               // Fail-open on optional active-chat suppression so valid chat push still delivers
@@ -734,7 +734,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
             errors: [],
           });
         }
-        return res.status(200).json({ ok: true, sent: 0 });
+        return res.status(200).json({ ok: true });
       }
 
       if (!deps.sendNotification) {
@@ -878,13 +878,17 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         }
       }
 
-      return res.status(200).json({
-        ok: true,
-        total: rows.length,
-        sent,
-        failed,
-        errors,
-      });
+      if (pushType === 'test') {
+        return res.status(200).json({
+          ok: true,
+          total: rows.length,
+          sent,
+          failed,
+          errors,
+        });
+      }
+
+      return res.status(200).json({ ok: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Internal Server Error';
       console.error('[Karşılaş /api/push/send] Unhandled error:', message);

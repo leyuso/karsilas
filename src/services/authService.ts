@@ -39,6 +39,7 @@ import {
   validateRecoveryNewPassword,
 } from './passwordRecoveryService';
 import { cacheUserNickname } from '../utils/userId';
+import { unsubscribeFromPushNotifications } from '../utils/pushNotifications';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
   hasTurkishEmailCharacters,
@@ -1138,7 +1139,35 @@ export async function completePasswordRecovery(
   }
 }
 
+async function runWithShortTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise.catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 export async function signOutAccount(): Promise<void> {
+  // RLS-02: Best-effort browser & DB push unsubscribe BEFORE signing out so shared browsers
+  // do not leave User A's active endpoint bound for User B (bounded timeout so logout never hangs).
+  try {
+    const currentUserId = await runWithShortTimeout(
+      supabase.auth.getSession().then(({ data }) => data.session?.user?.id ?? undefined),
+      800
+    );
+    await runWithShortTimeout(unsubscribeFromPushNotifications(currentUserId), 1500);
+  } catch {
+    // Ignore push cleanup failures on sign-out
+  }
+
   clearStartupCache();
   resetCentralizedSessionGate();
   try {

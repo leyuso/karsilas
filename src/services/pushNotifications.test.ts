@@ -9,6 +9,8 @@ import {
   extractPushSubscriptionKeys,
   formatPushTestResultMessage,
   getPushStatusMeta,
+  isPushSubscriptionRlsConflictError,
+  resubscribeAfterPushRlsConflict,
   urlBase64ToUint8Array,
 } from '../utils/pushNotifications';
 import {
@@ -856,7 +858,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     resBlocked
   );
   assert.equal(resBlocked.statusCode, 200);
-  assert.deepEqual(resBlocked.body, { ok: true, sent: 0 });
+  assert.deepEqual(resBlocked.body, { ok: true });
 
   // 3. type: 'request' requires pending meetup_request or recent interaction
   const noReqHandler = createPushSendHandler({
@@ -983,6 +985,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     resDelivery
   );
   assert.equal(resDelivery.statusCode, 200);
+  assert.deepEqual(resDelivery.body, { ok: true });
   assert.deepEqual(deliveredEndpoints, ['https://fcm.googleapis.com/fcm/send/trusted-1']);
   assert.deepEqual(prunedEndpoints, ['https://169.254.169.254/latest/meta-data']);
   assert.deepEqual(prunedUserIds, [RECIPIENT_ID]);
@@ -1058,11 +1061,59 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     resMsg
   );
   assert.equal(resMsg.statusCode, 200);
+  assert.deepEqual(resMsg.body, { ok: true });
   assert.equal(msgPayloads[0]?.title, 'Deniz');
   assert.equal(msgPayloads[0]?.senderName, 'Deniz');
   assert.equal(msgPayloads[0]?.url, '/?tab=chat&matchId=match-verified-77');
   assert.equal(msgPayloads[0]?.body, 'Kahve hazır mı?');
   assert.equal(msgPayloads[0]?.messageId, VERIFIED_MESSAGE_ID);
+});
+
+test('RLS-02 detects 42501/RLS push endpoint conflicts and unsubscribes + resubscribes once for a fresh endpoint', async () => {
+  assert.equal(isPushSubscriptionRlsConflictError({ code: '42501', message: 'denied' }), true);
+  assert.equal(
+    isPushSubscriptionRlsConflictError({ message: 'new row violates row-level security policy' }),
+    true
+  );
+  assert.equal(isPushSubscriptionRlsConflictError({ code: '23505', message: 'duplicate' }), false);
+
+  const key = arrayBufferToUrlBase64(
+    new Uint8Array(65).map((_, idx) => (idx === 0 ? 4 : (idx * 5 + 17) & 0xff))
+  );
+  const events: string[] = [];
+  const oldSub: import('../utils/pushNotifications').MinimalPushSubscription = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/shared-user-a',
+    unsubscribe: async () => {
+      events.push('unsubscribe');
+      return true;
+    },
+    toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/shared-user-a' }),
+  };
+  const freshSub: import('../utils/pushNotifications').MinimalPushSubscription = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/fresh-user-b',
+    unsubscribe: async () => true,
+    toJSON: () => ({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/fresh-user-b',
+      keys: { p256dh: 'P_NEW', auth: 'A_NEW' },
+    }),
+  };
+
+  const result = await resubscribeAfterPushRlsConflict({
+    subscription: oldSub,
+    pushManager: {
+      getSubscription: async () => oldSub,
+      subscribe: async () => {
+        events.push('subscribe');
+        return freshSub;
+      },
+    },
+    vapidPublicKey: key,
+  });
+
+  assert.deepEqual(events, ['unsubscribe', 'subscribe']);
+  assert.equal(result?.endpoint, 'https://fcm.googleapis.com/fcm/send/fresh-user-b');
+  assert.equal(result?.p256dh, 'P_NEW');
+  assert.equal(result?.auth, 'A_NEW');
 });
 
 test('/api/push/cron skip warning logs omit raw userId UUIDs', () => {

@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { parseMissingColumnFromPostgrestError } from '../services/radarDiscoveryService';
+import { extractTurkishRpcError } from './clientSecurityGuards';
 import { toSupabaseUuid } from './userId';
 
 export type PushSubscriptionStatus =
@@ -303,9 +304,54 @@ async function resolvePushSupabaseUserId(explicitUserId?: string | null): Promis
   }
 }
 
+export function isPushSubscriptionRlsConflictError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const rec = error as { code?: unknown; message?: unknown; details?: unknown };
+  const code = typeof rec.code === 'string' ? rec.code.trim() : '';
+  if (code === '42501') return true;
+  const combined = `${typeof rec.message === 'string' ? rec.message : ''} ${
+    typeof rec.details === 'string' ? rec.details : ''
+  }`.toLowerCase();
+  return (
+    combined.includes('42501') ||
+    combined.includes('row-level security') ||
+    combined.includes('permission denied')
+  );
+}
+
+export interface PushRlsResubscribeContext {
+  subscription: MinimalPushSubscription;
+  pushManager: MinimalPushManager<MinimalPushSubscription>;
+  vapidPublicKey: string;
+}
+
+/**
+ * Unsubscribes a shared-browser PushSubscription that collided with another user's row
+ * under RLS (42501) and creates a single fresh PushSubscription with a new endpoint.
+ */
+export async function resubscribeAfterPushRlsConflict(
+  ctx: PushRlsResubscribeContext
+): Promise<SerializedPushSubscription | null> {
+  const cleanedKey = ctx.vapidPublicKey.trim();
+  if (!cleanedKey) return null;
+  try {
+    await ctx.subscription.unsubscribe();
+  } catch (unsubErr) {
+    console.warn('[Karşılaş Push] Failed to unsubscribe conflicted push subscription:', unsubErr);
+  }
+  const applicationServerKey = urlBase64ToUint8Array(cleanedKey);
+  const freshSubscription = await ctx.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey,
+  });
+  return extractPushSubscriptionKeys(freshSubscription.toJSON());
+}
+
 async function upsertPushSubscriptionRecord(
   userId: string,
-  serialized: SerializedPushSubscription
+  serialized: SerializedPushSubscription,
+  resubscribeContext?: PushRlsResubscribeContext,
+  hasRetriedRlsConflict = false
 ): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = await resolvePushSupabaseUserId(userId);
   if (!supabaseUserId) {
@@ -332,13 +378,36 @@ async function upsertPushSubscriptionRecord(
 
     console.error('[Karşılaş Push] push_subscriptions upsert error:', error);
 
+    // RLS-02: Shared-browser endpoint collision (42501) -> unsubscribe & re-subscribe once
+    if (
+      !hasRetriedRlsConflict &&
+      resubscribeContext &&
+      isPushSubscriptionRlsConflictError(error)
+    ) {
+      try {
+        const freshSerialized = await resubscribeAfterPushRlsConflict(resubscribeContext);
+        if (freshSerialized && freshSerialized.endpoint !== serialized.endpoint) {
+          return upsertPushSubscriptionRecord(supabaseUserId, freshSerialized, undefined, true);
+        }
+      } catch (resubErr) {
+        console.error('[Karşılaş Push] RLS conflict re-subscribe failed:', resubErr);
+      }
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Bildirim aboneliği kaydedilemedi.'),
+      };
+    }
+
     const missingCol = parseMissingColumnFromPostgrestError(error.message);
     if (missingCol && missingCol in payload && missingCol !== 'endpoint' && missingCol !== 'user_id') {
       delete payload[missingCol];
       continue;
     }
 
-    return { ok: false, error: error.message };
+    return {
+      ok: false,
+      error: extractTurkishRpcError(error, 'Bildirim aboneliği kaydedilemedi.'),
+    };
   }
 
   return { ok: false, error: 'Bildirim aboneliği kaydedilemedi.' };
@@ -421,23 +490,32 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
       };
     }
 
-    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized);
+    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized, {
+      subscription,
+      pushManager: registration.pushManager,
+      vapidPublicKey,
+    });
     if (!dbRes.ok) {
       return {
         ok: false,
         status: 'unsubscribed',
-        error: dbRes.error
-          ? `Bildirim aboneliği kaydedilemedi: ${dbRes.error}`
-          : 'Bildirim aboneliği sunucuya kaydedilemedi. Lütfen tekrar dene.',
+        error:
+          dbRes.error || 'Bildirim aboneliği sunucuya kaydedilemedi. Lütfen tekrar dene.',
       };
     }
 
     if (replacedEndpoint) {
-      void supabase
+      const { error: cleanupError } = await supabase
         .from('push_subscriptions')
         .delete()
         .eq('endpoint', replacedEndpoint)
         .eq('user_id', supabaseUserId);
+      if (cleanupError) {
+        console.error(
+          '[Karşılaş Push] Failed to delete replaced push subscription endpoint:',
+          cleanupError
+        );
+      }
     }
 
     return { ok: true, status: 'subscribed' };
@@ -470,25 +548,46 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
     }
 
     const supabaseUserId = await resolvePushSupabaseUserId(userId);
+    if (!supabaseUserId) {
+      return {
+        ok: false,
+        status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
+        error: 'Bildirim aboneliği için kullanıcı kimliği bulunamadı.',
+      };
+    }
+
     if (endpoint) {
-      let deleteQuery = supabase
+      const { error } = await supabase
         .from('push_subscriptions')
         .delete()
-        .eq('endpoint', endpoint);
-      if (supabaseUserId) {
-        deleteQuery = deleteQuery.eq('user_id', supabaseUserId);
-      }
-      const { error } = await deleteQuery;
+        .eq('endpoint', endpoint)
+        .eq('user_id', supabaseUserId);
       if (error) {
         console.error('[Karşılaş Push] push_subscriptions delete error:', error);
+        return {
+          ok: false,
+          status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
+          error: extractTurkishRpcError(
+            error,
+            'Bildirim aboneliği kapatılamadı. Lütfen tekrar dene.'
+          ),
+        };
       }
-    } else if (supabaseUserId) {
+    } else {
       const { error } = await supabase
         .from('push_subscriptions')
         .delete()
         .eq('user_id', supabaseUserId);
       if (error) {
         console.error('[Karşılaş Push] push_subscriptions user delete error:', error);
+        return {
+          ok: false,
+          status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
+          error: extractTurkishRpcError(
+            error,
+            'Bildirim aboneliği kapatılamadı. Lütfen tekrar dene.'
+          ),
+        };
       }
     }
 
@@ -546,13 +645,23 @@ export async function syncPushSubscriptionIfGranted(
       return { synced: false };
     }
 
-    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized);
+    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized, {
+      subscription,
+      pushManager: registration.pushManager,
+      vapidPublicKey,
+    });
     if (dbRes.ok && replacedEndpoint) {
-      void supabase
+      const { error: cleanupError } = await supabase
         .from('push_subscriptions')
         .delete()
         .eq('endpoint', replacedEndpoint)
         .eq('user_id', supabaseUserId);
+      if (cleanupError) {
+        console.error(
+          '[Karşılaş Push] Failed to delete replaced push subscription endpoint during sync:',
+          cleanupError
+        );
+      }
     }
     return { synced: dbRes.ok };
   } catch (err) {

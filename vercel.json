@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/((?!api/|assets/|.*\\.html$).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|robots\\.txt$|.*\\.html$).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

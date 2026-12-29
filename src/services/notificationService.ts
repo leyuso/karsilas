@@ -26,6 +26,7 @@ import {
   swipeUserRpc,
 } from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
+import { getServerNowMs } from '../utils/serverClock';
 import {
   SAFE_QUERY_LIMITS,
   SELF_INTERACTION_ERROR_MESSAGE,
@@ -324,13 +325,21 @@ export async function createNotificationInSupabase(params: {
   }
 }
 
-export async function markNotificationReadInSupabase(notificationId: string): Promise<void> {
+export async function markNotificationReadInSupabase(
+  notificationId: string,
+  userId?: string
+): Promise<void> {
   if (!notificationId) return;
+  const currentUid = userId ? toSupabaseUuid(userId) : '';
   try {
-    await supabase
+    let query = supabase
       .from('notifications')
       .update({ is_read: true })
       .eq('id', notificationId);
+    if (currentUid) {
+      query = query.eq('user_id', currentUid);
+    }
+    await query;
   } catch {
     // ignore transient update failure
   }
@@ -351,14 +360,20 @@ export async function markAllNotificationsReadInSupabase(userId: string): Promis
 }
 
 export async function deleteNotificationInSupabase(
-  notificationId: string
+  notificationId: string,
+  userId?: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!notificationId) return { ok: false, error: 'Bildirim kimliği eksik.' };
+  const currentUid = userId ? toSupabaseUuid(userId) : '';
   try {
-    const { error } = await supabase
+    let query = supabase
       .from('notifications')
       .delete()
       .eq('id', notificationId);
+    if (currentUid) {
+      query = query.eq('user_id', currentUid);
+    }
+    const { error } = await query;
     if (error) {
       return { ok: false, error: error.message };
     }
@@ -397,14 +412,20 @@ export async function clearAllNotificationsInSupabase(
 
 export async function respondToMeetupRequestInSupabase(
   notificationId: string,
-  status: 'accepted' | 'rejected'
+  status: 'accepted' | 'rejected',
+  userId?: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!notificationId) return { ok: false, error: 'Bildirim kimliği eksik.' };
+  const currentUid = userId ? toSupabaseUuid(userId) : '';
   try {
-    const { error } = await supabase
+    let query = supabase
       .from('notifications')
       .update({ status, is_read: true })
       .eq('id', notificationId);
+    if (currentUid) {
+      query = query.eq('user_id', currentUid);
+    }
+    const { error } = await query;
     if (error) {
       console.error('[Karşılaş Supabase] respondToMeetupRequestInSupabase error:', error);
       return { ok: false, error: error.message };
@@ -446,7 +467,7 @@ export async function ensureMatchOnAcceptRequest(
 
   // 2. Check if an active match already exists between the two users
   try {
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(getServerNowMs()).toISOString();
     const { data: existingRows } = await supabase
       .from('matches')
       .select('id, user_a, user_b, expires_at')

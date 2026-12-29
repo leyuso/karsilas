@@ -71,8 +71,55 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     );
     assert.equal(oversized.statusCode, 413);
 
+    // RL-03: IP rate limit & JWT auth run BEFORE base64 decode / magic-byte detection
+    let getUserCallsOnIpLimit = 0;
+    const ipLimitedHandler = createMediaUploadHandler({
+      env: TEST_ENV,
+      createAdminClient: () =>
+        ({
+          rpc: async (fn: string) =>
+            fn === 'check_ip_rate_limit' ? { data: false, error: null } : { data: true, error: null },
+          auth: {
+            getUser: async () => {
+              getUserCallsOnIpLimit += 1;
+              return { data: { user: { id: 'u-never' } }, error: null };
+            },
+          },
+        }) as unknown as SupabaseClient,
+    });
+    const ipLimitedRes = createMockRes();
+    await ipLimitedHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok', 'x-forwarded-for': '203.0.113.10' },
+        body: { bucket: 'avatars', fileBase64: '!!!not-valid-base64!!!', mimeType: 'image/jpeg' },
+      },
+      ipLimitedRes
+    );
+    assert.equal(ipLimitedRes.statusCode, 429);
+    assert.equal(getUserCallsOnIpLimit, 0);
+
+    const mockAdminAllowChecks = {
+      auth: {
+        getUser: async () => ({ data: { user: { id: 'u-verified-svg' } }, error: null }),
+      },
+      rpc: async () => ({ data: true, error: null }),
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { is_frozen: false }, error: null }),
+          }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+
+    const svgHandler = createMediaUploadHandler({
+      env: TEST_ENV,
+      createAdminClient: () => mockAdminAllowChecks,
+    });
+
     const fakeSvg = createMockRes();
-    await handler(
+    await svgHandler(
       {
         method: 'POST',
         headers: { authorization: 'Bearer tok' },
@@ -92,7 +139,8 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
       auth: {
         getUser: async () => ({ data: { user: { id: 'u-verified-1' } }, error: null }),
       },
-      rpc: async () => ({ data: false, error: null }),
+      rpc: async (fn: string) =>
+        fn === 'check_ip_rate_limit' ? { data: true, error: null } : { data: false, error: null },
     } as unknown as SupabaseClient;
 
     const rateLimitedHandler = createMediaUploadHandler({
@@ -116,7 +164,10 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
       auth: {
         getUser: async () => ({ data: { user: { id: 'u-verified-2' } }, error: null }),
       },
-      rpc: async () => ({ data: null, error: { message: 'rpc down' } }),
+      rpc: async (fn: string) =>
+        fn === 'check_ip_rate_limit'
+          ? { data: true, error: null }
+          : { data: null, error: { message: 'rpc down' } },
     } as unknown as SupabaseClient;
 
     const rateErrHandler = createMediaUploadHandler({
@@ -134,6 +185,35 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
       rateErrRes
     );
     assert.equal(rateErrRes.statusCode, 503);
+
+    // IDOR-03/PE-03: Frozen caller is rejected with 403 before base64 decode
+    const frozenHandler = createMediaUploadHandler({
+      env: TEST_ENV,
+      createAdminClient: () =>
+        ({
+          auth: {
+            getUser: async () => ({ data: { user: { id: 'u-frozen' } }, error: null }),
+          },
+          rpc: async () => ({ data: true, error: null }),
+          from: () => ({
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { is_frozen: true }, error: null }),
+              }),
+            }),
+          }),
+        }) as unknown as SupabaseClient,
+    });
+    const frozenRes = createMockRes();
+    await frozenHandler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer valid-jwt' },
+        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+      },
+      frozenRes
+    );
+    assert.equal(frozenRes.statusCode, 403);
   });
 
   it('uploads safe photo under verified JWT user folder with collision-resistant suffix', async () => {
@@ -146,6 +226,13 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
         getUser: async () => ({ data: { user: { id: 'u-verified-99' } }, error: null }),
       },
       rpc: async () => ({ data: true, error: null }),
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: { is_frozen: false }, error: null }),
+          }),
+        }),
+      }),
       storage: {
         from: (bucket: string) => ({
           upload: async (path: string, _buf: Buffer, opts: { contentType: string }) => {

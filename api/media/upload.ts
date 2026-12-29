@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { detectImageMagicBytes } from '../../lib/imageMagicBytes.js';
+import { enforceIpRateLimit } from '../../lib/ipRateLimit.js';
 export interface ApiRequest {
   method?: string;
   headers?: Record<string, string | string[] | undefined>;
@@ -109,37 +110,6 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
         .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
     }
 
-    // Strip optional data URI prefix
-    const cleanBase64 = rawBase64
-      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
-      .replace(/\s+/g, '');
-    if (cleanBase64.length > MAX_MEDIA_BASE64_CHARS) {
-      return res
-        .status(413)
-        .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
-    }
-    if (!cleanBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
-      return res.status(422).json({ error: 'Geçersiz fotoğraf verisi.' });
-    }
-
-    const buffer = Buffer.from(cleanBase64, 'base64');
-    if (buffer.length === 0) {
-      return res.status(422).json({ error: 'Fotoğraf verisi boş.' });
-    }
-    if (buffer.length > MAX_MEDIA_UPLOAD_BYTES) {
-      return res
-        .status(413)
-        .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
-    }
-
-    // Strict binary magic bytes validation (JPEG / PNG / WebP)
-    const detectedMime = detectImageMagicBytes(new Uint8Array(buffer));
-    if (!detectedMime) {
-      return res
-        .status(422)
-        .json({ error: 'Desteklenmeyen veya bozuk görsel formatı. Lütfen JPEG, PNG veya WebP seç.' });
-    }
-
     const env = deps.env ?? process.env;
     const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim();
     const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -155,6 +125,27 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       : createClient(supabaseUrl, serviceRoleKey, {
           auth: { autoRefreshToken: false, persistSession: false },
         });
+
+    // RL-03: Enforce IP rate limit, JWT auth, per-user RPC rate limit, and frozen-account guard
+    // BEFORE base64 regex stripping, Buffer.from allocation, and magic-byte detection
+    const ipRate = await enforceIpRateLimit(adminClient, {
+      headers: req.headers,
+      action: 'media_upload_ip',
+      maxRequests: 20,
+      windowSeconds: 600,
+    });
+    if (!ipRate.allowed) {
+      if (ipRate.status === 503) {
+        console.error(
+          '[Karşılaş /api/media/upload] IP rate-limit check failed:',
+          ipRate.errorMessage
+        );
+        return res
+          .status(503)
+          .json({ error: 'Yükleme kontrolü şu an yapılamıyor. Lütfen tekrar dene.' });
+      }
+      return res.status(429).json({ error: MEDIA_RATE_LIMIT_ERROR });
+    }
 
     // Verify caller JWT strictly server-side (never trust client-supplied userId)
     const { data: userData, error: authError } = await adminClient.auth.getUser(token);
@@ -186,6 +177,62 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
 
     if (rateLimitAllowed !== true) {
       return res.status(429).json({ error: MEDIA_RATE_LIMIT_ERROR });
+    }
+
+    // IDOR-03/PE-03: Reject callers whose account is frozen (fail-closed)
+    const { data: callerProfile, error: profileError } = await adminClient
+      .from('profiles')
+      .select('is_frozen')
+      .eq('id', verifiedUserId)
+      .maybeSingle();
+
+    if (profileError) {
+      console.error(
+        '[Karşılaş /api/media/upload] Profile frozen check failed:',
+        profileError.message
+      );
+      return res
+        .status(503)
+        .json({ error: 'Hesap durumu şu an doğrulanamıyor. Lütfen tekrar dene.' });
+    }
+
+    if (
+      callerProfile &&
+      typeof callerProfile === 'object' &&
+      (callerProfile as Record<string, unknown>).is_frozen === true
+    ) {
+      return res.status(403).json({ error: 'Hesabın dondurulduğu için fotoğraf yükleyemezsin.' });
+    }
+
+    // Strip optional data URI prefix
+    const cleanBase64 = rawBase64
+      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+      .replace(/\s+/g, '');
+    if (cleanBase64.length > MAX_MEDIA_BASE64_CHARS) {
+      return res
+        .status(413)
+        .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
+    }
+    if (!cleanBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanBase64)) {
+      return res.status(422).json({ error: 'Geçersiz fotoğraf verisi.' });
+    }
+
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0) {
+      return res.status(422).json({ error: 'Fotoğraf verisi boş.' });
+    }
+    if (buffer.length > MAX_MEDIA_UPLOAD_BYTES) {
+      return res
+        .status(413)
+        .json({ error: 'Fotoğraf 5 MB sınırını aşıyor. Lütfen daha küçük bir görsel seç.' });
+    }
+
+    // Strict binary magic bytes validation (JPEG / PNG / WebP)
+    const detectedMime = detectImageMagicBytes(new Uint8Array(buffer));
+    if (!detectedMime) {
+      return res
+        .status(422)
+        .json({ error: 'Desteklenmeyen veya bozuk görsel formatı. Lütfen JPEG, PNG veya WebP seç.' });
     }
 
     // Upload using service-role client under verified user's folder with collision-resistant suffix

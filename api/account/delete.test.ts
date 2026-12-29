@@ -161,13 +161,18 @@ test('POST /api/account/delete rejects non-POST, missing auth, and invalid mode'
   assert.equal(badModeMock.getStatus(), 400);
 });
 
-test('POST /api/account/delete executes RPC -> auth.admin.deleteUser -> Storage in exact order and ignores client userId', async () => {
+test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser in exact order and ignores client userId', async () => {
   const callOrder: string[] = [];
   let deletedAuthUserId: string | null = null;
 
   const mockAdminClient = {
+    rpc: async (fnName: string, args: Record<string, unknown>) => {
+      callOrder.push(`admin.rpc:${fnName}:${String(args.p_action ?? '')}`);
+      return { data: true, error: null };
+    },
     auth: {
       getUser: async (token: string) => {
+        callOrder.push('auth.getUser');
         assert.equal(token, 'valid-jwt');
         return {
           data: {
@@ -222,16 +227,20 @@ test('POST /api/account/delete executes RPC -> auth.admin.deleteUser -> Storage 
   assert.deepEqual(mock.getBody(), { deleted: true });
   assert.equal(deletedAuthUserId, 'verified-uid-123');
   assert.deepEqual(callOrder, [
+    'admin.rpc:check_ip_rate_limit:account_delete_ip',
+    'auth.getUser',
+    'admin.rpc:check_rpc_rate_limit:account_delete',
     'rpc:delete_my_account',
-    'auth.admin.deleteUser:verified-uid-123',
     'storage:verified-uid-123',
+    'auth.admin.deleteUser:verified-uid-123',
   ]);
 });
 
-test('POST /api/account/delete returns 200 even if best-effort storage cleanup throws after auth deletion', async () => {
+test('POST /api/account/delete returns 200 even if best-effort storage cleanup throws before auth deletion', async () => {
   const callOrder: string[] = [];
 
   const mockAdminClient = {
+    rpc: async () => ({ data: true, error: null }),
     auth: {
       getUser: async () => ({
         data: {
@@ -284,18 +293,29 @@ test('POST /api/account/delete returns 200 even if best-effort storage cleanup t
   assert.deepEqual(mock.getBody(), { deleted: true });
   assert.deepEqual(callOrder, [
     'rpc:delete_my_account',
-    'auth.admin.deleteUser:uid-storage-fail',
     'storage:throw',
+    'auth.admin.deleteUser:uid-storage-fail',
   ]);
 });
 
-test('POST /api/account/delete retries idempotently when profile is already gone and skips storage on RPC or Auth error', async () => {
-  // Case 1: Full-mode retry where profile was already deleted in a previous attempt
+test('POST /api/account/delete checks DB profile existence on RPC error instead of substring-matching error text', async () => {
+  // Case 1: Full-mode retry where profile is genuinely absent in DB
   const retryOrder: string[] = [];
   const retryHandler = createDeleteAccountHandler({
     env: TEST_ENV,
     createAdminClient: () =>
       ({
+        rpc: async () => ({ data: true, error: null }),
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => {
+                retryOrder.push('db:check-profile-absent');
+                return { data: null, error: null };
+              },
+            }),
+          }),
+        }),
         auth: {
           getUser: async () => ({
             data: { user: { id: 'uid-retry', created_at: new Date().toISOString() } },
@@ -328,14 +348,65 @@ test('POST /api/account/delete retries idempotently when profile is already gone
   );
   assert.equal(retryMock.getStatus(), 200);
   assert.deepEqual(retryMock.getBody(), { deleted: true });
-  assert.deepEqual(retryOrder, ['rpc:missing-profile', 'auth:uid-retry', 'storage:uid-retry']);
+  assert.deepEqual(retryOrder, [
+    'rpc:missing-profile',
+    'db:check-profile-absent',
+    'storage:uid-retry',
+    'auth:uid-retry',
+  ]);
 
-  // Case 2: Storage cleanup MUST NOT run if auth.admin.deleteUser fails
-  let storageCalledOnAuthFail = false;
+  // Case 2: RPC fails with misleading "not found" text while profile STILL exists -> MUST abort with 500
+  let storageCalledWhenProfileExists = false;
+  let authDeleteCalledWhenProfileExists = false;
+  const stillExistsHandler = createDeleteAccountHandler({
+    env: TEST_ENV,
+    createAdminClient: () =>
+      ({
+        rpc: async () => ({ data: true, error: null }),
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { id: 'uid-still-exists' }, error: null }),
+            }),
+          }),
+        }),
+        auth: {
+          getUser: async () => ({
+            data: { user: { id: 'uid-still-exists', created_at: new Date().toISOString() } },
+            error: null,
+          }),
+          admin: {
+            deleteUser: async () => {
+              authDeleteCalledWhenProfileExists = true;
+              return { data: {}, error: null };
+            },
+          },
+        },
+      }) as never,
+    createUserClient: () =>
+      ({
+        rpc: async () => ({ data: null, error: { message: 'related row not found' } }),
+      }) as never,
+    cleanupStorage: async () => {
+      storageCalledWhenProfileExists = true;
+    },
+  });
+
+  const stillExistsMock = createMockRes();
+  await stillExistsHandler(
+    { method: 'POST', headers: { authorization: 'Bearer valid-jwt' }, body: { mode: 'full' } },
+    stillExistsMock.res
+  );
+  assert.equal(stillExistsMock.getStatus(), 500);
+  assert.equal(storageCalledWhenProfileExists, false);
+  assert.equal(authDeleteCalledWhenProfileExists, false);
+
+  // Case 3: auth.admin.deleteUser failure returns 500 cleanly
   const authFailHandler = createDeleteAccountHandler({
     env: TEST_ENV,
     createAdminClient: () =>
       ({
+        rpc: async () => ({ data: true, error: null }),
         auth: {
           getUser: async () => ({
             data: { user: { id: 'uid-auth-fail', created_at: new Date().toISOString() } },
@@ -350,9 +421,7 @@ test('POST /api/account/delete retries idempotently when profile is already gone
       ({
         rpc: async () => ({ data: null, error: null }),
       }) as never,
-    cleanupStorage: async () => {
-      storageCalledOnAuthFail = true;
-    },
+    cleanupStorage: async () => {},
   });
 
   const authFailMock = createMockRes();
@@ -361,7 +430,6 @@ test('POST /api/account/delete retries idempotently when profile is already gone
     authFailMock.res
   );
   assert.equal(authFailMock.getStatus(), 500);
-  assert.equal(storageCalledOnAuthFail, false);
 });
 
 test('cleanupUserStorageBuckets deletes files under userId in avatars and profile-photos and ignores missing/empty buckets', async () => {
@@ -410,6 +478,7 @@ test('POST /api/account/delete returns 403 in unregistered_only mode for registe
   let adminDeleteCalled = false;
 
   const mockAdminClient = {
+    rpc: async () => ({ data: true, error: null }),
     auth: {
       getUser: async () => ({
         data: {

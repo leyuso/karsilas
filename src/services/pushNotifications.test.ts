@@ -709,8 +709,10 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     interactionsResult?: { data: unknown; error: { message: string } | null };
     rejectionsResult?: { data: unknown; error: { message: string } | null };
     matchesResult?: { data: unknown; error: { message: string } | null };
+    profilesResult?: { data: unknown; error: { message: string } | null };
     subscriptionsResult?: { data: unknown; error: { message: string } | null };
     deletedEndpoints?: string[];
+    deletedUserIds?: string[];
   }) {
     const chain = (res: { data: unknown; error: { message: string } | null }) => {
       const builder: Record<string, unknown> = {
@@ -749,15 +751,22 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
           return chain(opts.matchesResult ?? { data: [], error: null });
         }
         if (table === 'profiles') {
-          return chain({ data: null, error: null });
+          return chain(opts.profilesResult ?? { data: null, error: null });
         }
         if (table === 'push_subscriptions') {
           return {
             ...chain(opts.subscriptionsResult ?? { data: [], error: null }),
             delete: () => ({
-              in: async (_col: string, endpoints: string[]) => {
-                opts.deletedEndpoints?.push(...endpoints);
-                return { error: null };
+              eq: (col: string, val: string) => {
+                if (col === 'user_id') {
+                  opts.deletedUserIds?.push(val);
+                }
+                return {
+                  in: async (_col: string, endpoints: string[]) => {
+                    opts.deletedEndpoints?.push(...endpoints);
+                    return { error: null };
+                  },
+                };
               },
             }),
           };
@@ -914,9 +923,11 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   );
   assert.equal(resExpiredMatch.statusCode, 403);
 
-  // 5. Untrusted push endpoint is blocked & pruned without calling sendNotification
+  // 5. Untrusted push endpoint is blocked & pruned (scoped by user_id) without calling sendNotification
   const deliveredEndpoints: string[] = [];
+  const deliveredPayloads: Array<Record<string, unknown>> = [];
   const prunedEndpoints: string[] = [];
+  const prunedUserIds: string[] = [];
   const ssrfGuardHandler = createPushSendHandler({
     env: PUSH_ENV,
     nowMs: () => NOW,
@@ -941,9 +952,11 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
           error: null,
         },
         deletedEndpoints: prunedEndpoints,
+        deletedUserIds: prunedUserIds,
       }) as never,
-    sendNotification: async (sub) => {
+    sendNotification: async (sub, payloadJson) => {
       deliveredEndpoints.push(sub.endpoint);
+      deliveredPayloads.push(JSON.parse(payloadJson) as Record<string, unknown>);
     },
   });
   const resDelivery = createMockRes();
@@ -951,14 +964,114 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     {
       method: 'POST',
       headers: { authorization: 'Bearer valid-tok' },
-      body: { recipientId: RECIPIENT_ID, type: 'request', body: 'Tanışalım mı?' },
+      body: {
+        recipientId: RECIPIENT_ID,
+        type: 'request',
+        title: 'Spoofed Title',
+        senderName: 'Spoofed Admin',
+        url: '/?evil=1',
+        body: 'Tanışalım mı?',
+      },
     },
     resDelivery
   );
   assert.equal(resDelivery.statusCode, 200);
   assert.deepEqual(deliveredEndpoints, ['https://fcm.googleapis.com/fcm/send/trusted-1']);
   assert.deepEqual(prunedEndpoints, ['https://169.254.169.254/latest/meta-data']);
+  assert.deepEqual(prunedUserIds, [RECIPIENT_ID]);
+  assert.equal(deliveredPayloads[0]?.title, 'Yeni Karşılaşma! ✨');
+  assert.equal(deliveredPayloads[0]?.url, '/?tab=notifications');
+  assert.equal(deliveredPayloads[0]?.body, 'Tanışalım mı?');
+
+  // 6. Message push derives senderName strictly from profiles & ignores client title/senderName/url
+  const msgPayloads: Array<Record<string, unknown>> = [];
+  const msgHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        matchesResult: {
+          data: [
+            {
+              id: 'match-verified-77',
+              status: 'active',
+              ended_at: null,
+              expires_at: '2026-06-15T12:30:00Z',
+            },
+          ],
+          error: null,
+        },
+        profilesResult: {
+          data: { display_name: 'Deniz', nickname: null, full_name: null },
+          error: null,
+        },
+        subscriptionsResult: {
+          data: [
+            {
+              user_id: RECIPIENT_ID,
+              endpoint: 'https://fcm.googleapis.com/fcm/send/trusted-msg',
+              p256dh: 'P_OK',
+              auth: 'A_OK',
+            },
+          ],
+          error: null,
+        },
+      }) as never,
+    sendNotification: async (_sub, payloadJson) => {
+      msgPayloads.push(JSON.parse(payloadJson) as Record<string, unknown>);
+    },
+  });
+  const resMsg = createMockRes();
+  await msgHandler(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-tok' },
+      body: {
+        recipientId: RECIPIENT_ID,
+        type: 'message',
+        title: 'Fake Bank Alert',
+        senderName: 'Spoofed Name',
+        url: '/?tab=chat&matchId=forged-other-match',
+        body: 'Deniz: Kahve hazır mı?',
+      },
+    },
+    resMsg
+  );
+  assert.equal(resMsg.statusCode, 200);
+  assert.equal(msgPayloads[0]?.title, 'Deniz');
+  assert.equal(msgPayloads[0]?.senderName, 'Deniz');
+  assert.equal(msgPayloads[0]?.url, '/?tab=chat&matchId=match-verified-77');
+  assert.equal(msgPayloads[0]?.body, 'Kahve hazır mı?');
 });
+
+test('/api/push/cron skip warning logs omit raw userId UUIDs', () => {
+  const secretUid = '99999999-9999-4999-8999-999999999999';
+  const capturedWarns: unknown[][] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    capturedWarns.push(args);
+  };
+  try {
+    filterAndDeduplicateSubscriptions({
+      rows: [
+        {
+          user_id: secretUid,
+          endpoint: 'https://fcm.googleapis.com/fcm/send/opted-out',
+          p256dh: 'P1',
+          auth: 'A1',
+        },
+      ],
+      optedOutUserIds: new Set([secretUid]),
+      recentlySentUserIds: new Set(),
+      force: false,
+    });
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.ok(capturedWarns.length >= 1);
+  assert.equal(JSON.stringify(capturedWarns).includes(secretUid), false);
+});
+
 
 
 

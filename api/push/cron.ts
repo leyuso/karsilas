@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import * as webpushModule from 'web-push';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { isAllowedPushEndpoint } from '../../lib/pushEndpoint.js';
 
 const webpush =
@@ -20,7 +20,7 @@ export interface PushCronResponse {
 }
 
 export type EngagementTimeSlot = 'morning' | 'afternoon' | 'evening';
-export type CronSkipReason = 'opted_out' | 'cooldown';
+export type CronSkipReason = 'opted_out' | 'cooldown' | 'ineligible';
 
 export interface PushCampaignTemplate {
   id: string | number | null;
@@ -30,6 +30,7 @@ export interface PushCampaignTemplate {
 }
 
 export interface CronSubscriptionRow {
+  id?: string | number | null;
   user_id?: string | null;
   endpoint?: string | null;
   p256dh?: string | null;
@@ -42,6 +43,12 @@ export interface CronSubscriptionRow {
       auth?: string | null;
     } | null;
   } | null;
+}
+
+export interface ExpiredSubscriptionTarget {
+  id: string | number | null;
+  userId: string | null;
+  endpoint: string;
 }
 
 export const ENGAGEMENT_PUSH_TAG = 'karsilas-engagement';
@@ -275,6 +282,10 @@ export function isProfileOptedOutOfPush(profileRow: Record<string, unknown>): bo
   return false;
 }
 
+export function isProfileFrozenOrIncomplete(profileRow: Record<string, unknown>): boolean {
+  return profileRow.is_frozen === true || profileRow.onboarding_completed !== true;
+}
+
 export function buildEngagementPushPayload(template: PushCampaignTemplate) {
   const safeUrl = sanitizeEngagementUrl(template.url);
   const title = sanitizeText(template.title, 70) || DEFAULT_ENGAGEMENT_TEMPLATE.title;
@@ -294,30 +305,58 @@ export function buildEngagementPushPayload(template: PushCampaignTemplate) {
   };
 }
 
+function normalizeRowId(raw: unknown): string | number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  return null;
+}
+
 export function filterAndDeduplicateSubscriptions(params: {
   rows: CronSubscriptionRow[];
   optedOutUserIds: ReadonlySet<string>;
+  ineligibleUserIds?: ReadonlySet<string>;
   recentlySentUserIds: ReadonlySet<string>;
   force: boolean;
 }) {
-  const eligible: Array<{ userId: string | null; subscription: webpushModule.PushSubscription }> = [];
+  const eligible: Array<{
+    id: string | number | null;
+    userId: string | null;
+    subscription: webpushModule.PushSubscription;
+  }> = [];
   const invalidEndpoints: string[] = [];
+  const invalidTargets: ExpiredSubscriptionTarget[] = [];
   const seenEndpoints = new Set<string>();
   const skippedUserIds = new Set<string>();
   const skipReasons: Record<CronSkipReason, number> = {
     opted_out: 0,
     cooldown: 0,
+    ineligible: 0,
   };
 
   for (const row of params.rows) {
+    const rowId = normalizeRowId(row?.id);
     const userId = typeof row?.user_id === 'string' && row.user_id.trim() ? row.user_id.trim() : null;
 
     if (userId && params.optedOutUserIds.has(userId)) {
       if (!skippedUserIds.has(userId)) {
         skippedUserIds.add(userId);
         skipReasons.opted_out += 1;
-        console.warn('[Karşılaş /api/push/cron] skipped user', { userId, reason: 'opted_out' });
+        console.warn('[Karşılaş /api/push/cron] skipped user', { reason: 'opted_out' });
       }
+      continue;
+    }
+
+    if (userId && params.ineligibleUserIds?.has(userId)) {
+      if (!skippedUserIds.has(userId)) {
+        skippedUserIds.add(userId);
+        skipReasons.ineligible += 1;
+        console.warn('[Karşılaş /api/push/cron] skipped user', { reason: 'ineligible' });
+      }
+      continue;
+    }
+
+    if (!userId && params.ineligibleUserIds !== undefined) {
+      skipReasons.ineligible += 1;
       continue;
     }
 
@@ -325,17 +364,20 @@ export function filterAndDeduplicateSubscriptions(params: {
       if (!skippedUserIds.has(userId)) {
         skippedUserIds.add(userId);
         skipReasons.cooldown += 1;
-        console.warn('[Karşılaş /api/push/cron] skipped user', { userId, reason: 'cooldown' });
+        console.warn('[Karşılaş /api/push/cron] skipped user', { reason: 'cooldown' });
       }
       continue;
     }
 
     const pushSub = buildCronPushSubscription(row);
     if (!pushSub || !isAllowedPushEndpoint(pushSub.endpoint)) {
-      if (typeof row?.endpoint === 'string' && row.endpoint.trim()) {
-        invalidEndpoints.push(row.endpoint.trim());
-      } else if (pushSub?.endpoint) {
-        invalidEndpoints.push(pushSub.endpoint);
+      const badEndpoint =
+        typeof row?.endpoint === 'string' && row.endpoint.trim()
+          ? row.endpoint.trim()
+          : pushSub?.endpoint || '';
+      if (badEndpoint) {
+        invalidEndpoints.push(badEndpoint);
+        invalidTargets.push({ id: rowId, userId, endpoint: badEndpoint });
       }
       continue;
     }
@@ -344,277 +386,392 @@ export function filterAndDeduplicateSubscriptions(params: {
       continue;
     }
     seenEndpoints.add(pushSub.endpoint);
-    eligible.push({ userId, subscription: pushSub });
+    eligible.push({ id: rowId, userId, subscription: pushSub });
   }
 
   return {
     eligible,
     invalidEndpoints,
+    invalidTargets,
     skippedUsers: skippedUserIds.size,
     skipReasons,
   };
 }
 
-export default async function handler(req: PushCronRequest, res: PushCronResponse) {
-  res.setHeader('Cache-Control', 'no-store');
-  if (req.method !== 'GET' && req.method !== 'POST') {
-    res.setHeader('Allow', 'GET, POST');
-    return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
-  }
+function isMissingColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === '42703' || err.code === 'PGRST204') return true;
+  const msg = typeof err.message === 'string' ? err.message : '';
+  return /does not exist|could not find the .* column/i.test(msg);
+}
 
-  const cronSecret = (process.env.CRON_SECRET || '').trim();
-  if (!isAuthorizedCronRequest(req, cronSecret)) {
-    return res.status(401).json({ ok: false, error: 'Unauthorized' });
-  }
+export interface PushCronHandlerDeps {
+  env?: NodeJS.ProcessEnv;
+  createAdminClient?: (url: string, serviceRoleKey: string) => SupabaseClient;
+  sendNotification?: (
+    subscription: webpushModule.PushSubscription,
+    payload: string,
+    options: { TTL: number; urgency: 'high'; timeout: number }
+  ) => Promise<unknown>;
+  now?: () => Date;
+}
 
-  const envConfig = resolveCronEnvConfig(process.env);
-  if (!envConfig.ok) {
-    console.error('[Karşılaş /api/push/cron]', envConfig.error);
-    return res.status(500).json({ ok: false, error: 'Server push configuration incomplete' });
-  }
-
-  const force = readQueryParam(req, 'force').toLowerCase() === 'true';
-  const debug = readQueryParam(req, 'debug') === '1';
-  const now = new Date();
-  const istanbulHour = getIstanbulHour(now);
-
-  if (!force && !isWithinAllowedCronWindow(istanbulHour)) {
-    return res.status(200).json({
-      ok: true,
-      skipped: true,
-      reason: 'quiet_hours',
-      istanbulHour,
-    });
-  }
-
-  const currentSlot = resolveEngagementTimeSlot(istanbulHour);
-
-  try {
-    const supabaseAdmin = createClient(envConfig.supabaseUrl, envConfig.supabaseServiceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-
-    let selectedTemplate: PushCampaignTemplate = { ...DEFAULT_ENGAGEMENT_TEMPLATE };
-    try {
-      const { data: templateRows, error: tplErr } = await supabaseAdmin
-        .from('push_campaign_templates')
-        .select('id, title, body, url, time_slot, last_used_at')
-        .eq('is_active', true)
-        .in('time_slot', [currentSlot, 'any'])
-        .order('last_used_at', { ascending: true, nullsFirst: true })
-        .order('id', { ascending: true })
-        .limit(1);
-
-      if (!tplErr && Array.isArray(templateRows) && templateRows.length > 0) {
-        const chosen = templateRows[0] as Record<string, unknown>;
-        selectedTemplate = {
-          id:
-            typeof chosen.id === 'string' || typeof chosen.id === 'number'
-              ? chosen.id
-              : null,
-          title: sanitizeText(chosen.title, 70) || DEFAULT_ENGAGEMENT_TEMPLATE.title,
-          body: sanitizeText(chosen.body, 160) || DEFAULT_ENGAGEMENT_TEMPLATE.body,
-          url: sanitizeEngagementUrl(chosen.url),
-        };
-      }
-    } catch {
-      // Fallback cleanly to DEFAULT_ENGAGEMENT_TEMPLATE
+export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
+  return async function handler(req: PushCronRequest, res: PushCronResponse) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
+      return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
     }
 
-    const { data: subRows, error: subErr } = await supabaseAdmin
-      .from('push_subscriptions')
-      .select('*');
+    const env = deps.env ?? process.env;
+    const cronSecret = (env.CRON_SECRET || '').trim();
+    if (!isAuthorizedCronRequest(req, cronSecret)) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    }
 
-    if (subErr) {
-      console.error('[Karşılaş /api/push/cron] Failed to query push_subscriptions:', subErr.message);
-      return res.status(500).json({
-        ok: false,
-        error: 'Failed to load push subscriptions',
+    const envConfig = resolveCronEnvConfig(env);
+    if (!envConfig.ok) {
+      console.error('[Karşılaş /api/push/cron]', envConfig.error);
+      return res.status(500).json({ ok: false, error: 'Server push configuration incomplete' });
+    }
+
+    const force = readQueryParam(req, 'force').toLowerCase() === 'true';
+    const debug = readQueryParam(req, 'debug') === '1';
+    const now = deps.now ? deps.now() : new Date();
+    const istanbulHour = getIstanbulHour(now);
+
+    if (!force && !isWithinAllowedCronWindow(istanbulHour)) {
+      return res.status(200).json({
+        ok: true,
+        skipped: true,
+        reason: 'quiet_hours',
+        istanbulHour,
       });
     }
 
-    const allSubRows = (Array.isArray(subRows) ? subRows : []) as CronSubscriptionRow[];
-    const distinctUserIds = Array.from(
-      new Set(
-        allSubRows
-          .map((row) => (typeof row.user_id === 'string' ? row.user_id.trim() : ''))
-          .filter(Boolean)
-      )
-    );
+    const currentSlot = resolveEngagementTimeSlot(istanbulHour);
 
-    const optedOutUserIds = new Set<string>();
-    if (distinctUserIds.length > 0) {
+    try {
+      const supabaseAdmin = deps.createAdminClient
+        ? deps.createAdminClient(envConfig.supabaseUrl, envConfig.supabaseServiceRoleKey)
+        : createClient(envConfig.supabaseUrl, envConfig.supabaseServiceRoleKey, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          });
+
+      let selectedTemplate: PushCampaignTemplate = { ...DEFAULT_ENGAGEMENT_TEMPLATE };
       try {
-        const { data: profileRows, error: profErr } = await supabaseAdmin
+        const { data: templateRows, error: tplErr } = await supabaseAdmin
+          .from('push_campaign_templates')
+          .select('id, title, body, url, time_slot, last_used_at')
+          .eq('is_active', true)
+          .in('time_slot', [currentSlot, 'any'])
+          .order('last_used_at', { ascending: true, nullsFirst: true })
+          .order('id', { ascending: true })
+          .limit(1);
+
+        if (!tplErr && Array.isArray(templateRows) && templateRows.length > 0) {
+          const chosen = templateRows[0] as Record<string, unknown>;
+          selectedTemplate = {
+            id:
+              typeof chosen.id === 'string' || typeof chosen.id === 'number'
+                ? chosen.id
+                : null,
+            title: sanitizeText(chosen.title, 70) || DEFAULT_ENGAGEMENT_TEMPLATE.title,
+            body: sanitizeText(chosen.body, 160) || DEFAULT_ENGAGEMENT_TEMPLATE.body,
+            url: sanitizeEngagementUrl(chosen.url),
+          };
+        }
+      } catch {
+        // Fallback cleanly to DEFAULT_ENGAGEMENT_TEMPLATE
+      }
+
+      const { data: subRows, error: subErr } = await supabaseAdmin
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth, subscription');
+
+      if (subErr) {
+        console.error('[Karşılaş /api/push/cron] Failed to query push_subscriptions:', subErr.message);
+        return res.status(500).json({
+          ok: false,
+          error: 'Failed to load push subscriptions',
+        });
+      }
+
+      const allSubRows = (Array.isArray(subRows) ? subRows : []) as CronSubscriptionRow[];
+      const distinctUserIds = Array.from(
+        new Set(
+          allSubRows
+            .map((row) => (typeof row.user_id === 'string' ? row.user_id.trim() : ''))
+            .filter(Boolean)
+        )
+      );
+
+      const optedOutUserIds = new Set<string>();
+      const ineligibleUserIds = new Set<string>();
+      if (distinctUserIds.length > 0) {
+        let profileRows: unknown[] | null = null;
+        let profErr: { code?: string; message?: string } | null = null;
+
+        const primaryProfQuery = await supabaseAdmin
           .from('profiles')
-          .select('*')
+          .select('id, notifications_enabled, is_frozen, onboarding_completed')
           .in('id', distinctUserIds);
-        if (!profErr && Array.isArray(profileRows)) {
+        profileRows = primaryProfQuery.data;
+        profErr = primaryProfQuery.error;
+
+        if (profErr && isMissingColumnError(profErr)) {
+          const fallbackProfQuery = await supabaseAdmin
+            .from('profiles')
+            .select('id, is_frozen, onboarding_completed')
+            .in('id', distinctUserIds);
+          profileRows = fallbackProfQuery.data;
+          profErr = fallbackProfQuery.error;
+        }
+
+        if (profErr) {
+          console.error('[Karşılaş /api/push/cron] Failed to query profiles:', profErr.message);
+          return res.status(503).json({
+            ok: false,
+            error: 'Failed to verify recipient profiles',
+          });
+        }
+
+        const foundProfileIds = new Set<string>();
+        if (Array.isArray(profileRows)) {
           for (const row of profileRows) {
             if (row && typeof row === 'object') {
               const rec = row as Record<string, unknown>;
               const uid = typeof rec.id === 'string' ? rec.id.trim() : '';
-              if (uid && isProfileOptedOutOfPush(rec)) {
+              if (!uid) continue;
+              foundProfileIds.add(uid);
+              if (isProfileOptedOutOfPush(rec)) {
                 optedOutUserIds.add(uid);
+              } else if (isProfileFrozenOrIncomplete(rec)) {
+                ineligibleUserIds.add(uid);
               }
             }
           }
         }
-      } catch {
-        // Ignore if optional preference columns do not exist
-      }
-    }
 
-    const recentlySentUserIds = new Set<string>();
-    if (!force) {
-      try {
-        const cutoffIso = new Date(
-          now.getTime() - ENGAGEMENT_COOLDOWN_MINUTES * 60 * 1000
-        ).toISOString();
-        const { data: recentLogs, error: logErr } = await supabaseAdmin
-          .from('push_campaign_logs')
-          .select('user_id')
-          .gt('sent_at', cutoffIso);
-
-        if (!logErr && Array.isArray(recentLogs)) {
-          for (const row of recentLogs) {
-            const uid =
-              row && typeof (row as Record<string, unknown>).user_id === 'string'
-                ? String((row as Record<string, unknown>).user_id).trim()
-                : '';
-            if (uid) recentlySentUserIds.add(uid);
+        // Skip subscriptions belonging to users without a completed profile row
+        for (const uid of distinctUserIds) {
+          if (!foundProfileIds.has(uid)) {
+            ineligibleUserIds.add(uid);
           }
         }
-      } catch {
-        // Proceed gracefully if log table is not yet seeded
       }
-    }
 
-    const { eligible, invalidEndpoints, skippedUsers, skipReasons } =
-      filterAndDeduplicateSubscriptions({
-        rows: allSubRows,
-        optedOutUserIds,
-        recentlySentUserIds,
-        force,
-      });
+      const recentlySentUserIds = new Set<string>();
+      if (!force) {
+        try {
+          const cutoffIso = new Date(
+            now.getTime() - ENGAGEMENT_COOLDOWN_MINUTES * 60 * 1000
+          ).toISOString();
+          const { data: recentLogs, error: logErr } = await supabaseAdmin
+            .from('push_campaign_logs')
+            .select('user_id')
+            .gt('sent_at', cutoffIso);
 
-    webpush.setVapidDetails(
-      envConfig.vapidSubject,
-      envConfig.vapidPublicKey,
-      envConfig.vapidPrivateKey
-    );
-
-    const payloadObj = buildEngagementPushPayload(selectedTemplate);
-    const payloadJson = JSON.stringify(payloadObj);
-
-    let sent = 0;
-    let failed = 0;
-    const expiredEndpoints: string[] = [...invalidEndpoints];
-    const deliveredUserIds = new Set<string>();
-
-    for (let i = 0; i < eligible.length; i += SEND_BATCH_SIZE) {
-      const batch = eligible.slice(i, i + SEND_BATCH_SIZE);
-      const batchResults = await Promise.allSettled(
-        batch.map(async (item) => {
-          try {
-            await webpush.sendNotification(item.subscription, payloadJson, {
-              TTL: 86400,
-              urgency: 'high',
-              timeout: 8000,
-            });
-            return item.userId;
-          } catch (err: unknown) {
-            const webPushErr = err as { statusCode?: number; status?: number; message?: string };
-            const statusCode = Number(webPushErr?.statusCode ?? webPushErr?.status ?? 0);
-            if (statusCode === 404 || statusCode === 410) {
-              expiredEndpoints.push(item.subscription.endpoint);
-            } else {
-              console.error('[Karşılaş /api/push/cron] Delivery error:', {
-                statusCode,
-                message: webPushErr?.message ?? 'Web Push delivery failed',
-              });
+          if (!logErr && Array.isArray(recentLogs)) {
+            for (const row of recentLogs) {
+              const uid =
+                row && typeof (row as Record<string, unknown>).user_id === 'string'
+                  ? String((row as Record<string, unknown>).user_id).trim()
+                  : '';
+              if (uid) recentlySentUserIds.add(uid);
             }
-            throw err;
           }
-        })
-      );
+        } catch {
+          // Proceed gracefully if log table is not yet seeded
+        }
+      }
 
-      for (const result of batchResults) {
-        if (result.status === 'fulfilled') {
-          sent += 1;
-          if (result.value) {
-            deliveredUserIds.add(result.value);
+      const { eligible, invalidTargets, skippedUsers, skipReasons } =
+        filterAndDeduplicateSubscriptions({
+          rows: allSubRows,
+          optedOutUserIds,
+          ineligibleUserIds,
+          recentlySentUserIds,
+          force,
+        });
+
+      if (!deps.sendNotification) {
+        webpush.setVapidDetails(
+          envConfig.vapidSubject,
+          envConfig.vapidPublicKey,
+          envConfig.vapidPrivateKey
+        );
+      }
+
+      const deliverPush =
+        deps.sendNotification ??
+        ((sub, json, opts) => webpush.sendNotification(sub, json, opts));
+
+      const payloadObj = buildEngagementPushPayload(selectedTemplate);
+      const payloadJson = JSON.stringify(payloadObj);
+
+      let sent = 0;
+      let failed = 0;
+      const expiredTargets: ExpiredSubscriptionTarget[] = [...invalidTargets];
+      const deliveredUserIds = new Set<string>();
+
+      for (let i = 0; i < eligible.length; i += SEND_BATCH_SIZE) {
+        const batch = eligible.slice(i, i + SEND_BATCH_SIZE);
+        const batchResults = await Promise.allSettled(
+          batch.map(async (item) => {
+            try {
+              await deliverPush(item.subscription, payloadJson, {
+                TTL: 86400,
+                urgency: 'high',
+                timeout: 8000,
+              });
+              return item.userId;
+            } catch (err: unknown) {
+              const webPushErr = err as { statusCode?: number; status?: number; message?: string };
+              const statusCode = Number(webPushErr?.statusCode ?? webPushErr?.status ?? 0);
+              if (statusCode === 404 || statusCode === 410) {
+                expiredTargets.push({
+                  id: item.id,
+                  userId: item.userId,
+                  endpoint: item.subscription.endpoint,
+                });
+              } else {
+                console.error('[Karşılaş /api/push/cron] Delivery error:', {
+                  statusCode,
+                  message: webPushErr?.message ?? 'Web Push delivery failed',
+                });
+              }
+              throw err;
+            }
+          })
+        );
+
+        for (const result of batchResults) {
+          if (result.status === 'fulfilled') {
+            sent += 1;
+            if (result.value) {
+              deliveredUserIds.add(result.value);
+            }
+          } else {
+            failed += 1;
           }
+        }
+      }
+
+      // Scope expired push_subscriptions deletes strictly by row id, or by both user_id + endpoint
+      const expiredIds = new Set<string | number>();
+      const endpointsByUserId = new Map<string, Set<string>>();
+      const orphanEndpoints = new Set<string>();
+
+      for (const target of expiredTargets) {
+        if (target.id !== null) {
+          expiredIds.add(target.id);
+        } else if (target.userId) {
+          const set = endpointsByUserId.get(target.userId) ?? new Set<string>();
+          set.add(target.endpoint);
+          endpointsByUserId.set(target.userId, set);
+        } else if (target.endpoint) {
+          orphanEndpoints.add(target.endpoint);
+        }
+      }
+
+      let cleanedUp = 0;
+
+      if (expiredIds.size > 0) {
+        const idsList = Array.from(expiredIds);
+        const { error: deleteErr, count } = await supabaseAdmin
+          .from('push_subscriptions')
+          .delete({ count: 'exact' })
+          .in('id', idsList);
+        if (deleteErr) {
+          console.error('[Karşılaş /api/push/cron] Cleanup error (by id):', deleteErr.message);
         } else {
-          failed += 1;
+          cleanedUp += typeof count === 'number' ? count : idsList.length;
         }
       }
-    }
 
-    const uniqueExpired = Array.from(new Set(expiredEndpoints));
-    let cleanedUp = 0;
-    if (uniqueExpired.length > 0) {
-      const { error: deleteErr, count } = await supabaseAdmin
-        .from('push_subscriptions')
-        .delete({ count: 'exact' })
-        .in('endpoint', uniqueExpired);
-      if (deleteErr) {
-        console.error('[Karşılaş /api/push/cron] Cleanup error:', deleteErr.message);
-      } else {
-        cleanedUp = typeof count === 'number' ? count : uniqueExpired.length;
-      }
-    }
-
-    const sentAtIso = new Date().toISOString();
-    if (deliveredUserIds.size > 0) {
-      const logPayload = Array.from(deliveredUserIds).map((userId) => ({
-        user_id: userId,
-        template_id: selectedTemplate.id,
-        sent_at: sentAtIso,
-      }));
-      try {
-        const { error: insertErr } = await supabaseAdmin
-          .from('push_campaign_logs')
-          .insert(logPayload);
-        if (insertErr) {
-          console.error('[Karşılaş /api/push/cron] Failed to insert campaign logs:', insertErr.message);
+      for (const [uid, endpointSet] of endpointsByUserId.entries()) {
+        const endpointsList = Array.from(endpointSet);
+        const { error: deleteErr, count } = await supabaseAdmin
+          .from('push_subscriptions')
+          .delete({ count: 'exact' })
+          .eq('user_id', uid)
+          .in('endpoint', endpointsList);
+        if (deleteErr) {
+          console.error('[Karşılaş /api/push/cron] Cleanup error (by user_id+endpoint):', deleteErr.message);
+        } else {
+          cleanedUp += typeof count === 'number' ? count : endpointsList.length;
         }
-      } catch {
-        // Ignore transient log insert error so delivery counts still return
       }
-    }
 
-    if (selectedTemplate.id !== null && sent > 0) {
-      try {
-        const { error: updateErr } = await supabaseAdmin
-          .from('push_campaign_templates')
-          .update({ last_used_at: sentAtIso })
-          .eq('id', selectedTemplate.id);
-        if (updateErr) {
-          console.error('[Karşılaş /api/push/cron] Failed to update template last_used_at:', updateErr.message);
+      if (orphanEndpoints.size > 0) {
+        const orphanList = Array.from(orphanEndpoints);
+        const { error: deleteErr, count } = await supabaseAdmin
+          .from('push_subscriptions')
+          .delete({ count: 'exact' })
+          .is('user_id', null)
+          .in('endpoint', orphanList);
+        if (deleteErr) {
+          console.error('[Karşılaş /api/push/cron] Cleanup error (orphan):', deleteErr.message);
+        } else {
+          cleanedUp += typeof count === 'number' ? count : orphanList.length;
         }
-      } catch {
-        // Ignore transient update error
       }
-    }
 
-    return res.status(200).json({
-      ok: true,
-      template: {
-        id: selectedTemplate.id,
-        title: selectedTemplate.title,
-        body: selectedTemplate.body,
-      },
-      sent,
-      failed,
-      cleanedUp,
-      skippedUsers,
-      ...(debug ? { skipReasons } : {}),
-      istanbulHour,
-    });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal Server Error';
-    console.error('[Karşılaş /api/push/cron] Unhandled error:', message);
-    return res.status(500).json({ ok: false, error: 'Internal Server Error' });
-  }
+      const sentAtIso = now.toISOString();
+      if (deliveredUserIds.size > 0) {
+        const logPayload = Array.from(deliveredUserIds).map((userId) => ({
+          user_id: userId,
+          template_id: selectedTemplate.id,
+          sent_at: sentAtIso,
+        }));
+        try {
+          const { error: insertErr } = await supabaseAdmin
+            .from('push_campaign_logs')
+            .insert(logPayload);
+          if (insertErr) {
+            console.error('[Karşılaş /api/push/cron] Failed to insert campaign logs:', insertErr.message);
+          }
+        } catch {
+          // Ignore transient log insert error so delivery counts still return
+        }
+      }
+
+      if (selectedTemplate.id !== null && sent > 0) {
+        try {
+          const { error: updateErr } = await supabaseAdmin
+            .from('push_campaign_templates')
+            .update({ last_used_at: sentAtIso })
+            .eq('id', selectedTemplate.id);
+          if (updateErr) {
+            console.error('[Karşılaş /api/push/cron] Failed to update template last_used_at:', updateErr.message);
+          }
+        } catch {
+          // Ignore transient update error
+        }
+      }
+
+      return res.status(200).json({
+        ok: true,
+        template: {
+          id: selectedTemplate.id,
+          title: selectedTemplate.title,
+          body: selectedTemplate.body,
+        },
+        sent,
+        failed,
+        cleanedUp,
+        skippedUsers,
+        ...(debug ? { skipReasons } : {}),
+        istanbulHour,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Internal Server Error';
+      console.error('[Karşılaş /api/push/cron] Unhandled error:', message);
+      return res.status(500).json({ ok: false, error: 'Internal Server Error' });
+    }
+  };
 }
+
+export default createPushCronHandler();

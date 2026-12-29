@@ -1230,11 +1230,31 @@ export function ChatScreen({
     preview: InitialUserProfilePreview;
   } | null>(null);
 
-  // Single shared 1-second clock driving all circular timers in the "Sohbetler" chat list
+  // Single shared 1-second clock driving all circular timers in the "Sohbetler" chat list.
+  // PF-07: Only run the 1s interval when at least one match has an active, unexpired countdown.
   const [listNow, setListNow] = useState<number>(() => Math.max(now, getServerNowMs()));
   const hasListMatches = matches.length > 0;
+  const hasActiveListCountdown = useMemo(() => {
+    const currentMs = Math.max(listNow, getServerNowMs());
+    return matches.some(
+      (m) =>
+        m.status !== 'expired' &&
+        !isMatchChatEnded(m) &&
+        !isMatchChatBlocked(m) &&
+        Boolean(m.timerStartedAt) &&
+        typeof m.expiresAt === 'number' &&
+        Number.isFinite(m.expiresAt) &&
+        m.expiresAt > currentMs
+    );
+  }, [matches, listNow]);
+
   useEffect(() => {
     if (activeMatchId || !hasListMatches || typeof window === 'undefined') return;
+    setListNow(getServerNowMs());
+  }, [activeMatchId, hasListMatches]);
+
+  useEffect(() => {
+    if (activeMatchId || !hasActiveListCountdown || typeof window === 'undefined') return;
     const syncListNow = () => setListNow(getServerNowMs());
     syncListNow();
 
@@ -1253,7 +1273,7 @@ export function ChatScreen({
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [activeMatchId, hasListMatches]);
+  }, [activeMatchId, hasActiveListCountdown]);
 
   const profileById = useMemo(
     () => new Map(profiles.map((profile) => [profile.id, profile])),
@@ -1394,8 +1414,13 @@ export function ChatScreen({
     [activeMatch, isChatLocked, onSendMessage]
   );
 
+  const focusTimerRef = useRef<number | null>(null);
   const handleWriteCustomMiniGameQuestion = useCallback(() => {
-    window.setTimeout(() => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
       textareaRef.current?.focus();
     }, 60);
   }, []);
@@ -1844,6 +1869,15 @@ export function ChatScreen({
     return () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+      if (sentSafetyTimerRef.current !== null) {
+        window.clearTimeout(sentSafetyTimerRef.current);
+        sentSafetyTimerRef.current = null;
       }
     };
   }, []);

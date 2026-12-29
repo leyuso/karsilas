@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { enforceIpRateLimit } from '../../lib/ipRateLimit.js';
 
 export interface AccountDeleteRequest {
   method?: string;
@@ -243,6 +244,30 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
           auth: { autoRefreshToken: false, persistSession: false },
         });
 
+    // RL-02: Enforce fail-closed IP rate limit BEFORE auth.getUser
+    const ipRate = await enforceIpRateLimit(adminClient, {
+      headers: req.headers,
+      action: 'account_delete_ip',
+      maxRequests: 10,
+      windowSeconds: 600,
+    });
+    if (!ipRate.allowed) {
+      if (ipRate.status === 503) {
+        console.error(
+          '[Karşılaş /api/account/delete] IP rate-limit check failed:',
+          ipRate.errorMessage
+        );
+        return res.status(503).json({
+          deleted: false,
+          error: 'İşlem şu an doğrulanamıyor. Lütfen kısa süre sonra tekrar dene.',
+        });
+      }
+      return res.status(429).json({
+        deleted: false,
+        error: 'Çok fazla hesap silme denemesi yapıldı. Lütfen birkaç dakika sonra tekrar dene.',
+      });
+    }
+
     const { data: userData, error: authError } = await adminClient.auth.getUser(token);
     const verifiedUser = userData?.user;
     if (authError || !verifiedUser?.id) {
@@ -253,6 +278,35 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
     }
 
     const userId = verifiedUser.id;
+
+    // RL-02: Fail-closed per-user RPC rate limit (3 req / 10 min) BEFORE DB/Storage work
+    const { data: rateLimitAllowed, error: rateLimitError } = await adminClient.rpc(
+      'check_rpc_rate_limit',
+      {
+        p_user_id: userId,
+        p_action: 'account_delete',
+        p_max_requests: 3,
+        p_window_seconds: 600,
+      }
+    );
+
+    if (rateLimitError) {
+      console.error(
+        '[Karşılaş /api/account/delete] RPC rate-limit check failed:',
+        rateLimitError.message
+      );
+      return res.status(503).json({
+        deleted: false,
+        error: 'İşlem şu an doğrulanamıyor. Lütfen kısa süre sonra tekrar dene.',
+      });
+    }
+
+    if (rateLimitAllowed !== true) {
+      return res.status(429).json({
+        deleted: false,
+        error: 'Çok fazla hesap silme denemesi yapıldı. Lütfen birkaç dakika sonra tekrar dene.',
+      });
+    }
 
     if (mode === 'unregistered_only') {
       const [profileRes, matchesRes, messagesRes] = await Promise.all([
@@ -311,12 +365,15 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
 
     const { error: rpcError } = await userClient.rpc('delete_my_account');
     if (rpcError) {
-      const lowerMsg = (rpcError.message ?? '').toLowerCase();
-      const isAlreadyDeletedOrMissingProfile =
-        lowerMsg.includes('not found') ||
-        lowerMsg.includes('bulunamad') ||
-        lowerMsg.includes('no rows');
-      if (!isAlreadyDeletedOrMissingProfile) {
+      // RC-01 / IDOR-04: Never trust substring matching on RPC error text. Verify via DB
+      // whether `public.profiles` is actually already gone from a prior partial attempt.
+      const { data: remainingProfile, error: profileCheckError } = await adminClient
+        .from('profiles')
+        .select('id')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (profileCheckError || remainingProfile) {
         return res.status(500).json({
           deleted: false,
           error: 'Hesap verileri temizlenirken bir hata oluştu. Lütfen tekrar dene.',
@@ -324,25 +381,25 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       }
     }
 
-    // Step 2: Permanently delete the Supabase Auth user (`auth.users`)
+    // Step 2: Best-effort Storage cleanup BEFORE deleting the Auth user (`profile-photos`,
+    // `avatars`, `chat-photos`) so storage files are cleaned before the account is removed.
+    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
+    try {
+      await runStorageCleanup(adminClient, userId);
+    } catch (storageErr) {
+      console.error(
+        '[Karşılaş /api/account/delete] Best-effort storage cleanup failed during account deletion:',
+        storageErr
+      );
+    }
+
+    // Step 3: Permanently delete the Supabase Auth user (`auth.users`)
     const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId);
     if (deleteAuthError) {
       return res.status(500).json({
         deleted: false,
         error: 'Kimlik hesabı silinemedi. Lütfen tekrar dene veya destek ile iletişime geç.',
       });
-    }
-
-    // Step 3: Best-effort Storage cleanup LAST (`profile-photos`, `avatars`, `chat-photos`)
-    // Runs only after DB + Auth deletion succeed; failures are logged server-side and never fail the 200 response.
-    const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
-    try {
-      await runStorageCleanup(adminClient, userId);
-    } catch (storageErr) {
-      console.error(
-        '[Karşılaş /api/account/delete] Best-effort storage cleanup failed after account deletion:',
-        storageErr
-      );
     }
 
     return res.status(200).json({ deleted: true });

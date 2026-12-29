@@ -433,7 +433,11 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
     }
 
     if (replacedEndpoint) {
-      void supabase.from('push_subscriptions').delete().eq('endpoint', replacedEndpoint);
+      void supabase
+        .from('push_subscriptions')
+        .delete()
+        .eq('endpoint', replacedEndpoint)
+        .eq('user_id', supabaseUserId);
     }
 
     return { ok: true, status: 'subscribed' };
@@ -467,10 +471,14 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
 
     const supabaseUserId = await resolvePushSupabaseUserId(userId);
     if (endpoint) {
-      const { error } = await supabase
+      let deleteQuery = supabase
         .from('push_subscriptions')
         .delete()
         .eq('endpoint', endpoint);
+      if (supabaseUserId) {
+        deleteQuery = deleteQuery.eq('user_id', supabaseUserId);
+      }
+      const { error } = await deleteQuery;
       if (error) {
         console.error('[Karşılaş Push] push_subscriptions delete error:', error);
       }
@@ -540,7 +548,11 @@ export async function syncPushSubscriptionIfGranted(
 
     const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized);
     if (dbRes.ok && replacedEndpoint) {
-      void supabase.from('push_subscriptions').delete().eq('endpoint', replacedEndpoint);
+      void supabase
+        .from('push_subscriptions')
+        .delete()
+        .eq('endpoint', replacedEndpoint)
+        .eq('user_id', supabaseUserId);
     }
     return { synced: dbRes.ok };
   } catch (err) {

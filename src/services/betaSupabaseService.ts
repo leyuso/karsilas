@@ -14,7 +14,7 @@ import {
   parseAppBootstrapPayload,
   type AppBootstrapData,
 } from '../utils/appBootstrap';
-import { syncServerClock } from '../utils/serverClock';
+import { getServerNowMs, syncServerClock } from '../utils/serverClock';
 import { unsubscribeFromPushNotifications } from '../utils/pushNotifications';
 import type {
   AccountGateState,
@@ -2067,6 +2067,32 @@ export function sendActiveChatScreenKeepalive(
   }
 }
 
+export function parseRedeemPremiumCodePayload(
+  data: unknown
+): { ok: boolean; message: string } {
+  const payload = (Array.isArray(data) ? data[0] : data) as
+    | { success?: unknown; message?: unknown }
+    | null
+    | undefined;
+
+  const rawMessage =
+    payload && typeof payload === 'object' && typeof payload.message === 'string'
+      ? payload.message.trim()
+      : '';
+
+  if (!payload || typeof payload !== 'object' || payload.success !== true) {
+    return {
+      ok: false,
+      message: rawMessage || 'Geçersiz veya kullanılmış kod.',
+    };
+  }
+
+  return {
+    ok: true,
+    message: rawMessage || 'Kod başarıyla tanımlandı.',
+  };
+}
+
 export async function redeemPremiumCodeRpc(
   code: string
 ): Promise<{ ok: boolean; message: string }> {
@@ -2087,22 +2113,7 @@ export async function redeemPremiumCodeRpc(
       };
     }
 
-    const payload = (Array.isArray(data) ? data[0] : data) as
-      | { success?: boolean; message?: string }
-      | null
-      | undefined;
-
-    if (payload?.success === false) {
-      return {
-        ok: false,
-        message: payload.message?.trim() || 'Geçersiz veya kullanılmış kod.',
-      };
-    }
-
-    return {
-      ok: true,
-      message: payload?.message?.trim() || 'Kod başarıyla tanımlandı.',
-    };
+    return parseRedeemPremiumCodePayload(data);
   } catch (err) {
     return {
       ok: false,
@@ -2374,7 +2385,7 @@ export async function fetchActiveMatchesFromSupabase(
       }
     }
 
-    const nowMs = Date.now();
+    const nowMs = getServerNowMs();
     // WhatsApp-style inbox: NEVER filter out `ended`, `expired`, `ended_at IS NOT NULL`, or blocked matches.
     // Exclude ONLY rows explicitly deleted by the current user (`deleted_by_a_at` / `deleted_by_b_at`).
     const myMatches = matchRows.filter((row) => isMatchRowVisibleInInbox(row, supabaseUserId));
@@ -2585,7 +2596,7 @@ export async function fetchActiveMatchesFromSupabase(
         peerAvatarId: peerPresetAvatar?.id ?? null,
         intent: normalizeIntent(peer?.category),
         quotedLiveNote: sanitizeDisplayUnicode(peer?.status_note || peer?.bio || '').trim(),
-        createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
+        createdAt: Number.isFinite(createdMs) ? createdMs : nowMs,
         timerStartedAt: parsedTimerStart,
         expiresAt: parsedExpires === undefined ? null : parsedExpires,
         status: resolvedStatus,
@@ -2845,6 +2856,45 @@ export interface ChatExtensionResult {
  * Hardened V2 RPC: `handle_chat_extension({ p_match_id })`
  * Mutual +30 min chat extension request / confirmation.
  */
+export function parseChatExtensionPayload(data: unknown): ChatExtensionResult {
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | {
+        extended?: boolean | null;
+        expires_at?: string | null;
+        extended_once?: boolean | null;
+        extension_requested_by?: string | null;
+      }
+    | null
+    | undefined;
+
+  if (
+    !row ||
+    typeof row !== 'object' ||
+    Array.isArray(row) ||
+    (!('extended' in row) &&
+      !('extended_once' in row) &&
+      !('expires_at' in row) &&
+      !('extension_requested_by' in row))
+  ) {
+    return { ok: false, error: 'Süre uzatma yanıtı alınamadı. Lütfen tekrar dene.' };
+  }
+
+  const parsedExpires = parseNullableTimestampMs(row.expires_at);
+
+  return {
+    ok: true,
+    extended: Boolean(row.extended || row.extended_once),
+    expiresAt: parsedExpires,
+    extendedOnce: typeof row.extended_once === 'boolean' ? row.extended_once : undefined,
+    extensionRequestedBy:
+      row.extension_requested_by !== undefined
+        ? row.extension_requested_by
+          ? String(row.extension_requested_by)
+          : null
+        : undefined,
+  };
+}
+
 export async function handleChatExtensionRpc(matchId: string): Promise<ChatExtensionResult> {
   if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
   try {
@@ -2857,30 +2907,7 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
       return { ok: false, error: error.message };
     }
 
-    const row = (Array.isArray(data) ? data[0] : data) as
-      | {
-          extended?: boolean | null;
-          expires_at?: string | null;
-          extended_once?: boolean | null;
-          extension_requested_by?: string | null;
-        }
-      | null
-      | undefined;
-
-    const parsedExpires = parseNullableTimestampMs(row?.expires_at);
-
-    return {
-      ok: true,
-      extended: Boolean(row?.extended || row?.extended_once),
-      expiresAt: parsedExpires,
-      extendedOnce: typeof row?.extended_once === 'boolean' ? row.extended_once : undefined,
-      extensionRequestedBy:
-        row?.extension_requested_by !== undefined
-          ? row.extension_requested_by
-            ? String(row.extension_requested_by)
-            : null
-          : undefined,
-    };
+    return parseChatExtensionPayload(data);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Süre uzatma başarısız.' };
   }

@@ -1337,11 +1337,6 @@ export function ProfileScreen({
     computeAdultAgeFromBirthDate(user.birthDate) ??
     (typeof user.age === 'number' && user.age >= 18 && user.age < 120 ? Math.round(user.age) : null);
   const profileGenderMeta = resolveRadarGenderBadgeMeta(user.gender);
-  const resolvedProfileCity = normalizeTurkishCityName(user.city);
-  const resolvedProfileDistrict = user.district?.trim() || null;
-  const resolvedProfileLocation = resolvedProfileCity
-    ? `${resolvedProfileCity}${resolvedProfileDistrict ? ` / ${resolvedProfileDistrict}` : ''}`
-    : resolvedProfileDistrict;
 
   if (settingsOpen) {
     return (
@@ -1445,27 +1440,17 @@ export function ProfileScreen({
                 {profileGenderMeta && <ProfileGenderBadge meta={profileGenderMeta} />}
               </div>
 
-              {resolvedProfileLocation && (
-                <p
-                  data-testid="profile-location-summary"
-                  className="text-xs text-slate-500 dark:text-[#94A3B8] font-medium inline-flex items-center gap-1.5 truncate mt-0.5 max-w-full"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
-                  <span className="truncate">{resolvedProfileLocation}</span>
-                </p>
-              )}
-
               {user.occupation && (
                 <p
                   data-testid="profile-occupation"
-                  className="text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-1.5 truncate mt-0.5 max-w-full"
+                  className="text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-1.5 truncate mt-1 max-w-full"
                 >
                   <Briefcase className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2.1} />
                   <span className="truncate">{user.occupation}</span>
                 </p>
               )}
 
-              <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5">
+              <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-2">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-50 dark:bg-[#00E5FF]/10 border border-cyan-200/80 dark:border-[#00E5FF]/25 text-cyan-700 dark:text-[#00E5FF] font-semibold text-[11px] truncate">
                   <IntentIcon intent={user.intent} className="w-3 h-3 shrink-0" />
                   <span>{getIntentMeta(user.intent).label}</span>

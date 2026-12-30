@@ -635,7 +635,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
     );
 
-    // RADAR-02: When location toggle is OFF (isVisible: false), turkey scope stays UNLOCKED in exact backend order
+    // RADAR-VISIBILITY-HIDE: When location toggle is OFF (isVisible: false), cards are hidden across ALL scopes (including turkey)
     const turkeyWhenHiddenQueue = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: false,
@@ -647,10 +647,7 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       matchedProfileIds: [],
       blockedIds: [],
     });
-    assert.deepEqual(
-      turkeyWhenHiddenQueue.map((c) => c.id),
-      ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
-    );
+    assert.equal(turkeyWhenHiddenQueue.length, 0);
 
     // Nearby scopes ('near_5km' / 'near_500m') MUST remain locked when isVisible is false
     const near5kWhenHiddenQueue = getDiscoveryQueue(mapped, {

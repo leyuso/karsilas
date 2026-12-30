@@ -430,7 +430,7 @@ export function RadarScreen({
   useEffect(() => {
     if (
       !hasTrackedFirstCardRef.current &&
-      (radarScope === 'turkey' || isVisible) &&
+      isVisible &&
       (radarScope === 'turkey' || !locationPermissionDenied) &&
       Boolean(topCard?.id)
     ) {
@@ -633,12 +633,7 @@ export function RadarScreen({
   };
 
   const handlePullTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (
-      (radarScope !== 'turkey' && !isVisible) ||
-      isPullRefreshing ||
-      isRefreshingRadar ||
-      e.touches.length !== 1
-    ) {
+    if (!isVisible || isPullRefreshing || isRefreshingRadar || e.touches.length !== 1) {
       return;
     }
     const scrollTop = mainContainerRef.current?.scrollTop ?? 0;
@@ -944,8 +939,8 @@ export function RadarScreen({
           })}
         </div>
 
-        {/* State 1: Visibility OFF — shown ONLY on nearby scopes (near_500m / near_5km); Türkiye Geneli stays unlocked */}
-        {!isTurkeyScope && !isVisible ? (
+        {/* State 1: Location Sharing OFF — hides profile cards across ALL scopes (including Türkiye Geneli) */}
+        {!isVisible ? (
           <div
             data-testid="radar-location-off-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
@@ -960,13 +955,13 @@ export function RadarScreen({
               </div>
 
               <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
-                Görünürlüğün Kapalı
+                Konum Paylaşımı Kapalı
               </h2>
               <p
                 data-testid="radar-visibility-off-banner-copy"
                 className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[290px] leading-relaxed"
               >
-                Görünürlüğün kapalı. Yakındakileri görmek için görünürlüğünü aç.
+                Profil kartlarını görmek için konum paylaşımını aç.
               </p>
 
               <button
@@ -979,12 +974,12 @@ export function RadarScreen({
                 {isVisibilityToggleLocked ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.3} />
-                    <span>Görünürlük Açılıyor...</span>
+                    <span>Konum Açılıyor...</span>
                   </>
                 ) : (
                   <>
                     <MapPin className="w-4 h-4" strokeWidth={2.2} />
-                    <span>Görünürlüğü Aç</span>
+                    <span>Konum Paylaşımını Aç</span>
                   </>
                 )}
               </button>

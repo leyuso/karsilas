@@ -565,15 +565,15 @@ export function NotificationsScreen({
   return (
     <div
       data-testid="notifications-screen"
-      className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913] overflow-hidden"
+      className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#0b0d17] overflow-hidden"
     >
       {/* Header */}
       <header
         data-testid="notifications-header"
-        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-2 shrink-0 relative z-20"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-900/[0.06] dark:border-white/[0.06] bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0 relative z-20 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
+          <h1 className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
             Bildirimler
           </h1>
           {unreadCount > 0 && (
@@ -594,7 +594,7 @@ export function NotificationsScreen({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
           >
             <MoreVertical className="w-5 h-5" strokeWidth={2.1} />
           </button>
@@ -649,17 +649,17 @@ export function NotificationsScreen({
         onRefresh={() => onRefreshNotifications?.()}
         disabled={!onRefreshNotifications}
         className="flex-1 min-h-0 overflow-y-auto"
-        contentClassName="px-3.5 py-3.5 pb-6 space-y-2.5"
+        contentClassName="pb-2"
       >
         {loading && visibleNotifications.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center gap-2.5 py-16">
+          <div className="py-16 flex flex-col items-center text-center gap-2.5 px-5">
             <Loader2 className="w-6 h-6 text-cyan-600 dark:text-[#00E5FF] animate-spin" />
             <p className="text-xs text-slate-500 dark:text-[#94A3B8]">Bildirimler yükleniyor...</p>
           </div>
         ) : visibleNotifications.length === 0 ? (
           <div
             data-testid="notifications-empty-state"
-            className="h-full flex flex-col items-center justify-center text-center px-6 py-16"
+            className="py-16 flex flex-col items-center text-center px-5"
           >
             <div className="w-14 h-14 rounded-2xl bg-slate-100/80 dark:bg-[#12162A]/80 border border-slate-200/90 dark:border-indigo-300/15 shadow-none flex items-center justify-center mb-4">
               <Bell className="w-6 h-6 text-slate-500 dark:text-slate-400" strokeWidth={1.85} />
@@ -667,23 +667,25 @@ export function NotificationsScreen({
             <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">Bildirimin yok</h2>
           </div>
         ) : (
-          visibleNotifications.map((item) => {
-            const validActorUuid = toSupabaseUuid(item.actorId ?? '');
-            return (
-              <SwipeableNotificationRow
-                key={item.id}
-                item={item}
-                now={now}
-                isBusy={processingId === item.id}
-                canInspectProfile={Boolean(validActorUuid)}
-                onAccept={handleAcceptRow}
-                onReject={handleRejectRow}
-                onOpen={onOpenNotification}
-                onInspectProfile={handleInspectRow}
-                onDelete={onDeleteNotification}
-              />
-            );
-          })
+          <div className="px-3.5 py-3.5 pb-4 space-y-2.5">
+            {visibleNotifications.map((item) => {
+              const validActorUuid = toSupabaseUuid(item.actorId ?? '');
+              return (
+                <SwipeableNotificationRow
+                  key={item.id}
+                  item={item}
+                  now={now}
+                  isBusy={processingId === item.id}
+                  canInspectProfile={Boolean(validActorUuid)}
+                  onAccept={handleAcceptRow}
+                  onReject={handleRejectRow}
+                  onOpen={onOpenNotification}
+                  onInspectProfile={handleInspectRow}
+                  onDelete={onDeleteNotification}
+                />
+              );
+            })}
+          </div>
         )}
       </PullToRefresh>
 

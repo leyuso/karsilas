@@ -2104,7 +2104,6 @@ export default function App() {
   }, []);
 
   // Permanent OFF Guarantee Helper: immediately turns radar OFF locally when server says "Radar kapalı"
-  // Keeps Türkiye Geneli unlocked when location is disabled; clears nearby cards only on nearby scopes.
   const forceRadarOffFromServer = useCallback(
     (toastText?: string) => {
       activatingVisibilityRef.current = false;
@@ -2112,11 +2111,9 @@ export default function App() {
       setIsVisible(false);
       setIsLocating(false);
       savePersistedVisibility(false);
-      if (radarScopeRef.current !== 'turkey') {
-        radarFetchSeqRef.current += 1;
-        setIsRadarLoading(false);
-        setProfiles([]);
-      }
+      radarFetchSeqRef.current += 1;
+      setIsRadarLoading(false);
+      setProfiles([]);
       setNearbyActiveCount(null);
       lastLocationUploadRef.current = null;
       if (toastText) {
@@ -2220,7 +2217,6 @@ export default function App() {
   );
 
   // 3. Live Radar Discovery via hardened `get_nearby_radar_profiles` (monotonic seq + exact server order)
-  // In 'turkey' scope, fetches immediately without requiring GPS permission or isVisible === true.
   const refreshNearbyProfiles = useCallback(
     async (options?: {
       coords?: LiveGpsCoordinate;
@@ -2233,10 +2229,9 @@ export default function App() {
       categoryOverride?: IntentFilter;
     }) => {
       const uid = userRef.current.id || authSession?.userId;
-      if (!uid) return;
+      if (!uid || !isVisibleRef.current) return;
 
       const activeScope = options?.scopeOverride ?? radarScopeRef.current;
-      if (activeScope !== 'turkey' && !isVisibleRef.current) return;
 
       const activeCategory = options?.categoryOverride ?? intentFilterRef.current;
 
@@ -2296,7 +2291,7 @@ export default function App() {
             silent: true,
           });
           if (seq !== radarFetchSeqRef.current || !tracker.isLatest(requestId)) return;
-          if (activeScope !== 'turkey' && locRes.radarClosed) return;
+          if (locRes.radarClosed) return;
         }
 
         const res = await fetchNearbyUsersViaRpc({
@@ -2311,14 +2306,14 @@ export default function App() {
         if (
           seq !== radarFetchSeqRef.current ||
           !tracker.isLatest(requestId) ||
-          (activeScope !== 'turkey' && !isVisibleRef.current)
+          !isVisibleRef.current
         ) {
           return;
         }
 
         lastNearbyRefreshAtRef.current = Date.now();
 
-        if (activeScope !== 'turkey' && res.radarClosed) {
+        if (res.radarClosed) {
           forceRadarOffFromServer();
           return;
         }
@@ -2455,7 +2450,14 @@ export default function App() {
         });
       }
 
-      // RADAR-02: Türkiye Geneli stays unlocked and fetches even when visibility/GPS is OFF
+      if (!isVisibleRef.current) {
+        if (normalized === 'turkey') {
+          setLocationPermissionDenied(false);
+        }
+        setIsRadarLoading(false);
+        return;
+      }
+
       if (normalized === 'turkey') {
         setLocationPermissionDenied(false);
         setIsRadarLoading(true);
@@ -2466,11 +2468,6 @@ export default function App() {
           syncOwnFirst: false,
           scopeOverride: 'turkey',
         });
-        return;
-      }
-
-      if (!isVisibleRef.current) {
-        setIsRadarLoading(false);
         return;
       }
 
@@ -2788,9 +2785,10 @@ export default function App() {
     forceRadarOffFromServer,
   ]);
 
-  // Türkiye Geneli discovery fetch & polling — stays unlocked even when GPS/visibility is OFF (RADAR-02)
+  // Türkiye Geneli discovery fetch & polling (gated on location sharing ON)
   useEffect(() => {
     if (
+      !isVisible ||
       !isAuthenticated ||
       !authGateReady ||
       !authSession?.userId ||
@@ -2816,7 +2814,7 @@ export default function App() {
     const turkeyPollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (activeTabRef.current !== 'radar') return;
-      if (radarScopeRef.current !== 'turkey') return;
+      if (!isVisibleRef.current || radarScopeRef.current !== 'turkey') return;
       void refreshNearbyProfiles({ syncOwnFirst: false, scopeOverride: 'turkey' });
     }, computeJitteredIntervalMs(RADAR_POLL_INTERVAL_MS));
 
@@ -2824,6 +2822,7 @@ export default function App() {
       window.clearInterval(turkeyPollTimer);
     };
   }, [
+    isVisible,
     isAuthenticated,
     authGateReady,
     authSession?.userId,
@@ -3367,9 +3366,9 @@ export default function App() {
 
       refreshNotificationsThrottled(Date.now(), 'resume_fetch_notifications');
 
-      if (activeTabRef.current === 'radar' && (radarScopeRef.current === 'turkey' || isVisibleRef.current)) {
+      if (activeTabRef.current === 'radar' && isVisibleRef.current) {
         void refreshNearbyProfiles({
-          syncOwnFirst: radarScopeRef.current !== 'turkey' && isVisibleRef.current,
+          syncOwnFirst: radarScopeRef.current !== 'turkey',
           forceLocationUpload: false,
         });
       }
@@ -3563,10 +3562,10 @@ export default function App() {
       // (d) Screen-specific refreshes (plus seamless fallback when bootstrap failed/timed out)
       const tab = activeTabRef.current;
       if (tab === 'radar') {
-        if (radarScopeRef.current === 'turkey' || isVisibleRef.current) {
+        if (isVisibleRef.current) {
           void refreshNearbyProfiles({
             force: true,
-            syncOwnFirst: radarScopeRef.current !== 'turkey' && isVisibleRef.current,
+            syncOwnFirst: radarScopeRef.current !== 'turkey',
             forceLocationUpload: false,
           });
         }
@@ -4853,7 +4852,7 @@ export default function App() {
         syncMatchBlockStatesRef.current(),
         syncBlockedUsersFromServerRef.current(currentUid),
       ]).then(() => {
-        if (radarScopeRef.current === 'turkey' || isVisibleRef.current) {
+        if (isVisibleRef.current) {
           void refreshNearbyProfiles({ force: true, syncOwnFirst: false });
         }
       });
@@ -5693,7 +5692,7 @@ export default function App() {
 
       const visRes = await setRadarVisibilityRpc({ visible: true });
       if (!visRes.ok) {
-        showToast(visRes.error ?? 'Görünürlük açılamadı. Lütfen tekrar dene.');
+        showToast(visRes.error ?? 'Konum paylaşımı açılamadı. Lütfen tekrar dene.');
         return;
       }
 
@@ -5706,7 +5705,7 @@ export default function App() {
       const activeCoord = posRes.ok && posRes.coord ? posRes.coord : createFallbackCoordinate();
       await syncGpsCoordinate(activeCoord, { fetchAfter: true, forceUpload: true, forceGeocode: true });
 
-      showToast('Konumun açıldı · Yakındaki kişiler listeleniyor.');
+      showToast('Konum paylaşımı açıldı · Profil kartları listeleniyor.');
     } finally {
       activatingVisibilityRef.current = false;
       visibilityToggleInFlightRef.current = false;
@@ -5723,15 +5722,13 @@ export default function App() {
     clearToast();
     try {
       forceRadarOffFromServer();
-      if (radarScopeRef.current !== 'turkey') {
-        setPassedIds([]);
-        setSkippedHistory([]);
-        setWavedIds([]);
-      }
+      setPassedIds([]);
+      setSkippedHistory([]);
+      setWavedIds([]);
       if (isAuthenticated) {
         await setRadarVisibilityRpc({ visible: false });
       }
-      showToast('Konumun kapatıldı · Artık görünmezsin.');
+      showToast('Konum paylaşımı kapatıldı · Profil kartları gizlendi.');
     } finally {
       visibilityToggleInFlightRef.current = false;
       setIsVisibilityToggling(false);
@@ -5912,8 +5909,7 @@ export default function App() {
   handleRefreshNotificationsListRef.current = handleRefreshNotificationsList;
 
   const handleRefreshRadar = async () => {
-    if (!isAuthenticated || isRefreshingRadar) return;
-    if (radarScopeRef.current !== 'turkey' && !isVisibleRef.current) return;
+    if (!isAuthenticated || isRefreshingRadar || !isVisibleRef.current) return;
     setIsRefreshingRadar(true);
     const startMs = Date.now();
 
@@ -7870,7 +7866,7 @@ export default function App() {
       // RADAR-03: Immediately invalidate older fetches, clear stale cards, and show skeleton
       radarFetchSeqRef.current += 1;
       setProfiles([]);
-      if (radarScopeRef.current === 'turkey' || isVisibleRef.current) {
+      if (isVisibleRef.current) {
         setIsRadarLoading(true);
         void refreshNearbyProfiles({
           force: true,

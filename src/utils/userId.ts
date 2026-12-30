@@ -57,7 +57,7 @@ export function resolveNonEmptyNickname(inputs: NicknameCandidateInputs): string
   ];
   for (const candidate of ordered) {
     if (typeof candidate === 'string') {
-      const trimmed = sanitizeDisplayUnicode(candidate).trim();
+      const trimmed = sanitizeDisplayUnicode(candidate).trim().slice(0, 50).trim();
       if (trimmed.length > 0) {
         return trimmed;
       }
@@ -147,4 +147,42 @@ export function savePersistedUserPrefs(
     }
   }
   return next;
+}
+
+/**
+ * PRIV-05: Clears per-user localStorage preferences (`karsilas_user_prefs_v1_*`) and
+ * in-memory nickname cache on sign-out / account freeze / account deletion.
+ */
+export function clearPersistedUserPrefs(rawUserId?: string | null): void {
+  const key = rawUserId ? normalizeCacheKey(rawUserId) : '';
+  if (key) {
+    nicknameMemoryCache.delete(key);
+  } else {
+    nicknameMemoryCache.clear();
+  }
+
+  if (typeof window === 'undefined') return;
+  try {
+    if (key) {
+      window.localStorage.removeItem(`${USER_PREFS_PREFIX}${key}`);
+      const rawTrimmed = typeof rawUserId === 'string' ? rawUserId.trim() : '';
+      if (rawTrimmed && rawTrimmed !== key) {
+        window.localStorage.removeItem(`${USER_PREFS_PREFIX}${rawTrimmed}`);
+      }
+    }
+    // Also sweep all user preference entries on logout so shared devices keep zero residue
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(USER_PREFS_PREFIX)) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      window.localStorage.removeItem(k);
+    }
+    nicknameMemoryCache.clear();
+  } catch {
+    // ignore storage errors
+  }
 }

@@ -113,6 +113,8 @@ describe('startupPerformance — SWR startup cache, single-flight auth gate, tim
     assert.equal(rawJson.includes('password'), false);
     assert.equal(rawJson.includes('"lat"'), false);
     assert.equal(rawJson.includes('"lng"'), false);
+    // PRIV-05: Never persist plaintext chat message previews in localStorage startup cache
+    assert.equal(rawJson.includes('Selam!'), false);
 
     const restored = readStartupCache(storage, now + 10_000);
     assert.ok(restored);
@@ -122,6 +124,7 @@ describe('startupPerformance — SWR startup cache, single-flight auth gate, tim
     assert.equal(restored.unreadNotificationCount, 3);
     assert.equal(restored.recentMatches.length, 1);
     assert.equal(restored.recentMatches[0].unreadCount, 2);
+    assert.equal(restored.recentMatches[0].lastMessageText, null);
 
     const stubSession = hydrateCachedSessionStub(restored);
     assert.equal(stubSession.userId, 'user-123');
@@ -133,7 +136,7 @@ describe('startupPerformance — SWR startup cache, single-flight auth gate, tim
 
     const hydratedMatches = hydrateCachedMatches(restored);
     assert.equal(hydratedMatches.length, 1);
-    assert.equal(hydratedMatches[0].messages[0]?.text, 'Selam!');
+    assert.equal(hydratedMatches[0].messages.length, 0);
 
     // Expired cache returns null
     assert.equal(readStartupCache(storage, now + STARTUP_CACHE_MAX_AGE_MS + 1), null);

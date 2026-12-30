@@ -20,6 +20,7 @@ import {
   getGameCatalogItem,
   getNextWaitingGameExpiryDelayMs,
   getRpsOptionMeta,
+  isValidChatGameMovePayload,
   isWaitingGameExpired,
   parseFirstImpressionConfig,
   parseFirstImpressionResult,
@@ -103,11 +104,13 @@ export function useChatMiniGames({
   const activeMatchIdRef = useRef<string | null>(matchId);
   const initialUserAIdRef = useRef<string | null>(initialUserAId);
   const focusedGameIdRef = useRef<string | null>(null);
+  const gamesRef = useRef<ChatGameRecord[]>(games);
   const gameSubmitInFlightRef = useRef<boolean>(false);
   const gameCancelInFlightRef = useRef<boolean>(false);
   activeMatchIdRef.current = matchId;
   initialUserAIdRef.current = initialUserAId;
   focusedGameIdRef.current = focusedGameId;
+  gamesRef.current = games;
 
   // Reset per-match UI state only when switching matches or signed-in user
   useEffect(() => {
@@ -424,6 +427,11 @@ export function useChatMiniGames({
     async (gameId: string, move: ChatGameMovePayload) => {
       const callMatchId = matchId;
       if (!callMatchId || !gameId || isChatLocked || submitting || gameSubmitInFlightRef.current) return;
+      const targetGame = gamesRef.current.find((g) => g.id === gameId);
+      if (!isValidChatGameMovePayload(move, targetGame?.game_type)) {
+        setErrorMsg('Geçersiz oyun hamlesi.');
+        return;
+      }
       gameSubmitInFlightRef.current = true;
       setSubmitting(true);
       setErrorMsg(null);

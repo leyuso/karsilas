@@ -21,10 +21,26 @@ export const OSM_GEOCODE_MIN_INTERVAL_MS = 30 * 60 * 1000;
 export const RADAR_PLACE_GEOCODE_TTL_MS = 5 * 60 * 1000;
 export const RADAR_PLACE_GEOCODE_TIMEOUT_MS = 6_000;
 
+export function isValidLatLng(lat: unknown, lng: unknown): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
 export function calculateHaversineDistanceMeters(
   a: { lat: number; lng: number },
   b: { lat: number; lng: number }
 ): number {
+  if (!isValidLatLng(a?.lat, a?.lng) || !isValidLatLng(b?.lat, b?.lng)) {
+    return 0;
+  }
   const R = 6371000;
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
@@ -34,7 +50,8 @@ export function calculateHaversineDistanceMeters(
 
   const sinLat = Math.sin(dLat / 2);
   const sinLng = Math.sin(dLng / 2);
-  const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  const rawH = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  const h = Math.min(1, Math.max(0, rawH));
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
@@ -98,9 +115,10 @@ export interface ReverseGeocodeResult extends ParsedRadarPlaceAddress {
 
 export interface CachedOsmGeocodeEntry extends ParsedTurkishOsmAddress {
   venue_name?: string | null;
+  /** Optional legacy/in-memory coordinates; NEVER written to localStorage (PRIV-04). */
+  lat?: number;
+  lng?: number;
   cellKey?: string;
-  lat: number;
-  lng: number;
   timestamp: number;
 }
 
@@ -399,10 +417,19 @@ export function shouldRefreshOsmGeocode(
   nowMs: number = Date.now()
 ): boolean {
   if (!cached) return true;
-  if (!Number.isFinite(cached.lat) || !Number.isFinite(cached.lng)) return true;
+  if (!isValidLatLng(lat, lng)) return true;
   if (nowMs - cached.timestamp >= OSM_GEOCODE_MIN_INTERVAL_MS) return true;
-  const movedMeters = calculateHaversineDistanceMeters(cached, { lat, lng });
-  return movedMeters > OSM_GEOCODE_MIN_DISTANCE_METERS;
+  if (typeof cached.lat === 'number' && typeof cached.lng === 'number' && isValidLatLng(cached.lat, cached.lng)) {
+    const movedMeters = calculateHaversineDistanceMeters(
+      { lat: cached.lat, lng: cached.lng },
+      { lat, lng }
+    );
+    return movedMeters > OSM_GEOCODE_MIN_DISTANCE_METERS;
+  }
+  if (cached.cellKey) {
+    return cached.cellKey !== formatGeocodeCellKey(lat, lng);
+  }
+  return true;
 }
 
 const inMemoryGeocodeCellCache = new Map<string, CachedOsmGeocodeEntry>();
@@ -455,8 +482,6 @@ function loadCachedCellGeocode(cellKey: string, nowMs: number): CachedOsmGeocode
     ) {
       const normalized: CachedOsmGeocodeEntry = {
         cellKey,
-        lat: typeof entry.lat === 'number' && Number.isFinite(entry.lat) ? entry.lat : 0,
-        lng: typeof entry.lng === 'number' && Number.isFinite(entry.lng) ? entry.lng : 0,
         city: typeof entry.city === 'string' && entry.city.trim() ? entry.city.trim() : null,
         district:
           typeof entry.district === 'string' && entry.district.trim() ? entry.district.trim() : null,
@@ -481,8 +506,21 @@ function loadCachedCellGeocode(cellKey: string, nowMs: number): CachedOsmGeocode
   return null;
 }
 
+function stripCoordsFromGeocodeEntry(entry: CachedOsmGeocodeEntry): CachedOsmGeocodeEntry {
+  return {
+    ...(entry.cellKey ? { cellKey: entry.cellKey } : {}),
+    city: entry.city,
+    district: entry.district,
+    neighborhood: entry.neighborhood,
+    venue_name: entry.venue_name ?? null,
+    country_code: entry.country_code,
+    timestamp: entry.timestamp,
+  };
+}
+
 function saveCachedCellGeocode(cellKey: string, entry: CachedOsmGeocodeEntry, nowMs: number): void {
-  inMemoryGeocodeCellCache.set(cellKey, entry);
+  const sanitizedEntry = stripCoordsFromGeocodeEntry({ ...entry, cellKey });
+  inMemoryGeocodeCellCache.set(cellKey, sanitizedEntry);
   // Keep in-memory map bounded
   if (inMemoryGeocodeCellCache.size > MAX_PERSISTED_GEOCODE_CELL_ENTRIES) {
     for (const [k, v] of inMemoryGeocodeCellCache.entries()) {
@@ -505,10 +543,10 @@ function saveCachedCellGeocode(cellKey: string, entry: CachedOsmGeocodeEntry, no
         Number.isFinite(v.timestamp) &&
         nowMs - v.timestamp < RADAR_PLACE_GEOCODE_TTL_MS
       ) {
-        validEntries.push([k, v]);
+        validEntries.push([k, stripCoordsFromGeocodeEntry({ ...v, cellKey: k })]);
       }
     }
-    validEntries.push([cellKey, entry]);
+    validEntries.push([cellKey, sanitizedEntry]);
     validEntries.sort((a, b) => b[1].timestamp - a[1].timestamp);
     const bounded = validEntries.slice(0, MAX_PERSISTED_GEOCODE_CELL_ENTRIES);
     const next: Record<string, CachedOsmGeocodeEntry> = {};
@@ -527,17 +565,11 @@ export function loadCachedOsmGeocode(): CachedOsmGeocodeEntry | null {
     const raw = window.localStorage.getItem(OSM_GEOCODE_CACHE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedOsmGeocodeEntry>;
-    if (
-      typeof parsed.lat === 'number' &&
-      Number.isFinite(parsed.lat) &&
-      typeof parsed.lng === 'number' &&
-      Number.isFinite(parsed.lng) &&
-      typeof parsed.timestamp === 'number' &&
-      Number.isFinite(parsed.timestamp)
-    ) {
+    if (typeof parsed.timestamp === 'number' && Number.isFinite(parsed.timestamp)) {
       return {
-        lat: parsed.lat,
-        lng: parsed.lng,
+        ...(typeof parsed.cellKey === 'string' && parsed.cellKey.trim()
+          ? { cellKey: parsed.cellKey.trim() }
+          : {}),
         city: typeof parsed.city === 'string' && parsed.city.trim() ? parsed.city.trim() : null,
         district:
           typeof parsed.district === 'string' && parsed.district.trim()
@@ -564,7 +596,11 @@ export function loadCachedOsmGeocode(): CachedOsmGeocodeEntry | null {
 export function saveCachedOsmGeocode(entry: CachedOsmGeocodeEntry): void {
   try {
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(OSM_GEOCODE_CACHE_STORAGE_KEY, JSON.stringify(entry));
+      // PRIV-04: Never persist raw lat/lng coordinates to localStorage
+      window.localStorage.setItem(
+        OSM_GEOCODE_CACHE_STORAGE_KEY,
+        JSON.stringify(stripCoordsFromGeocodeEntry(entry))
+      );
     }
   } catch {
     // ignore storage errors
@@ -573,9 +609,9 @@ export function saveCachedOsmGeocode(entry: CachedOsmGeocodeEntry): void {
 
 /**
  * Reverse geocodes the signed-in user's OWN GPS coordinates via OpenStreetMap Nominatim.
- * Caches `(city, district, neighborhood, venue_name, country_code)` per rounded 3-decimal
- * lat/lng cell with a 5-minute TTL so we never spam the geocoder, and strictly filters
- * `venue_name` to explicitly allowed public venue categories.
+ * Rounds coordinates to 3 decimals (~110m) before external network requests, caches
+ * `(city, district, neighborhood, venue_name, country_code)` per rounded 3-decimal cell
+ * without persisting raw lat/lng, and strictly filters `venue_name` to public venues.
  */
 export async function reverseGeocodeCityAndDistrict(
   lat: number,
@@ -586,8 +622,21 @@ export async function reverseGeocodeCityAndDistrict(
     nowMs?: number;
   } = {}
 ): Promise<ReverseGeocodeResult> {
+  if (!isValidLatLng(lat, lng)) {
+    return {
+      city: null,
+      district: null,
+      neighborhood: null,
+      venue_name: null,
+      country_code: null,
+      label: 'Konum Aktif',
+    };
+  }
+
   const nowMs = options.nowMs ?? Date.now();
-  const cellKey = formatGeocodeCellKey(lat, lng);
+  const roundedLat = Number(lat.toFixed(3));
+  const roundedLng = Number(lng.toFixed(3));
+  const cellKey = formatGeocodeCellKey(roundedLat, roundedLng);
   const cachedCell = !options.force ? loadCachedCellGeocode(cellKey, nowMs) : null;
 
   if (cachedCell) {
@@ -610,9 +659,10 @@ export async function reverseGeocodeCityAndDistrict(
     if (controller) {
       timeoutId = setTimeout(() => controller.abort(), RADAR_PLACE_GEOCODE_TIMEOUT_MS);
     }
+    // PRIV-04: Round coordinates to 3 decimals (~110m) before calling Nominatim
     const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
-      lat
-    )}&lon=${encodeURIComponent(lng)}&zoom=18&accept-language=tr&addressdetails=1`;
+      roundedLat.toFixed(3)
+    )}&lon=${encodeURIComponent(roundedLng.toFixed(3))}&zoom=18&accept-language=tr&addressdetails=1`;
     const res = await fetchImpl(nominatimUrl, {
       headers: { Accept: 'application/json' },
       ...(controller ? { signal: controller.signal } : {}),
@@ -623,8 +673,6 @@ export async function reverseGeocodeCityAndDistrict(
       if (parsed.city || parsed.district || parsed.neighborhood || parsed.venue_name) {
         const cacheEntry: CachedOsmGeocodeEntry = {
           cellKey,
-          lat,
-          lng,
           city: parsed.city,
           district: parsed.district,
           neighborhood: parsed.neighborhood,
@@ -707,11 +755,17 @@ export function requestCurrentGpsPosition(
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        const lat = position.coords?.latitude;
+        const lng = position.coords?.longitude;
+        if (!isValidLatLng(lat, lng)) {
+          resolve({ ok: false, errorReason: 'timeout_or_unavailable' });
+          return;
+        }
         resolve({
           ok: true,
           coord: {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
+            lat,
+            lng,
             accuracy: Math.round(position.coords.accuracy || 25),
             timestamp: position.timestamp || Date.now(),
             source: 'gps',
@@ -748,9 +802,14 @@ export function startHighAccuracyWatch(callbacks: GpsWatchCallbacks): () => void
 
   const watchId = navigator.geolocation.watchPosition(
     (position) => {
+      const lat = position.coords?.latitude;
+      const lng = position.coords?.longitude;
+      if (!isValidLatLng(lat, lng)) {
+        return;
+      }
       callbacks.onPosition({
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
+        lat,
+        lng,
         accuracy: Math.round(position.coords.accuracy || 25),
         timestamp: position.timestamp || Date.now(),
         source: 'gps',

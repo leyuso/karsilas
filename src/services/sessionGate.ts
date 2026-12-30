@@ -8,11 +8,19 @@ import {
 export interface CentralizedSessionResult {
   data: { session: Session | null };
   error: { message: string } | null;
+  timedOut?: boolean;
 }
 
 const EMPTY_SESSION_RESULT: CentralizedSessionResult = {
   data: { session: null },
   error: null,
+  timedOut: false,
+};
+
+const TIMEOUT_SESSION_RESULT: CentralizedSessionResult = {
+  data: { session: null },
+  error: null,
+  timedOut: true,
 };
 
 const sessionGate = createSingleFlightSessionGate<CentralizedSessionResult>(
@@ -24,9 +32,10 @@ const sessionGate = createSingleFlightSessionGate<CentralizedSessionResult>(
     return {
       data: { session: res.data.session ?? null },
       error: res.error ? { message: res.error.message } : null,
+      timedOut: false,
     };
   },
-  EMPTY_SESSION_RESULT,
+  TIMEOUT_SESSION_RESULT,
   {
     coalesceWindowMs: 1_500,
     defaultTimeoutMs: NETWORK_REQUEST_TIMEOUT_MS,

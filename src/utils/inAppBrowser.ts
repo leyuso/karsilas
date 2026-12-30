@@ -30,6 +30,28 @@ export function detectInAppBrowserPlatform(userAgent?: string): InAppBrowserPlat
   return 'other';
 }
 
+const ALLOWED_INTENT_QUERY_PARAMS = new Set([
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_content',
+  'utm_term',
+  'ref',
+  'tab',
+  'matchId',
+]);
+
+function isAllowedIntentHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase();
+  if (!host || /[#;@/\\\s]/.test(host)) return false;
+  const hostname = host.replace(/:\d{1,5}$/, '');
+  if (!/^[a-z0-9.-]+$/.test(hostname)) return false;
+  if (hostname === 'karsilas.app' || hostname.endsWith('.karsilas.app')) return true;
+  if (hostname.endsWith('.vercel.app') && hostname.length > '.vercel.app'.length) return true;
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+  return false;
+}
+
 export function buildAndroidChromeIntentUrl(
   loc?: { host?: string; pathname?: string; search?: string } | null
 ): string {
@@ -42,11 +64,33 @@ export function buildAndroidChromeIntentUrl(
           search: window.location.search,
         }
       : null);
-  const host = source?.host ?? '';
-  const pathname = source?.pathname ?? '/';
-  const search = source?.search ?? '';
-  if (!host) return '';
-  return `intent://${host}${pathname}${search}#Intent;scheme=https;package=com.android.chrome;end`;
+  const host = (source?.host ?? '').trim();
+  const rawPathname = source?.pathname ?? '/';
+  const rawSearch = source?.search ?? '';
+  if (!isAllowedIntentHost(host)) return '';
+  if (/[#;\r\n]/.test(rawPathname) || /[#;\r\n]/.test(rawSearch)) return '';
+
+  const pathname = rawPathname.startsWith('/') ? rawPathname : `/${rawPathname}`;
+  if (!/^\/[A-Za-z0-9/_-]*$/.test(pathname)) return '';
+
+  let cleanSearch = '';
+  if (rawSearch) {
+    try {
+      const incomingParams = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
+      const safeParams = new URLSearchParams();
+      for (const [key, value] of incomingParams.entries()) {
+        if (!ALLOWED_INTENT_QUERY_PARAMS.has(key)) continue;
+        if (/[#;\r\n]/.test(value)) continue;
+        safeParams.append(key, value.slice(0, 128));
+      }
+      const serialized = safeParams.toString();
+      cleanSearch = serialized ? `?${serialized}` : '';
+    } catch {
+      return '';
+    }
+  }
+
+  return `intent://${host}${pathname}${cleanSearch}#Intent;scheme=https;package=com.android.chrome;end`;
 }
 
 export function getInAppBrowserGuidance(platform: InAppBrowserPlatform): string {

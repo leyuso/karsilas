@@ -87,7 +87,11 @@ test('RL-01 /api/push/send enforces IP rate limit before auth.getUser and RPC ra
   await ipBlockedHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok', 'x-vercel-forwarded-for': '198.51.100.1' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        'x-vercel-forwarded-for': '198.51.100.1',
+      },
       body: { recipientId: SENDER_ID, type: 'test' },
     },
     ipRes as PushApiResponse
@@ -116,7 +120,7 @@ test('RL-01 /api/push/send enforces IP rate limit before auth.getUser and RPC ra
   await testRateLimitedHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
       body: { recipientId: SENDER_ID, type: 'test' },
     },
     testLimitRes as PushApiResponse
@@ -251,7 +255,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     frozenRes as PushApiResponse
@@ -284,7 +288,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
     })(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer tok' },
+        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
         body: scenario.body,
       },
       res as PushApiResponse
@@ -302,7 +306,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
       body: { recipientId: SENDER_ID, type: 'test', body: 'Phishing test body' },
     },
     testNoSubRes as PushApiResponse
@@ -332,7 +336,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
       body: { recipientId: RECIPIENT_ID, type: 'request', body: 'Click evil.com now!' },
     },
     reqRes as PushApiResponse
@@ -350,7 +354,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
       body: { recipientId: RECIPIENT_ID, type: 'message', messageId: MESSAGE_ID, body: 'Spoofed' },
     },
     missingMsgRes as PushApiResponse
@@ -388,7 +392,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer tok' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
       body: {
         recipientId: RECIPIENT_ID,
         type: 'message',
@@ -433,7 +437,7 @@ test('RL-02 /api/account/delete enforces IP rate limit before auth.getUser and R
   });
   const ipRes = createMockRes();
   await ipBlockedHandler(
-    { method: 'POST', headers: { authorization: 'Bearer tok' }, body: { mode: 'full' } },
+    { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer tok' }, body: { mode: 'full' } },
     ipRes as AccountDeleteResponse
   );
   assert.equal(ipRes.statusCode, 429);
@@ -460,7 +464,7 @@ test('RL-02 /api/account/delete enforces IP rate limit before auth.getUser and R
   });
   const rpcRes = createMockRes();
   await rpcBlockedHandler(
-    { method: 'POST', headers: { authorization: 'Bearer tok' }, body: { mode: 'full' } },
+    { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer tok' }, body: { mode: 'full' } },
     rpcRes as AccountDeleteResponse
   );
   assert.equal(rpcRes.statusCode, 429);

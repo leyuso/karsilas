@@ -57,15 +57,32 @@ test('detectInAppBrowserPlatform, OS helpers, and getInAppBrowserGuidance return
   assert.ok(getInAppBrowserGuidance(androidPlatform).includes("Chrome'da Aç"));
 });
 
-test('buildAndroidChromeIntentUrl constructs valid Android Chrome intent URLs', () => {
+test('buildAndroidChromeIntentUrl constructs valid Android Chrome intent URLs and blocks injection/untrusted hosts', () => {
   assert.equal(
     buildAndroidChromeIntentUrl({
       host: 'karsilas.app',
       pathname: '/',
-      search: '?utm_source=instagram&ref=abc123',
+      search: '?utm_source=instagram&ref=abc123&evil=1&code=secret',
     }),
     'intent://karsilas.app/?utm_source=instagram&ref=abc123#Intent;scheme=https;package=com.android.chrome;end'
   );
   assert.equal(buildAndroidChromeIntentUrl({ host: '' }), '');
+  // Untrusted host -> rejected
+  assert.equal(buildAndroidChromeIntentUrl({ host: 'evil.example', pathname: '/' }), '');
+  // Intent delimiter injection (# or ;) -> rejected
+  assert.equal(
+    buildAndroidChromeIntentUrl({
+      host: 'karsilas.app',
+      pathname: '/#Intent;scheme=javascript;end',
+    }),
+    ''
+  );
+  assert.equal(
+    buildAndroidChromeIntentUrl({
+      host: 'karsilas.app',
+      pathname: '/;package=com.evil.app',
+    }),
+    ''
+  );
 });
 

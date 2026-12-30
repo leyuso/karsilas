@@ -17,6 +17,56 @@ export type ChatGameMovePayload =
   | { answers: [VibeAnswer, VibeAnswer, VibeAnswer] }
   | { choice: FirstImpressionChoice };
 
+const ALLOWED_RPS_CHOICES = new Set<string>(['rock', 'paper', 'scissors']);
+const ALLOWED_VIBE_ANSWERS = new Set<string>(['a', 'b']);
+const ALLOWED_FIRST_IMPRESSION_CHOICES = new Set<string>(['0', '1', '2']);
+
+/**
+ * EDGE-10: Validates `p_move` shape and strict value allowlists before invoking
+ * `submit_chat_game_move` RPC so malformed or oversized payloads are rejected client-side.
+ */
+export function isValidChatGameMovePayload(
+  move: unknown,
+  expectedGameType?: ChatGameType | null
+): move is ChatGameMovePayload {
+  if (!move || typeof move !== 'object' || Array.isArray(move)) return false;
+  const record = move as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0 || keys.length > 2) return false;
+
+  if (expectedGameType === 'rps' || (!expectedGameType && 'round_no' in record)) {
+    if (keys.length !== 2 || !('choice' in record) || !('round_no' in record)) return false;
+    const choice = record.choice;
+    const roundNo = record.round_no;
+    return (
+      typeof choice === 'string' &&
+      ALLOWED_RPS_CHOICES.has(choice) &&
+      typeof roundNo === 'number' &&
+      Number.isInteger(roundNo) &&
+      roundNo >= 1 &&
+      roundNo <= 50
+    );
+  }
+
+  if (expectedGameType === 'vibe_match' || (!expectedGameType && 'answers' in record)) {
+    if (keys.length !== 1 || !('answers' in record)) return false;
+    const answers = record.answers;
+    return (
+      Array.isArray(answers) &&
+      answers.length === 3 &&
+      answers.every((item) => typeof item === 'string' && ALLOWED_VIBE_ANSWERS.has(item))
+    );
+  }
+
+  if (expectedGameType === 'first_impression' || (!expectedGameType && 'choice' in record)) {
+    if (keys.length !== 1 || !('choice' in record)) return false;
+    const choice = record.choice;
+    return typeof choice === 'string' && ALLOWED_FIRST_IMPRESSION_CHOICES.has(choice);
+  }
+
+  return false;
+}
+
 export interface ChatGameRecord {
   id: string;
   match_id: string;

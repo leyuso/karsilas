@@ -27,6 +27,7 @@ import {
 } from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
 import { getServerNowMs } from '../utils/serverClock';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 import {
   SAFE_QUERY_LIMITS,
   SELF_INTERACTION_ERROR_MESSAGE,
@@ -172,15 +173,15 @@ export function mapNotificationRowWithProfile(
 ): AppNotification {
   const actorGender: Gender | undefined = normalizeProfileGender(actorProfile?.gender);
   const actorName =
-    (actorProfile?.nickname ?? '').trim() ||
-    (actorProfile?.display_name ?? '').trim() ||
-    (actorProfile?.full_name ?? '').trim() ||
+    sanitizeDisplayUnicode(actorProfile?.nickname ?? '').trim() ||
+    sanitizeDisplayUnicode(actorProfile?.display_name ?? '').trim() ||
+    sanitizeDisplayUnicode(actorProfile?.full_name ?? '').trim() ||
     undefined;
   const actorAge =
     typeof actorProfile?.age === 'number' && actorProfile.age >= 18 && actorProfile.age < 120
       ? Math.round(actorProfile.age)
       : (computeAdultAgeFromBirthDate(actorProfile?.birth_date) ?? undefined);
-  const actorProfession = actorProfile?.profession?.trim() || undefined;
+  const actorProfession = sanitizeDisplayUnicode(actorProfile?.profession ?? '').trim() || undefined;
   const actorPreset =
     findPresetAvatar(actorProfile?.avatar_id) ?? findPresetAvatar(actorProfile?.avatar_url);
   const cleanPhotos = sanitizeProfilePhotoUrls(actorProfile?.photos, actorProfile?.avatar_url, 1);
@@ -190,8 +191,8 @@ export function mapNotificationRowWithProfile(
     (actorProfile ? getDefaultAvatarForGender(actorGender).src : null);
 
   const normalizedType = normalizeNotificationType(row.type);
-  const rawTitle = (row.title ?? '').trim() || 'Bildirim';
-  const rawBody = (row.body ?? '').trim();
+  const rawTitle = sanitizeDisplayUnicode(row.title ?? '').trim() || 'Bildirim';
+  const rawBody = sanitizeDisplayUnicode(row.body ?? '').trim();
 
   return {
     id: String(row.id),
@@ -313,7 +314,10 @@ export async function createNotificationInSupabase(params: {
       .maybeSingle();
 
     if (error) {
-      console.error('[Karşılaş Supabase] createNotificationInSupabase error:', error);
+      console.error(
+        '[Karşılaş Supabase] createNotificationInSupabase error:',
+        error.code ?? error.message
+      );
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Bildirim oluşturulamadı.'),
@@ -321,7 +325,10 @@ export async function createNotificationInSupabase(params: {
     }
     return { ok: true, id: data?.id ? String(data.id) : undefined };
   } catch (err) {
-    console.error('[Karşılaş Supabase] createNotificationInSupabase exception:', err);
+    console.error(
+      '[Karşılaş Supabase] createNotificationInSupabase exception:',
+      err instanceof Error ? err.message : 'unknown'
+    );
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bildirim oluşturulamadı.'),
@@ -354,16 +361,24 @@ export async function markNotificationReadInSupabase(
       .eq('id', notificationId)
       .eq('user_id', currentUid);
     if (error) {
-      console.error('[Karşılaş Supabase] markNotificationReadInSupabase error:', error);
+      console.error(
+        '[Karşılaş Supabase] markNotificationReadInSupabase error:',
+        error.code ?? error.message
+      );
     }
   } catch (err) {
-    console.error('[Karşılaş Supabase] markNotificationReadInSupabase exception:', err);
+    console.error(
+      '[Karşılaş Supabase] markNotificationReadInSupabase exception:',
+      err instanceof Error ? err.message : 'unknown'
+    );
   }
 }
 
-export async function markAllNotificationsReadInSupabase(userId: string): Promise<void> {
+export async function markAllNotificationsReadInSupabase(
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = await resolveNotificationOwnerUid(userId);
-  if (!supabaseUserId) return;
+  if (!supabaseUserId) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   try {
     const { error } = await supabase
       .from('notifications')
@@ -371,10 +386,25 @@ export async function markAllNotificationsReadInSupabase(userId: string): Promis
       .eq('user_id', supabaseUserId)
       .eq('is_read', false);
     if (error) {
-      console.error('[Karşılaş Supabase] markAllNotificationsReadInSupabase error:', error);
+      console.error(
+        '[Karşılaş Supabase] markAllNotificationsReadInSupabase error:',
+        error.code ?? error.message
+      );
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Bildirimler okundu işaretlenemedi.'),
+      };
     }
+    return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] markAllNotificationsReadInSupabase exception:', err);
+    console.error(
+      '[Karşılaş Supabase] markAllNotificationsReadInSupabase exception:',
+      err instanceof Error ? err.message : 'unknown'
+    );
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Bildirimler okundu işaretlenemedi.'),
+    };
   }
 }
 
@@ -392,7 +422,10 @@ export async function deleteNotificationInSupabase(
       .eq('id', notificationId)
       .eq('user_id', currentUid);
     if (error) {
-      console.error('[Karşılaş Supabase] deleteNotificationInSupabase error:', error);
+      console.error(
+        '[Karşılaş Supabase] deleteNotificationInSupabase error:',
+        error.code ?? error.message
+      );
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Bildirim silinemedi.'),
@@ -400,7 +433,10 @@ export async function deleteNotificationInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] deleteNotificationInSupabase exception:', err);
+    console.error(
+      '[Karşılaş Supabase] deleteNotificationInSupabase exception:',
+      err instanceof Error ? err.message : 'unknown'
+    );
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bildirim silinemedi.'),
@@ -419,7 +455,10 @@ export async function clearAllNotificationsInSupabase(
       .delete()
       .eq('user_id', supabaseUserId);
     if (error) {
-      console.error('[Karşılaş Supabase] clearAllNotificationsInSupabase error:', error);
+      console.error(
+        '[Karşılaş Supabase] clearAllNotificationsInSupabase error:',
+        error.code ?? error.message
+      );
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Bildirimler temizlenemedi.'),
@@ -427,7 +466,10 @@ export async function clearAllNotificationsInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] clearAllNotificationsInSupabase exception:', err);
+    console.error(
+      '[Karşılaş Supabase] clearAllNotificationsInSupabase exception:',
+      err instanceof Error ? err.message : 'unknown'
+    );
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bildirimler temizlenemedi.'),

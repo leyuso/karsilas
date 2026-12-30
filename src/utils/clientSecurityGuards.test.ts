@@ -77,6 +77,29 @@ describe('sanitizeProfileWritePayload', () => {
       nickname: 'Mert',
     });
   });
+
+  it('caps status_note to 90 chars and never emits null or empty category (DB-ALIGN-01)', () => {
+    const longNote = 'x'.repeat(140);
+    const updateOut = sanitizeProfileWritePayload('update', uid, {
+      status_note: longNote,
+      category: '',
+    });
+    assert.equal((updateOut.status_note as string).length, 90);
+    assert.equal('category' in updateOut, false);
+
+    const updateNullOut = sanitizeProfileWritePayload('update', uid, {
+      category: null,
+    });
+    assert.equal('category' in updateNullOut, false);
+
+    const upsertOut = sanitizeProfileWritePayload('upsert', uid, {
+      nickname: 'Deniz',
+      category: null,
+      status_note: longNote,
+    });
+    assert.equal(upsertOut.category, 'coffee');
+    assert.equal((upsertOut.status_note as string).length, 90);
+  });
 });
 
 describe('isSelfInteraction', () => {

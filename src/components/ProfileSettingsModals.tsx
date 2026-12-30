@@ -837,8 +837,9 @@ export function ProfileSettingsModals({
                     id="feedback-email-input"
                     data-testid="feedback-email-input"
                     type="email"
+                    maxLength={254}
                     value={feedbackEmail}
-                    onChange={(e) => setFeedbackEmail(e.target.value)}
+                    onChange={(e) => setFeedbackEmail(e.target.value.slice(0, 254))}
                     placeholder="E-posta adresiniz"
                     className="w-full max-w-full min-w-0 box-border min-h-[44px] rounded-xl bg-white dark:bg-[#070913] border border-slate-200 dark:border-white/12 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF]"
                   />
@@ -855,6 +856,7 @@ export function ProfileSettingsModals({
                     id="feedback-description-input"
                     data-testid="feedback-description-input"
                     rows={3}
+                    maxLength={400}
                     value={feedbackDescription}
                     onChange={(e) => {
                       setFeedbackDescription(e.target.value.slice(0, 400));

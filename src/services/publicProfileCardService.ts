@@ -13,6 +13,7 @@ import {
 } from './radarDiscoveryService';
 import { parsePublicProfilesRpcRows } from '../utils/chatViewport';
 import { toSupabaseUuid } from '../utils/userId';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 import type { Gender, IntentId } from '../types/radar';
 
 export const PUBLIC_PROFILE_CACHE_TTL_MS = 60_000;
@@ -80,7 +81,7 @@ const INVALID_LITERAL_STRINGS = new Set(['null', 'undefined', 'nan']);
  */
 export function sanitizeCardText(raw?: string | null): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  const trimmed = sanitizeDisplayUnicode(raw).trim();
   if (!trimmed) return null;
   if (INVALID_LITERAL_STRINGS.has(trimmed.toLowerCase())) return null;
   return trimmed;

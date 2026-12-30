@@ -3,6 +3,9 @@ import * as webpushModule from 'web-push';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { isAllowedPushEndpoint } from '../../lib/pushEndpoint.js';
 import { enforceIpRateLimit } from '../../lib/ipRateLimit.js';
+import { parseBoundedJsonBody, validateJsonRequestEnvelope } from '../../lib/apiBodyGuards.js';
+
+export const MAX_PUSH_BODY_BYTES = 16 * 1024; // 16 KB raw JSON cap
 
 const webpush =
   (webpushModule as unknown as { default?: typeof webpushModule }).default ?? webpushModule;
@@ -100,24 +103,6 @@ function extractBearerToken(req: PushApiRequest): string {
   if (typeof raw !== 'string') return '';
   const match = /^Bearer\s+(.+)$/i.exec(raw.trim());
   return match ? match[1].trim() : '';
-}
-
-function parseBody(req: PushApiRequest): Record<string, unknown> {
-  if (!req.body) return {};
-  if (typeof req.body === 'object' && !Array.isArray(req.body)) {
-    return req.body as Record<string, unknown>;
-  }
-  if (typeof req.body === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(req.body);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      return {};
-    }
-  }
-  return {};
 }
 
 export function resolvePushEnvConfig(env: NodeJS.ProcessEnv = process.env):
@@ -374,23 +359,20 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
       return res.status(500).json({ ok: false, error: 'Server push configuration incomplete' });
     }
 
+    // PRIV-01/UPL-01: Enforce Content-Type: application/json and 16 KB raw byte limit BEFORE JSON.parse
+    const envelopeCheck = validateJsonRequestEnvelope(req, {
+      maxBytes: MAX_PUSH_BODY_BYTES,
+      allowEmptyBody: false,
+    });
+    if (!envelopeCheck.ok) {
+      return res.status(envelopeCheck.status).json({ ok: false, error: envelopeCheck.error });
+    }
+
     const accessToken = extractBearerToken(req);
     if (!accessToken) {
       return res.status(401).json({ ok: false, error: 'Unauthorized: missing Bearer token' });
     }
 
-    const body = parseBody(req);
-    const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
-    const pushTypeRaw = typeof body.type === 'string' ? body.type.trim().toLowerCase() : '';
-
-    if (!UUID_REGEX.test(recipientId)) {
-      return res.status(400).json({ ok: false, error: 'Invalid recipientId' });
-    }
-
-    if (!ALLOWED_TYPES.has(pushTypeRaw as PushEventType)) {
-      return res.status(400).json({ ok: false, error: 'Invalid push type' });
-    }
-    const pushType = pushTypeRaw as PushEventType;
     const nowMs = deps.nowMs ? deps.nowMs() : Date.now();
 
     try {
@@ -400,7 +382,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
             auth: { persistSession: false, autoRefreshToken: false },
           });
 
-      // RL-01: Enforce fail-closed IP-level rate limit BEFORE auth.getUser
+      // PRIV-01/UPL-01: Enforce fail-closed IP-level rate limit BEFORE JSON body parsing & auth.getUser
       const ipRate = await enforceIpRateLimit(supabaseAdmin, {
         headers: req.headers,
         action: 'push_send_ip',
@@ -417,6 +399,26 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         }
         return res.status(429).json({ ok: false, error: 'Too many push requests' });
       }
+
+      const parsedBody = parseBoundedJsonBody(req.body, {
+        maxBytes: MAX_PUSH_BODY_BYTES,
+        allowEmptyBody: false,
+      });
+      if (!parsedBody.ok) {
+        return res.status(parsedBody.status).json({ ok: false, error: parsedBody.error });
+      }
+      const body = parsedBody.data;
+      const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
+      const pushTypeRaw = typeof body.type === 'string' ? body.type.trim().toLowerCase() : '';
+
+      if (!UUID_REGEX.test(recipientId)) {
+        return res.status(400).json({ ok: false, error: 'Invalid recipientId' });
+      }
+
+      if (!ALLOWED_TYPES.has(pushTypeRaw as PushEventType)) {
+        return res.status(400).json({ ok: false, error: 'Invalid push type' });
+      }
+      const pushType = pushTypeRaw as PushEventType;
 
       // Verify caller session strictly on the server
       const { data: authData, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
@@ -467,11 +469,12 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         return res.status(503).json({ ok: false, error: 'Service temporarily unavailable' });
       }
 
-      if (
-        senderProfile &&
-        typeof senderProfile === 'object' &&
-        (senderProfile as Record<string, unknown>).is_frozen === true
-      ) {
+      // PRIV-03: Fail closed when sender profile is missing (e.g., deleted account with unexpired JWT)
+      if (!senderProfile || typeof senderProfile !== 'object') {
+        return res.status(403).json({ ok: false, error: 'Sender profile not found' });
+      }
+
+      if ((senderProfile as Record<string, unknown>).is_frozen === true) {
         return res.status(403).json({ ok: false, error: 'Account is frozen' });
       }
 

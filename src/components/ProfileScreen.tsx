@@ -684,6 +684,10 @@ export function ProfileScreen({
       setEditError('Anlık not en az 4 karakter olmalıdır.');
       return;
     }
+    if (trimmedNote.length > 90) {
+      setEditError('Anlık not en fazla 90 karakter olabilir.');
+      return;
+    }
 
     const noteSafety = validateUserTextSafety(trimmedNote);
     if (!noteSafety.ok) {
@@ -761,8 +765,10 @@ export function ProfileScreen({
         ...(!isBirthDateLocked && nextBirthDate ? { birthDate: nextBirthDate } : {}),
         gender: resolvedGender,
         occupation: editOccupation.trim() || undefined,
-        intent: editIntent,
-        liveNote: trimmedNote,
+        intent: (typeof editIntent === 'string' && editIntent.trim()
+          ? editIntent
+          : user.intent || 'coffee'),
+        liveNote: trimmedNote.slice(0, 90),
         selectedAvatarId: resolvedSelectedAvatarId,
         photos: normalizedPhotos,
       });
@@ -1234,6 +1240,7 @@ export function ProfileScreen({
             <input
               id="edit-live-note"
               type="text"
+              maxLength={90}
               value={editLiveNote}
               placeholder={ROTATING_STATUS_NOTE_PLACEHOLDERS[notePlaceholderIndex]}
               onChange={(e) => {

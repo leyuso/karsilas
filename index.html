@@ -28,25 +28,7 @@
     <meta name="twitter:image" content="https://karsilas.app/pwa-512x512.png?v=2" />
     <meta name="twitter:image:alt" content="Karşılaş Logosu" />
     <meta name="google-site-verification" content="sbbxQLbGT7N-wxNOQ0F90dDbvpMvWf7nBWXIGBjXCN0" />
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('consent', 'default', {
-        analytics_storage: 'denied',
-        ad_storage: 'denied',
-        ad_user_data: 'denied',
-        ad_personalization: 'denied',
-        wait_for_update: 500
-      });
-      try {
-        if (window.localStorage.getItem('karsilas_cookie_consent') === 'accepted') {
-          gtag('consent', 'update', {
-            analytics_storage: 'granted'
-          });
-        }
-      } catch (e) {}
-      gtag('js', new Date());
-    </script>
+    <script src="/init-consent.js"></script>
     <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-WFTFW3VG"></script>
     <meta name="theme-color" content="#0b0d17" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -62,44 +44,7 @@
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <script>
-      (function () {
-        try {
-          var pref = localStorage.getItem('karsilas_theme_preference_v1');
-          var sysDark =
-            window.matchMedia &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var resolved =
-            pref === 'light'
-              ? 'light'
-              : pref === 'system'
-                ? sysDark
-                  ? 'dark'
-                  : 'light'
-                : 'dark';
-          var root = document.documentElement;
-          if (resolved === 'dark') {
-            root.classList.add('dark');
-            root.classList.remove('light');
-          } else {
-            root.classList.remove('dark');
-            root.classList.add('light');
-          }
-          root.dataset.theme = resolved;
-          root.style.colorScheme = resolved;
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) {
-            meta.setAttribute('content', resolved === 'dark' ? '#0b0d17' : '#ffffff');
-          }
-          var appleStatusMeta = document.querySelector(
-            'meta[name="apple-mobile-web-app-status-bar-style"]'
-          );
-          if (appleStatusMeta) {
-            appleStatusMeta.setAttribute('content', resolved === 'dark' ? 'black' : 'default');
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/init-theme.js"></script>
     <style>
       html,
       body,

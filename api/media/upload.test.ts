@@ -34,24 +34,69 @@ function createMockRes() {
   };
 }
 
-const VALID_JPEG_BASE64 = Buffer.from([
-  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01,
-]).toString('base64');
+const VALID_JPEG_BYTES = Buffer.from([
+  0xff, 0xd8, // SOI
+  0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48,
+  0x00, 0x00, // APP0 JFIF
+  0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22, // SOS + data
+  0xff, 0xd9, // EOI
+]);
+const VALID_JPEG_BASE64 = VALID_JPEG_BYTES.toString('base64');
+
+const JPEG_WITH_EXIF_BYTES = Buffer.concat([
+  Buffer.from([0xff, 0xd8]),
+  Buffer.from([
+    0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48,
+    0x00, 0x00,
+  ]),
+  Buffer.from([
+    0xff, 0xe1, 0x00, 0x14, // APP1 length 20
+    0x45, 0x78, 0x69, 0x66, 0x00, 0x00, // Exif\0\0
+    0x47, 0x50, 0x53, 0x5f, 0x53, 0x45, 0x43, 0x52, 0x45, 0x54, 0x31, 0x32, // GPS_SECRET12
+  ]),
+  Buffer.from([
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22, 0xff, 0xd9,
+  ]),
+]);
+const JPEG_WITH_EXIF_BASE64 = JPEG_WITH_EXIF_BYTES.toString('base64');
+
+const JSON_HEADERS = { 'content-type': 'application/json' };
+const AUTH_JSON_HEADERS = {
+  'content-type': 'application/json',
+  authorization: 'Bearer valid-jwt',
+};
 
 const TEST_ENV = {
   SUPABASE_URL: 'https://demo.supabase.co',
   SUPABASE_SERVICE_ROLE_KEY: 'service-role-secret',
 };
 
-describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate limit, and magic bytes', () => {
-  it('rejects unauthenticated requests, oversized base64 before decoding, spoofed magic bytes, and rate-limited users', async () => {
-    const handler = createMediaUploadHandler({ env: TEST_ENV });
+describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate limit, EXIF stripping, and magic bytes', () => {
+  it('rejects bad Content-Type (415), unauthenticated requests (401), oversized base64 (413), spoofed magic bytes (422), and rate-limited users (429)', async () => {
+    const mockPassIpAdmin = {
+      rpc: async () => ({ data: true, error: null }),
+    } as unknown as SupabaseClient;
+    const handler = createMediaUploadHandler({
+      env: TEST_ENV,
+      createAdminClient: () => mockPassIpAdmin,
+    });
+
+    const badContentType = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain', authorization: 'Bearer tok' },
+        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+      },
+      badContentType
+    );
+    assert.equal(badContentType.statusCode, 415);
 
     const noAuth = createMockRes();
     await handler(
       {
         method: 'POST',
-        headers: {},
+        headers: JSON_HEADERS,
         body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
       noAuth
@@ -62,7 +107,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await handler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer tok' },
+        headers: AUTH_JSON_HEADERS,
         body: {
           bucket: 'avatars',
           fileBase64: 'A'.repeat(MAX_MEDIA_BASE64_CHARS + 1),
@@ -73,7 +118,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     );
     assert.equal(oversized.statusCode, 413);
 
-    // RL-03: IP rate limit & JWT auth run BEFORE base64 decode / magic-byte detection
+    // RL-03 + UPL-01: IP rate limit runs BEFORE JSON.parse / JWT auth / base64 decode
     let getUserCallsOnIpLimit = 0;
     const ipLimitedHandler = createMediaUploadHandler({
       env: TEST_ENV,
@@ -93,8 +138,11 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await ipLimitedHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer tok', 'x-forwarded-for': '203.0.113.10' },
-        body: { bucket: 'avatars', fileBase64: '!!!not-valid-base64!!!', mimeType: 'image/jpeg' },
+        headers: {
+          ...AUTH_JSON_HEADERS,
+          'x-forwarded-for': '203.0.113.10',
+        },
+        body: '{invalid-json-never-parsed',
       },
       ipLimitedRes
     );
@@ -124,7 +172,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await svgHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer tok' },
+        headers: AUTH_JSON_HEADERS,
         body: {
           bucket: 'avatars',
           fileBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString(
@@ -154,7 +202,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await rateLimitedHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
+        headers: AUTH_JSON_HEADERS,
         body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
       rateRes
@@ -181,7 +229,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await rateErrHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
+        headers: AUTH_JSON_HEADERS,
         body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
       rateErrRes
@@ -210,7 +258,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await frozenHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
+        headers: AUTH_JSON_HEADERS,
         body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
       frozenRes
@@ -218,10 +266,11 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     assert.equal(frozenRes.statusCode, 403);
   });
 
-  it('uploads safe photo under verified JWT user folder with collision-resistant suffix', async () => {
+  it('strips EXIF/GPS metadata server-side and uploads safe photo under verified JWT user folder', async () => {
     let uploadedBucket = '';
     let uploadedPath = '';
     let uploadedContentType = '';
+    let uploadedBuffer: Buffer | null = null;
 
     const mockAdmin = {
       auth: {
@@ -238,10 +287,11 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
       storage: {
         from: (bucket: string) => ({
           list: async () => ({ data: [{ name: 'existing-1.jpg' }], error: null }),
-          upload: async (path: string, _buf: Buffer, opts: { contentType: string }) => {
+          upload: async (path: string, buf: Buffer, opts: { contentType: string }) => {
             uploadedBucket = bucket;
             uploadedPath = path;
             uploadedContentType = opts.contentType;
+            uploadedBuffer = buf;
             return { error: null };
           },
           getPublicUrl: (path: string) => ({
@@ -262,8 +312,8 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     await handler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
-        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+        headers: AUTH_JSON_HEADERS,
+        body: { bucket: 'avatars', fileBase64: JPEG_WITH_EXIF_BASE64, mimeType: 'image/jpeg' },
       },
       res
     );
@@ -272,11 +322,75 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     assert.equal(uploadedBucket, 'avatars');
     assert.equal(uploadedPath, 'u-verified-99/1700000000123-abcd1234.jpg');
     assert.equal(uploadedContentType, 'image/jpeg');
+    assert.ok(uploadedBuffer);
+    assert.equal((uploadedBuffer as Buffer).includes(Buffer.from('GPS_SECRET12')), false);
     assert.deepEqual(res.body, {
       publicUrl:
         'https://demo.supabase.co/storage/v1/object/public/avatars/u-verified-99/1700000000123-abcd1234.jpg',
       path: 'u-verified-99/1700000000123-abcd1234.jpg',
     });
+  });
+
+  it('PRIV-03 allows missing profile ONLY for fresh unbanned onboarding users (<24h) and rejects older missing-profile accounts with 403', async () => {
+    const NOW = Date.parse('2026-06-15T12:00:00Z');
+    const makeMissingProfileAdmin = (createdAtIso: string) =>
+      ({
+        auth: {
+          getUser: async () => ({
+            data: { user: { id: 'u-onboarding', created_at: createdAtIso } },
+            error: null,
+          }),
+        },
+        rpc: async () => ({ data: true, error: null }),
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+        }),
+        storage: {
+          from: (bucket: string) => ({
+            list: async () => ({ data: [], error: null }),
+            upload: async () => ({ error: null }),
+            getPublicUrl: (path: string) => ({
+              data: { publicUrl: `https://demo.supabase.co/storage/v1/object/public/${bucket}/${path}` },
+            }),
+          }),
+        },
+      }) as unknown as SupabaseClient;
+
+    // Fresh onboarding user (5 minutes old) -> allowed
+    const freshRes = createMockRes();
+    await createMediaUploadHandler({
+      env: TEST_ENV,
+      nowMs: () => NOW,
+      createAdminClient: () => makeMissingProfileAdmin(new Date(NOW - 5 * 60_000).toISOString()),
+    })(
+      {
+        method: 'POST',
+        headers: AUTH_JSON_HEADERS,
+        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+      },
+      freshRes
+    );
+    assert.equal(freshRes.statusCode, 200);
+
+    // Stale/deleted account (48 hours old with no profile row) -> 403
+    const staleRes = createMockRes();
+    await createMediaUploadHandler({
+      env: TEST_ENV,
+      nowMs: () => NOW,
+      createAdminClient: () => makeMissingProfileAdmin(new Date(NOW - 48 * 3600_000).toISOString()),
+    })(
+      {
+        method: 'POST',
+        headers: AUTH_JSON_HEADERS,
+        body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
+      },
+      staleRes
+    );
+    assert.equal(staleRes.statusCode, 403);
   });
 
   it('IDOR-07 enforces hard per-user 20-object bucket cap (HTTP 429) and fails closed on list error (HTTP 503)', async () => {
@@ -321,7 +435,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     })(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
+        headers: AUTH_JSON_HEADERS,
         body: { bucket: 'profile-photos', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
       quotaRes
@@ -358,7 +472,7 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     })(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer valid-jwt' },
+        headers: AUTH_JSON_HEADERS,
         body: { bucket: 'avatars', fileBase64: VALID_JPEG_BASE64, mimeType: 'image/jpeg' },
       },
       listErrRes

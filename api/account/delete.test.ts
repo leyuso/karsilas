@@ -142,34 +142,77 @@ test('evaluateUnregisteredOnlyEligibility enforces all 4 safety guards', () => {
   );
 });
 
-test('POST /api/account/delete rejects non-POST, missing auth, and invalid mode', async () => {
-  const handler = createDeleteAccountHandler({ env: TEST_ENV });
+test('POST /api/account/delete rejects non-POST, bad Content-Type (415), oversized body (413), missing auth, and invalid mode', async () => {
+  const handler = createDeleteAccountHandler({
+    env: TEST_ENV,
+    createAdminClient: () =>
+      ({
+        rpc: async () => ({ data: true, error: null }),
+      }) as never,
+  });
 
   const getMock = createMockRes();
   await handler({ method: 'GET' }, getMock.res);
   assert.equal(getMock.getStatus(), 405);
 
+  const badTypeMock = createMockRes();
+  await handler(
+    {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', authorization: 'Bearer jwt-1' },
+      body: { mode: 'full' },
+    },
+    badTypeMock.res
+  );
+  assert.equal(badTypeMock.getStatus(), 415);
+
+  const oversizedMock = createMockRes();
+  await handler(
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer jwt-1' },
+      body: JSON.stringify({ mode: 'full', pad: 'x'.repeat(20 * 1024) }),
+    },
+    oversizedMock.res
+  );
+  assert.equal(oversizedMock.getStatus(), 413);
+
   const noAuthMock = createMockRes();
-  await handler({ method: 'POST', headers: {} }, noAuthMock.res);
+  await handler({ method: 'POST', headers: { 'content-type': 'application/json' } }, noAuthMock.res);
   assert.equal(noAuthMock.getStatus(), 401);
 
   const badModeMock = createMockRes();
   await handler(
-    { method: 'POST', headers: { authorization: 'Bearer jwt-1' }, body: { mode: 'invalid' } },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer jwt-1' },
+      body: { mode: 'invalid' },
+    },
     badModeMock.res
   );
   assert.equal(badModeMock.getStatus(), 400);
 });
 
-test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser in exact order and ignores client userId', async () => {
+test('POST /api/account/delete executes RPC -> Storage (incl. chat-photos matchIds) -> auth.admin.signOut -> auth.admin.deleteUser in exact order and ignores client userId', async () => {
   const callOrder: string[] = [];
   let deletedAuthUserId: string | null = null;
+  let capturedMatchIds: readonly string[] | undefined;
 
   const mockAdminClient = {
     rpc: async (fnName: string, args: Record<string, unknown>) => {
       callOrder.push(`admin.rpc:${fnName}:${String(args.p_action ?? '')}`);
       return { data: true, error: null };
     },
+    from: (table: string) => ({
+      select: () => ({
+        or: () => ({
+          limit: async () =>
+            table === 'matches'
+              ? { data: [{ id: 'match-a' }, { id: 'match-b' }], error: null }
+              : { data: [], error: null },
+        }),
+      }),
+    }),
     auth: {
       getUser: async (token: string) => {
         callOrder.push('auth.getUser');
@@ -187,6 +230,11 @@ test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser 
         };
       },
       admin: {
+        signOut: async (jwt: string, scope?: string) => {
+          callOrder.push(`auth.admin.signOut:${scope ?? ''}`);
+          assert.equal(jwt, 'valid-jwt');
+          return { error: null };
+        },
         deleteUser: async (uid: string) => {
           callOrder.push(`auth.admin.deleteUser:${uid}`);
           deletedAuthUserId = uid;
@@ -207,7 +255,8 @@ test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser 
     env: TEST_ENV,
     createAdminClient: () => mockAdminClient as never,
     createUserClient: () => mockUserClient as never,
-    cleanupStorage: async (_client, uid) => {
+    cleanupStorage: async (_client, uid, matchIds) => {
+      capturedMatchIds = matchIds;
       callOrder.push(`storage:${uid}`);
     },
   });
@@ -216,7 +265,7 @@ test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser 
   await handler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-jwt' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
       // Attacker-supplied userId MUST be ignored
       body: { mode: 'full', userId: 'victim-uid-999' },
     },
@@ -226,12 +275,14 @@ test('POST /api/account/delete executes RPC -> Storage -> auth.admin.deleteUser 
   assert.equal(mock.getStatus(), 200);
   assert.deepEqual(mock.getBody(), { deleted: true });
   assert.equal(deletedAuthUserId, 'verified-uid-123');
+  assert.deepEqual(capturedMatchIds, ['match-a', 'match-b']);
   assert.deepEqual(callOrder, [
     'admin.rpc:check_ip_rate_limit:account_delete_ip',
     'auth.getUser',
     'admin.rpc:check_rpc_rate_limit:account_delete',
     'rpc:delete_my_account',
     'storage:verified-uid-123',
+    'auth.admin.signOut:global',
     'auth.admin.deleteUser:verified-uid-123',
   ]);
 });
@@ -283,7 +334,7 @@ test('POST /api/account/delete returns 200 even if best-effort storage cleanup t
   await handler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-jwt' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
       body: { mode: 'full' },
     },
     mock.res
@@ -343,7 +394,11 @@ test('POST /api/account/delete checks DB profile existence on RPC error instead 
 
   const retryMock = createMockRes();
   await retryHandler(
-    { method: 'POST', headers: { authorization: 'Bearer valid-jwt' }, body: { mode: 'full' } },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      body: { mode: 'full' },
+    },
     retryMock.res
   );
   assert.equal(retryMock.getStatus(), 200);
@@ -394,7 +449,11 @@ test('POST /api/account/delete checks DB profile existence on RPC error instead 
 
   const stillExistsMock = createMockRes();
   await stillExistsHandler(
-    { method: 'POST', headers: { authorization: 'Bearer valid-jwt' }, body: { mode: 'full' } },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      body: { mode: 'full' },
+    },
     stillExistsMock.res
   );
   assert.equal(stillExistsMock.getStatus(), 500);
@@ -426,13 +485,17 @@ test('POST /api/account/delete checks DB profile existence on RPC error instead 
 
   const authFailMock = createMockRes();
   await authFailHandler(
-    { method: 'POST', headers: { authorization: 'Bearer valid-jwt' }, body: { mode: 'full' } },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      body: { mode: 'full' },
+    },
     authFailMock.res
   );
   assert.equal(authFailMock.getStatus(), 500);
 });
 
-test('cleanupUserStorageBuckets deletes files under userId in avatars and profile-photos and ignores missing/empty buckets', async () => {
+test('cleanupUserStorageBuckets deletes files under userId in avatars/profile-photos and user-owned chat-photos under matchId prefixes', async () => {
   const removedByBucket: Record<string, string[]> = {};
 
   const mockAdminClient = {
@@ -454,6 +517,15 @@ test('cleanupUserStorageBuckets deletes files under userId in avatars and profil
               error: null,
             };
           }
+          if (bucket === 'chat-photos' && prefix === 'match-99') {
+            return {
+              data: [
+                { name: 'user-42-1700000.jpg', id: 'id-4', metadata: { size: 100 } },
+                { name: 'other-user-1700001.jpg', id: 'id-5', metadata: { size: 100 } },
+              ],
+              error: null,
+            };
+          }
           // Missing / empty folder in other buckets
           return { data: [], error: { message: 'Not found' } };
         },
@@ -465,11 +537,12 @@ test('cleanupUserStorageBuckets deletes files under userId in avatars and profil
     },
   };
 
-  await cleanupUserStorageBuckets(mockAdminClient as never, 'user-42');
+  await cleanupUserStorageBuckets(mockAdminClient as never, 'user-42', ['match-99']);
 
   assert.deepEqual(removedByBucket, {
     'profile-photos': ['user-42/photo-1.jpg', 'user-42/photo-2.jpg'],
     avatars: ['user-42/avatar-1.webp'],
+    'chat-photos': ['match-99/user-42-1700000.jpg'],
   });
 });
 
@@ -522,7 +595,7 @@ test('POST /api/account/delete returns 403 in unregistered_only mode for registe
   await handler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-jwt' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
       body: { mode: 'unregistered_only' },
     },
     mock.res

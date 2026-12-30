@@ -189,7 +189,7 @@ export function readStartupCache(
                 typeof m.unreadCount === 'number' && Number.isFinite(m.unreadCount) && m.unreadCount > 0
                   ? Math.min(999, Math.floor(m.unreadCount))
                   : 0,
-              lastMessageText: sanitizeOptionalString(m.lastMessageText, 160),
+              lastMessageText: null,
               lastMessageAt: sanitizeFiniteNumber(m.lastMessageAt),
               lastMessageSenderId: sanitizeOptionalString(m.lastMessageSenderId, 64),
             };
@@ -306,9 +306,8 @@ export function buildStartupCacheSnapshot(params: {
           typeof m.unreadCount === 'number' && Number.isFinite(m.unreadCount) && m.unreadCount > 0
             ? Math.min(999, Math.floor(m.unreadCount))
             : 0,
-        lastMessageText: isPreviewCleared
-          ? null
-          : sanitizeOptionalString(lastMsg && !lastMsg.isDeleted ? lastMsg.text : null, 160),
+        // PRIV-05: Never persist plaintext private chat messages in localStorage cache
+        lastMessageText: null,
         lastMessageAt: isPreviewCleared ? null : lastMsgAt,
         lastMessageSenderId:
           isPreviewCleared || !lastMsg ? null : sanitizeOptionalString(lastMsg.senderId, 64),
@@ -470,17 +469,9 @@ export function hydrateCachedMatches(cache: StartupCacheV1): MatchThread[] {
       unreadCount: m.unreadCount,
       anomalyWarningActive: false,
       isSupabaseMatch: true,
-      messages:
-        !isPreviewCleared && m.lastMessageText && m.lastMessageAt
-          ? [
-              {
-                id: `cached_preview_${m.id}`,
-                senderId: m.lastMessageSenderId ?? m.profileId,
-                text: m.lastMessageText,
-                createdAt: m.lastMessageAt,
-              },
-            ]
-          : [],
+      // PRIV-05: Do not hydrate synthetic plaintext message previews from localStorage;
+      // live messages hydrate from Supabase after auth verification.
+      messages: [],
     };
   });
 }

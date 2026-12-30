@@ -31,6 +31,88 @@ export interface SerializedPushSubscription {
   subscription: PushSubscriptionJSON;
 }
 
+// PUSH-01: Per-session guard so silent granted-permission sync writes at most once per session
+let syncedPushSessionUserId: string | null = null;
+let inFlightPushSessionSync: {
+  userId: string;
+  promise: Promise<{ synced: boolean }>;
+} | null = null;
+
+export function resetPushSessionSyncFlag(): void {
+  syncedPushSessionUserId = null;
+  inFlightPushSessionSync = null;
+}
+
+export function hasSyncedPushForSession(userId: string): boolean {
+  const normalized = toSupabaseUuid(userId);
+  return Boolean(normalized && syncedPushSessionUserId === normalized);
+}
+
+/**
+ * Pure, testable helper for multi-device push cleanup:
+ * deletes ONLY the current device's `endpoint` row from `push_subscriptions`
+ * and unsubscribes locally inside `try/catch` so other devices stay active
+ * and sign-out / deactivation is never blocked by push errors.
+ */
+export async function unsubscribeCurrentDeviceSubscription(deps: {
+  getSubscription: () => Promise<MinimalPushSubscription | null>;
+  deleteEndpointRow: (endpoint: string) => Promise<{ error: unknown | null }>;
+}): Promise<{
+  ok: boolean;
+  hadLocalSubscription: boolean;
+  deletedEndpoint: string | null;
+  error?: unknown;
+}> {
+  let subscription: MinimalPushSubscription | null = null;
+  try {
+    subscription = await deps.getSubscription();
+  } catch (err) {
+    return { ok: false, hadLocalSubscription: false, deletedEndpoint: null, error: err };
+  }
+
+  const endpoint =
+    typeof subscription?.endpoint === 'string' ? subscription.endpoint.trim() : '';
+
+  if (!subscription || !endpoint) {
+    // PUSH-01: Never fall back to deleting all rows for `user_id` — keep other devices active!
+    return { ok: true, hadLocalSubscription: false, deletedEndpoint: null };
+  }
+
+  let dbError: unknown = null;
+  let localError: unknown = null;
+
+  try {
+    const res = await deps.deleteEndpointRow(endpoint);
+    if (res?.error) {
+      dbError = res.error;
+    }
+  } catch (err) {
+    dbError = err;
+  }
+
+  try {
+    await subscription.unsubscribe();
+  } catch (err) {
+    localError = err;
+  }
+
+  if (dbError) {
+    return {
+      ok: false,
+      hadLocalSubscription: true,
+      deletedEndpoint: null,
+      error: dbError,
+    };
+  }
+
+  return {
+    ok: !localError,
+    hadLocalSubscription: true,
+    deletedEndpoint: endpoint,
+    ...(localError ? { error: localError } : {}),
+  };
+}
+
 /**
  * Pure URL-safe Base64 -> Uint8Array converter required by `pushManager.subscribe({ applicationServerKey })`.
  */
@@ -518,6 +600,7 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
       }
     }
 
+    syncedPushSessionUserId = supabaseUserId;
     return { ok: true, status: 'subscribed' };
   } catch (err) {
     console.error('[Karşılaş Push] subscribeToPushNotifications exception:', err);
@@ -530,65 +613,52 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
 }
 
 /**
- * Unsubscribes the active browser PushSubscription and deletes its record from `push_subscriptions`.
+ * Unsubscribes ONLY the active device's PushSubscription and deletes ONLY that
+ * device's `endpoint` row from `push_subscriptions` (preserving user's other devices).
  */
 export async function unsubscribeFromPushNotifications(userId?: string): Promise<PushActionResult> {
+  resetPushSessionSyncFlag();
+
   if (!isPushSupported()) {
     return { ok: true, status: 'unsupported' };
   }
 
   try {
     const registration =
-      (await navigator.serviceWorker.getRegistration('/')) ?? (await navigator.serviceWorker.ready);
-    const subscription = await registration.pushManager.getSubscription();
-    const endpoint = subscription?.endpoint ?? null;
-
-    if (subscription) {
-      await subscription.unsubscribe();
-    }
-
-    const supabaseUserId = await resolvePushSupabaseUserId(userId);
-    if (!supabaseUserId) {
+      (await navigator.serviceWorker.getRegistration('/')) ?? null;
+    if (!registration) {
       return {
-        ok: false,
+        ok: true,
         status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
-        error: 'Bildirim aboneliği için kullanıcı kimliği bulunamadı.',
       };
     }
 
-    if (endpoint) {
-      const { error } = await supabase
-        .from('push_subscriptions')
-        .delete()
-        .eq('endpoint', endpoint)
-        .eq('user_id', supabaseUserId);
-      if (error) {
-        console.error('[Karşılaş Push] push_subscriptions delete error:', error);
-        return {
-          ok: false,
-          status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
-          error: extractTurkishRpcError(
-            error,
-            'Bildirim aboneliği kapatılamadı. Lütfen tekrar dene.'
-          ),
-        };
-      }
-    } else {
-      const { error } = await supabase
-        .from('push_subscriptions')
-        .delete()
-        .eq('user_id', supabaseUserId);
-      if (error) {
-        console.error('[Karşılaş Push] push_subscriptions user delete error:', error);
-        return {
-          ok: false,
-          status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
-          error: extractTurkishRpcError(
-            error,
-            'Bildirim aboneliği kapatılamadı. Lütfen tekrar dene.'
-          ),
-        };
-      }
+    const supabaseUserId = await resolvePushSupabaseUserId(userId);
+    const cleanupRes = await unsubscribeCurrentDeviceSubscription({
+      getSubscription: () => registration.pushManager.getSubscription(),
+      deleteEndpointRow: async (endpoint) => {
+        if (!supabaseUserId) {
+          return { error: null };
+        }
+        const { error } = await supabase
+          .from('push_subscriptions')
+          .delete()
+          .eq('endpoint', endpoint)
+          .eq('user_id', supabaseUserId);
+        return { error: error ?? null };
+      },
+    });
+
+    if (!cleanupRes.ok && cleanupRes.error) {
+      console.error('[Karşılaş Push] push_subscriptions delete error:', cleanupRes.error);
+      return {
+        ok: false,
+        status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
+        error: extractTurkishRpcError(
+          cleanupRes.error,
+          'Bildirim aboneliği kapatılamadı. Lütfen tekrar dene.'
+        ),
+      };
     }
 
     return {
@@ -599,7 +669,7 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
     console.error('[Karşılaş Push] unsubscribeFromPushNotifications exception:', err);
     return {
       ok: false,
-      status: 'subscribed',
+      status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
       error: 'Bildirim aboneliği kapatılamadı. Lütfen tekrar dene.',
     };
   }
@@ -607,9 +677,9 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
 
 /**
  * Multi-device subscription sync for iOS PWA + Android Chrome simultaneously.
- * Runs silently on app startup / login whenever browser notification permission
- * is already `granted`, ensuring the active device's PushSubscription exists and
- * is upserted in `push_subscriptions` with `onConflict: 'endpoint'`.
+ * Runs silently at most ONCE per session when browser notification permission
+ * is already `granted`, upserting only the active device's `endpoint` without
+ * deleting any other devices for the same user.
  */
 export async function syncPushSubscriptionIfGranted(
   userId?: string
@@ -623,51 +693,72 @@ export async function syncPushSubscriptionIfGranted(
     return { synced: false };
   }
 
+  // PUSH-01: Guard with a per-session flag so we never write on every render or heartbeat
+  if (syncedPushSessionUserId === supabaseUserId) {
+    return { synced: false };
+  }
+
+  if (inFlightPushSessionSync && inFlightPushSessionSync.userId === supabaseUserId) {
+    return inFlightPushSessionSync.promise;
+  }
+
   const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY?.trim() ?? '';
   if (!vapidPublicKey) {
     console.error('[Karşılaş Push] Missing VITE_VAPID_PUBLIC_KEY environment variable.');
     return { synced: false };
   }
 
-  try {
-    const registration = await registerPushServiceWorker();
-    if (!registration) {
+  const runSync = (async (): Promise<{ synced: boolean }> => {
+    try {
+      const registration = await registerPushServiceWorker();
+      if (!registration) {
+        return { synced: false };
+      }
+
+      const { subscription, replacedEndpoint } = await ensureFreshPushSubscription(
+        registration.pushManager,
+        vapidPublicKey
+      );
+
+      const serialized = extractPushSubscriptionKeys(subscription.toJSON());
+      if (!serialized) {
+        return { synced: false };
+      }
+
+      const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized, {
+        subscription,
+        pushManager: registration.pushManager,
+        vapidPublicKey,
+      });
+      if (dbRes.ok) {
+        syncedPushSessionUserId = supabaseUserId;
+        if (replacedEndpoint) {
+          const { error: cleanupError } = await supabase
+            .from('push_subscriptions')
+            .delete()
+            .eq('endpoint', replacedEndpoint)
+            .eq('user_id', supabaseUserId);
+          if (cleanupError) {
+            console.error(
+              '[Karşılaş Push] Failed to delete replaced push subscription endpoint during sync:',
+              cleanupError
+            );
+          }
+        }
+      }
+      return { synced: dbRes.ok };
+    } catch (err) {
+      console.error('[Karşılaş Push] syncPushSubscriptionIfGranted error:', err);
       return { synced: false };
-    }
-
-    const { subscription, replacedEndpoint } = await ensureFreshPushSubscription(
-      registration.pushManager,
-      vapidPublicKey
-    );
-
-    const serialized = extractPushSubscriptionKeys(subscription.toJSON());
-    if (!serialized) {
-      return { synced: false };
-    }
-
-    const dbRes = await upsertPushSubscriptionRecord(supabaseUserId, serialized, {
-      subscription,
-      pushManager: registration.pushManager,
-      vapidPublicKey,
-    });
-    if (dbRes.ok && replacedEndpoint) {
-      const { error: cleanupError } = await supabase
-        .from('push_subscriptions')
-        .delete()
-        .eq('endpoint', replacedEndpoint)
-        .eq('user_id', supabaseUserId);
-      if (cleanupError) {
-        console.error(
-          '[Karşılaş Push] Failed to delete replaced push subscription endpoint during sync:',
-          cleanupError
-        );
+    } finally {
+      if (inFlightPushSessionSync?.userId === supabaseUserId) {
+        inFlightPushSessionSync = null;
       }
     }
-    return { synced: dbRes.ok };
-  } catch (err) {
-    console.error('[Karşılaş Push] syncPushSubscriptionIfGranted error:', err);
-    return { synced: false };
-  }
+  })();
+
+  inFlightPushSessionSync = { userId: supabaseUserId, promise: runSync };
+  return runSync;
 }
 
 export type ServerPushEventType = 'request' | 'match' | 'message' | 'test';

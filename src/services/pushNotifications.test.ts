@@ -11,6 +11,7 @@ import {
   getPushStatusMeta,
   isPushSubscriptionRlsConflictError,
   resubscribeAfterPushRlsConflict,
+  unsubscribeCurrentDeviceSubscription,
   urlBase64ToUint8Array,
 } from '../utils/pushNotifications';
 import {
@@ -293,18 +294,79 @@ test('resolvePushNotificationTitle & resolvePushNotificationBody preserve exact 
   );
 });
 
-test('public/sw.js bumps CACHE_NAME to v11, guards against HTML cache poisoning, caps cache size, and uses self.location.origin', () => {
+test('public/sw.js enforces v12 static-only cache, Supabase network-only, safe deep-link, badge_count sync, and reload-safe activation', () => {
   const swPath = path.resolve(process.cwd(), 'public/sw.js');
   const swSource = fs.readFileSync(swPath, 'utf8');
-  assert.ok(swSource.includes("CACHE_NAME = 'karsilas-pwa-v11'"));
+  assert.ok(swSource.includes("CACHE_NAME = 'karsilas-pwa-v12'"));
+  assert.ok(swSource.includes("SUPABASE_HOST = 'fcdexgbbrqczhtwgrnat.supabase.co'"));
+  assert.ok(swSource.includes('if (isSupabaseRequest(url)) return;'));
   assert.ok(swSource.includes('MAX_RUNTIME_CACHE_ENTRIES = 80'));
   assert.ok(swSource.includes("startsWith('text/html')"));
+  assert.ok(swSource.includes('if (!staticAsset) return;'));
   assert.ok(swSource.includes('pruneCacheEntries'));
+  assert.ok(swSource.includes('SAFE_RELATIVE_PATH_REGEX = /^\\/(?!\\/)/'));
+  assert.ok(swSource.includes('parsePushBadgeCount'));
+  assert.ok(swSource.includes('syncServiceWorkerAppBadge'));
   assert.ok(swSource.includes('self.skipWaiting()'));
   assert.ok(swSource.includes('self.clients.claim()'));
   assert.ok(swSource.includes('new URL(targetUrl || \'/\', self.location.origin).href'));
+  assert.ok(!swSource.includes("cache.put('/', clone)"));
   assert.ok(!swSource.includes('vercel.app'));
   assert.ok(!swSource.includes('10 dakikalık sohbetinden yeni bir mesaj var.'));
+});
+
+test('PUSH-01 unsubscribeCurrentDeviceSubscription deletes ONLY current device endpoint and never wipes other devices', async () => {
+  const deletedEndpoints: string[] = [];
+  let unsubscribedLocal = false;
+
+  // Case 1: Active local subscription deletes ONLY that endpoint and unsubscribes locally
+  const res1 = await unsubscribeCurrentDeviceSubscription({
+    getSubscription: async () => ({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/device-a',
+      unsubscribe: async () => {
+        unsubscribedLocal = true;
+        return true;
+      },
+      toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/device-a' }),
+    }),
+    deleteEndpointRow: async (endpoint) => {
+      deletedEndpoints.push(endpoint);
+      return { error: null };
+    },
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.deletedEndpoint, 'https://fcm.googleapis.com/fcm/send/device-a');
+  assert.deepEqual(deletedEndpoints, ['https://fcm.googleapis.com/fcm/send/device-a']);
+  assert.equal(unsubscribedLocal, true);
+
+  // Case 2: No local subscription -> NEVER deletes any DB rows (preserves other devices)
+  const res2 = await unsubscribeCurrentDeviceSubscription({
+    getSubscription: async () => null,
+    deleteEndpointRow: async () => {
+      throw new Error('Must not delete other devices when current device has no subscription');
+    },
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.hadLocalSubscription, false);
+  assert.equal(res2.deletedEndpoint, null);
+
+  // Case 3: DB failure still unsubscribes locally inside try/catch without throwing
+  let localUnsubStillCalled = false;
+  const res3 = await unsubscribeCurrentDeviceSubscription({
+    getSubscription: async () => ({
+      endpoint: 'https://web.push.apple.com/device-b',
+      unsubscribe: async () => {
+        localUnsubStillCalled = true;
+        return true;
+      },
+      toJSON: () => ({ endpoint: 'https://web.push.apple.com/device-b' }),
+    }),
+    deleteEndpointRow: async () => {
+      throw new Error('network offline');
+    },
+  });
+  assert.equal(res3.ok, false);
+  assert.equal(localUnsubStillCalled, true);
 });
 
 test('resolvePushNotificationTag generates distinct unique tags for every sequential chat message', () => {
@@ -414,18 +476,57 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
     await pushSendApiHandler(
       {
         method: 'POST',
-        headers: {},
+        headers: { 'content-type': 'application/json' },
         body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'test' },
       },
       resNoAuth
     );
     assert.equal(resNoAuth.statusCode, 401);
 
-    const resBadUuid = createMockRes();
-    await pushSendApiHandler(
+    const mockIpPassHandler = createPushSendHandler({
+      env: {
+        VAPID_PUBLIC_KEY: 'pub',
+        VAPID_PRIVATE_KEY: 'priv',
+        SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'srk',
+      },
+      createAdminClient: () =>
+        ({
+          rpc: async () => ({ data: true, error: null }),
+        }) as never,
+    });
+
+    const resBadContentType = createMockRes();
+    await mockIpPassHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer tok' },
+        headers: { 'content-type': 'text/plain', authorization: 'Bearer tok' },
+        body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'test' },
+      },
+      resBadContentType
+    );
+    assert.equal(resBadContentType.statusCode, 415);
+
+    const resOversized = createMockRes();
+    await mockIpPassHandler(
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+        body: JSON.stringify({
+          recipientId: '11111111-1111-4111-8111-111111111111',
+          type: 'test',
+          pad: 'a'.repeat(17 * 1024),
+        }),
+      },
+      resOversized
+    );
+    assert.equal(resOversized.statusCode, 413);
+
+    const resBadUuid = createMockRes();
+    await mockIpPassHandler(
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
         body: { recipientId: 'invalid', type: 'test' },
       },
       resBadUuid
@@ -433,10 +534,10 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
     assert.equal(resBadUuid.statusCode, 400);
 
     const resBadType = createMockRes();
-    await pushSendApiHandler(
+    await mockIpPassHandler(
       {
         method: 'POST',
-        headers: { authorization: 'Bearer tok' },
+        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
         body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'invalid' },
       },
       resBadType
@@ -760,7 +861,12 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
           return chain(opts.messagesResult ?? { data: null, error: null });
         }
         if (table === 'profiles') {
-          return chain(opts.profilesResult ?? { data: null, error: null });
+          return chain(
+            opts.profilesResult ?? {
+              data: { is_frozen: false, display_name: 'Test', nickname: null, full_name: null },
+              error: null,
+            }
+          );
         }
         if (table === 'push_subscriptions') {
           return {
@@ -785,6 +891,11 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
     };
   }
 
+  const PUSH_AUTH_HEADERS = {
+    'content-type': 'application/json',
+    authorization: 'Bearer valid-tok',
+  };
+
   // 1. Fail-closed rate limit error (503) & denial (429)
   const rateErrHandler = createPushSendHandler({
     env: PUSH_ENV,
@@ -798,7 +909,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await rateErrHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     resRateErr
@@ -815,12 +926,30 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await rateDeniedHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     resRateDenied
   );
   assert.equal(resRateDenied.statusCode, 429);
+
+  // PRIV-03: Missing sender profile row fails closed with HTTP 403
+  const missingProfileHandler = createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({ profilesResult: { data: null, error: null } }) as never,
+  });
+  const resMissingProfile = createMockRes();
+  await missingProfileHandler(
+    {
+      method: 'POST',
+      headers: PUSH_AUTH_HEADERS,
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    resMissingProfile
+  );
+  assert.equal(resMissingProfile.statusCode, 403);
 
   // 2. user_blocks fail-closed (503) & blocked suppression (uniform { ok: true, sent: 0 })
   const blockErrHandler = createPushSendHandler({
@@ -835,7 +964,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await blockErrHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     resBlockErr
@@ -852,7 +981,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await blockedHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     resBlocked
@@ -870,7 +999,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await noReqHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     resNoReq
@@ -890,7 +1019,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await matchErrHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'message', body: 'Selam' },
     },
     resMatchErr
@@ -925,7 +1054,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await expiredMatchHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: { recipientId: RECIPIENT_ID, type: 'message', body: 'Selam' },
     },
     resExpiredMatch
@@ -972,7 +1101,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await ssrfGuardHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: {
         recipientId: RECIPIENT_ID,
         type: 'request',
@@ -1047,7 +1176,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   await msgHandler(
     {
       method: 'POST',
-      headers: { authorization: 'Bearer valid-tok' },
+      headers: PUSH_AUTH_HEADERS,
       body: {
         recipientId: RECIPIENT_ID,
         type: 'message',

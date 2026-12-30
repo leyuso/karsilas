@@ -198,6 +198,10 @@ export function OnboardingFlow({
       setError('Kısa bir anlık not yaz (en az 4 karakter).');
       return;
     }
+    if (trimmedNote.length > 90) {
+      setError('Anlık not en fazla 90 karakter olabilir.');
+      return;
+    }
     const modCheck = checkProfanityOrAbuse(trimmedNote);
     if (modCheck.blocked) {
       setError(modCheck.error ?? 'Uygunsuz ifade tespit edildi.');
@@ -239,8 +243,10 @@ export function OnboardingFlow({
               objectPosition: 'center 20%',
             },
           ],
-          intent,
-          liveNote: trimmedNote,
+          intent: (typeof intent === 'string' && intent.trim()
+            ? intent
+            : initialUser.intent || 'coffee'),
+          liveNote: trimmedNote.slice(0, 90),
           isVerified: true,
           onboardingCompleted: true,
           locationPermissionGranted: true,
@@ -565,6 +571,7 @@ export function OnboardingFlow({
               <input
                 id="onboarding-live-note"
                 type="text"
+                maxLength={90}
                 value={liveNote}
                 onChange={(e) => {
                   setLiveNote(e.target.value.slice(0, 90));

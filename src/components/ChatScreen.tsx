@@ -93,6 +93,7 @@ import {
   ChatMiniGamesSheet,
   useChatMiniGames,
 } from './ChatMiniGames';
+import { SectionErrorBoundary } from './SectionErrorBoundary';
 import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { getCentralizedSession } from '../services/sessionGate';
 import { supabase } from '../lib/supabase';
@@ -241,8 +242,8 @@ const CHAT_THEME_LIST: ChatThemePreset[] = [
   CHAT_THEME_PRESETS.rose,
 ];
 
-const MAX_CHAT_MESSAGE_LENGTH = 10000;
-const MAX_EDIT_MESSAGE_LENGTH = 10000;
+const MAX_CHAT_MESSAGE_LENGTH = 2000;
+const MAX_EDIT_MESSAGE_LENGTH = 2000;
 
 const MessageReceiptTicks = memo(function MessageReceiptTicks({
   status,
@@ -1319,6 +1320,9 @@ export function ChatScreen({
   const [requestingExtension, setRequestingExtension] = useState(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const activeMatchIdRef = useRef<string | null>(activeMatchId);
+  activeMatchIdRef.current = activeMatchId;
+  const sendingMatchIdsRef = useRef<Set<string>>(new Set());
 
   // Chat Theme Picker + Reply + Link Warning + Message Edit / Delete / Pin state
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -2107,8 +2111,17 @@ export function ChatScreen({
   const submitCurrentMessage = async () => {
     if (!activeMatch || isChatLocked) return;
 
+    const matchIdToSend = activeMatch.id;
+    // EDGE-03: Prevent concurrent double-submit on the same match from racing or wiping a new draft
+    if (sendingMatchIdsRef.current.has(matchIdToSend)) return;
+
     const trimmed = draft.trim();
     if (!trimmed) return;
+
+    if (trimmed.length > MAX_CHAT_MESSAGE_LENGTH) {
+      setModerationError(`Mesaj en fazla ${MAX_CHAT_MESSAGE_LENGTH} karakter olabilir.`);
+      return;
+    }
 
     // 1. Unified anti-obfuscation hard blocks (T.C. Kimlik, IBAN, card numbers, external links)
     const guardResult = evaluateOutgoingChatSafety({
@@ -2141,8 +2154,8 @@ export function ChatScreen({
     // Retain iOS WebKit virtual keyboard by focusing synchronously BEFORE clearing/sending
     textareaRef.current?.focus({ preventScroll: true });
 
-    const matchIdToSend = activeMatch.id;
     const replyTargetId = replyingTo?.id ?? null;
+    sendingMatchIdsRef.current.add(matchIdToSend);
 
     // Optimistic UX: clear composer immediately so user can keep typing without waiting on network
     setDraft('');
@@ -2165,16 +2178,21 @@ export function ChatScreen({
       setSentSafetyReminder(null);
     }
 
-    const sendPromise = onSendMessage(matchIdToSend, trimmed, replyTargetId);
-    scrollToBottom(true);
-    textareaRef.current?.focus({ preventScroll: true });
+    try {
+      const sendPromise = onSendMessage(matchIdToSend, trimmed, replyTargetId);
+      scrollToBottom(true);
+      textareaRef.current?.focus({ preventScroll: true });
 
-    const sendRes = await sendPromise;
-    if (sendRes && sendRes.ok === false) {
-      setModerationError(sendRes.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.');
-      if (!draftRef.current) {
-        setDraft(trimmed);
+      const sendRes = await sendPromise;
+      // EDGE-03: Only restore failed draft/error if user is still viewing the same match
+      if (sendRes && sendRes.ok === false && activeMatchIdRef.current === matchIdToSend) {
+        setModerationError(sendRes.error ?? 'Mesaj gönderilemedi. Lütfen tekrar dene.');
+        if (!draftRef.current) {
+          setDraft(trimmed);
+        }
       }
+    } finally {
+      sendingMatchIdsRef.current.delete(matchIdToSend);
     }
   };
 
@@ -3755,16 +3773,22 @@ export function ChatScreen({
 
         {/* Icebreaker Mini-Games Bottom Sheet */}
         {!isChatLocked && (
-          <ChatMiniGamesSheet
-            controller={miniGames}
-            currentUserId={currentUserId}
-            partnerId={activeMatch.profileId}
-            partnerDisplayName={activeDisplayName}
-            latestPartnerMessageAt={latestPartnerMessageAt}
-            onPartnerQuestionArrived={onNotify}
-            onSendIcebreakerMessage={handleSendMiniGameMessage}
-            onWriteCustomQuestion={handleWriteCustomMiniGameQuestion}
-          />
+          <SectionErrorBoundary
+            resetKey={activeMatch.id}
+            sectionLabel="Mini oyunlar"
+            compact
+          >
+            <ChatMiniGamesSheet
+              controller={miniGames}
+              currentUserId={currentUserId}
+              partnerId={activeMatch.profileId}
+              partnerDisplayName={activeDisplayName}
+              latestPartnerMessageAt={latestPartnerMessageAt}
+              onPartnerQuestionArrived={onNotify}
+              onSendIcebreakerMessage={handleSendMiniGameMessage}
+              onWriteCustomQuestion={handleWriteCustomMiniGameQuestion}
+            />
+          </SectionErrorBoundary>
         )}
 
         {/* End Chat Confirmation Modal */}

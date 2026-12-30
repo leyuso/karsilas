@@ -138,11 +138,16 @@ export const SAFE_QUERY_LIMITS = {
   activeMatchLookup: 50,
 } as const;
 
+export const MAX_PROFILE_STATUS_NOTE_LENGTH = 90;
+export const DEFAULT_PROFILE_CATEGORY = 'coffee';
+
 /**
  * Sanitizes a `public.profiles` write payload using a strict user-editable column allowlist.
  * - Never includes protected columns (`is_premium`, `premium_expires_at`, `is_test`, `is_tester`, etc.).
  * - Never includes `id` in `update` mode (only attaches `id: supabaseUserId` in `upsert` mode).
  * - Drops `birth_date` in `update` mode unless `allowInitialBirthDate` is explicitly true.
+ * - Enforces `status_note <= 90` chars to align with live DB trigger truncation.
+ * - Never writes `null` or `""` for `category` (DB column is NOT NULL; falls back to `'coffee'` on upsert or omits on update to preserve current value).
  */
 export function sanitizeProfileWritePayload(
   mode: 'upsert' | 'update',
@@ -158,6 +163,25 @@ export function sanitizeProfileWritePayload(
     if (PROTECTED_PROFILE_COLUMNS.has(key)) continue;
     if (!ALLOWED_PROFILE_EDITABLE_COLUMNS.has(key)) continue;
     if (mode === 'update' && key === 'birth_date' && !options?.allowInitialBirthDate) continue;
+
+    if (key === 'status_note' && typeof value === 'string') {
+      const capped = value.trim().slice(0, MAX_PROFILE_STATUS_NOTE_LENGTH);
+      sanitized[key] = capped || null;
+      continue;
+    }
+
+    if (key === 'category') {
+      const cleanCategory = typeof value === 'string' ? value.trim() : '';
+      if (!cleanCategory) {
+        if (mode === 'upsert') {
+          sanitized.category = DEFAULT_PROFILE_CATEGORY;
+        }
+        continue;
+      }
+      sanitized.category = cleanCategory;
+      continue;
+    }
+
     sanitized[key] = value;
   }
 

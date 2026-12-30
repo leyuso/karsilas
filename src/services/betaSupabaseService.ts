@@ -82,6 +82,7 @@ import {
   resolveProfileDisplayName,
 } from '../utils/chatViewport';
 import { sanitizeDisplayUnicode } from '../utils/contentSafety';
+import { isValidLatLng } from './locationService';
 import {
   cacheUserNickname,
   getCachedUserNickname,
@@ -106,6 +107,40 @@ const normalizeIntent = normalizeProfileIntent;
 export const normalizeGender = normalizeProfileGender;
 
 export type SupabaseProfileRow = RawSupabaseProfileRow;
+
+const MAX_PROFILE_DISPLAY_NAME_LENGTH = 50;
+const MAX_PROFILE_PROFESSION_LENGTH = 40;
+const MAX_PROFILE_STATUS_NOTE_LENGTH = 90;
+const MAX_PROFILE_BIO_LENGTH = 160;
+const MAX_CHAT_MESSAGE_BODY_LENGTH = 2000;
+
+function resolveNonEmptyCategory(
+  candidate: string | null | undefined,
+  fallback: IntentId = 'coffee'
+): IntentId {
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  return (trimmed || fallback) as IntentId;
+}
+
+function formatSafeErrorLog(err: unknown): string {
+  if (!err) return 'unknown';
+  if (typeof err === 'string') return err.slice(0, 160);
+  if (err instanceof Error) return err.message.slice(0, 160) || err.name;
+  if (typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown; error?: unknown };
+    const code = typeof rec.code === 'string' && rec.code.trim() ? rec.code.trim() : '';
+    const msg =
+      typeof rec.message === 'string' && rec.message.trim()
+        ? rec.message.trim()
+        : typeof rec.error === 'string' && rec.error.trim()
+          ? rec.error.trim()
+          : '';
+    if (code && msg) return `${code}: ${msg.slice(0, 140)}`;
+    if (code) return code;
+    if (msg) return msg.slice(0, 160);
+  }
+  return 'unknown';
+}
 
 /**
  * Resolves a guaranteed non-empty nickname for a Supabase user UUID.
@@ -237,10 +272,10 @@ async function executeProfileWrite(
       return { ok: true };
     }
 
-    console.error(`[Karşılaş Supabase] profiles ${mode} error:`, {
-      code: error.code,
-      message: error.message,
-    });
+    console.error(
+      `[Karşılaş Supabase] profiles ${mode} error:`,
+      formatSafeErrorLog(error)
+    );
 
     if (isRateLimitError(error)) {
       return { ok: false, error: RATE_LIMIT_COOLDOWN_MESSAGE };
@@ -292,9 +327,18 @@ export async function ensureUserProfileUpsert(params: {
     const supabaseUserId = toSupabaseUuid(params.userId);
     const cleanName = resolveProfileNickname(supabaseUserId, {
       formNickname: params.displayName ?? params.nickname,
-    });
-    const cleanNote = sanitizeDisplayUnicode(params.statusNote ?? '').trim() || null;
-    const cleanProfession = sanitizeDisplayUnicode(params.profession ?? '').trim() || null;
+    }).slice(0, MAX_PROFILE_DISPLAY_NAME_LENGTH);
+    const cleanBio =
+      sanitizeDisplayUnicode(params.statusNote ?? '').trim().slice(0, MAX_PROFILE_BIO_LENGTH) ||
+      null;
+    const cleanStatusNote =
+      sanitizeDisplayUnicode(params.statusNote ?? '')
+        .trim()
+        .slice(0, MAX_PROFILE_STATUS_NOTE_LENGTH) || null;
+    const cleanProfession =
+      sanitizeDisplayUnicode(params.profession ?? '')
+        .trim()
+        .slice(0, MAX_PROFILE_PROFESSION_LENGTH) || null;
     const candidateBirthDate =
       typeof params.birthDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.birthDate.trim())
         ? params.birthDate.trim()
@@ -340,9 +384,9 @@ export async function ensureUserProfileUpsert(params: {
       ...(parsedAge !== undefined ? { age: parsedAge } : {}),
       ...(cleanBirthDate ? { birth_date: cleanBirthDate } : {}),
       profession: cleanProfession,
-      category: params.category ?? 'coffee',
-      bio: cleanNote,
-      status_note: cleanNote,
+      category: resolveNonEmptyCategory(params.category, 'coffee'),
+      bio: cleanBio,
+      status_note: cleanStatusNote,
       avatar_id: persistedAvatarId,
       avatar_url: persistedAvatarUrl,
       photos: cleanPhotos,
@@ -356,7 +400,7 @@ export async function ensureUserProfileUpsert(params: {
       updated_at: new Date().toISOString(),
     });
   } catch (err) {
-    console.error('[Karşılaş Supabase] ensureUserProfileUpsert exception:', err);
+    console.error('[Karşılaş Supabase] ensureUserProfileUpsert exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Profil eşitlenemedi.',
@@ -395,7 +439,9 @@ export async function patchUserProfileFieldsInSupabase(params: {
     payload.full_name = safeNickname;
   }
   if (params.gender !== undefined) payload.gender = params.gender;
-  if (params.category !== undefined) payload.category = params.category;
+  if (typeof params.category === 'string' && params.category.trim()) {
+    payload.category = params.category.trim();
+  }
   if (params.avatarId !== undefined) payload.avatar_id = params.avatarId;
   if (params.avatarUrl !== undefined) payload.avatar_url = params.avatarUrl;
   if (params.photos !== undefined) payload.photos = sanitizeProfilePhotoUrls(params.photos);
@@ -500,7 +546,7 @@ export async function updateUserLocationRpc(params: {
   inBlindZone?: boolean;
   error?: string;
 }> {
-  if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
+  if (!isValidLatLng(params.lat, params.lng)) {
     return { ok: false, error: 'Geçersiz konum koordinatları.' };
   }
 
@@ -546,7 +592,7 @@ export async function upsertRadarLocationRpc(params: {
   lng: number;
   district?: string | null;
 }): Promise<{ ok: boolean; inBlindZone?: boolean; error?: string }> {
-  if (!Number.isFinite(params.lat) || !Number.isFinite(params.lng)) {
+  if (!isValidLatLng(params.lat, params.lng)) {
     return { ok: false, error: 'Geçersiz konum koordinatları.' };
   }
   try {
@@ -727,7 +773,7 @@ export async function updateShowInNationwideInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] updateShowInNationwide exception:', err);
+    console.error('[Karşılaş Supabase] updateShowInNationwide exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bağlantı hatası oluştu. Lütfen tekrar dene.'),
@@ -796,7 +842,7 @@ export async function checkMyAccountStatusRpc(): Promise<AccountStatusResult | n
     }
     return parseAccountStatusRpcResult(data);
   } catch (err) {
-    console.error('[Karşılaş Supabase] check_my_account_status exception:', err);
+    console.error('[Karşılaş Supabase] check_my_account_status exception:', formatSafeErrorLog(err));
     return null;
   }
 }
@@ -827,7 +873,7 @@ export async function fetchAppBootstrapRpc(
     syncServerClock(parsed.server_time);
     return parsed;
   } catch (err) {
-    console.error('[Karşılaş Supabase] get_app_bootstrap exception:', err);
+    console.error('[Karşılaş Supabase] get_app_bootstrap exception:', formatSafeErrorLog(err));
     return null;
   }
 }
@@ -856,7 +902,7 @@ export async function recordUserConsentsRpc(
     }
     return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] record_user_consents exception:', err);
+    console.error('[Karşılaş Supabase] record_user_consents exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.'),
@@ -917,7 +963,7 @@ export async function fetchUserProfileFromSupabase(
     if (!rows || rows.length === 0) return null;
     return rows[0];
   } catch (err) {
-    console.error('[Karşılaş Supabase] fetchUserProfileFromSupabase exception:', err);
+    console.error('[Karşılaş Supabase] fetchUserProfileFromSupabase exception:', formatSafeErrorLog(err));
     return null;
   }
 }
@@ -950,7 +996,7 @@ export async function fetchPublicProfilesRpc(
       map.set(row.id, row);
     }
   } catch (err) {
-    console.error('[Karşılaş Supabase] get_public_profiles exception:', err);
+    console.error('[Karşılaş Supabase] get_public_profiles exception:', formatSafeErrorLog(err));
   }
 
   return map;
@@ -983,9 +1029,21 @@ export function saveLocalUserPhotoUrls(userId: string, photoUrls: string[]): voi
 
 export function clearLocalUserPhotoUrls(userId?: string | null): void {
   try {
-    if (typeof window === 'undefined' || !userId) return;
-    const raw = userId.trim();
-    if (!raw) return;
+    if (typeof window === 'undefined') return;
+    const raw = typeof userId === 'string' ? userId.trim() : '';
+    if (!raw) {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith('karsilas_user_photos_')) {
+          keysToRemove.push(key);
+        }
+      }
+      for (const key of keysToRemove) {
+        window.localStorage.removeItem(key);
+      }
+      return;
+    }
     window.localStorage.removeItem(`karsilas_user_photos_${raw}`);
     const normalized = toSupabaseUuid(raw);
     if (normalized && normalized !== raw) {
@@ -1070,11 +1128,19 @@ export async function updateUserProfileInSupabase(
       : typeof user.age === 'number' && user.age >= 18 && user.age <= 120
         ? Math.round(user.age)
         : (computeAdultAgeFromBirthDate(user.birthDate) ?? null);
-  const cleanBio = sanitizeDisplayUnicode(user.liveNote ?? '').trim() || null;
-  const cleanProfession = sanitizeDisplayUnicode(user.occupation ?? '').trim() || null;
+  const cleanBio =
+    sanitizeDisplayUnicode(user.liveNote ?? '').trim().slice(0, MAX_PROFILE_BIO_LENGTH) || null;
+  const cleanStatusNote =
+    sanitizeDisplayUnicode(user.liveNote ?? '')
+      .trim()
+      .slice(0, MAX_PROFILE_STATUS_NOTE_LENGTH) || null;
+  const cleanProfession =
+    sanitizeDisplayUnicode(user.occupation ?? '')
+      .trim()
+      .slice(0, MAX_PROFILE_PROFESSION_LENGTH) || null;
   const safeNickname = resolveProfileNickname(supabaseUserId, {
     formNickname: user.firstName,
-  });
+  }).slice(0, MAX_PROFILE_DISPLAY_NAME_LENGTH);
 
   // Never send protected columns (is_premium, premium_expires_at, city, district);
   // only send `birth_date` on first-time fill (NULL -> valid 18+ YYYY-MM-DD) for guard_profile_integrity compatibility.
@@ -1088,9 +1154,9 @@ export async function updateUserProfileInSupabase(
       age: parsedAge,
       ...(safeInitialBirthDate ? { birth_date: safeInitialBirthDate } : {}),
       profession: cleanProfession,
-      category: user.intent,
+      category: resolveNonEmptyCategory(user.intent, 'coffee'),
       bio: cleanBio,
-      status_note: cleanBio,
+      status_note: cleanStatusNote,
       avatar_id: resolvedAvatarId,
       avatar_url: resolvedPrimaryPhoto,
       photos: resolvedPhotosArray,
@@ -1293,7 +1359,7 @@ export async function uploadModeratedPhotoViaApi(
     const publicUrl = resolveAvatarUrl(payload.publicUrl) ?? payload.publicUrl;
     return { ok: true, publicUrl, path: payload.path };
   } catch (err) {
-    console.error('uploadModeratedPhotoViaApi exception:', err);
+    console.error('uploadModeratedPhotoViaApi exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: 'Fotoğraf yüklenirken bağlantı hatası oluştu. Lütfen tekrar dene.',
@@ -1320,7 +1386,7 @@ export async function uploadProfileAvatarToSupabase(
     const { blob } = await compressImageFileToJpeg(file);
     return await uploadModeratedPhotoViaApi(blob, 'avatars');
   } catch (err) {
-    console.error('uploadProfileAvatarToSupabase exception:', err);
+    console.error('uploadProfileAvatarToSupabase exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Fotoğraf yüklenemedi.',
@@ -1381,8 +1447,9 @@ export async function fetchNearbyUsersViaRpc(params: {
   const safeBand = normalizeDistanceBand(params.band ?? (safeScope === 'near_500m' ? 'nearby' : 'area'));
   const radiusMeters = radarScopeToRadiusMeters(safeScope);
   const pCategory = params.category && params.category !== 'all' ? params.category : null;
-  const pLat = typeof params.lat === 'number' && Number.isFinite(params.lat) ? params.lat : null;
-  const pLng = typeof params.lng === 'number' && Number.isFinite(params.lng) ? params.lng : null;
+  const hasValidCoords = isValidLatLng(params.lat, params.lng);
+  const pLat = hasValidCoords ? (params.lat as number) : null;
+  const pLng = hasValidCoords ? (params.lng as number) : null;
 
   try {
     const { data, error } = await supabase.rpc('get_nearby_radar_profiles', {
@@ -2167,10 +2234,14 @@ export async function redeemPremiumCodeRpc(
 export async function undoLastPassInSupabase(
   currentUserId: string,
   targetUserId: string
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   const fromUuid = toSupabaseUuid(currentUserId);
   const toUuid = toSupabaseUuid(targetUserId);
-  if (!fromUuid || !toUuid) return;
+  if (!fromUuid || !toUuid) {
+    return { ok: false, error: 'Kullanıcı kimliği eksik.' };
+  }
+
+  let lastError: string | undefined;
 
   try {
     const { error: skipDeleteError } = await supabase
@@ -2178,10 +2249,18 @@ export async function undoLastPassInSupabase(
       .delete()
       .match({ user_id: fromUuid, skipped_user_id: toUuid });
     if (skipDeleteError) {
-      console.error('[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete error:', skipDeleteError);
+      lastError = extractTurkishRpcError(skipDeleteError, 'Geri alma işlemi kaydedilemedi.');
+      console.error(
+        '[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete error:',
+        formatSafeErrorLog(skipDeleteError)
+      );
     }
   } catch (err) {
-    console.error('[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete exception:', err);
+    lastError = extractTurkishRpcError(err, 'Geri alma işlemi kaydedilemedi.');
+    console.error(
+      '[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete exception:',
+      formatSafeErrorLog(err)
+    );
   }
 
   try {
@@ -2192,11 +2271,21 @@ export async function undoLastPassInSupabase(
       .eq('to_user', toUuid)
       .eq('action', 'pass');
     if (swipeDeleteError) {
-      console.error('[Karşılaş Supabase] undoLastPassInSupabase swipes delete error:', swipeDeleteError);
+      lastError = extractTurkishRpcError(swipeDeleteError, 'Geri alma işlemi kaydedilemedi.');
+      console.error(
+        '[Karşılaş Supabase] undoLastPassInSupabase swipes delete error:',
+        formatSafeErrorLog(swipeDeleteError)
+      );
     }
   } catch (err) {
-    console.error('[Karşılaş Supabase] undoLastPassInSupabase swipes delete exception:', err);
+    lastError = extractTurkishRpcError(err, 'Geri alma işlemi kaydedilemedi.');
+    console.error(
+      '[Karşılaş Supabase] undoLastPassInSupabase swipes delete exception:',
+      formatSafeErrorLog(err)
+    );
   }
+
+  return lastError ? { ok: false, error: lastError } : { ok: true };
 }
 
 /**
@@ -2431,14 +2520,17 @@ export async function fetchActiveMatchesFromSupabase(
       matchRows = directMatchesRes.rows;
     } else {
       if (directMatchesRes.error) {
-        console.error('fetchActiveMatchesFromSupabase matches query failed:', directMatchesRes.error);
+        console.error(
+          'fetchActiveMatchesFromSupabase matches query failed:',
+          formatSafeErrorLog(directMatchesRes.error)
+        );
       }
       const rpcRes = await supabase.rpc('get_my_active_matches');
       if (!rpcRes.error && Array.isArray(rpcRes.data)) {
         matchRows = rpcRes.data as RawMatchRow[];
       } else {
         if (rpcRes.error) {
-          console.error('get_my_active_matches failed:', rpcRes.error);
+          console.error('get_my_active_matches failed:', formatSafeErrorLog(rpcRes.error));
         }
         return null;
       }
@@ -2684,7 +2776,7 @@ export async function fetchActiveMatchesFromSupabase(
       };
     });
   } catch (err) {
-    console.error('fetchActiveMatchesFromSupabase exception:', err);
+    console.error('fetchActiveMatchesFromSupabase exception:', formatSafeErrorLog(err));
     return null;
   }
 }
@@ -2703,7 +2795,10 @@ export async function fetchMyMatchBlockStatesDetailedRpc(): Promise<{
   try {
     const { data, error } = await supabase.rpc('get_my_match_block_states');
     if (error) {
-      console.error('[Karşılaş Supabase] get_my_match_block_states failed:', error);
+      console.error(
+        '[Karşılaş Supabase] get_my_match_block_states failed:',
+        formatSafeErrorLog(error)
+      );
       return { ok: false, map: result, error: error.message };
     }
     if (!Array.isArray(data)) {
@@ -2729,7 +2824,10 @@ export async function fetchMyMatchBlockStatesDetailedRpc(): Promise<{
     }
     return { ok: true, map: result };
   } catch (err) {
-    console.error('[Karşılaş Supabase] get_my_match_block_states exception:', err);
+    console.error(
+      '[Karşılaş Supabase] get_my_match_block_states exception:',
+      formatSafeErrorLog(err)
+    );
     return {
       ok: false,
       map: result,
@@ -3001,7 +3099,7 @@ export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcR
       p_match_id: matchId,
     });
     if (error) {
-      console.error('end_match_chat failed:', error);
+      console.error('end_match_chat failed:', formatSafeErrorLog(error));
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
@@ -3029,7 +3127,7 @@ export async function endMatchChatRpc(matchId: string): Promise<EndMatchChatRpcR
       alreadyEnded: Boolean(row?.already_ended),
     };
   } catch (err) {
-    console.error('end_match_chat failed:', err);
+    console.error('end_match_chat failed:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Sohbet bitirilemedi. Lütfen tekrar dene.'),
@@ -3057,7 +3155,7 @@ export async function clearMatchForUserRpc(
       p_match_id: matchId,
     });
     if (error) {
-      console.error('clear_match_for_user failed:', error);
+      console.error('clear_match_for_user failed:', formatSafeErrorLog(error));
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
@@ -3085,7 +3183,7 @@ export async function clearMatchForUserRpc(
       clearedAt: parsedClearedAt ?? undefined,
     };
   } catch (err) {
-    console.error('clear_match_for_user failed:', err);
+    console.error('clear_match_for_user failed:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Sohbet temizlenemedi. Lütfen tekrar dene.'),
@@ -3107,7 +3205,7 @@ export async function deleteMatchForUserRpc(
       p_match_id: matchId,
     });
     if (error) {
-      console.error('delete_match_for_user failed:', error);
+      console.error('delete_match_for_user failed:', formatSafeErrorLog(error));
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Sohbet silinemedi. Lütfen tekrar dene.'),
@@ -3115,7 +3213,7 @@ export async function deleteMatchForUserRpc(
     }
     return { ok: true };
   } catch (err) {
-    console.error('delete_match_for_user failed:', err);
+    console.error('delete_match_for_user failed:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Sohbet silinemedi. Lütfen tekrar dene.'),
@@ -3199,7 +3297,10 @@ export async function fetchMatchMessagesFromSupabase(
 
     if (queryError || !Array.isArray(rows)) {
       if (queryError) {
-        console.error('[Karşılaş Supabase] fetchMatchMessagesFromSupabase error:', queryError);
+        console.error(
+          '[Karşılaş Supabase] fetchMatchMessagesFromSupabase error:',
+          formatSafeErrorLog(queryError)
+        );
       }
       return null;
     }
@@ -3234,7 +3335,10 @@ export async function fetchMatchMessagesFromSupabase(
       };
     });
   } catch (err) {
-    console.error('[Karşılaş Supabase] fetchMatchMessagesFromSupabase exception:', err);
+    console.error(
+      '[Karşılaş Supabase] fetchMatchMessagesFromSupabase exception:',
+      formatSafeErrorLog(err)
+    );
     return null;
   }
 }
@@ -3253,6 +3357,9 @@ export async function sendMessageToSupabase(params: {
     const safeBody =
       typeof params.body === 'string' ? sanitizeDisplayUnicode(params.body).trim() : '';
     if (!safeBody) return { ok: false, error: 'Boş mesaj gönderilemez.' };
+    if (safeBody.length > MAX_CHAT_MESSAGE_BODY_LENGTH) {
+      return { ok: false, error: `Mesaj en fazla ${MAX_CHAT_MESSAGE_BODY_LENGTH} karakter olabilir.` };
+    }
 
     const payload: Record<string, unknown> = {
       match_id: params.matchId,
@@ -3332,7 +3439,7 @@ export async function sendMessageToSupabase(params: {
         error: 'Mesaj zaman aşımına uğradı. Bağlantını kontrol edip tekrar dene.',
       };
     }
-    console.error('[Karşılaş Supabase] sendMessageToSupabase exception:', err);
+    console.error('[Karşılaş Supabase] sendMessageToSupabase exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Mesaj gönderilemedi.'),
@@ -3346,6 +3453,9 @@ export async function editMessageRpc(
 ): Promise<{ ok: boolean; error?: string }> {
   const trimmed = sanitizeDisplayUnicode(newBody).trim();
   if (!messageId || !trimmed) return { ok: false, error: 'Mesaj metni boş olamaz.' };
+  if (trimmed.length > MAX_CHAT_MESSAGE_BODY_LENGTH) {
+    return { ok: false, error: `Mesaj en fazla ${MAX_CHAT_MESSAGE_BODY_LENGTH} karakter olabilir.` };
+  }
   try {
     const { error } = await supabase.rpc('edit_message', {
       p_message_id: messageId,
@@ -3491,7 +3601,7 @@ export async function reportUserInSupabase(params: {
       p_also_block: alsoBlock,
     });
     if (error) {
-      console.error('[Karşılaş Supabase] create_user_report RPC error:', error);
+      console.error('[Karşılaş Supabase] create_user_report RPC error:', formatSafeErrorLog(error));
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Şikayet gönderilemedi.'),
@@ -3510,12 +3620,12 @@ export async function reportUserInSupabase(params: {
       const message = isRateLimitError(rpcErr)
         ? RATE_LIMIT_COOLDOWN_MESSAGE
         : rpcErr || 'Şikayet gönderilemedi.';
-      console.error('[Karşılaş Supabase] create_user_report RPC rejected:', data);
+      console.error('[Karşılaş Supabase] create_user_report RPC rejected:', formatSafeErrorLog(data));
       return { ok: false, error: message };
     }
     return { ok: true, data };
   } catch (err) {
-    console.error('[Karşılaş Supabase] create_user_report exception:', err);
+    console.error('[Karşılaş Supabase] create_user_report exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Şikayet gönderilemedi.'),
@@ -3604,7 +3714,7 @@ export async function blockUserInSupabase(params: {
       p_target_user_id: targetUuid,
     });
     if (error) {
-      console.error('[Karşılaş Supabase] block_user RPC error:', error);
+      console.error('[Karşılaş Supabase] block_user RPC error:', formatSafeErrorLog(error));
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Kullanıcı engellenemedi.'),
@@ -3623,12 +3733,12 @@ export async function blockUserInSupabase(params: {
       const message = isRateLimitError(rpcErr)
         ? RATE_LIMIT_COOLDOWN_MESSAGE
         : rpcErr || 'Kullanıcı engellenemedi.';
-      console.error('[Karşılaş Supabase] block_user RPC rejected:', data);
+      console.error('[Karşılaş Supabase] block_user RPC rejected:', formatSafeErrorLog(data));
       return { ok: false, error: message };
     }
     return { ok: true, data };
   } catch (err) {
-    console.error('[Karşılaş Supabase] block_user exception:', err);
+    console.error('[Karşılaş Supabase] block_user exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Kullanıcı engellenemedi.'),
@@ -3655,7 +3765,7 @@ export async function unblockUserInSupabase(
       p_target_user_id: targetUuid,
     });
     if (error) {
-      console.error('[Karşılaş Supabase] unblock_user RPC error:', error);
+      console.error('[Karşılaş Supabase] unblock_user RPC error:', formatSafeErrorLog(error));
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Engel kaldırılamadı.'),
@@ -3672,12 +3782,12 @@ export async function unblockUserInSupabase(
           ? ((data as { error?: string }).error ?? '').trim()
           : '';
       const message = extractTurkishRpcError(rpcErr, 'Engel kaldırılamadı.');
-      console.error('[Karşılaş Supabase] unblock_user RPC rejected:', data);
+      console.error('[Karşılaş Supabase] unblock_user RPC rejected:', formatSafeErrorLog(data));
       return { ok: false, error: message };
     }
     return { ok: true, data };
   } catch (err) {
-    console.error('[Karşılaş Supabase] unblock_user exception:', err);
+    console.error('[Karşılaş Supabase] unblock_user exception:', formatSafeErrorLog(err));
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Engel kaldırılamadı.'),
@@ -3699,7 +3809,10 @@ export async function fetchBlockedUsersFromSupabase(
   try {
     const { data: rpcData, error: rpcError } = await supabase.rpc('get_my_blocked_users');
     if (rpcError) {
-      console.error('[Karşılaş Supabase] get_my_blocked_users RPC error:', rpcError);
+      console.error(
+        '[Karşılaş Supabase] get_my_blocked_users RPC error:',
+        formatSafeErrorLog(rpcError)
+      );
       return null;
     }
     if (!Array.isArray(rpcData)) {
@@ -3728,7 +3841,7 @@ export async function fetchBlockedUsersFromSupabase(
       createdAt: row.created_at ?? null,
     }));
   } catch (err) {
-    console.error('[Karşılaş Supabase] get_my_blocked_users exception:', err);
+    console.error('[Karşılaş Supabase] get_my_blocked_users exception:', formatSafeErrorLog(err));
     return null;
   }
 }
@@ -3764,7 +3877,7 @@ export async function fetchAllBlockedPeerIdsFromSupabase(userId: string): Promis
       return Array.from(peers);
     }
   } catch (err) {
-    console.error('[Karşılaş Supabase] get_my_blocked_peer_ids exception:', err);
+    console.error('[Karşılaş Supabase] get_my_blocked_peer_ids exception:', formatSafeErrorLog(err));
   }
 
   const [myBlocked, blockStates] = await Promise.all([

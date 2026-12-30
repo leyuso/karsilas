@@ -1,5 +1,8 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { enforceIpRateLimit } from '../../lib/ipRateLimit.js';
+import { parseBoundedJsonBody, validateJsonRequestEnvelope } from '../../lib/apiBodyGuards.js';
+
+export const MAX_DELETE_BODY_BYTES = 16 * 1024; // 16 KB raw JSON cap
 
 export interface AccountDeleteRequest {
   method?: string;
@@ -159,7 +162,8 @@ async function listBucketPathsRecursive(
 
 export async function cleanupUserStorageBuckets(
   adminClient: SupabaseClient,
-  userId: string
+  userId: string,
+  matchIds: readonly string[] = []
 ): Promise<void> {
   for (const bucket of ACCOUNT_STORAGE_BUCKETS) {
     try {
@@ -171,7 +175,7 @@ export async function cleanupUserStorageBuckets(
           if (removeError) {
             console.error(
               `[Karşılaş /api/account/delete] Storage remove failed for bucket "${bucket}":`,
-              removeError
+              removeError.message ?? 'unknown'
             );
           }
         }
@@ -179,8 +183,57 @@ export async function cleanupUserStorageBuckets(
     } catch (storageErr) {
       console.error(
         `[Karşılaş /api/account/delete] Storage cleanup error for bucket "${bucket}":`,
-        storageErr
+        storageErr instanceof Error ? storageErr.message : 'unknown'
       );
+    }
+  }
+
+  // PRIV-02: Also remove user's chat photos stored under `${chatId}/${userId}-*` in `chat-photos`
+  const safeUserId = userId.trim();
+  const uniqueMatchIds = Array.from(
+    new Set(
+      matchIds
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter((id) => id.length > 0 && !id.includes('/') && !id.includes('..'))
+    )
+  );
+  if (safeUserId && uniqueMatchIds.length > 0) {
+    const filePrefix = `${safeUserId}-`;
+    const chatPaths: string[] = [];
+    for (const chatId of uniqueMatchIds) {
+      try {
+        const allUnderChat = await listBucketPathsRecursive(adminClient, 'chat-photos', chatId);
+        for (const fullPath of allUnderChat) {
+          const fileName = fullPath.slice(chatId.length + 1);
+          if (fileName.startsWith(filePrefix)) {
+            chatPaths.push(fullPath);
+          }
+        }
+      } catch (chatErr) {
+        console.error(
+          '[Karşılaş /api/account/delete] Chat-photos list cleanup error:',
+          chatErr instanceof Error ? chatErr.message : 'unknown'
+        );
+      }
+    }
+    for (let i = 0; i < chatPaths.length; i += STORAGE_REMOVE_BATCH_SIZE) {
+      const batch = chatPaths.slice(i, i + STORAGE_REMOVE_BATCH_SIZE);
+      if (batch.length > 0) {
+        try {
+          const { error: removeError } = await adminClient.storage.from('chat-photos').remove(batch);
+          if (removeError) {
+            console.error(
+              '[Karşılaş /api/account/delete] Chat-photos remove failed:',
+              removeError.message ?? 'unknown'
+            );
+          }
+        } catch (removeErr) {
+          console.error(
+            '[Karşılaş /api/account/delete] Chat-photos remove error:',
+            removeErr instanceof Error ? removeErr.message : 'unknown'
+          );
+        }
+      }
     }
   }
 }
@@ -189,7 +242,11 @@ export interface DeleteAccountHandlerDeps {
   env?: Record<string, string | undefined>;
   createAdminClient?: (url: string, serviceRoleKey: string) => SupabaseClient;
   createUserClient?: (url: string, anonKey: string, bearerToken: string) => SupabaseClient;
-  cleanupStorage?: (adminClient: SupabaseClient, userId: string) => Promise<void>;
+  cleanupStorage?: (
+    adminClient: SupabaseClient,
+    userId: string,
+    matchIds?: readonly string[]
+  ) => Promise<void>;
   nowMs?: () => number;
 }
 
@@ -209,6 +266,18 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       });
     }
 
+    // PRIV-01/UPL-01: Enforce Content-Type: application/json and 16 KB raw body limit BEFORE JSON.parse
+    const envelopeCheck = validateJsonRequestEnvelope(req, {
+      maxBytes: MAX_DELETE_BODY_BYTES,
+      allowEmptyBody: true,
+    });
+    if (!envelopeCheck.ok) {
+      return res.status(envelopeCheck.status).json({
+        deleted: false,
+        error: envelopeCheck.error,
+      });
+    }
+
     const token = extractBearerToken(req.headers);
     if (!token) {
       return res.status(401).json({
@@ -216,15 +285,6 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
         error: 'Oturum doğrulaması gerekli. Lütfen tekrar giriş yap.',
       });
     }
-
-    const modeParse = parseDeleteMode(req.body);
-    if (!modeParse.valid) {
-      return res.status(400).json({
-        deleted: false,
-        error: 'Geçersiz hesap silme isteği.',
-      });
-    }
-    const mode = modeParse.mode;
 
     const env = deps.env ?? process.env;
     const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim();
@@ -244,7 +304,7 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
           auth: { autoRefreshToken: false, persistSession: false },
         });
 
-    // RL-02: Enforce fail-closed IP rate limit BEFORE auth.getUser
+    // PRIV-01/UPL-01/RL-02: Enforce fail-closed IP rate limit BEFORE JSON body parsing & auth.getUser
     const ipRate = await enforceIpRateLimit(adminClient, {
       headers: req.headers,
       action: 'account_delete_ip',
@@ -267,6 +327,26 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
         error: 'Çok fazla hesap silme denemesi yapıldı. Lütfen birkaç dakika sonra tekrar dene.',
       });
     }
+
+    const parsedBody = parseBoundedJsonBody(req.body, {
+      maxBytes: MAX_DELETE_BODY_BYTES,
+      allowEmptyBody: true,
+    });
+    if (!parsedBody.ok) {
+      return res.status(parsedBody.status).json({
+        deleted: false,
+        error: parsedBody.error,
+      });
+    }
+
+    const modeParse = parseDeleteMode(parsedBody.data);
+    if (!modeParse.valid) {
+      return res.status(400).json({
+        deleted: false,
+        error: 'Geçersiz hesap silme isteği.',
+      });
+    }
+    const mode = modeParse.mode;
 
     const { data: userData, error: authError } = await adminClient.auth.getUser(token);
     const verifiedUser = userData?.user;
@@ -348,6 +428,36 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       }
     }
 
+    // PRIV-02: Query user's match IDs BEFORE `delete_my_account` cascades matches so
+    // `cleanupUserStorageBuckets` can also remove `${chatId}/${userId}-*` in `chat-photos`.
+    let userMatchIds: string[] = [];
+    if (typeof adminClient.from === 'function') {
+      try {
+        const matchQuery = adminClient
+          .from('matches')
+          .select('id')
+          .or(`user_a.eq.${userId},user_b.eq.${userId}`);
+        const { data: matchRows } =
+          typeof (matchQuery as unknown as { limit?: unknown }).limit === 'function'
+            ? await matchQuery.limit(500)
+            : await matchQuery;
+        if (Array.isArray(matchRows)) {
+          userMatchIds = matchRows
+            .map((row) =>
+              row && typeof row === 'object' && 'id' in row && (row as { id?: unknown }).id != null
+                ? String((row as { id: unknown }).id)
+                : ''
+            )
+            .filter(Boolean);
+        }
+      } catch (matchLookupErr) {
+        console.error(
+          '[Karşılaş /api/account/delete] Best-effort match ID lookup failed:',
+          matchLookupErr instanceof Error ? matchLookupErr.message : 'unknown'
+        );
+      }
+    }
+
     // Step 1: Delete public.* user data via user-scoped `delete_my_account` RPC.
     // Tolerate already-deleted / missing-profile responses in BOTH modes so retrying
     // after a partial failure (e.g., RPC succeeded previously, Auth deletion failed)
@@ -382,14 +492,29 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
     }
 
     // Step 2: Best-effort Storage cleanup BEFORE deleting the Auth user (`profile-photos`,
-    // `avatars`, `chat-photos`) so storage files are cleaned before the account is removed.
+    // `avatars`, `chat-photos` including `${chatId}/${userId}-*`)
     const runStorageCleanup = deps.cleanupStorage ?? cleanupUserStorageBuckets;
     try {
-      await runStorageCleanup(adminClient, userId);
+      await runStorageCleanup(adminClient, userId, userMatchIds);
     } catch (storageErr) {
       console.error(
         '[Karşılaş /api/account/delete] Best-effort storage cleanup failed during account deletion:',
-        storageErr
+        storageErr instanceof Error ? storageErr.message : 'unknown'
+      );
+    }
+
+    // PRIV-02: Best-effort global session revocation before deleting `auth.users`
+    try {
+      const adminAuth = adminClient.auth.admin as unknown as {
+        signOut?: (jwt: string, scope?: 'global' | 'local' | 'others') => Promise<unknown>;
+      };
+      if (typeof adminAuth.signOut === 'function') {
+        await adminAuth.signOut(token, 'global');
+      }
+    } catch (signOutErr) {
+      console.error(
+        '[Karşılaş /api/account/delete] Best-effort global signOut failed:',
+        signOutErr instanceof Error ? signOutErr.message : 'unknown'
       );
     }
 

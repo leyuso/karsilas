@@ -16,6 +16,11 @@ import {
   LEGAL_HUB_BASE_URL as CENTRAL_LEGAL_HUB_BASE_URL,
   LEGAL_HUB_URLS as CENTRAL_LEGAL_HUB_URLS,
 } from '../constants/legal';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
+import { isValidLatLng } from './locationService';
+
+export const MAX_FEEDBACK_DESCRIPTION_LENGTH = 400;
+export const MAX_FEEDBACK_EMAIL_LENGTH = 254;
 
 export interface AbstractAvatarOption {
   id: string;
@@ -203,7 +208,7 @@ const PROFANITY_PATTERNS: readonly RegExp[] = [
 ];
 
 function normalizeForModeration(text: string): string {
-  return text
+  return sanitizeDisplayUnicode(text)
     .toLocaleLowerCase('tr-TR')
     .replace(/[@4]/g, 'a')
     .replace(/[3]/g, 'e')
@@ -232,12 +237,12 @@ export function checkProfanityOrAbuse(text: string): { blocked: boolean; error?:
 }
 
 export function isValidNickname(raw: string): { valid: boolean; error?: string } {
-  const trimmed = raw.trim();
+  const trimmed = sanitizeDisplayUnicode(raw).trim();
   if (trimmed.length < 2) {
     return { valid: false, error: 'Takma ad en az 2 karakter olmalıdır.' };
   }
-  if (trimmed.length > 24) {
-    return { valid: false, error: 'Takma ad en fazla 24 karakter olabilir.' };
+  if (trimmed.length > 50) {
+    return { valid: false, error: 'Takma ad en fazla 50 karakter olabilir.' };
   }
   const mod = checkProfanityOrAbuse(trimmed);
   if (mod.blocked) {
@@ -274,6 +279,9 @@ export function validateBetaInviteCode(
 }
 
 export function formatPostgisPointWkt(lat: number, lng: number): string {
+  if (!isValidLatLng(lat, lng)) {
+    throw new Error('Geçersiz konum koordinatları.');
+  }
   return `SRID=4326;POINT(${lng} ${lat})`;
 }
 
@@ -281,14 +289,27 @@ export function validateFeedbackInput(input: {
   contactEmail: string;
   description: string;
 }): { valid: boolean; error?: string } {
-  const email = input.contactEmail.trim();
+  const email = sanitizeDisplayUnicode(input.contactEmail).trim();
+  if (email.length > MAX_FEEDBACK_EMAIL_LENGTH) {
+    return {
+      valid: false,
+      error: `E-posta adresi en fazla ${MAX_FEEDBACK_EMAIL_LENGTH} karakter olabilir.`,
+    };
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
     return { valid: false, error: 'Lütfen geçerli bir iletişim e-posta adresi gir.' };
   }
-  if (input.description.trim().length < 10) {
+  const description = sanitizeDisplayUnicode(input.description).trim();
+  if (description.length < 10) {
     return {
       valid: false,
       error: 'Açıklaman en az 10 karakter olmalıdır.',
+    };
+  }
+  if (description.length > MAX_FEEDBACK_DESCRIPTION_LENGTH) {
+    return {
+      valid: false,
+      error: `Açıklaman en fazla ${MAX_FEEDBACK_DESCRIPTION_LENGTH} karakter olabilir.`,
     };
   }
   return { valid: true };
@@ -327,8 +348,8 @@ export function submitFeedbackRecord(
     referenceCode: `GB-${refDigits}`,
     topic: input.topic,
     topicLabel: topicMeta.label,
-    contactEmail: input.contactEmail.trim(),
-    description: input.description.trim(),
+    contactEmail: sanitizeDisplayUnicode(input.contactEmail).trim().slice(0, MAX_FEEDBACK_EMAIL_LENGTH),
+    description: sanitizeDisplayUnicode(input.description).trim().slice(0, MAX_FEEDBACK_DESCRIPTION_LENGTH),
     createdAt: now,
     status: 'Alındı · İnceleniyor',
   };

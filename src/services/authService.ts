@@ -18,6 +18,7 @@ import {
   getDefaultAvatarForGender,
 } from './complianceService';
 import {
+  clearLocalUserPhotoUrls,
   ensureUserProfileUpsert,
   fetchUserProfileFromSupabase,
   normalizeGender,
@@ -26,6 +27,8 @@ import {
   uploadCompressedPhotoBlobToSupabase,
   uploadCompressedPhotoBlobWithResult,
 } from './betaSupabaseService';
+import { clearLocationCaches } from './locationService';
+import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 import {
   isValidPersistablePhotoUrl,
   sanitizeProfilePhotoUrls,
@@ -38,8 +41,11 @@ import {
   RECOVERY_LINK_EXPIRED_ERROR,
   validateRecoveryNewPassword,
 } from './passwordRecoveryService';
-import { cacheUserNickname } from '../utils/userId';
-import { unsubscribeFromPushNotifications } from '../utils/pushNotifications';
+import { cacheUserNickname, clearPersistedUserPrefs } from '../utils/userId';
+import {
+  resetPushSessionSyncFlag,
+  unsubscribeFromPushNotifications,
+} from '../utils/pushNotifications';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
   hasTurkishEmailCharacters,
@@ -216,7 +222,7 @@ export function validateLoginPassword(password: string): ValidationResult {
 }
 
 export function validateFullName(raw: string): ValidationResult {
-  const trimmed = raw.trim();
+  const trimmed = sanitizeDisplayUnicode(raw).trim();
   if (trimmed.length < 2) {
     return { valid: false, error: 'Ad Soyad en az 2 karakter olmalıdır.' };
   }
@@ -1156,19 +1162,26 @@ async function runWithShortTimeout<T>(promise: Promise<T>, timeoutMs: number): P
 }
 
 export async function signOutAccount(): Promise<void> {
-  // RLS-02: Best-effort browser & DB push unsubscribe BEFORE signing out so shared browsers
-  // do not leave User A's active endpoint bound for User B (bounded timeout so logout never hangs).
+  // RLS-02 & PUSH-01: Best-effort current-device-only push endpoint removal & local unsubscribe
+  // BEFORE signing out (bounded timeout inside try/catch so logout never hangs and other devices stay active).
+  let currentUserId: string | undefined;
   try {
-    const currentUserId = await runWithShortTimeout(
+    currentUserId = await runWithShortTimeout(
       supabase.auth.getSession().then(({ data }) => data.session?.user?.id ?? undefined),
       800
     );
     await runWithShortTimeout(unsubscribeFromPushNotifications(currentUserId), 1500);
   } catch {
     // Ignore push cleanup failures on sign-out
+  } finally {
+    resetPushSessionSyncFlag();
   }
 
+  // PRIV-05: Clear all client-side user caches (startup, location, photo URLs, user prefs)
   clearStartupCache();
+  clearLocationCaches();
+  clearLocalUserPhotoUrls(currentUserId);
+  clearPersistedUserPrefs(currentUserId);
   resetCentralizedSessionGate();
   try {
     await supabase.auth.signOut();

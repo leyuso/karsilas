@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   SENTRY_PRIVACY_CONFIG,
+  sanitizeSentryBreadcrumb,
   sanitizeSentryEvent,
   scrubSensitiveText,
 } from './sentry';
@@ -185,5 +186,42 @@ describe('sentry privacy hardening', () => {
     }
     assert.equal(extra.grid_lat, '[REDACTED_LOCATION]');
     assert.equal(extra.grid_lng, '[REDACTED_LOCATION]');
+  });
+
+  it('LOG-01 redacts push keys, neighborhood/district/venue_name, birth_date, query/sql, and drops console breadcrumbs', () => {
+    assert.equal(sanitizeSentryBreadcrumb({ category: 'console', message: 'secret log' }), null);
+
+    const sanitized = sanitizeSentryEvent({
+      extra: {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/secret',
+        p256dh: 'P256_SECRET',
+        auth: 'AUTH_SECRET',
+        neighborhood: 'Moda',
+        district: 'Kadıköy',
+        venue_name: 'Moda Kahvecisi',
+        birth_date: '1998-05-12',
+        query: 'SELECT * FROM profiles',
+        sql: 'UPDATE profiles SET ...',
+      },
+      breadcrumbs: [
+        { category: 'console', message: 'sensitive console error' },
+        { category: 'navigation', message: 'route changed' },
+      ],
+    });
+
+    const extra = sanitized.extra as Record<string, unknown>;
+    assert.equal(extra.endpoint, '[REDACTED_CONTENT]');
+    assert.equal(extra.p256dh, '[REDACTED_CONTENT]');
+    assert.equal(extra.auth, '[REDACTED_CONTENT]');
+    assert.equal(extra.birth_date, '[REDACTED_CONTENT]');
+    assert.equal(extra.query, '[REDACTED_CONTENT]');
+    assert.equal(extra.sql, '[REDACTED_CONTENT]');
+    assert.equal(extra.neighborhood, '[REDACTED_LOCATION]');
+    assert.equal(extra.district, '[REDACTED_LOCATION]');
+    assert.equal(extra.venue_name, '[REDACTED_LOCATION]');
+
+    const crumbs = sanitized.breadcrumbs as Array<Record<string, unknown>>;
+    assert.equal(crumbs.length, 1);
+    assert.equal(crumbs[0]?.category, 'navigation');
   });
 });

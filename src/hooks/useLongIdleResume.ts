@@ -86,9 +86,11 @@ export function useLongIdleResume({
             hiddenDurationMs: decision.hiddenDurationMs,
             source,
           })
-        ).finally(() => {
-          recoveryInFlightRef.current = false;
-        });
+        )
+          .catch(() => undefined)
+          .finally(() => {
+            recoveryInFlightRef.current = false;
+          });
       }, debounceMs);
     };
 

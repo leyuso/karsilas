@@ -1,12 +1,13 @@
-const CACHE_NAME = 'karsilas-pwa-v11';
+const CACHE_NAME = 'karsilas-pwa-v12';
 const MAX_RUNTIME_CACHE_ENTRIES = 80;
+const SUPABASE_HOST = 'fcdexgbbrqczhtwgrnat.supabase.co';
 const CORE_ASSETS = [
   '/logo.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
 ];
-const CORE_ASSET_PATHS = new Set(['/', ...CORE_ASSETS]);
+const CORE_ASSET_PATHS = new Set(CORE_ASSETS);
 
 const NETWORK_ONLY_PATHS = new Set([
   '/version.json',
@@ -17,6 +18,11 @@ const NETWORK_ONLY_PATHS = new Set([
 
 const STATIC_ASSET_EXT_REGEX =
   /\.(?:m?js|css|png|jpe?g|webp|gif|svg|ico|avif|woff2?|ttf)(?:\?|$)/i;
+
+function isSupabaseRequest(url) {
+  const host = (url.hostname || '').toLowerCase();
+  return host === SUPABASE_HOST || host.endsWith('.supabase.co');
+}
 
 function isStaticAssetRequest(request, url) {
   if (STATIC_ASSET_EXT_REGEX.test(url.pathname)) return true;
@@ -33,8 +39,8 @@ function isCacheableRuntimeResponse(request, url, response) {
   if (!response || response.status !== 200 || response.type !== 'basic') {
     return false;
   }
-  // Never cache an SPA HTML fallback response under a JS/CSS/image/font asset URL
-  if (isStaticAssetRequest(request, url) && isHtmlContentType(response)) {
+  // SW-01: Cache static assets only; never cache HTML or dynamic responses
+  if (!isStaticAssetRequest(request, url) || isHtmlContentType(response)) {
     return false;
   }
   return true;
@@ -238,25 +244,83 @@ function resolvePushNotificationTag(payload) {
   return idPart ? `${prefix}-${idPart}-${nowMs}-${randomToken}` : `${prefix}-${nowMs}-${randomToken}`;
 }
 
+const SAFE_RELATIVE_PATH_REGEX = /^\/(?!\/)/;
+
 function sanitizeNotificationUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '/';
+  if (typeof rawUrl !== 'string') return '/';
   const trimmed = rawUrl.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return trimmed;
-  }
-  try {
-    const parsed = new URL(trimmed, self.location.origin);
-    if (parsed.origin === self.location.origin && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
-      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  if (!trimmed || /[\r\n\u0000\\]/.test(trimmed)) return '/';
+
+  if (SAFE_RELATIVE_PATH_REGEX.test(trimmed)) {
+    try {
+      const resolved = new URL(trimmed, self.location.origin);
+      if (resolved.origin === self.location.origin) {
+        return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+      }
+    } catch {
+      return '/';
     }
-  } catch {
-    // fallback below
+    return '/';
   }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.origin === self.location.origin &&
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        SAFE_RELATIVE_PATH_REGEX.test(parsed.pathname)
+      ) {
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      }
+    } catch {
+      return '/';
+    }
+  }
+
   return '/';
 }
 
+function parsePushBadgeCount(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const raw =
+    payload.badge_count !== undefined
+      ? payload.badge_count
+      : payload.data && payload.data.badge_count !== undefined
+        ? payload.data.badge_count
+        : undefined;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const parsed = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.floor(parsed);
+}
+
+function syncServiceWorkerAppBadge(badgeCount) {
+  if (badgeCount === null) return Promise.resolve();
+  const nav = typeof self !== 'undefined' ? self.navigator : undefined;
+  if (!nav) return Promise.resolve();
+  try {
+    if (badgeCount > 0) {
+      if (typeof nav.setAppBadge === 'function') {
+        return Promise.resolve(nav.setAppBadge(badgeCount)).catch(() => undefined);
+      }
+      return Promise.resolve();
+    }
+    if (typeof nav.clearAppBadge === 'function') {
+      return Promise.resolve(nav.clearAppBadge()).catch(() => undefined);
+    }
+    if (typeof nav.setAppBadge === 'function') {
+      return Promise.resolve(nav.setAppBadge(0)).catch(() => undefined);
+    }
+  } catch {
+    // non-fatal on browsers without Badging API support
+  }
+  return Promise.resolve();
+}
+
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
+  // SW-01: Do NOT call self.skipWaiting() unconditionally during install — wait until
+  // explicit SKIP_WAITING message or natural tab close so active tabs never hit reload loops.
   event.waitUntil(
     caches
       .open(CACHE_NAME)
@@ -284,19 +348,23 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
 
-  const url = new URL(request.url);
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  // SW-01: Strictly network-only for ALL Supabase requests (REST, RPC, Auth, Realtime, Storage)
+  if (isSupabaseRequest(url)) return;
+  if (request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
   // Always bypass cache for explicit update-check requests (`?_upd=...`)
   if (url.searchParams.has('_upd')) {
-    event.respondWith(
-      fetch(request, { cache: 'no-store' }).catch(() =>
-        caches.match('/').then((cached) => cached || Response.error())
-      )
-    );
+    event.respondWith(fetch(request, { cache: 'no-store' }));
     return;
   }
 
@@ -306,7 +374,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Always network-first (bypassing HTTP cache) for HTML navigation requests
+  // SW-01: HTML navigations are strictly network-only (never write HTML to Cache API)
   const acceptHeader = request.headers.get('accept') || '';
   const isHtmlNavigation =
     request.mode === 'navigate' ||
@@ -315,24 +383,13 @@ self.addEventListener('fetch', (event) => {
     acceptHeader.includes('text/html');
 
   if (isHtmlNavigation) {
-    event.respondWith(
-      fetch(request, { cache: 'no-store' })
-        .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
-            const clone = response.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put('/', clone))
-              .catch(() => {});
-          }
-          return response;
-        })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match('/')))
-    );
+    event.respondWith(fetch(request, { cache: 'no-store' }));
     return;
   }
 
+  // SW-01: Cache static assets only; leave all other dynamic requests network-only
   const staticAsset = isStaticAssetRequest(request, url);
+  if (!staticAsset) return;
 
   event.respondWith(
     fetch(request)
@@ -352,7 +409,7 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() =>
         caches.match(request).then((cached) => {
-          if (cached && staticAsset && isHtmlContentType(cached)) {
+          if (cached && isHtmlContentType(cached)) {
             return Response.error();
           }
           return cached || Response.error();
@@ -447,45 +504,51 @@ self.addEventListener('push', (event) => {
     ];
   }
 
+  const badgeCount = parsePushBadgeCount(payload);
+
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        const visibleClients = clientList.filter((client) => {
-          try {
-            return (
-              new URL(client.url).origin === self.location.origin &&
-              (client.focused || client.visibilityState === 'visible')
-            );
-          } catch {
-            return false;
-          }
-        });
-
-        if (visibleClients.length > 0) {
-          for (const client of visibleClients) {
+    Promise.all([
+      syncServiceWorkerAppBadge(badgeCount),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          const visibleClients = clientList.filter((client) => {
             try {
-              client.postMessage({
-                type: 'KARSILAS_PUSH_FOREGROUND',
-                payload: {
-                  title,
-                  body,
-                  url: targetUrl,
-                  type: pushType,
-                  matchId,
-                  senderId,
-                },
-              });
+              return (
+                new URL(client.url).origin === self.location.origin &&
+                (client.focused || client.visibilityState === 'visible')
+              );
             } catch {
-              // ignore postMessage failure
+              return false;
             }
-          }
-          return undefined;
-        }
+          });
 
-        return showSafeNotification(title, notificationOptions);
-      })
-      .catch(() => showSafeNotification(title, notificationOptions))
+          if (visibleClients.length > 0) {
+            for (const client of visibleClients) {
+              try {
+                client.postMessage({
+                  type: 'KARSILAS_PUSH_FOREGROUND',
+                  payload: {
+                    title,
+                    body,
+                    url: targetUrl,
+                    type: pushType,
+                    matchId,
+                    senderId,
+                    ...(badgeCount !== null ? { badge_count: badgeCount } : {}),
+                  },
+                });
+              } catch {
+                // ignore postMessage failure
+              }
+            }
+            return undefined;
+          }
+
+          return showSafeNotification(title, notificationOptions);
+        })
+        .catch(() => showSafeNotification(title, notificationOptions)),
+    ])
   );
 });
 
@@ -504,74 +567,81 @@ self.addEventListener('notificationclick', (event) => {
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then((clientList) => {
-        for (const client of clientList) {
+        const sameOriginClients = clientList.filter((client) => {
           try {
-            const clientOrigin = new URL(client.url).origin;
-            if (clientOrigin === self.location.origin) {
-              const navigateFallback = () => {
-                if ('navigate' in client && targetUrl && targetUrl !== '/') {
-                  return client.navigate(resolvedHref).catch(() => undefined);
-                }
-                return undefined;
-              };
+            return new URL(client.url).origin === self.location.origin;
+          } catch {
+            return false;
+          }
+        });
 
-              const deliverNavigation = () => {
-                if (typeof MessageChannel !== 'undefined') {
-                  return new Promise((resolve) => {
-                    let settled = false;
-                    const channel = new MessageChannel();
-                    const timer = setTimeout(() => {
-                      if (settled) return;
-                      settled = true;
-                      Promise.resolve(navigateFallback()).finally(() => resolve(undefined));
-                    }, 450);
+        const existingClient =
+          sameOriginClients.find((client) => client.focused || client.visibilityState === 'visible') ||
+          sameOriginClients[0] ||
+          null;
 
-                    channel.port1.onmessage = () => {
-                      if (settled) return;
-                      settled = true;
-                      clearTimeout(timer);
-                      resolve(undefined);
-                    };
+        if (existingClient) {
+          const navigateFallback = () => {
+            if ('navigate' in existingClient && existingClient.url !== resolvedHref) {
+              return existingClient.navigate(resolvedHref).catch(() => undefined);
+            }
+            return undefined;
+          };
 
-                    try {
-                      client.postMessage(
-                        {
-                          type: 'KARSILAS_NAVIGATE',
-                          url: targetUrl,
-                          action: event.action || 'open',
-                        },
-                        [channel.port2]
-                      );
-                    } catch {
-                      if (!settled) {
-                        settled = true;
-                        clearTimeout(timer);
-                        Promise.resolve(navigateFallback()).finally(() => resolve(undefined));
-                      }
-                    }
-                  });
-                }
+          const deliverNavigation = () => {
+            if (typeof MessageChannel !== 'undefined') {
+              return new Promise((resolve) => {
+                let settled = false;
+                const channel = new MessageChannel();
+                const timer = setTimeout(() => {
+                  if (settled) return;
+                  settled = true;
+                  Promise.resolve(navigateFallback()).finally(() => resolve(undefined));
+                }, 450);
+
+                channel.port1.onmessage = () => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(timer);
+                  resolve(undefined);
+                };
 
                 try {
-                  client.postMessage({
-                    type: 'KARSILAS_NAVIGATE',
-                    url: targetUrl,
-                    action: event.action || 'open',
-                  });
+                  existingClient.postMessage(
+                    {
+                      type: 'KARSILAS_NAVIGATE',
+                      url: targetUrl,
+                      action: event.action || 'open',
+                    },
+                    [channel.port2]
+                  );
                 } catch {
-                  return navigateFallback();
+                  if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    Promise.resolve(navigateFallback()).finally(() => resolve(undefined));
+                  }
                 }
-                return undefined;
-              };
-
-              return Promise.resolve(client.focus())
-                .catch(() => undefined)
-                .then(() => deliverNavigation());
+              });
             }
-          } catch {
-            // continue checking remaining clients
-          }
+
+            try {
+              existingClient.postMessage({
+                type: 'KARSILAS_NAVIGATE',
+                url: targetUrl,
+                action: event.action || 'open',
+              });
+            } catch {
+              return navigateFallback();
+            }
+            return undefined;
+          };
+
+          return Promise.resolve(existingClient.focus())
+            .catch(() => undefined)
+            .then(() => deliverNavigation());
         }
+
         if (self.clients.openWindow) {
           return self.clients.openWindow(resolvedHref);
         }

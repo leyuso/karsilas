@@ -29,6 +29,9 @@ const SENSITIVE_LOCATION_KEYS = new Set([
   'coordinates',
   'location',
   'position',
+  'neighborhood',
+  'district',
+  'venue_name',
 ]);
 
 const SENSITIVE_MESSAGE_KEYS = new Set([
@@ -52,6 +55,12 @@ const SENSITIVE_MESSAGE_KEYS = new Set([
   'full_name',
   'bio',
   'status_note',
+  'birth_date',
+  'endpoint',
+  'p256dh',
+  'auth',
+  'query',
+  'sql',
   'token',
   'access_token',
   'refresh_token',
@@ -123,6 +132,19 @@ function sanitizeValue(value: unknown, depth = 0, redactRootMessageKeys = true):
   return value;
 }
 
+export function sanitizeSentryBreadcrumb<T extends Record<string, unknown>>(
+  breadcrumb: T | null | undefined
+): T | null {
+  if (!breadcrumb || typeof breadcrumb !== 'object') return null;
+  if (
+    typeof breadcrumb.category === 'string' &&
+    breadcrumb.category.trim().toLowerCase() === 'console'
+  ) {
+    return null;
+  }
+  return sanitizeValue(breadcrumb, 1, true) as T;
+}
+
 /**
  * Pure Sentry `beforeSend` sanitizer: removes PII (emails, phone numbers,
  * 11-digit T.C. IDs, IP, username), `request.cookies`, `Authorization` headers,
@@ -157,14 +179,18 @@ export function sanitizeSentryEvent<T extends Record<string, unknown>>(event: T)
   }
 
   if (Array.isArray(cloned.breadcrumbs)) {
-    cloned.breadcrumbs = cloned.breadcrumbs.map((crumb) => sanitizeValue(crumb, 1, true));
+    cloned.breadcrumbs = cloned.breadcrumbs
+      .map((crumb) => sanitizeSentryBreadcrumb(crumb as Record<string, unknown>))
+      .filter((crumb): crumb is Record<string, unknown> => crumb !== null);
   } else if (
     cloned.breadcrumbs &&
     typeof cloned.breadcrumbs === 'object' &&
     Array.isArray((cloned.breadcrumbs as Record<string, unknown>).values)
   ) {
     const bcObj = { ...(cloned.breadcrumbs as Record<string, unknown>) };
-    bcObj.values = (bcObj.values as unknown[]).map((crumb) => sanitizeValue(crumb, 1, true));
+    bcObj.values = (bcObj.values as unknown[])
+      .map((crumb) => sanitizeSentryBreadcrumb(crumb as Record<string, unknown>))
+      .filter((crumb): crumb is Record<string, unknown> => crumb !== null);
     cloned.breadcrumbs = bcObj;
   }
 
@@ -198,8 +224,9 @@ export function initSentry(): boolean {
         ) as unknown as typeof event;
       },
       beforeBreadcrumb(breadcrumb) {
-        if (!breadcrumb) return null;
-        return sanitizeValue(breadcrumb, 1, true) as typeof breadcrumb;
+        return sanitizeSentryBreadcrumb(
+          breadcrumb as unknown as Record<string, unknown> | null | undefined
+        ) as unknown as typeof breadcrumb | null;
       },
     };
     Sentry.init(initOptions);

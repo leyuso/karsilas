@@ -30,7 +30,7 @@
     <meta name="google-site-verification" content="sbbxQLbGT7N-wxNOQ0F90dDbvpMvWf7nBWXIGBjXCN0" />
     <script src="/init-consent.js"></script>
     <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-WFTFW3VG"></script>
-    <meta name="theme-color" content="#0b0d17" />
+    <meta name="theme-color" content="#0e0f17" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -49,17 +49,72 @@
       html,
       body,
       #root {
+        margin: 0;
+        min-height: 100%;
         background-color: #ffffff;
       }
       html.dark,
       html.dark body,
       html.dark #root {
-        background-color: #0b0d17;
+        background-color: #0e0f17;
+      }
+      .k-boot-splash {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background-color: #ffffff;
+        color: #0f172a;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      html.dark .k-boot-splash {
+        background-color: #0e0f17;
+        color: #f8fafc;
+      }
+      .k-boot-logo {
+        width: 84px;
+        height: 84px;
+        border-radius: 22px;
+        overflow: hidden;
+        box-shadow: 0 12px 32px rgba(0, 229, 255, 0.18);
+        animation: k-boot-pulse 1.8s ease-in-out infinite;
+      }
+      .k-boot-logo img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .k-boot-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        opacity: 0.92;
+      }
+      @keyframes k-boot-pulse {
+        0%,
+        100% {
+          transform: scale(1);
+          opacity: 0.96;
+        }
+        50% {
+          transform: scale(1.03);
+          opacity: 1;
+        }
       }
     </style>
   </head>
-  <body class="bg-white dark:bg-[#0b0d17] text-slate-900 dark:text-[#F8FAFC] antialiased selection:bg-[#00E5FF]/25 selection:text-slate-900 dark:selection:text-white">
-    <div id="root"></div>
+  <body class="bg-white dark:bg-[#0e0f17] text-slate-900 dark:text-[#F8FAFC] antialiased selection:bg-[#00E5FF]/25 selection:text-slate-900 dark:selection:text-white">
+    <div id="root">
+      <div class="k-boot-splash" aria-label="Karşılaş yükleniyor">
+        <div class="k-boot-logo">
+          <img src="/logo.png" alt="Karşılaş" width="84" height="84" />
+        </div>
+        <span class="k-boot-title">Karşılaş</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

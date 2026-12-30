@@ -635,8 +635,8 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
     );
 
-    // When location toggle is OFF (isVisible: false), NO Radar cards are rendered even in turkey scope
-    const hiddenQueue = getDiscoveryQueue(mapped, {
+    // RADAR-02: When location toggle is OFF (isVisible: false), turkey scope stays UNLOCKED in exact backend order
+    const turkeyWhenHiddenQueue = getDiscoveryQueue(mapped, {
       user: dummyViewer,
       isVisible: false,
       blindZones: [],
@@ -647,7 +647,37 @@ describe('radarDiscoveryService — V2 Distance Bands, Privacy RPC Mapping & Cat
       matchedProfileIds: [],
       blockedIds: [],
     });
-    assert.equal(hiddenQueue.length, 0);
+    assert.deepEqual(
+      turkeyWhenHiddenQueue.map((c) => c.id),
+      ['peer-active-far', 'peer-passive-district', 'peer-passive-empty-district']
+    );
+
+    // Nearby scopes ('near_5km' / 'near_500m') MUST remain locked when isVisible is false
+    const near5kWhenHiddenQueue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: false,
+      blindZones: [],
+      radarScope: 'near_5km',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.equal(near5kWhenHiddenQueue.length, 0);
+
+    const near500mWhenHiddenQueue = getDiscoveryQueue(mapped, {
+      user: dummyViewer,
+      isVisible: false,
+      blindZones: [],
+      radarScope: 'near_500m',
+      intentFilter: 'all',
+      passedIds: [],
+      wavedIds: [],
+      matchedProfileIds: [],
+      blockedIds: [],
+    });
+    assert.equal(near500mWhenHiddenQueue.length, 0);
 
     // When location toggle is ON (isVisible: true), turkey scope returns all active + passive cards in exact backend order
     const queue = getDiscoveryQueue(mapped, {

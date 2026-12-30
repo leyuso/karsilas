@@ -167,7 +167,7 @@ export function getDiscoveryQueue(
   input: DiscoveryQueueInput
 ): DiscoveryCardProfile[] {
   const isTurkeyScope = input.radarScope === 'turkey';
-  if (!input.isVisible) {
+  if (!isTurkeyScope && !input.isVisible) {
     return [];
   }
   if (input.mockGpsDetected) {
@@ -201,7 +201,7 @@ export function getDiscoveryQueue(
   });
 
   // Preserve exact server ordering from get_nearby_radar_profiles (opposite-gender priority + fallback)
-  if (isTurkeyScope || filtered.every((p) => p.fromNearbyRpc === true)) {
+  if (isTurkeyScope || filtered.some((p) => p.fromNearbyRpc === true)) {
     return filtered.map((p) => toDiscoveryCard(p, input.radarScope));
   }
 

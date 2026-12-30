@@ -268,6 +268,7 @@ interface RadarScreenProps {
   liveLocationLabel: string;
   isLocating: boolean;
   isLoadingRadar?: boolean;
+  isVisibilityToggling?: boolean;
   isRefreshingLocation: boolean;
   isRefreshingRadar: boolean;
   locationPermissionDenied: boolean;
@@ -318,6 +319,7 @@ export function RadarScreen({
   liveLocationLabel,
   isLocating,
   isLoadingRadar = false,
+  isVisibilityToggling = false,
   isRefreshingLocation,
   isRefreshingRadar,
   locationPermissionDenied,
@@ -428,7 +430,7 @@ export function RadarScreen({
   useEffect(() => {
     if (
       !hasTrackedFirstCardRef.current &&
-      isVisible &&
+      (radarScope === 'turkey' || isVisible) &&
       (radarScope === 'turkey' || !locationPermissionDenied) &&
       Boolean(topCard?.id)
     ) {
@@ -491,8 +493,10 @@ export function RadarScreen({
     ? 'Konum...'
     : (normalizeTurkishCityName(liveLocationLabel.split(',')[0]?.trim()) ?? 'Konum Aktif');
 
+  const isVisibilityToggleLocked = visibilityBusy || isVisibilityToggling || isLocating;
+
   const handleToggleVisibility = async () => {
-    if (visibilityBusy) return;
+    if (isVisibilityToggleLocked) return;
     setVisibilityBusy(true);
     try {
       if (isVisible) {
@@ -629,7 +633,14 @@ export function RadarScreen({
   };
 
   const handlePullTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (!isVisible || isPullRefreshing || isRefreshingRadar || e.touches.length !== 1) return;
+    if (
+      (radarScope !== 'turkey' && !isVisible) ||
+      isPullRefreshing ||
+      isRefreshingRadar ||
+      e.touches.length !== 1
+    ) {
+      return;
+    }
     const scrollTop = mainContainerRef.current?.scrollTop ?? 0;
     if (scrollTop > 0) return;
     const touch = e.touches[0];
@@ -815,9 +826,9 @@ export function RadarScreen({
           <div className="flex items-center justify-end justify-self-end">
             <button
               type="button"
-              disabled={visibilityBusy}
+              disabled={isVisibilityToggleLocked}
               aria-pressed={isVisible}
-              aria-busy={visibilityBusy}
+              aria-busy={isVisibilityToggleLocked}
               aria-label={isVisible ? 'Konum açık, kapatmak için dokun' : 'Konum kapalı, açmak için dokun'}
               data-testid="header-visibility-toggle"
               data-location-active={isVisible ? 'true' : 'false'}
@@ -828,7 +839,7 @@ export function RadarScreen({
                   : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100/70 dark:bg-[#1E1018] dark:border-rose-500/35 dark:text-rose-300 dark:hover:bg-[#2A1420]'
               }`}
             >
-              {visibilityBusy ? (
+              {isVisibilityToggleLocked ? (
                 <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" strokeWidth={2.3} />
               ) : isVisible ? (
                 <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
@@ -933,8 +944,8 @@ export function RadarScreen({
           })}
         </div>
 
-        {/* State 1: Visibility OFF — clear friendly Turkish banner preventing "nobody here" confusion */}
-        {!isVisible ? (
+        {/* State 1: Visibility OFF — shown ONLY on nearby scopes (near_500m / near_5km); Türkiye Geneli stays unlocked */}
+        {!isTurkeyScope && !isVisible ? (
           <div
             data-testid="radar-location-off-state"
             className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
@@ -960,12 +971,12 @@ export function RadarScreen({
 
               <button
                 type="button"
-                disabled={visibilityBusy}
+                disabled={isVisibilityToggleLocked}
                 data-testid="radar-go-visible-btn"
                 onClick={() => void handleToggleVisibility()}
                 className="mt-5 w-full min-h-[48px] px-6 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] shadow-none text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
-                {visibilityBusy ? (
+                {isVisibilityToggleLocked ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.3} />
                     <span>Görünürlük Açılıyor...</span>
@@ -1039,12 +1050,12 @@ export function RadarScreen({
                 onClick={() => onSelectRadarScope('near_5km')}
                 className="mt-5 w-full min-h-[46px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.99] text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
-                <span>Yakın Çevrene Geç</span>
+                <span>Yakın Çevreye Geç</span>
               </button>
             </div>
           </div>
-        ) : (isLoadingRadar || isLocating) && !topCard ? (
-          /* Loading skeleton while location update & get_nearby_radar_profiles complete */
+        ) : isLoadingRadar || (!isTurkeyScope && isLocating) ? (
+          /* Loading skeleton while scope/category switch or get_nearby_radar_profiles settles */
           <div
             data-testid="radar-loading-state"
             aria-busy="true"
@@ -1060,7 +1071,7 @@ export function RadarScreen({
                     strokeWidth={2.3}
                   />
                   <span className="text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]">
-                    Yakındaki kişiler yükleniyor...
+                    {isTurkeyScope ? 'Profiller yükleniyor...' : 'Yakındaki kişiler yükleniyor...'}
                   </span>
                 </div>
                 <div className="h-6 w-44 rounded-lg bg-slate-300/75 dark:bg-white/10 animate-pulse" />
@@ -1159,7 +1170,7 @@ export function RadarScreen({
                       : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 font-semibold'
                   }`}
                 >
-                  <span>Yakın çevrene geç</span>
+                  <span>Yakın Çevreye Geç</span>
                 </button>
               )}
 
@@ -1581,7 +1592,7 @@ export function RadarScreen({
                         triggerCardExit('right');
                       }}
                       aria-label={`${topDisplayName} ile tanışmak istiyorum`}
-                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-none text-white font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 disabled:opacity-75 disabled:cursor-wait"
+                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border border-white/25 bg-[linear-gradient(135deg,#0284C7_0%,#6D28D9_52%,#DB2777_100%)] bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-[0_4px_16px_rgba(2,132,199,0.34)] text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.4)] font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 disabled:opacity-75 disabled:cursor-wait"
                     >
                       <Hand className="w-4 h-4 shrink-0 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
                       <span className="truncate">Tanışmak İstiyorum</span>

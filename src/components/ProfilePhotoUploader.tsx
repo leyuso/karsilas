@@ -73,6 +73,7 @@ export function ProfilePhotoUploader({
   const [pendingCrop, setPendingCrop] = useState<PendingPhotoCrop | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [brokenPhotoKeys, setBrokenPhotoKeys] = useState<Record<string, boolean>>({});
+  const [loadedPhotoKeys, setLoadedPhotoKeys] = useState<Record<string, boolean>>({});
 
   const showAvatarInSlot1 = Boolean(presetAvatarActive && selectedAvatar);
   const isLocked = busySlot !== null || cropSubmitting;
@@ -370,18 +371,36 @@ export function ProfilePhotoUploader({
                     />
                   </label>
                 ) : (
-                  <img
-                    src={resolvedSrc}
-                    alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                    onError={() => {
-                      setBrokenPhotoKeys((prev) =>
-                        prev[photoKey] ? prev : { ...prev, [photoKey]: true }
-                      );
-                    }}
-                    className="w-full h-full object-cover"
-                  />
+                  <>
+                    {!loadedPhotoKeys[photoKey] && (
+                      <div
+                        aria-hidden="true"
+                        data-testid={`photo-slot-skeleton-${idx}`}
+                        className="absolute inset-0 bg-slate-200/80 dark:bg-white/[0.07] animate-pulse"
+                      />
+                    )}
+                    <img
+                      src={resolvedSrc}
+                      alt={photo.alt ?? `Profil fotoğrafı ${idx + 1}`}
+                      width={320}
+                      height={320}
+                      loading="eager"
+                      decoding="async"
+                      onLoad={() => {
+                        setLoadedPhotoKeys((prev) =>
+                          prev[photoKey] ? prev : { ...prev, [photoKey]: true }
+                        );
+                      }}
+                      onError={() => {
+                        setBrokenPhotoKeys((prev) =>
+                          prev[photoKey] ? prev : { ...prev, [photoKey]: true }
+                        );
+                      }}
+                      className={`w-full h-full object-cover transition-opacity duration-200 ${
+                        loadedPhotoKeys[photoKey] ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  </>
                 )}
 
                 {isBusy && (

@@ -820,7 +820,7 @@ export function ProfileScreen({
         <form
           onSubmit={handleSaveProfile}
           data-testid="edit-profile-form"
-          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3 pb-5 space-y-2.5"
+          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3 pb-[calc(7rem+env(safe-area-inset-bottom))] space-y-2.5"
         >
           {/* Active Profile Visual Preview + Up to 3 Profile Photos + Preset Avatar Picker */}
           {(() => {
@@ -879,14 +879,35 @@ export function ProfileScreen({
                   </div>
                 </div>
 
-                <Suspense fallback={null}>
+                <Suspense
+                  fallback={
+                    <div
+                      data-testid="profile-photo-uploader-skeleton"
+                      aria-hidden="true"
+                      className="space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 h-4">
+                        <div className="h-3.5 w-36 rounded bg-slate-200/80 dark:bg-white/[0.08] animate-pulse" />
+                        <div className="h-3 w-8 rounded bg-slate-200/70 dark:bg-white/[0.06] animate-pulse" />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[0, 1, 2].map((slotIdx) => (
+                          <div
+                            key={slotIdx}
+                            className="w-full aspect-square rounded-2xl bg-slate-200/75 dark:bg-white/[0.07] border border-slate-200/80 dark:border-white/10 animate-pulse"
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  }
+                >
                   <ProfilePhotoUploader
                     photos={editPhotos}
                     onChange={handleEditPhotosChange}
                     presetAvatarActive={isPresetActive}
                     selectedAvatar={effectiveSelectedAvatar}
                     fallbackGender={effectiveGender}
-                    size="large"
+                    size="compact"
                     label="Profil Fotoğrafları (En fazla 3)"
                     helperText=""
                   />
@@ -1444,17 +1465,6 @@ export function ProfileScreen({
                 </p>
               )}
 
-              {accountEmail.trim() &&
-                !accountEmail.trim().toLowerCase().endsWith('@users.karsilas.internal') && (
-                  <p
-                    data-testid="profile-email-summary"
-                    className="text-[11.5px] text-slate-500 dark:text-[#94A3B8] font-medium flex items-center gap-1.5 truncate mt-0.5 max-w-full"
-                  >
-                    <Mail className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-                    <span className="truncate">{accountEmail.trim()}</span>
-                  </p>
-                )}
-
               <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-50 dark:bg-[#00E5FF]/10 border border-cyan-200/80 dark:border-[#00E5FF]/25 text-cyan-700 dark:text-[#00E5FF] font-semibold text-[11px] truncate">
                   <IntentIcon intent={user.intent} className="w-3 h-3 shrink-0" />
@@ -1500,7 +1510,7 @@ export function ProfileScreen({
                 role="tablist"
                 aria-label="Radar'da Görmek İstediğin Kişiler"
                 data-testid="profile-radar-category-selector"
-                className="flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar touch-pan-x pb-0.5"
+                className="flex flex-wrap items-center gap-2"
               >
                 <button
                   type="button"
@@ -1640,47 +1650,67 @@ export function ProfileScreen({
             <span>Çıkış Yap</span>
           </button>
 
-          <div
-            aria-label="Sosyal medya hesaplarımız"
-            data-testid="profile-social-compact-row"
-            className="flex items-center justify-center gap-3 pt-0.5"
-          >
-            {OFFICIAL_SOCIAL_LINKS.map((social) => (
-              <a
-                key={social.id}
-                href={social.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid={`social-link-${social.id}`}
-                aria-label={`${social.label} (${social.handle})`}
-                title={`${social.label} · ${social.handle}`}
-                className="w-10 h-10 rounded-full bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/90 dark:border-white/[0.09] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center justify-center text-slate-800 dark:text-[#F8FAFC] transition-colors select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/75 dark:focus-visible:ring-[#00E5FF]/75 active:scale-95"
+          {(() => {
+            const validSocialLinks = OFFICIAL_SOCIAL_LINKS.filter((social) => {
+              const raw = social.url?.trim() ?? '';
+              if (!raw || raw === '#' || /^about:/i.test(raw) || /placeholder|example\.com/i.test(raw)) {
+                return false;
+              }
+              try {
+                const parsed = new URL(raw);
+                return (
+                  (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+                  parsed.pathname.length > 1
+                );
+              } catch {
+                return false;
+              }
+            });
+            if (validSocialLinks.length === 0) return null;
+            return (
+              <div
+                aria-label="Sosyal medya hesaplarımız"
+                data-testid="profile-social-compact-row"
+                className="flex items-center justify-center gap-3 pt-0.5"
               >
-                {social.id === 'x' && (
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                  </svg>
-                )}
-                {social.id === 'instagram' && (
-                  <svg className="w-4 h-4 text-[#EC4899]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-                    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-                  </svg>
-                )}
-                {social.id === 'youtube' && (
-                  <svg className="w-4 h-4 text-[#EF4444]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.5 3.56 12 3.56 12 3.56s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.6V8.4l6.27 3.6-6.27 3.6Z" />
-                  </svg>
-                )}
-                {social.id === 'tiktok' && (
-                  <svg className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
-                  </svg>
-                )}
-              </a>
-            ))}
-          </div>
+                {validSocialLinks.map((social) => (
+                  <a
+                    key={social.id}
+                    href={social.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid={`social-link-${social.id}`}
+                    aria-label={`${social.label} (${social.handle})`}
+                    title={`${social.label} · ${social.handle}`}
+                    className="w-10 h-10 rounded-full bg-white hover:bg-slate-50 dark:bg-[#101426] dark:hover:bg-[#151B33] border border-slate-200/90 dark:border-white/[0.09] hover:border-cyan-400/60 dark:hover:border-[#00E5FF]/40 flex items-center justify-center text-slate-800 dark:text-[#F8FAFC] transition-colors select-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/75 dark:focus-visible:ring-[#00E5FF]/75 active:scale-95"
+                  >
+                    {social.id === 'x' && (
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                      </svg>
+                    )}
+                    {social.id === 'instagram' && (
+                      <svg className="w-4 h-4 text-[#EC4899]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                        <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                        <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                      </svg>
+                    )}
+                    {social.id === 'youtube' && (
+                      <svg className="w-4 h-4 text-[#EF4444]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M23.5 6.2a3.01 3.01 0 0 0-2.12-2.13C19.5 3.56 12 3.56 12 3.56s-7.5 0-9.38.51A3.01 3.01 0 0 0 .5 6.2C0 8.08 0 12 0 12s0 3.92.5 5.8a3.01 3.01 0 0 0 2.12 2.13c1.88.51 9.38.51 9.38.51s7.5 0 9.38-.51a3.01 3.01 0 0 0 2.12-2.13C24 15.92 24 12 24 12s0-3.92-.5-5.8ZM9.6 15.6V8.4l6.27 3.6-6.27 3.6Z" />
+                      </svg>
+                    )}
+                    {social.id === 'tiktok' && (
+                      <svg className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+                      </svg>
+                    )}
+                  </a>
+                ))}
+              </div>
+            );
+          })()}
 
           <footer
             data-testid="profile-app-version"

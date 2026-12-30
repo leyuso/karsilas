@@ -1510,7 +1510,7 @@ export function ProfileScreen({
                 role="tablist"
                 aria-label="Radar'da Görmek İstediğin Kişiler"
                 data-testid="profile-radar-category-selector"
-                className="flex flex-wrap items-center gap-2"
+                className="flex items-center gap-2 flex-nowrap overflow-x-auto no-scrollbar touch-pan-x [-webkit-overflow-scrolling:touch] pb-0.5"
               >
                 <button
                   type="button"

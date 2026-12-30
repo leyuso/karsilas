@@ -219,23 +219,36 @@ export function usePwaUpdate() {
     };
   }, []);
 
+  const reloadingRef = useRef<boolean>(false);
+
   const applyUpdate = useCallback(async () => {
-    if (typeof window === 'undefined' || isUpdatingRef.current) return;
+    if (typeof window === 'undefined' || isUpdatingRef.current || reloadingRef.current) return;
 
     isUpdatingRef.current = true;
     userInitiatedUpdateRef.current = true;
     setIsUpdating(true);
 
-    try {
-      // 1. Delete old static caches WITHOUT unregistering the Service Worker
-      // (Unregistering would destroy the user's iOS/Android Web Push subscription)
-      if ('caches' in window) {
-        const cacheKeys = await window.caches.keys();
-        await Promise.all(cacheKeys.map((key) => window.caches.delete(key)));
+    const triggerReloadOnce = () => {
+      if (reloadingRef.current) return;
+      reloadingRef.current = true;
+      try {
+        const nextUrl = buildCacheBustedReloadUrl(
+          window.location.href,
+          remoteVersionRef.current,
+          Date.now()
+        );
+        window.location.replace(nextUrl);
+      } catch {
+        window.location.reload();
       }
+    };
 
-      // 2. Ask any waiting Service Worker to activate immediately
+    try {
+      // 1. Ask any waiting Service Worker to activate immediately and wait for controllerchange
       let waitingWorker = waitingWorkerRef.current ?? registrationRef.current?.waiting ?? null;
+      if (waitingWorker && waitingWorker.state === 'redundant') {
+        waitingWorker = null;
+      }
       if (!waitingWorker && 'serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration('/').catch(() => null);
         if (reg) {
@@ -243,25 +256,42 @@ export function usePwaUpdate() {
           waitingWorker = reg.waiting ?? null;
         }
       }
-      if (waitingWorker) {
-        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-        await new Promise((resolve) => window.setTimeout(resolve, 160));
+      if (waitingWorker && 'serviceWorker' in navigator) {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(fallbackTimer);
+            navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+            resolve();
+          };
+          const onControllerChange = () => finish();
+          const fallbackTimer = window.setTimeout(finish, 2_500);
+
+          navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+          try {
+            waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+          } catch {
+            finish();
+          }
+        });
+        triggerReloadOnce();
+        return;
+      }
+
+      // 2. Delete old static caches WITHOUT unregistering the Service Worker
+      // (Unregistering would destroy the user's iOS/Android Web Push subscription)
+      if ('caches' in window) {
+        const cacheKeys = await window.caches.keys();
+        await Promise.all(cacheKeys.map((key) => window.caches.delete(key)));
       }
     } catch {
       // Proceed to fresh reload even if cache cleanup throws
     }
 
-    // 3. Force a fresh reload bypassing iOS Safari PWA HTML cache
-    try {
-      const nextUrl = buildCacheBustedReloadUrl(
-        window.location.href,
-        remoteVersionRef.current,
-        Date.now()
-      );
-      window.location.replace(nextUrl);
-    } catch {
-      window.location.reload();
-    }
+    // 3. Force a fresh reload bypassing iOS/Android PWA HTML cache
+    triggerReloadOnce();
   }, []);
 
   const dismissUpdate = useCallback(() => {

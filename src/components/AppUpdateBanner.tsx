@@ -11,6 +11,12 @@ import {
   isBannerDismissed,
   shouldThrottleCheck,
 } from '../utils/appUpdateDetector';
+import {
+  buildCacheBustedReloadUrl,
+  stripUpdateBustParamFromUrl,
+} from '../utils/pwaUpdateLogic';
+
+const CONTROLLER_CHANGE_FALLBACK_MS = 2_500;
 
 export function AppUpdateBanner() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -20,9 +26,23 @@ export function AppUpdateBanner() {
   const lastCheckedAtRef = useRef<number>(0);
   const inFlightRef = useRef<boolean>(false);
   const isUpdatingRef = useRef<boolean>(false);
+  const reloadingRef = useRef<boolean>(false);
   const waitingWorkerRef = useRef<ServiceWorker | null>(null);
   const boundRegistrationsRef = useRef<WeakSet<ServiceWorkerRegistration>>(new WeakSet());
   const dismissTimerRef = useRef<number | null>(null);
+
+  // Clean cache-busting query param (`?_u=...`) from URL immediately after update reload
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const cleaned = stripUpdateBustParamFromUrl(window.location.href);
+    if (cleaned) {
+      try {
+        window.history.replaceState(window.history.state, '', cleaned);
+      } catch {
+        // ignore history API errors in restricted contexts
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -36,7 +56,7 @@ export function AppUpdateBanner() {
     let cancelled = false;
 
     const flagUpdateAvailable = (worker?: ServiceWorker | null) => {
-      if (cancelled) return;
+      if (cancelled || reloadingRef.current) return;
       if (worker) {
         waitingWorkerRef.current = worker;
       }
@@ -46,7 +66,7 @@ export function AppUpdateBanner() {
     const monitorRegistration = (reg: ServiceWorkerRegistration) => {
       if (cancelled) return;
 
-      if (reg.waiting) {
+      if (reg.waiting && navigator.serviceWorker.controller) {
         flagUpdateAvailable(reg.waiting);
       }
 
@@ -65,8 +85,17 @@ export function AppUpdateBanner() {
       });
     };
 
+    const getSwRegistration = async (): Promise<ServiceWorkerRegistration | null> => {
+      if (!('serviceWorker' in navigator)) return null;
+      return (
+        (await navigator.serviceWorker.getRegistration('/').catch(() => null)) ??
+        (await navigator.serviceWorker.getRegistration().catch(() => null)) ??
+        null
+      );
+    };
+
     const checkForUpdate = async (bypassThrottle = false) => {
-      if (cancelled || isUpdatingRef.current || inFlightRef.current) return;
+      if (cancelled || isUpdatingRef.current || reloadingRef.current || inFlightRef.current) return;
 
       const now = Date.now();
       if (
@@ -80,7 +109,7 @@ export function AppUpdateBanner() {
       inFlightRef.current = true;
 
       try {
-        // Primary layer: Fetch fresh /index.html?_upd=... and parse with DOMParser
+        // Primary layer: Fetch fresh /index.html?_upd=... with cache: 'no-store' and parse with DOMParser
         const htmlCheckPromise = (async () => {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
           const timeoutId = controller ? window.setTimeout(() => controller.abort(), 10_000) : null;
@@ -116,11 +145,11 @@ export function AppUpdateBanner() {
         const swCheckPromise = (async () => {
           if (!('serviceWorker' in navigator)) return;
           try {
-            const reg = await navigator.serviceWorker.getRegistration();
+            const reg = await getSwRegistration();
             if (!reg || cancelled) return;
             monitorRegistration(reg);
             await reg.update().catch(() => {});
-            if (reg.waiting) {
+            if (reg.waiting && navigator.serviceWorker.controller) {
               flagUpdateAvailable(reg.waiting);
             }
           } catch {
@@ -190,29 +219,70 @@ export function AppUpdateBanner() {
     };
   }, []);
 
+  const triggerReloadOnce = useCallback(() => {
+    if (typeof window === 'undefined' || reloadingRef.current) return;
+    reloadingRef.current = true;
+    try {
+      const nextUrl = buildCacheBustedReloadUrl(window.location.href, null, Date.now());
+      window.location.replace(nextUrl);
+    } catch {
+      window.location.reload();
+    }
+  }, []);
+
   const handleApplyUpdate = useCallback(async () => {
-    if (typeof window === 'undefined' || isUpdatingRef.current) return;
+    if (typeof window === 'undefined' || isUpdatingRef.current || reloadingRef.current) return;
 
     isUpdatingRef.current = true;
     setIsUpdating(true);
 
     try {
-      // 1. Ask waiting Service Worker to activate immediately
+      // 1. Resolve waiting Service Worker (checking root scope '/' first)
       let waitingWorker = waitingWorkerRef.current;
+      if (waitingWorker && waitingWorker.state === 'redundant') {
+        waitingWorker = null;
+      }
       if (!waitingWorker && 'serviceWorker' in navigator) {
         try {
-          const reg = await navigator.serviceWorker.getRegistration();
+          const reg =
+            (await navigator.serviceWorker.getRegistration('/').catch(() => null)) ??
+            (await navigator.serviceWorker.getRegistration().catch(() => null));
           waitingWorker = reg?.waiting ?? null;
         } catch {
           // ignore
         }
       }
-      if (waitingWorker) {
-        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-        await new Promise((resolve) => window.setTimeout(resolve, 150));
+
+      // 2. If a waiting worker exists, post SKIP_WAITING and reload ONLY ONCE after controllerchange
+      // (with a safe fallback timeout so the button never hangs if the worker already activated).
+      if (waitingWorker && 'serviceWorker' in navigator) {
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(fallbackTimer);
+            navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+            resolve();
+          };
+          const onControllerChange = () => {
+            finish();
+          };
+          const fallbackTimer = window.setTimeout(finish, CONTROLLER_CHANGE_FALLBACK_MS);
+
+          navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+          try {
+            waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+          } catch {
+            finish();
+          }
+        });
+
+        triggerReloadOnce();
+        return;
       }
 
-      // 2. Clear Cache Storage ONLY — NEVER touch localStorage, sessionStorage, or cookies
+      // 3. HTML/version mismatch without a waiting SW: clear Cache Storage ONLY (never localStorage/cookies)
       if ('caches' in window) {
         try {
           const keys = await caches.keys();
@@ -225,8 +295,8 @@ export function AppUpdateBanner() {
       // fall through to reload
     }
 
-    window.location.reload();
-  }, []);
+    triggerReloadOnce();
+  }, [triggerReloadOnce]);
 
   const handleDismiss = useCallback(() => {
     if (isUpdatingRef.current) return;

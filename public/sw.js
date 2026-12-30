@@ -330,7 +330,10 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  if (
+    event.data === 'SKIP_WAITING' ||
+    (event.data && event.data.type === 'SKIP_WAITING')
+  ) {
     self.skipWaiting();
   }
 });
@@ -374,7 +377,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // SW-01: HTML navigations are strictly network-only (never write HTML to Cache API)
+  // SW-01: Network-first for HTML navigations (fallback to cache ONLY when offline)
+  // so reload never serves a stale cached index.html while still working offline.
   const acceptHeader = request.headers.get('accept') || '';
   const isHtmlNavigation =
     request.mode === 'navigate' ||
@@ -383,7 +387,11 @@ self.addEventListener('fetch', (event) => {
     acceptHeader.includes('text/html');
 
   if (isHtmlNavigation) {
-    event.respondWith(fetch(request, { cache: 'no-store' }));
+    event.respondWith(
+      fetch(request, { cache: 'no-store' }).catch(() =>
+        caches.match(request).then((cached) => cached || Response.error())
+      )
+    );
     return;
   }
 

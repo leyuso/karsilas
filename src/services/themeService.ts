@@ -4,7 +4,7 @@ export type ResolvedTheme = 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'karsilas_theme_preference_v1';
 
 export const THEME_COLOR_HEX: Record<ResolvedTheme, string> = {
-  dark: '#0b0d17',
+  dark: '#0e0f17',
   light: '#ffffff',
 };
 
@@ -54,9 +54,9 @@ export function getThemeColorForResolvedTheme(resolved: ResolvedTheme): string {
 }
 
 export function getAppleStatusBarStyleForResolvedTheme(
-  resolved: ResolvedTheme
-): 'black' | 'default' {
-  return resolved === 'dark' ? 'black' : 'default';
+  _resolved: ResolvedTheme
+): 'default' {
+  return 'default';
 }
 
 export function detectSystemPrefersDark(): boolean {
@@ -87,6 +87,11 @@ export function applyResolvedThemeToDocument(
   root.style.colorScheme = resolved;
 
   const themeColor = getThemeColorForResolvedTheme(resolved);
+  root.style.backgroundColor = themeColor;
+  if (doc.body) {
+    doc.body.style.backgroundColor = themeColor;
+  }
+
   let metaThemeColor = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!metaThemeColor && doc.head) {
     metaThemeColor = doc.createElement('meta');

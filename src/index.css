@@ -33,7 +33,7 @@
   .dark {
     color-scheme: dark;
     --bg-primary: #0b0d17;
-    --bg-header: #0b0d17;
+    --bg-header: #0e0f17;
     --bg-card: #101426;
     --bg-elevated: #171D35;
     --text-primary: #F8FAFC;
@@ -376,8 +376,8 @@
 
 @supports (-webkit-touch-callout: none) {
   .ios-safe-top-header {
-    padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
-    padding-bottom: 13px;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+    padding-bottom: 12px;
   }
 
   /* iOS-only Radar card breathing room (Safari & Standalone PWA) — Android & Desktop untouched */

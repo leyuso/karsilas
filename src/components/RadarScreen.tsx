@@ -1507,16 +1507,16 @@ export function RadarScreen({
                       </div>
                     )}
 
-                    {/* 3. Bottom Row: Category ("Kahve ve Sohbet") on left + Prior-Interaction indicator inline next to it */}
+                    {/* 3. Bottom Row: Category ("Kahve ve Sohbet") + Prior-Interaction single-line capsule */}
                     {(topCard.hasExplicitCategory !== false || topCard.hasChattedBefore) && (
                       <div
                         data-testid="radar-card-meta"
-                        className="flex flex-nowrap items-center gap-1.5 min-w-0 w-full"
+                        className="flex items-center gap-1.5 flex-wrap min-w-0 w-full"
                       >
                         {topCard.hasExplicitCategory !== false && (
                           <span
                             data-testid="radar-card-category"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[10.5px] font-semibold text-[#F8FAFC] whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[10px] sm:text-[11px] font-semibold text-[#F8FAFC] leading-none whitespace-nowrap shrink-0"
                           >
                             <IntentIcon
                               intent={topCard.intent}
@@ -1529,14 +1529,14 @@ export function RadarScreen({
                         {topCard.hasChattedBefore && (
                           <span
                             data-testid="radar-past-chat-badge"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl bg-amber-500/22 border border-amber-300/50 text-[10px] font-semibold text-amber-100 leading-[1.2] min-w-0"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/22 border border-amber-300/50 text-[10px] sm:text-[11px] font-semibold text-amber-100 leading-none whitespace-nowrap max-w-full overflow-hidden text-ellipsis"
                           >
                             <History
                               className="w-3 h-3 text-amber-300 shrink-0"
                               strokeWidth={2.2}
                               aria-hidden="true"
                             />
-                            <span className="min-w-0 break-words">
+                            <span className="overflow-hidden text-ellipsis whitespace-nowrap">
                               {topCard.previousChatNotice || 'Bu kişiyle daha önce eşleştin ve konuştun'}
                             </span>
                           </span>

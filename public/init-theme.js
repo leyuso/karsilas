@@ -22,15 +22,31 @@
     }
     root.dataset.theme = resolved;
     root.style.colorScheme = resolved;
+    var surfaceColor = resolved === 'dark' ? '#0e0f17' : '#ffffff';
+    root.style.backgroundColor = surfaceColor;
+    if (document.body) {
+      document.body.style.backgroundColor = surfaceColor;
+    } else {
+      document.addEventListener(
+        'DOMContentLoaded',
+        function () {
+          if (document.body) {
+            document.body.style.backgroundColor =
+              document.documentElement.dataset.theme === 'dark' ? '#0e0f17' : '#ffffff';
+          }
+        },
+        { once: true }
+      );
+    }
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', resolved === 'dark' ? '#0b0d17' : '#ffffff');
+      meta.setAttribute('content', surfaceColor);
     }
     var appleStatusMeta = document.querySelector(
       'meta[name="apple-mobile-web-app-status-bar-style"]'
     );
     if (appleStatusMeta) {
-      appleStatusMeta.setAttribute('content', resolved === 'dark' ? 'black' : 'default');
+      appleStatusMeta.setAttribute('content', 'default');
     }
   } catch (_e) {}
 })();

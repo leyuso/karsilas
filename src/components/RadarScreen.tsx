@@ -812,7 +812,7 @@ export function RadarScreen({
                 decoding="async"
                 draggable={false}
                 data-testid="radar-center-logo"
-                className="h-full w-auto object-contain bg-transparent brightness-[0.88] contrast-[1.06] saturate-[0.94] drop-shadow-[0_1px_3px_rgba(15,23,42,0.22)] dark:brightness-100 dark:contrast-100 dark:saturate-100 dark:drop-shadow-[0_0_10px_rgba(0,229,255,0.28)] opacity-100 block pointer-events-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
+                className="h-full w-auto object-contain bg-transparent shadow-none opacity-100 block pointer-events-none select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
               />
             </div>
           </div>
@@ -1444,20 +1444,20 @@ export function RadarScreen({
                   </div>
                 )}
 
-                {/* Smooth bottom gradient scrim keeping full metadata & actions crisp over any photo */}
+                {/* Tight bottom gradient scrim keeping metadata & actions crisp without darkening the photo center */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-[#070913]/95 via-[#070913]/68 to-transparent"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] bg-gradient-to-t from-[#070913]/92 via-[#070913]/52 to-transparent"
                 />
 
-                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Quoted Instant Note + Profession (+ optional suffix) -> (3) Intent & Prior Interaction -> Action Row */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3.5 sm:px-4 pb-3.5 pt-6 flex flex-col gap-2.5">
+                {/* Bottom Card Hierarchy: (1) Full Name, Age & Gender -> (2) Single-Line Note/Profession -> (3) Single-Row Category & Past-Chat Badges -> Action Row */}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-3 pt-8 flex flex-col gap-2">
                   <div className="min-w-0 space-y-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]">
                     {/* 1. Full Name, Age & Gender Icon */}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                    <div className="flex flex-nowrap items-center gap-x-2 min-w-0">
                       <h2
                         data-testid="radar-card-name"
-                        className="text-[21px] sm:text-[22px] leading-tight tracking-tight text-white font-bold break-words"
+                        className="text-[21px] sm:text-2xl leading-tight tracking-tight text-white font-bold truncate"
                       >
                         {topDisplayName}
                         {typeof topCard.age === 'number' && (
@@ -1467,16 +1467,16 @@ export function RadarScreen({
                       {topGenderBadge && <RadarGenderBadge meta={topGenderBadge} />}
                     </div>
 
-                    {/* 2. Inline Row: Quoted Instant Note + Briefcase Profession Badge (+ optional suffix); omitted cleanly when empty */}
+                    {/* 2. Compact Single-Line Status Note + Profession; omitted cleanly when empty */}
                     {topSubtitleRow.hasAny && (
                       <div
                         data-testid="radar-card-subtitle-row"
-                        className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 max-w-full"
+                        className="flex flex-nowrap items-center gap-1.5 min-w-0 max-w-full mt-0.5 mb-1.5 overflow-hidden"
                       >
                         {topSubtitleRow.quotedNote && (
                           <span
                             data-testid="radar-card-bio"
-                            className="text-[12.5px] sm:text-[13px] text-white/95 leading-snug min-w-0 max-w-full break-words"
+                            className="text-xs leading-tight text-white/95 min-w-0 truncate"
                           >
                             {topSubtitleRow.quotedNote}
                           </span>
@@ -1485,7 +1485,7 @@ export function RadarScreen({
                         {topSubtitleRow.occupation && (
                           <span
                             data-testid="radar-card-occupation"
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0D1326]/90 border border-[#00E5FF]/35 text-[11px] font-semibold text-[#F8FAFC] leading-tight min-w-0 max-w-full"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0D1326]/90 border border-[#00E5FF]/35 text-[10.5px] font-semibold text-[#F8FAFC] leading-none shrink-0 max-w-[48%] overflow-hidden"
                           >
                             <Briefcase
                               className="w-3 h-3 text-[#00E5FF] shrink-0"
@@ -1499,7 +1499,7 @@ export function RadarScreen({
                         {topSubtitleRow.suffix && (
                           <span
                             data-testid="radar-card-profession-suffix"
-                            className="text-[12px] sm:text-[12.5px] font-normal text-white/75 leading-snug min-w-0 max-w-full truncate"
+                            className="text-xs font-normal text-white/75 leading-tight min-w-0 truncate"
                           >
                             {topSubtitleRow.suffix}
                           </span>
@@ -1507,16 +1507,16 @@ export function RadarScreen({
                       </div>
                     )}
 
-                    {/* 3. Bottom Row: Category ("Kahve ve Sohbet") + Prior-Interaction single-line capsule */}
+                    {/* 3. Single-Row Meta: Category pill + Prior-Interaction pill side-by-side (never wraps to 2 lines) */}
                     {(topCard.hasExplicitCategory !== false || topCard.hasChattedBefore) && (
                       <div
                         data-testid="radar-card-meta"
-                        className="flex items-center gap-1.5 flex-wrap min-w-0 w-full"
+                        className="flex flex-nowrap items-center gap-1.5 min-w-0 w-full"
                       >
                         {topCard.hasExplicitCategory !== false && (
                           <span
                             data-testid="radar-card-category"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[10px] sm:text-[11px] font-semibold text-[#F8FAFC] leading-none whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#0D1326]/92 border border-[#00E5FF]/40 shadow-none text-[10px] font-semibold text-[#F8FAFC] leading-none whitespace-nowrap shrink-0"
                           >
                             <IntentIcon
                               intent={topCard.intent}
@@ -1529,14 +1529,14 @@ export function RadarScreen({
                         {topCard.hasChattedBefore && (
                           <span
                             data-testid="radar-past-chat-badge"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/22 border border-amber-300/50 text-[10px] sm:text-[11px] font-semibold text-amber-100 leading-none whitespace-nowrap max-w-full overflow-hidden text-ellipsis"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/22 border border-amber-300/50 text-[10px] font-semibold text-amber-100 leading-none whitespace-nowrap min-w-0 overflow-hidden"
                           >
                             <History
                               className="w-3 h-3 text-amber-300 shrink-0"
                               strokeWidth={2.2}
                               aria-hidden="true"
                             />
-                            <span className="overflow-hidden text-ellipsis whitespace-nowrap">
+                            <span className="truncate">
                               {topCard.previousChatNotice || 'Bu kişiyle daha önce eşleştin ve konuştun'}
                             </span>
                           </span>

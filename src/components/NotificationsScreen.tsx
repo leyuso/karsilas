@@ -565,8 +565,9 @@ export function NotificationsScreen({
   return (
     <div
       data-testid="notifications-screen"
-      className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#0b0d17] overflow-hidden"
+      className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#0b0d17] lg:bg-[#F5F7FA] dark:lg:bg-[#070913] overflow-hidden"
     >
+      <div className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#0b0d17] overflow-hidden lg:max-w-[680px] lg:w-full lg:mx-auto lg:my-6 lg:rounded-2xl lg:border lg:border-slate-200 dark:lg:border-white/10 lg:shadow-sm">
       {/* Header */}
       <header
         data-testid="notifications-header"
@@ -688,6 +689,7 @@ export function NotificationsScreen({
           </div>
         )}
       </PullToRefresh>
+      </div>
 
       {profileModalTarget && (
         <Suspense fallback={null}>

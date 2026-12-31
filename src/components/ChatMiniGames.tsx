@@ -1410,11 +1410,11 @@ export const ChatMiniGamesSheet = memo(function ChatMiniGamesSheet({
       aria-labelledby="chat-minigames-sheet-title"
       data-testid="chat-minigames-sheet"
       onClick={closeSheet}
-      className="absolute inset-0 z-[94] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-3"
+      className="absolute inset-0 lg:fixed z-[94] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-0 sm:p-3 lg:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-[404px] max-h-[86dvh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200 dark:border-white/12 overflow-hidden flex flex-col animate-toast-enter pb-[env(safe-area-inset-bottom)]"
+        className="w-full sm:max-w-[404px] lg:max-w-lg max-h-[86dvh] rounded-t-3xl sm:rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200 dark:border-white/12 overflow-hidden flex flex-col animate-toast-enter pb-[env(safe-area-inset-bottom)] lg:pb-0"
       >
         {/* Sheet Header */}
         <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">

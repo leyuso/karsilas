@@ -803,25 +803,28 @@ export function ProfileScreen({
       <div
         className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]"
       >
-        <header className="ios-safe-top-header px-3.5 pt-[calc(env(safe-area-inset-top)+8px)] pb-2 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
-          <button
-            type="button"
-            data-testid="edit-profile-back-btn"
-            onClick={handleRequestExitEdit}
-            className="inline-flex items-center gap-1 min-h-[40px] px-2 -ml-2 rounded-lg text-sm font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
-          >
-            <ChevronLeft className="w-4 h-4" strokeWidth={2} />
-            <span>Geri</span>
-          </button>
-          <h1 className="text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC]">Profili Düzenle</h1>
-          <div className="w-14" aria-hidden="true" />
+        <header className="ios-safe-top-header px-3.5 lg:px-0 pt-[calc(env(safe-area-inset-top)+8px)] pb-2 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0">
+          <div className="w-full flex items-center justify-between lg:max-w-[760px] lg:mx-auto lg:px-6">
+            <button
+              type="button"
+              data-testid="edit-profile-back-btn"
+              onClick={handleRequestExitEdit}
+              className="inline-flex items-center gap-1 min-h-[40px] px-2 -ml-2 rounded-lg text-sm font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/70 dark:focus-visible:ring-[#00E5FF]/70"
+            >
+              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+              <span>Geri</span>
+            </button>
+            <h1 className="text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC]">Profili Düzenle</h1>
+            <div className="w-14" aria-hidden="true" />
+          </div>
         </header>
 
         <form
           onSubmit={handleSaveProfile}
           data-testid="edit-profile-form"
-          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3 pb-[calc(7rem+env(safe-area-inset-bottom))] space-y-2.5"
+          className="flex-1 w-full max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-3 pb-[calc(7rem+env(safe-area-inset-bottom))] space-y-2.5 lg:py-8 lg:px-6"
         >
+          <div className="space-y-2.5 lg:max-w-[760px] lg:w-full lg:mx-auto lg:space-y-4">
           {/* Active Profile Visual Preview + Up to 3 Profile Photos + Preset Avatar Picker */}
           {(() => {
             const effectiveGender = editGender || user.gender;
@@ -1287,6 +1290,7 @@ export function ProfileScreen({
           >
             {savingProfile ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
           </button>
+          </div>
         </form>
 
         {/* Unsaved Changes Confirmation Modal */}
@@ -1296,9 +1300,9 @@ export function ProfileScreen({
             aria-modal="true"
             aria-labelledby="profile-discard-title"
             data-testid="profile-discard-modal"
-            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+            className="absolute inset-0 lg:fixed z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center justify-center p-4 lg:p-6"
           >
-            <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-4 space-y-3 animate-toast-enter">
+            <div className="w-full max-w-[380px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-4 space-y-3 animate-toast-enter">
               <h2
                 id="profile-discard-title"
                 className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug"
@@ -1376,30 +1380,33 @@ export function ProfileScreen({
       {/* Clean Primary Tab Header: "Profil" on left (no back arrow), Settings Gear on top-right */}
       <header
         data-testid="profile-header"
-        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 lg:px-0 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0"
       >
-        <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
-          Profil
-        </h1>
+        <div className="w-full flex items-center justify-between lg:max-w-[760px] lg:mx-auto lg:px-6">
+          <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
+            Profil
+          </h1>
 
-        <button
-          type="button"
-          data-testid="profile-settings-btn"
-          onClick={() => setSettingsOpen(true)}
-          aria-label="Ayarlar"
-          title="Ayarlar"
-          className="min-h-[40px] min-w-[40px] -mr-1.5 rounded-xl flex items-center justify-center text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0 active:scale-95"
-        >
-          <Settings className="w-5 h-5" strokeWidth={2} />
-        </button>
+          <button
+            type="button"
+            data-testid="profile-settings-btn"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Ayarlar"
+            title="Ayarlar"
+            className="min-h-[40px] min-w-[40px] -mr-1.5 rounded-xl flex items-center justify-center text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0 active:scale-95"
+          >
+            <Settings className="w-5 h-5" strokeWidth={2} />
+          </button>
+        </div>
       </header>
 
       {/* Clean, Spacious Personal Profile Hub */}
       <main
         ref={profileScrollRef}
         data-testid="profile-scroll-container"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-7 space-y-3.5"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-7 space-y-3.5 lg:py-8 lg:px-6"
       >
+        <div className="space-y-3.5 lg:max-w-[760px] lg:w-full lg:mx-auto lg:space-y-5">
         {/* User Profile Summary Card */}
         <section
           aria-label="Profil özeti"
@@ -1537,6 +1544,8 @@ export function ProfileScreen({
           </section>
         )}
 
+        {/* 3 & 4. Destek E-postası & Uygulamayı Tavsiye Et (2-column grid on desktop lg:) */}
+        <div className="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-4">
         {/* 3. Destek E-postası (Directly above Uygulamayı Tavsiye Et) */}
         <section aria-label="Destek E-postası" data-testid="profile-section-support-email">
           <h2 className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 mb-1.5 px-1">
@@ -1622,6 +1631,7 @@ export function ProfileScreen({
             </button>
           </div>
         </section>
+        </div>
 
         {/* Sign-Out Button followed by Compact Social Icon Row */}
         <div className="pt-2 pb-2 space-y-3.5">
@@ -1703,6 +1713,7 @@ export function ProfileScreen({
           >
             v{APP_VERSION}
           </footer>
+        </div>
         </div>
       </main>
 

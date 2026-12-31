@@ -397,11 +397,11 @@ export function UserProfileCardModal({
       data-testid="user-profile-card-modal"
       data-swipe-ignore="true"
       onClick={onClose}
-      className="fixed inset-0 z-[120] bg-slate-950/65 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] overflow-y-auto"
+      className="fixed inset-0 z-[120] bg-slate-950/65 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center px-3 pt-[calc(env(safe-area-inset-top)+12px)] pb-[calc(env(safe-area-inset-bottom)+12px)] lg:p-6 overflow-y-auto"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[392px] max-h-[88dvh] rounded-[28px] bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 shadow-[0_24px_64px_rgba(15,23,42,0.32)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden animate-toast-enter"
+        className="w-full max-w-[392px] lg:max-w-lg max-h-[88dvh] rounded-[28px] lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 shadow-[0_24px_64px_rgba(15,23,42,0.32)] dark:shadow-[0_28px_72px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden animate-toast-enter"
       >
         {errorMessage ? (
           /* Graceful Unavailable / Blocked / Rate-Limit Fallback */

@@ -113,9 +113,9 @@ export function ProfileSettingsView({
     >
       <header
         data-testid="settings-header"
-        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0"
+        className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 lg:px-0 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between shrink-0"
       >
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 w-full lg:max-w-[760px] lg:mx-auto lg:px-6">
           <button
             type="button"
             data-testid="settings-back-button"
@@ -133,8 +133,9 @@ export function ProfileSettingsView({
 
       <main
         data-testid="settings-scroll-container"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-6"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-4 pb-8 space-y-6 lg:py-8 lg:px-6"
       >
+        <div className="space-y-6 lg:max-w-[760px] lg:w-full lg:mx-auto">
         {/* SECTION 1: Hesap ve Güvenlik */}
         <section aria-label="Hesap ve Güvenlik" data-testid="profile-section-account">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2.5 px-1">
@@ -409,6 +410,7 @@ export function ProfileSettingsView({
           </div>
           <p className="text-[10.5px] text-slate-400 dark:text-[#64748B]">{KVKK_VERSION_BADGE}</p>
         </footer>
+        </div>
       </main>
 
       {activeModal !== null && (

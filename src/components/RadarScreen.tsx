@@ -765,7 +765,7 @@ export function RadarScreen({
       {/* Top Bar: Crisp solid surface with 1px hairline border — zero shadows, glow, or backdrop-blur */}
       <header
         data-testid="radar-top-header"
-        className="ios-safe-top-header relative z-[60] pt-[calc(env(safe-area-inset-top)+6px)] pb-1.5 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
+        className="ios-safe-top-header lg:hidden relative z-[60] pt-[calc(env(safe-area-inset-top)+6px)] pb-1.5 px-3 bg-white dark:bg-[#0b0d17] border-b border-slate-200 dark:border-white/10 shadow-none shrink-0"
       >
         <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 opacity-100">
           {/* Left: Manual GPS Refresh Pill */}
@@ -857,7 +857,7 @@ export function RadarScreen({
           pullTouchStartRef.current = null;
           setPullDistance(0);
         }}
-        className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2 pb-2 overflow-hidden"
+        className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2 pb-2 overflow-hidden lg:flex-1 lg:flex lg:flex-col lg:items-center lg:justify-center lg:px-8 lg:py-6"
       >
         {(pullDistance > 0 || isPullRefreshing) && (
           <div
@@ -887,7 +887,7 @@ export function RadarScreen({
 
         {/* Proximity Micro-Toast */}
         {proximityToast && isVisible && (
-          <div className="mb-2 rounded-2xl bg-white dark:bg-[#101426] border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 shadow-none animate-toast-enter shrink-0">
+          <div className="mb-2 lg:w-full lg:max-w-[430px] rounded-2xl bg-white dark:bg-[#101426] border border-cyan-200 dark:border-[#00E5FF]/35 px-3 py-2 flex items-center justify-between gap-2 shadow-none animate-toast-enter shrink-0">
             <button
               type="button"
               onClick={onClickProximityToast}
@@ -915,7 +915,7 @@ export function RadarScreen({
           role="radiogroup"
           aria-label="Radar kapsamı"
           data-testid="radar-scope-selector"
-          className="grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-slate-200/75 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.08] mb-1.5 shrink-0 select-none"
+          className="grid grid-cols-3 gap-0.5 p-0.5 rounded-xl bg-slate-200/75 dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.08] mb-1.5 shrink-0 select-none lg:w-full lg:max-w-[430px] lg:mb-3"
         >
           {RADAR_SCOPE_OPTIONS.map((opt) => {
             const selected = radarScope === opt.id;
@@ -1057,7 +1057,7 @@ export function RadarScreen({
             aria-live="polite"
             className="flex-1 min-h-0 flex flex-col items-center justify-center px-1 pb-1"
           >
-            <div className="relative w-full max-w-[400px] flex-1 min-h-0 max-h-[560px] rounded-[26px] bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 overflow-hidden flex flex-col justify-end p-5">
+            <div className="relative w-full max-w-[400px] lg:max-w-[430px] flex-1 min-h-0 max-h-[560px] lg:flex-none lg:h-[min(740px,calc(100vh-140px))] lg:max-h-none rounded-[26px] lg:rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 overflow-hidden flex flex-col justify-end p-5">
               <div className="absolute inset-0 bg-gradient-to-b from-slate-100/80 via-slate-200/60 to-slate-200/90 dark:from-[#141930] dark:via-[#101426] dark:to-[#0B0F1E] animate-pulse" />
               <div className="relative z-10 flex flex-col gap-3">
                 <div className="inline-flex items-center gap-2 self-start px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#161C34]/90 border border-slate-200/80 dark:border-white/10">
@@ -1212,12 +1212,12 @@ export function RadarScreen({
           </div>
         ) : (
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
-          <div className="ios-radar-stage relative flex-1 min-h-0 flex flex-col">
+          <div className="ios-radar-stage relative flex-1 min-h-0 flex flex-col lg:flex-none lg:w-full lg:max-w-[430px] lg:h-[min(740px,calc(100vh-140px))]">
             <div className="relative flex-1 min-h-0 flex flex-col">
               {secondCard && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 rounded-[28px] overflow-hidden bg-slate-200 dark:bg-[#101426] border border-slate-200/90 dark:border-white/[0.07]"
+                  className="pointer-events-none absolute inset-0 rounded-[28px] lg:rounded-3xl overflow-hidden bg-slate-200 dark:bg-[#101426] border border-slate-200/90 dark:border-white/[0.07]"
                   style={{
                     transform: `translate3d(0, ${secondCardTranslateY}px, 0) scale(${secondCardScale})`,
                     transition: isDragging
@@ -1251,7 +1251,7 @@ export function RadarScreen({
                 onPointerMove={handleCardPointerMove}
                 onPointerUp={handleCardPointerEnd}
                 onPointerCancel={handleCardPointerEnd}
-                className="ios-radar-card relative flex-1 min-h-0 w-full rounded-[28px] overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
+                className="ios-radar-card relative flex-1 min-h-0 w-full rounded-[28px] lg:rounded-3xl overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] lg:shadow-xl select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
                 style={{
                   transform: `translate3d(${effectiveTranslateX}px, 0, 0) rotate(${effectiveRotateDeg}deg)`,
                   opacity: exitDirection === 'right' ? 0 : cardPhysics.opacity,
@@ -1331,7 +1331,7 @@ export function RadarScreen({
                         }}
                         className={`pointer-events-auto absolute left-2 top-[42%] -translate-y-1/2 z-30 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
                           canGoPrev
-                            ? 'bg-black/28 hover:bg-black/55 focus-visible:bg-black/55 active:scale-95 border-white/20 text-white/80 hover:text-white focus-visible:text-white cursor-pointer'
+                            ? 'bg-black/28 hover:bg-black/55 lg:hover:bg-black/70 lg:hover:scale-105 focus-visible:bg-black/55 active:scale-95 border-white/20 text-white/80 hover:text-white focus-visible:text-white cursor-pointer'
                             : 'opacity-30 bg-black/18 border-white/12 text-white/55 cursor-default'
                         }`}
                       >
@@ -1362,7 +1362,7 @@ export function RadarScreen({
                         }}
                         className={`pointer-events-auto absolute right-2 top-[42%] -translate-y-1/2 z-30 w-9 h-9 rounded-full backdrop-blur-[2px] border flex items-center justify-center transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 ${
                           canGoNext
-                            ? 'bg-black/28 hover:bg-black/55 focus-visible:bg-black/55 active:scale-95 border-white/20 text-white/80 hover:text-white focus-visible:text-white cursor-pointer'
+                            ? 'bg-black/28 hover:bg-black/55 lg:hover:bg-black/70 lg:hover:scale-105 focus-visible:bg-black/55 active:scale-95 border-white/20 text-white/80 hover:text-white focus-visible:text-white cursor-pointer'
                             : 'opacity-30 bg-black/18 border-white/12 text-white/55 cursor-default'
                         }`}
                       >
@@ -1561,9 +1561,9 @@ export function RadarScreen({
                       }}
                       aria-label="Geri Al"
                       title="Geri Al"
-                      className={`w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl border shadow-none whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                      className={`w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl border shadow-none whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors lg:transition-all select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
                         canRewind && !actionBusy
-                          ? 'bg-[#0b0d17]/85 hover:bg-[#161C34] active:scale-[0.97] border-white/20 text-[#F8FAFC] cursor-pointer'
+                          ? 'bg-[#0b0d17]/85 hover:bg-[#161C34] lg:hover:-translate-y-0.5 active:scale-[0.97] border-white/20 text-[#F8FAFC] cursor-pointer'
                           : 'bg-[#0b0d17]/60 border-white/12 text-white/70 opacity-40 cursor-not-allowed'
                       }`}
                     >
@@ -1587,7 +1587,7 @@ export function RadarScreen({
                         triggerCardExit('right');
                       }}
                       aria-label={`${topDisplayName} ile tanışmak istiyorum`}
-                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border border-white/25 bg-[linear-gradient(135deg,#0284C7_0%,#6D28D9_52%,#DB2777_100%)] bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 active:scale-[0.98] shadow-[0_4px_16px_rgba(2,132,199,0.34)] text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.4)] font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 disabled:opacity-75 disabled:cursor-wait"
+                      className="flex-1 min-w-0 min-h-[46px] px-2.5 sm:px-3 rounded-2xl border border-white/25 bg-[linear-gradient(135deg,#0284C7_0%,#6D28D9_52%,#DB2777_100%)] bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 lg:hover:-translate-y-0.5 active:scale-[0.98] shadow-[0_4px_16px_rgba(2,132,199,0.34)] text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.4)] font-bold text-[12.5px] sm:text-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors lg:transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/85 disabled:opacity-75 disabled:cursor-wait"
                     >
                       <Hand className="w-4 h-4 shrink-0 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
                       <span className="truncate">Tanışmak İstiyorum</span>
@@ -1604,7 +1604,7 @@ export function RadarScreen({
                       }}
                       aria-label={`${topDisplayName} profilini geç`}
                       title="Geç"
-                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#DC2626] hover:bg-[#B91C1C] active:scale-[0.97] border border-red-300/40 shadow-[0_2px_10px_rgba(220,38,38,0.42)] text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/95 disabled:opacity-60 disabled:cursor-wait"
+                      className="w-[62px] sm:w-[68px] shrink-0 min-h-[46px] px-1.5 rounded-2xl bg-[#DC2626] hover:bg-[#B91C1C] lg:hover:-translate-y-0.5 active:scale-[0.97] border border-red-300/40 shadow-[0_2px_10px_rgba(220,38,38,0.42)] text-white whitespace-nowrap inline-flex flex-col items-center justify-center gap-0.5 transition-colors lg:transition-all cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/95 disabled:opacity-60 disabled:cursor-wait"
                     >
                       <X className="w-3.5 h-3.5 shrink-0 pointer-events-none" strokeWidth={2.5} aria-hidden="true" />
                       <span className="text-[10px] font-bold leading-none">Geç</span>
@@ -1630,11 +1630,11 @@ export function RadarScreen({
             onClick={() => {
               if (!cardMenuSubmitting) setCardMenuMode(null);
             }}
-            className="fixed inset-0 z-[105] bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+            className="fixed inset-0 z-[105] bg-slate-950/60 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center sm:p-4 lg:p-6"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[400px] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200/90 dark:border-white/12 text-slate-900 dark:text-[#F8FAFC] shadow-[0_24px_64px_rgba(0,0,0,0.5)] overflow-hidden animate-toast-enter pb-[calc(env(safe-area-inset-bottom)+14px)] sm:pb-4"
+              className="w-full max-w-[400px] lg:max-w-lg rounded-t-3xl sm:rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border-t sm:border border-slate-200/90 dark:border-white/12 text-slate-900 dark:text-[#F8FAFC] shadow-[0_24px_64px_rgba(0,0,0,0.5)] overflow-hidden animate-toast-enter pb-[calc(env(safe-area-inset-bottom)+14px)] sm:pb-4 lg:pb-4"
             >
               {/* Mobile grab handle */}
               <div className="sm:hidden flex justify-center pt-2.5 pb-1">

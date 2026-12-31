@@ -5,6 +5,7 @@ import {
   memo,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type TouchEvent as ReactTouchEvent,
   useCallback,
   useEffect,
@@ -850,6 +851,7 @@ interface SwipeableChatListItemProps {
   statusMeta?: ChatInboxStatusMeta | null;
   clearedForMe?: boolean;
   partnerOnline: boolean;
+  isSelected?: boolean;
   lastMsg?: ChatMessage;
   onSelectMatch: (matchId: string) => void;
   onInspectProfile?: (match: MatchThread, peerDisplayName: string, partnerOnline: boolean) => void;
@@ -867,6 +869,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
   statusMeta,
   clearedForMe,
   partnerOnline,
+  isSelected = false,
   lastMsg,
   onSelectMatch,
   onInspectProfile,
@@ -953,7 +956,7 @@ const SwipeableChatListItem = memo(function SwipeableChatListItem({
           hasUnread
             ? 'bg-[#FFF7FB] hover:bg-[#FCEFF6] active:bg-[#F9E4F0] dark:bg-[#101528] dark:hover:bg-[#161C34] dark:active:bg-[#1B2340]'
             : 'bg-white hover:bg-slate-50 active:bg-slate-100/90 dark:bg-[#0b0d17] dark:hover:bg-[#121629] dark:active:bg-[#171C33]'
-        }`}
+        } ${isSelected ? 'lg:bg-slate-100/95 dark:lg:bg-white/[0.08]' : ''}`}
       >
         <button
           type="button"
@@ -2393,8 +2396,10 @@ export function ChatScreen({
   };
 
   // ============================================================================
-  // ACTIVE CHAT CONVERSATION VIEW (V2 Redesign)
+  // ACTIVE CHAT CONVERSATION VIEW (V2 Redesign) — full-screen on <1024px, right pane on lg:
   // ============================================================================
+  const hasActiveChat = Boolean(activeMatch && timerState);
+  let activeChatPane: ReactNode = null;
   if (activeMatch && timerState) {
     const isLastFiveMinutes =
       !readOnlyBanner &&
@@ -2439,13 +2444,13 @@ export function ChatScreen({
           }
       : undefined;
 
-    return (
+    activeChatPane = (
       <div
         data-testid="active-chat-container"
         data-chat-theme={activeThemePreset.key}
         data-keyboard-open={chatViewport.isKeyboardOpen ? 'true' : 'false'}
         style={mobileFixedStyle}
-        className={`fixed inset-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 flex flex-col ${activeThemePreset.canvasBgClass} overflow-hidden z-50 sm:z-auto transition-colors duration-200`}
+        className={`fixed inset-0 sm:relative sm:inset-auto sm:flex-1 sm:min-h-0 lg:relative lg:inset-auto lg:flex-1 lg:min-w-0 lg:min-h-0 lg:z-auto flex flex-col ${activeThemePreset.canvasBgClass} overflow-hidden z-50 sm:z-auto transition-colors duration-200`}
       >
         {/* Subtle Repeating Vector Wallpaper */}
         <div
@@ -2472,7 +2477,7 @@ export function ChatScreen({
                 onSelectMatch(null);
               }}
               aria-label="Sohbet listesine dön"
-              className="relative z-20 pointer-events-auto min-w-[40px] min-h-[40px] w-10 h-10 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0 active:scale-95 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              className="lg:hidden relative z-20 pointer-events-auto min-w-[40px] min-h-[40px] w-10 h-10 rounded-full bg-white/75 hover:bg-white/95 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-slate-200/80 dark:border-white/12 flex items-center justify-center text-slate-700 dark:text-[#E2E8F0] transition-colors cursor-pointer shrink-0 active:scale-95 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
             >
               <ChevronLeft className="w-5 h-5 -ml-0.5 pointer-events-none" strokeWidth={2.3} aria-hidden="true" />
             </button>
@@ -3497,11 +3502,11 @@ export function ChatScreen({
             aria-labelledby="chat-msg-action-title"
             data-testid="chat-msg-action-sheet"
             onClick={() => setActionMessage(null)}
-            className="absolute inset-0 z-[94] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[94] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter"
+              className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter"
             >
               <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <h2
@@ -3603,11 +3608,11 @@ export function ChatScreen({
             aria-labelledby="chat-link-warning-title"
             data-testid="chat-link-warning-modal"
             onClick={() => setPendingLinkWarning(null)}
-            className="absolute inset-0 z-[97] bg-slate-900/55 dark:bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[97] bg-slate-900/55 dark:bg-black/80 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-amber-300 dark:border-amber-500/40 overflow-hidden animate-toast-enter"
+              className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-amber-300 dark:border-amber-500/40 overflow-hidden animate-toast-enter"
             >
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -3723,9 +3728,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-delete-msg-modal-title"
             data-testid="chat-delete-msg-modal"
-            className="absolute inset-0 z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+            <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <h2
                   id="chat-delete-msg-modal-title"
@@ -3798,9 +3803,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-end-modal-title"
             data-testid="chat-end-modal"
-            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+            <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <h2
                   id="chat-end-modal-title"
@@ -3876,9 +3881,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-active-clear-title"
             data-testid="chat-clear-messages-modal"
-            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+            <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <h2
                   id="chat-active-clear-title"
@@ -3950,9 +3955,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-active-delete-title"
             data-testid="chat-list-delete-modal"
-            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+            <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <h2
                   id="chat-active-delete-title"
@@ -4025,9 +4030,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-report-modal-title"
             data-testid="chat-report-modal"
-            className="absolute inset-0 z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+            <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-500/16 border border-rose-200 dark:border-rose-500/35 flex items-center justify-center shrink-0">
@@ -4161,9 +4166,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-block-modal-title"
             data-testid="chat-block-modal"
-            className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+            className="absolute inset-0 lg:fixed z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
           >
-            <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-red-200 dark:border-[#EF4444]/30 overflow-hidden animate-toast-enter">
+            <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-red-200 dark:border-[#EF4444]/30 overflow-hidden animate-toast-enter">
               <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-[#EF4444]/16 border border-red-200 dark:border-[#EF4444]/35 flex items-center justify-center shrink-0">
@@ -4237,9 +4242,9 @@ export function ChatScreen({
             aria-modal="true"
             aria-labelledby="chat-safety-modal-title"
             data-testid="chat-safety-warning-modal"
-            className="absolute inset-0 z-[95] bg-slate-900/50 dark:bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+            className="absolute inset-0 lg:fixed z-[95] bg-slate-900/50 dark:bg-black/80 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-4 lg:p-6"
           >
-            <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
+            <div className="w-full max-w-[380px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/35 flex items-center justify-center shrink-0">
                   <ShieldCheck className="w-5 h-5 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2.1} />
@@ -4289,24 +4294,21 @@ export function ChatScreen({
             </div>
           </div>
         )}
-        {profileModalTarget && (
-          <Suspense fallback={null}>
-            <UserProfileCardModal
-              userId={profileModalTarget.userId}
-              initialProfile={profileModalTarget.preview}
-              onClose={() => setProfileModalTarget(null)}
-            />
-          </Suspense>
-        )}
       </div>
     );
   }
 
   // ============================================================================
-  // CHATS LIST ("Sohbetler")
+  // CHATS LIST ("Sohbetler") + DESKTOP 2-COLUMN MASTER-DETAIL SPLIT (lg:)
   // ============================================================================
   return (
-    <div className="relative flex flex-col flex-1 min-h-0 bg-white dark:bg-[#0b0d17] overflow-hidden">
+    <div className="relative flex flex-col lg:flex-row flex-1 min-h-0 w-full bg-white dark:bg-[#0b0d17] overflow-hidden">
+      <div
+        data-testid="chats-list-pane"
+        className={`${
+          hasActiveChat ? 'hidden lg:flex' : 'flex'
+        } relative flex-col flex-1 lg:flex-none lg:w-[340px] lg:shrink-0 min-h-0 lg:border-r lg:border-slate-200 dark:lg:border-white/10 bg-white dark:bg-[#0b0d17] overflow-hidden`}
+      >
       <header
         data-testid="chats-list-header"
         className="ios-safe-top-header pt-[calc(env(safe-area-inset-top)+12px)] pb-3 px-4 border-b border-slate-900/[0.06] dark:border-white/[0.06] bg-white dark:bg-[#0b0d17] shadow-none flex items-center justify-between gap-3 shrink-0 select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]"
@@ -4404,6 +4406,7 @@ export function ChatScreen({
                     statusMeta={statusMeta}
                     clearedForMe={myClearedAt !== null}
                     partnerOnline={partnerOnline}
+                    isSelected={activeMatch?.id === match.id}
                     lastMsg={lastMsg}
                     onSelectMatch={onSelectMatch}
                     onInspectProfile={openPeerProfileModal}
@@ -4425,6 +4428,28 @@ export function ChatScreen({
           </div>
         )}
       </PullToRefresh>
+      </div>
+
+      {/* Desktop Right Detail Pane (active chat OR theme-matched empty state) */}
+      {activeChatPane ? (
+        activeChatPane
+      ) : (
+        <div
+          data-testid="desktop-chat-empty-state"
+          className="hidden lg:flex lg:flex-1 lg:min-w-0 lg:flex-col lg:items-center lg:justify-center lg:bg-[#F5F7FA] dark:lg:bg-[#070913] lg:p-8 lg:text-center"
+        >
+          <div className="w-16 h-16 rounded-2xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 flex items-center justify-center mb-4">
+            <MessageCircle
+              className="w-7 h-7 text-slate-500 dark:text-slate-400"
+              strokeWidth={1.85}
+              aria-hidden="true"
+            />
+          </div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">
+            Mesajlaşmaya başlamak için soldan bir sohbet seç
+          </h2>
+        </div>
+      )}
 
       {/* Delete Chat From List Confirmation Modal (removes ONLY from caller's inbox via delete_match_for_user) */}
       {listDeleteTarget && (
@@ -4433,9 +4458,9 @@ export function ChatScreen({
           aria-modal="true"
           aria-labelledby="chat-list-delete-title"
           data-testid="chat-list-delete-modal"
-          className="absolute inset-0 z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          className="absolute inset-0 lg:fixed z-[95] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
         >
-          <div className="w-full max-w-[392px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
+          <div className="w-full max-w-[392px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 overflow-hidden animate-toast-enter">
             <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
               <h2
                 id="chat-list-delete-title"
@@ -4513,9 +4538,9 @@ export function ChatScreen({
           aria-modal="true"
           aria-labelledby="chats-safety-reminders-title"
           data-testid="chats-safety-reminders-modal"
-          className="absolute inset-0 z-[90] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          className="absolute inset-0 lg:fixed z-[90] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-3 lg:p-6"
         >
-          <div className="w-full max-w-[398px] max-h-[86%] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 flex flex-col overflow-hidden animate-toast-enter">
+          <div className="w-full max-w-[398px] lg:max-w-lg max-h-[86%] rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200/90 dark:border-white/12 flex flex-col overflow-hidden animate-toast-enter">
             <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/14 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">

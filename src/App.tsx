@@ -1,5 +1,15 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bell, Camera, MessageCircle, Radio, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  Camera,
+  Loader2,
+  MapPin,
+  MapPinOff,
+  MessageCircle,
+  Radio,
+  X,
+} from 'lucide-react';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import {
@@ -8101,53 +8111,242 @@ export default function App() {
   const isChatRoomOpen =
     activeTab === 'chat' && Boolean(activeMatchId && matches.some((m) => m.id === activeMatchId));
 
+  const isMainAppShell =
+    !authLoading &&
+    !passwordRecoveryMode &&
+    Boolean(authSession) &&
+    accountGateState === 'ACTIVE' &&
+    !pendingPhotoSetup &&
+    Boolean(user.onboardingCompleted);
+
+  const sidebarResolvingLocation = isLocating || isRefreshingLocation;
+  const sidebarLocationLabel = sidebarResolvingLocation
+    ? 'Konum...'
+    : (normalizeTurkishCityName(liveLocationLabel.split(',')[0]?.trim()) ?? 'Konum Aktif');
+  const sidebarVisibilityLocked = isVisibilityToggling || isLocating;
+
   return (
-    <div className="fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-white dark:bg-[#0e0f17] sm:bg-[#EAEFF5] dark:sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.08),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.08),_transparent_45%)] dark:sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4">
+    <div
+      className={`fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-white dark:bg-[#0e0f17] sm:bg-[#EAEFF5] dark:sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.08),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.08),_transparent_45%)] dark:sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4 ${
+        isMainAppShell
+          ? 'lg:fixed lg:inset-0 lg:h-screen lg:min-h-screen lg:py-0 lg:items-stretch lg:justify-start lg:bg-white dark:lg:bg-[#0b0d17] lg:bg-none'
+          : 'lg:py-8 lg:items-center lg:justify-center lg:bg-[#F5F7FA] dark:lg:bg-[#070913]'
+      }`}
+    >
       {showLaunchSplash && <SplashScreen onFinish={() => setShowLaunchSplash(false)} />}
 
-      <div className="relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-white dark:bg-[#0e0f17] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
-        <OfflineIndicator />
-        <InAppBrowserBanner />
-        <Suspense fallback={null}>
-          <TopInstallBanner isSplashActive={showLaunchSplash} />
-        </Suspense>
-
-        <TopNotificationBanner
-          banner={topBanner}
-          onClick={handleClickTopBanner}
-          onDismiss={() => setTopBanner(null)}
-        />
-
-        {toastMessage && (
-          <div
-            role={toastTone === 'warning' ? 'alert' : 'status'}
-            aria-live={toastTone === 'warning' ? 'assertive' : 'polite'}
-            data-testid="app-toast"
-            data-toast-tone={toastTone}
-            className={`pointer-events-none fixed sm:absolute inset-x-4 z-[150] flex justify-center animate-toast-enter ${
-              isChatRoomOpen
-                ? 'top-[calc(env(safe-area-inset-top)+12px)]'
-                : 'top-[calc(env(safe-area-inset-top)+84px)] sm:top-[88px]'
-            }`}
+      <div
+        className={`relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-white dark:bg-[#0e0f17] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${
+          isMainAppShell
+            ? 'lg:flex-1 lg:max-w-none lg:h-full lg:rounded-none lg:border-0 lg:shadow-none lg:flex-row lg:bg-[#F5F7FA] dark:lg:bg-[#070913]'
+            : 'lg:max-w-[460px] lg:w-full lg:h-[min(820px,calc(100dvh-4rem))] lg:my-8 lg:rounded-3xl lg:border lg:border-slate-200/90 dark:lg:border-white/10 lg:shadow-xl'
+        }`}
+      >
+        {isMainAppShell && (
+          <aside
+            data-testid="desktop-sidebar"
+            aria-label="Ana menü"
+            className="hidden lg:flex lg:flex-col lg:w-[260px] lg:shrink-0 lg:border-r lg:border-slate-200 dark:lg:border-white/10 lg:bg-white dark:lg:bg-[#0b0d17] lg:z-30 lg:select-none"
           >
-            <div
-              className={`max-w-[396px] rounded-2xl backdrop-blur-md px-4 py-2.5 text-xs font-semibold shadow-lg text-center leading-relaxed flex items-center gap-2 ${
-                toastTone === 'warning'
-                  ? 'bg-amber-50/95 dark:bg-[#23190B]/95 border border-amber-400/80 dark:border-amber-400/55 text-amber-950 dark:text-amber-100 shadow-amber-900/20 dark:shadow-black/70 text-left'
-                  : 'bg-white/95 dark:bg-[#101426]/95 border border-slate-200 dark:border-[#00E5FF]/35 text-slate-900 dark:text-[#F8FAFC] shadow-slate-900/10 dark:shadow-black/50'
-              }`}
-            >
-              {toastTone === 'warning' && (
-                <AlertTriangle
-                  className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0"
-                  strokeWidth={2.3}
-                  aria-hidden="true"
-                />
-              )}
-              <span>{toastMessage}</span>
+            {/* Top: Matte Brand Logo + Wordmark */}
+            <div className="px-5 pt-6 pb-5 border-b border-slate-900/[0.06] dark:border-white/[0.06] flex items-center gap-3 shrink-0">
+              <img
+                src="/assets/aistudio/Designer_7002221c.png"
+                alt="Karşılaş"
+                width={38}
+                height={38}
+                loading="eager"
+                decoding="async"
+                draggable={false}
+                className="w-9 h-9 object-contain bg-transparent shadow-none shrink-0 pointer-events-none select-none"
+              />
+              <span className="text-[20px] font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC] truncate">
+                Karşılaş
+              </span>
             </div>
-          </div>
+
+            {/* Middle: Vertical Primary Navigation */}
+            <nav
+              aria-label="Masaüstü gezinme"
+              className="flex-1 min-h-0 px-3 py-4 space-y-1.5 overflow-y-auto"
+            >
+              {(
+                [
+                  { id: 'radar', label: 'Radar', Icon: Radio },
+                  { id: 'chat', label: 'Sohbetler', Icon: MessageCircle },
+                  { id: 'notifications', label: 'Bildirimler', Icon: Bell },
+                  { id: 'profile', label: 'Profil', Icon: null },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = activeTab === id;
+                const isProfileTab = id === 'profile';
+                const profileLabel = user.firstName?.trim() || 'Profil';
+                const badgeCount =
+                  id === 'chat'
+                    ? totalUnreadCount
+                    : id === 'notifications'
+                      ? unreadNotificationsCount
+                      : 0;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`desktop-nav-tab-${id}`}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => handleRequestTabSwitch(id)}
+                    className={`w-full min-h-[46px] px-3.5 rounded-xl flex items-center justify-between gap-3 text-sm transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/80 dark:focus-visible:ring-[#00E5FF]/80 ${
+                      active
+                        ? 'bg-slate-100 dark:bg-white/[0.08] text-slate-950 dark:text-[#F8FAFC] font-bold'
+                        : 'text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100/75 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-[#F8FAFC] font-semibold'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      {isProfileTab ? (
+                        <span
+                          className={`w-6 h-6 aspect-square shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-slate-200 dark:bg-[#161C34] ${
+                            active
+                              ? 'ring-2 ring-slate-900 dark:ring-white ring-offset-1 ring-offset-white dark:ring-offset-[#0b0d17]'
+                              : 'ring-1 ring-slate-300/90 dark:ring-white/25'
+                          }`}
+                        >
+                          <UserAvatar
+                            photos={user.photos}
+                            avatarId={user.selectedAvatarId}
+                            gender={user.gender}
+                            alt={profileLabel}
+                            className="w-full h-full object-cover"
+                          />
+                        </span>
+                      ) : (
+                        Icon && (
+                          <Icon
+                            className="w-5 h-5 shrink-0 pointer-events-none"
+                            strokeWidth={active ? 2.35 : 1.9}
+                            aria-hidden="true"
+                          />
+                        )
+                      )}
+                      <span className="truncate">{label}</span>
+                    </span>
+
+                    {badgeCount > 0 && (
+                      <span
+                        data-testid={`desktop-nav-badge-${id}`}
+                        className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#EC4899] text-white text-[11px] font-bold leading-none flex items-center justify-center tabular-nums shrink-0"
+                      >
+                        {formatChatUnreadBadgeCount(badgeCount)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Bottom: Compact City Badge + Location Visibility Toggle */}
+            <div className="p-3.5 border-t border-slate-900/[0.06] dark:border-white/[0.06] space-y-2 shrink-0">
+              <button
+                type="button"
+                data-testid="desktop-sidebar-location-btn"
+                aria-label="Konumu yenile"
+                aria-busy={sidebarResolvingLocation}
+                disabled={sidebarResolvingLocation}
+                onClick={() => void handleRefreshLocation()}
+                title={sidebarResolvingLocation ? 'Konum alınıyor...' : liveLocationLabel}
+                className="w-full min-h-[38px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-[#101426] dark:hover:bg-[#161C34] border border-slate-200 dark:border-white/12 text-xs font-semibold text-slate-800 dark:text-[#F1F5F9] flex items-center gap-2 transition-colors cursor-pointer disabled:cursor-wait"
+              >
+                {sidebarResolvingLocation ? (
+                  <Loader2
+                    className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0 animate-spin"
+                    strokeWidth={2.2}
+                  />
+                ) : (
+                  <MapPin
+                    className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0"
+                    strokeWidth={2.2}
+                  />
+                )}
+                <span className="truncate">{sidebarLocationLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="desktop-sidebar-visibility-toggle"
+                disabled={sidebarVisibilityLocked}
+                aria-pressed={isVisible}
+                aria-busy={sidebarVisibilityLocked}
+                aria-label={
+                  isVisible ? 'Konum açık, kapatmak için dokun' : 'Konum kapalı, açmak için dokun'
+                }
+                onClick={() => {
+                  if (sidebarVisibilityLocked) return;
+                  if (isVisible) {
+                    void handleDeactivateVisibility();
+                  } else {
+                    void handleActivateVisibility();
+                  }
+                }}
+                className={`w-full min-h-[38px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-70 disabled:cursor-wait ${
+                  isVisible
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70 dark:bg-[#0D1E1B] dark:border-emerald-500/40 dark:text-emerald-400 dark:hover:bg-[#112723]'
+                    : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100/70 dark:bg-[#1E1018] dark:border-rose-500/35 dark:text-rose-300 dark:hover:bg-[#2A1420]'
+                }`}
+              >
+                {sidebarVisibilityLocked ? (
+                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" strokeWidth={2.2} />
+                ) : isVisible ? (
+                  <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                ) : (
+                  <MapPinOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                )}
+                <span>{isVisible ? 'Konum Açık' : 'Konum Kapalı'}</span>
+              </button>
+            </div>
+          </aside>
         )}
+
+        <div className="relative flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+          <OfflineIndicator />
+          <InAppBrowserBanner />
+          <Suspense fallback={null}>
+            <TopInstallBanner isSplashActive={showLaunchSplash} />
+          </Suspense>
+
+          <TopNotificationBanner
+            banner={topBanner}
+            onClick={handleClickTopBanner}
+            onDismiss={() => setTopBanner(null)}
+          />
+
+          {toastMessage && (
+            <div
+              role={toastTone === 'warning' ? 'alert' : 'status'}
+              aria-live={toastTone === 'warning' ? 'assertive' : 'polite'}
+              data-testid="app-toast"
+              data-toast-tone={toastTone}
+              className={`pointer-events-none fixed sm:absolute inset-x-4 z-[150] flex justify-center animate-toast-enter ${
+                isChatRoomOpen
+                  ? 'top-[calc(env(safe-area-inset-top)+12px)]'
+                  : 'top-[calc(env(safe-area-inset-top)+84px)] sm:top-[88px]'
+              } ${isMainAppShell ? 'lg:fixed lg:left-[260px] lg:right-0 lg:top-5 lg:px-4' : 'lg:top-5'}`}
+            >
+              <div
+                className={`max-w-[396px] rounded-2xl backdrop-blur-md px-4 py-2.5 text-xs font-semibold shadow-lg text-center leading-relaxed flex items-center gap-2 ${
+                  toastTone === 'warning'
+                    ? 'bg-amber-50/95 dark:bg-[#23190B]/95 border border-amber-400/80 dark:border-amber-400/55 text-amber-950 dark:text-amber-100 shadow-amber-900/20 dark:shadow-black/70 text-left'
+                    : 'bg-white/95 dark:bg-[#101426]/95 border border-slate-200 dark:border-[#00E5FF]/35 text-slate-900 dark:text-[#F8FAFC] shadow-slate-900/10 dark:shadow-black/50'
+                }`}
+              >
+                {toastTone === 'warning' && (
+                  <AlertTriangle
+                    className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0"
+                    strokeWidth={2.3}
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{toastMessage}</span>
+              </div>
+            </div>
+          )}
 
         {authLoading ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3.5 bg-[#F5F7FA] dark:bg-[#070913]">
@@ -8282,7 +8481,7 @@ export default function App() {
               className={`flex-1 min-h-0 flex flex-col overflow-hidden ${
                 isChatRoomOpen
                   ? 'pb-0'
-                  : 'pb-[calc(53px+max(10px,calc(env(safe-area-inset-bottom)-10px)))] sm:pb-0'
+                  : 'pb-[calc(53px+max(10px,calc(env(safe-area-inset-bottom)-10px)))] sm:pb-0 lg:pb-0'
               }`}
             >
               {activeTab === 'radar' && (
@@ -8488,12 +8687,12 @@ export default function App() {
               )}
             </div>
 
-            {/* Instagram-inspired Icon-Only 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room */}
+            {/* Instagram-inspired Icon-Only 4-Tab Bottom Navigation — hidden when inside an active 1-on-1 Chat Room or on Desktop (lg:) */}
             {!isChatRoomOpen && (
               <nav
                 aria-label="Ana gezinme"
                 data-testid="bottom-nav"
-                className="ig-bottom-nav fixed bottom-0 left-0 right-0 sm:static w-full px-3 pt-1.5 pb-[max(10px,calc(env(safe-area-inset-bottom)-6px))] grid grid-cols-4 items-center gap-1 shrink-0 z-40 shadow-none select-none"
+                className="ig-bottom-nav fixed bottom-0 left-0 right-0 sm:static lg:hidden w-full px-3 pt-1.5 pb-[max(10px,calc(env(safe-area-inset-bottom)-6px))] grid grid-cols-4 items-center gap-1 shrink-0 z-40 shadow-none select-none"
               >
                 {(
                   [
@@ -8582,9 +8781,9 @@ export default function App() {
                 aria-modal="true"
                 aria-labelledby="tab-switch-discard-title"
                 data-testid="tab-switch-discard-modal"
-                className="absolute inset-0 z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+                className="absolute inset-0 lg:fixed z-[96] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-4"
               >
-                <div className="w-full max-w-[380px] rounded-3xl bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
+                <div className="w-full max-w-[380px] lg:max-w-lg rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#0D101D] border border-slate-200 dark:border-white/12 p-5 space-y-4 animate-toast-enter">
                   <h2
                     id="tab-switch-discard-title"
                     className="text-sm font-bold text-slate-900 dark:text-[#F8FAFC] leading-snug"
@@ -8746,6 +8945,7 @@ export default function App() {
           </Suspense>
         )}
         <CookieConsentBanner onOpenPrivacyPolicy={() => setPublicLegalTab('privacy')} />
+        </div>
       </div>
     </div>
   );

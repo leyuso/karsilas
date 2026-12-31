@@ -44,9 +44,9 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
       aria-modal="true"
       aria-labelledby="report-sheet-title"
       data-testid="report-sheet-modal"
-      className="fixed inset-0 z-[100] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[100] bg-slate-900/45 dark:bg-black/75 backdrop-blur-sm flex items-end sm:items-center lg:items-center lg:justify-center justify-center p-0 sm:p-4 lg:p-6"
     >
-      <div className="w-full max-w-[430px] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/12 p-5 pb-safe max-h-[88dvh] overflow-y-auto">
+      <div className="w-full max-w-[430px] lg:max-w-lg rounded-t-3xl sm:rounded-3xl lg:rounded-2xl lg:my-auto bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/12 p-5 pb-safe lg:pb-5 max-h-[88dvh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-[#EF4444]/15 border border-red-200 dark:border-[#EF4444]/35 flex items-center justify-center shrink-0">

@@ -230,6 +230,7 @@ import {
 import {
   SELF_INTERACTION_ERROR_MESSAGE,
   buildInboxMessagesMatchIdsFilter,
+  canAutoCompleteOnboardingFromDbProfile,
   canInvokeUpdateUserLocation,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
@@ -308,6 +309,7 @@ import {
 } from './utils/notificationPrefs';
 import { OfflineIndicator } from './components/PWAInstallBanner';
 import { InAppBrowserBanner } from './components/InAppBrowserBanner';
+import { TopInstallBanner } from './components/TopInstallBanner';
 import {
   captureFirstTouchAttribution,
   recordSignupAttributionOnce,
@@ -332,9 +334,6 @@ const PasswordRecoveryScreen = lazy(() =>
   import('./components/PasswordRecoveryScreen').then((m) => ({
     default: m.PasswordRecoveryScreen,
   }))
-);
-const TopInstallBanner = lazy(() =>
-  import('./components/TopInstallBanner').then((m) => ({ default: m.TopInstallBanner }))
 );
 const ChatScreen = lazy(() =>
   import('./components/ChatScreen').then((m) => ({ default: m.ChatScreen }))
@@ -1393,7 +1392,11 @@ export default function App() {
         ? !bootstrap.profile || bootstrap.profile.onboarding_completed === false
         : accountStatus?.account_state === 'ONBOARDING_REQUIRED' ||
           accountStatus?.account_state === 'NOT_REGISTERED';
-      if (oauthIntent === 'login' && isUnregisteredOrIncomplete) {
+      if (
+        oauthIntent === 'login' &&
+        isUnregisteredOrIncomplete &&
+        !canAutoCompleteOnboardingFromDbProfile(profileRow)
+      ) {
         try {
           await deleteMyAccountViaApi('unregistered_only');
         } catch {
@@ -1463,20 +1466,59 @@ export default function App() {
           profileRow?.onboarding_completed === false;
 
       let resolvedAccountGateState: AccountGateState = 'ACTIVE';
+      let autoCompletedOnboarding = false;
       if (isServerFrozen) {
         resolvedAccountGateState = 'FROZEN';
+        accountGateStateRef.current = 'FROZEN';
         setAccountGateState('FROZEN');
         isVisibleRef.current = false;
         setIsVisible(false);
         savePersistedVisibility(false);
       } else if (needsOnboardingFromServer) {
-        resolvedAccountGateState =
-          accountStatus?.account_state === 'NOT_REGISTERED' || (bootstrap && !bootstrap.profile)
-            ? 'NOT_REGISTERED'
-            : 'ONBOARDING_REQUIRED';
-        setAccountGateState(resolvedAccountGateState);
+        if (
+          profileRow &&
+          !pendingPhotoSetupRef.current &&
+          canAutoCompleteOnboardingFromDbProfile(profileRow)
+        ) {
+          const autoCompleteRes = await patchUserProfileFieldsInSupabase({
+            userId: supabaseUid,
+            onboardingCompleted: true,
+          });
+          const verifiedProfile = autoCompleteRes.ok
+            ? await fetchUserProfileFromSupabase(supabaseUid)
+            : null;
+          if (autoCompleteRes.ok && verifiedProfile?.onboarding_completed === true) {
+            autoCompletedOnboarding = true;
+            profileRow = { ...profileRow, ...verifiedProfile, onboarding_completed: true };
+            resolvedAccountGateState = 'ACTIVE';
+            accountGateStateRef.current = 'ACTIVE';
+            setAccountGateState('ACTIVE');
+          } else {
+            console.warn(
+              '[Karşılaş Onboarding] Failed to auto-complete onboarding_completed:',
+              { autoCompleteRes, verifiedOnboardingCompleted: verifiedProfile?.onboarding_completed }
+            );
+            resolvedAccountGateState = 'ONBOARDING_REQUIRED';
+            accountGateStateRef.current = 'ONBOARDING_REQUIRED';
+            setAccountGateState('ONBOARDING_REQUIRED');
+            isVisibleRef.current = false;
+            setIsVisible(false);
+            savePersistedVisibility(false);
+          }
+        } else {
+          resolvedAccountGateState =
+            accountStatus?.account_state === 'NOT_REGISTERED' || (bootstrap && !bootstrap.profile)
+              ? 'NOT_REGISTERED'
+              : 'ONBOARDING_REQUIRED';
+          accountGateStateRef.current = resolvedAccountGateState;
+          setAccountGateState(resolvedAccountGateState);
+          isVisibleRef.current = false;
+          setIsVisible(false);
+          savePersistedVisibility(false);
+        }
       } else {
         resolvedAccountGateState = 'ACTIVE';
+        accountGateStateRef.current = 'ACTIVE';
         setAccountGateState('ACTIVE');
       }
 
@@ -1544,12 +1586,14 @@ export default function App() {
                 },
               ];
 
-        const resolvedOnboardingCompleted = needsOnboardingFromServer
-          ? false
-          : accountStatus?.onboarding_completed === true ||
-              profileRow.onboarding_completed === true
-            ? true
-            : initialProfile.onboardingCompleted;
+        const resolvedOnboardingCompleted = autoCompletedOnboarding
+          ? true
+          : needsOnboardingFromServer
+            ? false
+            : accountStatus?.onboarding_completed === true ||
+                profileRow.onboarding_completed === true
+              ? true
+              : initialProfile.onboardingCompleted;
 
         const consentDecision = evaluatePostAuthConsentState({
           hasProfileRow: true,
@@ -1625,11 +1669,20 @@ export default function App() {
           setLiveLocationLabel(hydratedLocLabel);
         }
 
-        // Hydrate server visibility state cleanly (indefinite On/Off toggle)
-        if (!isServerFrozen && typeof profileRow.is_visible === 'boolean') {
+        // Hydrate server visibility state cleanly (indefinite On/Off toggle) — never unlock if onboarding is incomplete
+        if (
+          !isServerFrozen &&
+          resolvedOnboardingCompleted &&
+          resolvedAccountGateState === 'ACTIVE' &&
+          typeof profileRow.is_visible === 'boolean'
+        ) {
           isVisibleRef.current = profileRow.is_visible;
           setIsVisible(profileRow.is_visible);
           savePersistedVisibility(profileRow.is_visible);
+        } else if (!resolvedOnboardingCompleted || resolvedAccountGateState !== 'ACTIVE') {
+          isVisibleRef.current = false;
+          setIsVisible(false);
+          savePersistedVisibility(false);
         }
 
         if (typeof profileRow.theme === 'string' && profileRow.theme.trim()) {
@@ -5810,9 +5863,52 @@ export default function App() {
       accountGateStateRef.current !== 'ACTIVE' ||
       pendingPhotoSetupRef.current
     ) {
+      if (!userRef.current.onboardingCompleted && !pendingPhotoSetupRef.current) {
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        savePersistedVisibility(false);
+        accountGateStateRef.current = 'ONBOARDING_REQUIRED';
+        setAccountGateState('ONBOARDING_REQUIRED');
+      }
       showToast('Konum paylaşımını açmak için önce profil kurulumunu tamamla.');
       return;
     }
+
+    const handleVisibilityActivationFailure = async (visRes: {
+      ok: boolean;
+      error?: string;
+      onboardingRequired?: boolean;
+      rawResponse?: unknown;
+    }) => {
+      console.warn('[Karşılaş Radar] set_radar_visibility failed:', visRes);
+      let onboardingIncomplete = Boolean(visRes.onboardingRequired);
+      if (!onboardingIncomplete && userRef.current.id) {
+        try {
+          const freshProfile = await fetchUserProfileFromSupabase(userRef.current.id);
+          if (freshProfile?.onboarding_completed === false) {
+            onboardingIncomplete = true;
+          }
+        } catch {
+          // Ignore secondary profile lookup error and fall back to RPC error toast
+        }
+      }
+      if (onboardingIncomplete) {
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        savePersistedVisibility(false);
+        setUser((prev) => {
+          const next = { ...prev, onboardingCompleted: false };
+          userRef.current = next;
+          return next;
+        });
+        accountGateStateRef.current = 'ONBOARDING_REQUIRED';
+        setAccountGateState('ONBOARDING_REQUIRED');
+        showToast('Konum paylaşımını açmak için önce profil kurulumunu tamamla.');
+        return;
+      }
+      showToast(visRes.error ?? 'Konum paylaşımı açılamadı. Lütfen tekrar dene.');
+    };
+
     visibilityToggleInFlightRef.current = true;
     activatingVisibilityRef.current = true;
     setIsVisibilityToggling(true);
@@ -5827,7 +5923,7 @@ export default function App() {
       if (isTurkey) {
         const visRes = await setRadarVisibilityRpc({ visible: true });
         if (!visRes.ok) {
-          showToast(visRes.error ?? 'Konum paylaşımı açılamadı. Lütfen tekrar dene.');
+          await handleVisibilityActivationFailure(visRes);
           return;
         }
 
@@ -5879,7 +5975,7 @@ export default function App() {
 
       const visRes = await setRadarVisibilityRpc({ visible: true });
       if (!visRes.ok) {
-        showToast(visRes.error ?? 'Konum paylaşımı açılamadı. Lütfen tekrar dene.');
+        await handleVisibilityActivationFailure(visRes);
         return;
       }
 
@@ -8527,9 +8623,7 @@ export default function App() {
         <div className="relative flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
           <OfflineIndicator />
           <InAppBrowserBanner />
-          <Suspense fallback={null}>
-            <TopInstallBanner isSplashActive={showLaunchSplash} />
-          </Suspense>
+          <TopInstallBanner isSplashActive={showLaunchSplash} />
 
           <TopNotificationBanner
             banner={topBanner}
@@ -8547,7 +8641,7 @@ export default function App() {
                 isChatRoomOpen
                   ? 'top-[calc(env(safe-area-inset-top)+12px)]'
                   : 'top-[calc(env(safe-area-inset-top)+84px)] sm:top-[88px]'
-              } ${isMainAppShell ? 'lg:fixed lg:left-[260px] lg:right-0 lg:top-5 lg:px-4' : 'lg:top-5'}`}
+              } lg:fixed lg:top-5 lg:right-6 lg:left-auto lg:translate-x-0 lg:w-auto lg:justify-end`}
             >
               <div
                 className={`max-w-[396px] rounded-2xl backdrop-blur-md px-4 py-2.5 text-xs font-semibold shadow-lg text-center leading-relaxed flex items-center gap-2 ${

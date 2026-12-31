@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   SENTRY_PRIVACY_CONFIG,
+  isSentryEnabledForHost,
   sanitizeSentryBreadcrumb,
   sanitizeSentryEvent,
   scrubSensitiveText,
@@ -224,4 +225,22 @@ describe('sentry privacy hardening', () => {
     assert.equal(crumbs.length, 1);
     assert.equal(crumbs[0]?.category, 'navigation');
   });
+
+  it('disables Sentry reporting on localhost, 127.0.0.1, and *.run.app preview hosts while allowing production domains', () => {
+    assert.equal(isSentryEnabledForHost('localhost'), false);
+    assert.equal(isSentryEnabledForHost('127.0.0.1'), false);
+    assert.equal(isSentryEnabledForHost('0.0.0.0'), false);
+    assert.equal(isSentryEnabledForHost('::1'), false);
+    assert.equal(isSentryEnabledForHost('dev.localhost'), false);
+    assert.equal(isSentryEnabledForHost('ais-dev-abc123.europe-west2.run.app'), false);
+    assert.equal(isSentryEnabledForHost('ais-pre-xyz789.us-central1.run.app'), false);
+    assert.equal(isSentryEnabledForHost(''), false);
+    assert.equal(isSentryEnabledForHost(null), false);
+    assert.equal(isSentryEnabledForHost(undefined), false);
+
+    assert.equal(isSentryEnabledForHost('karsilas.app'), true);
+    assert.equal(isSentryEnabledForHost('www.karsilas.com'), true);
+    assert.equal(isSentryEnabledForHost('app.karsilas.com.tr'), true);
+  });
 });
+

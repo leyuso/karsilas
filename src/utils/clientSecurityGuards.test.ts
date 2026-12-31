@@ -8,11 +8,13 @@ import {
   RATE_LIMIT_COOLDOWN_MESSAGE,
   SAFE_QUERY_LIMITS,
   buildInboxMessagesMatchIdsFilter,
+  canAutoCompleteOnboardingFromDbProfile,
   canInvokeUpdateUserLocation,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
   extractRemovedOwnedStoragePaths,
   isFrozenOrForbiddenAccountError,
+  isOnboardingRequiredRpcError,
   isRateLimitError,
   isSelfInteraction,
   sanitizeExternalHttpUrl,
@@ -398,3 +400,111 @@ describe('sanitizeExternalHttpUrl', () => {
     assert.equal(sanitizeExternalHttpUrl(null), null);
   });
 });
+
+describe('canAutoCompleteOnboardingFromDbProfile', () => {
+  const fixedNow = new Date('2026-06-15T12:00:00Z');
+
+  it('returns true only when onboarding_completed is false and all required fields & consents exist', () => {
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: false,
+          display_name: 'Deniz',
+          birth_date: '1998-05-10',
+          city: 'İstanbul',
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: '2026-01-01T10:00:00Z',
+        },
+        fixedNow
+      ),
+      true
+    );
+
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: false,
+          display_name: 'Mert',
+          age: 26,
+          city: 'İzmir',
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: '2026-01-01T10:00:00Z',
+        },
+        fixedNow
+      ),
+      true
+    );
+  });
+
+  it('returns false when any required field, adult age, or consent is missing or onboarding_completed is not false', () => {
+    assert.equal(canAutoCompleteOnboardingFromDbProfile(null, fixedNow), false);
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: true,
+          display_name: 'Deniz',
+          age: 25,
+          city: 'İstanbul',
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: '2026-01-01T10:00:00Z',
+        },
+        fixedNow
+      ),
+      false
+    );
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: false,
+          display_name: 'Deniz',
+          birth_date: '2012-05-10',
+          age: 14,
+          city: 'İstanbul',
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: '2026-01-01T10:00:00Z',
+        },
+        fixedNow
+      ),
+      false
+    );
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: false,
+          display_name: 'Deniz',
+          age: 25,
+          city: '',
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: '2026-01-01T10:00:00Z',
+        },
+        fixedNow
+      ),
+      false
+    );
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: false,
+          display_name: 'Deniz',
+          age: 25,
+          city: 'Ankara',
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: null,
+        },
+        fixedNow
+      ),
+      false
+    );
+  });
+});
+
+describe('isOnboardingRequiredRpcError', () => {
+  it('detects onboarding-related RPC errors and flags', () => {
+    assert.equal(isOnboardingRequiredRpcError({ ok: false, error: 'onboarding_required' }), true);
+    assert.equal(isOnboardingRequiredRpcError({ ok: false, onboarding_completed: false }), true);
+    assert.equal(isOnboardingRequiredRpcError({ message: 'Önce profil kurulumunu tamamla' }), true);
+    assert.equal(isOnboardingRequiredRpcError({ ok: false, error: 'rate_limit' }), false);
+    assert.equal(isOnboardingRequiredRpcError(null), false);
+  });
+});
+

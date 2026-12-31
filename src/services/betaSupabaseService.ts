@@ -96,6 +96,7 @@ import {
   SELF_INTERACTION_ERROR_MESSAGE,
   extractRemovedOwnedStoragePaths,
   extractTurkishRpcError,
+  isOnboardingRequiredRpcError,
   isRateLimitError,
   isSelfInteraction,
   sanitizeProfileWritePayload,
@@ -426,6 +427,7 @@ export async function patchUserProfileFieldsInSupabase(params: {
   radarScope?: RadarScope;
   radiusMeters?: RadiusMeters;
   theme?: string;
+  onboardingCompleted?: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
   const supabaseUserId = toSupabaseUuid(params.userId);
   if (!supabaseUserId) {
@@ -454,6 +456,9 @@ export async function patchUserProfileFieldsInSupabase(params: {
   if (params.radarScope !== undefined) payload.radar_scope = normalizeRadarScope(params.radarScope);
   if (params.theme !== undefined) {
     payload.theme = params.theme;
+  }
+  if (typeof params.onboardingCompleted === 'boolean') {
+    payload.onboarding_completed = params.onboardingCompleted;
   }
 
   return executeProfileWrite('update', supabaseUserId, payload);
@@ -513,17 +518,19 @@ export async function persistUserPhotosInSupabase(
  */
 export async function setRadarVisibilityRpc(params: {
   visible: boolean;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; onboardingRequired?: boolean; rawResponse?: unknown }> {
   try {
     const { data, error } = await supabase.rpc('set_radar_visibility', {
       p_visible: params.visible,
     });
 
     if (error) {
-      console.error('[Karşılaş Supabase] set_radar_visibility RPC error:', error.message);
+      console.warn('[Karşılaş Supabase] set_radar_visibility RPC error:', error);
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Görünürlük durumu güncellenemedi.'),
+        onboardingRequired: isOnboardingRequiredRpcError(error),
+        rawResponse: error,
       };
     }
 
@@ -531,18 +538,24 @@ export async function setRadarVisibilityRpc(params: {
     if (row && typeof row === 'object') {
       const rec = row as { ok?: unknown; is_visible?: unknown; error?: unknown };
       if (rec.ok === false || (params.visible && rec.is_visible === false)) {
+        console.warn('[Karşılaş Supabase] set_radar_visibility non-ok response:', row);
         return {
           ok: false,
           error: extractTurkishRpcError(rec.error, 'Görünürlük durumu güncellenemedi.'),
+          onboardingRequired: isOnboardingRequiredRpcError(row),
+          rawResponse: row,
         };
       }
     }
 
     return { ok: true };
   } catch (err) {
+    console.warn('[Karşılaş Supabase] set_radar_visibility exception:', err);
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Görünürlük durumu güncellenemedi.'),
+      onboardingRequired: isOnboardingRequiredRpcError(err),
+      rawResponse: err,
     };
   }
 }

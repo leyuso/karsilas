@@ -122,6 +122,105 @@ export function canInvokeUpdateUserLocation(state: {
   );
 }
 
+export interface OnboardingEligibilityProfileSnapshot {
+  onboarding_completed?: boolean | null;
+  display_name?: string | null;
+  birth_date?: string | null;
+  age?: number | null;
+  city?: string | null;
+  kvkk_accepted_at?: string | null;
+  explicit_consent_at?: string | null;
+}
+
+function isValidAdultBirthDateString(value: unknown, now: Date = new Date()): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  let age = now.getUTCFullYear() - year;
+  const monthDiff = now.getUTCMonth() + 1 - month;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < day)) {
+    age -= 1;
+  }
+  return age >= 18 && age <= 120;
+}
+
+/**
+ * Pure check for whether an existing DB profile row with `onboarding_completed === false`
+ * already contains every required onboarding field and legal consent so it can be
+ * cleanly marked `onboarding_completed: true` once during hydration.
+ */
+export function canAutoCompleteOnboardingFromDbProfile(
+  profile: OnboardingEligibilityProfileSnapshot | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!profile || profile.onboarding_completed !== false) return false;
+
+  const displayName = typeof profile.display_name === 'string' ? profile.display_name.trim() : '';
+  if (displayName.length < 2) return false;
+
+  const hasValidBirthDate = isValidAdultBirthDateString(profile.birth_date, now);
+  const hasValidAdultAge =
+    typeof profile.age === 'number' &&
+    Number.isFinite(profile.age) &&
+    profile.age >= 18 &&
+    profile.age <= 120;
+  if (!hasValidBirthDate && !hasValidAdultAge) return false;
+
+  const city = typeof profile.city === 'string' ? profile.city.trim() : '';
+  if (!city) return false;
+
+  const kvkkAcceptedAt =
+    typeof profile.kvkk_accepted_at === 'string' ? profile.kvkk_accepted_at.trim() : '';
+  const explicitConsentAt =
+    typeof profile.explicit_consent_at === 'string' ? profile.explicit_consent_at.trim() : '';
+  if (!kvkkAcceptedAt || !explicitConsentAt) return false;
+
+  return true;
+}
+
+/**
+ * Detects whether a Supabase RPC error or JSON response indicates that
+ * `onboarding_completed` is still false on the server.
+ */
+export function isOnboardingRequiredRpcError(payload: unknown): boolean {
+  if (!payload) return false;
+  if (typeof payload === 'string') {
+    const lower = payload.trim().toLowerCase();
+    return (
+      lower.includes('onboarding') ||
+      lower.includes('profil kurulum') ||
+      lower.includes('profile_incomplete') ||
+      lower.includes('incomplete_profile')
+    );
+  }
+  if (typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    if (rec.onboarding_completed === false || rec.onboarding_required === true) {
+      return true;
+    }
+    const combined = [rec.error, rec.message, rec.details, rec.hint, rec.code, rec.reason]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ');
+    if (combined) {
+      return isOnboardingRequiredRpcError(combined);
+    }
+  }
+  return false;
+}
+
 /**
  * Explicit column list for reading `public.chat_games` (replaces `.select('*')`).
  * Verified against every field of `ChatGameRecord` and `chatMiniGamesLogic.ts`.

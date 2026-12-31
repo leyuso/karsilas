@@ -203,6 +203,25 @@ export const SENTRY_PRIVACY_CONFIG = {
   replaysOnErrorSampleRate: 0,
 } as const;
 
+export function isSentryEnabledForHost(hostname?: string | null): boolean {
+  if (typeof hostname !== 'string') return false;
+  const host = hostname.trim().toLowerCase();
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.run.app') ||
+    host.endsWith('.local')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 let sentryInitialized = false;
 
 export function initSentry(): boolean {
@@ -211,9 +230,14 @@ export function initSentry(): boolean {
   const dsn = (env.VITE_SENTRY_DSN ?? '').trim();
   if (!dsn) return false;
 
+  const hostname = typeof window !== 'undefined' ? window.location?.hostname : undefined;
+  const enabled = isSentryEnabledForHost(hostname);
+  if (!enabled) return false;
+
   try {
     const initOptions: Sentry.BrowserOptions & { sendDefaultPii: boolean } = {
       dsn,
+      enabled,
       release: `karsilas@${APP_VERSION}`,
       sendDefaultPii: SENTRY_PRIVACY_CONFIG.sendDefaultPii,
       replaysSessionSampleRate: SENTRY_PRIVACY_CONFIG.replaysSessionSampleRate,

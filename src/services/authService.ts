@@ -61,6 +61,7 @@ import {
   OTP_INVALID_OR_EXPIRED_ERROR,
   OTP_LENGTH,
   hasConfirmedEmailSession,
+  mapResendOtpError,
   sanitizeOtpDigits,
 } from '../utils/emailOtpLogic';
 
@@ -1091,36 +1092,61 @@ export async function verifyEmailSignupOtp(params: {
 }
 
 /**
- * Resends the signup verification email via `supabase.auth.resend({ type: 'signup', email })`.
+ * Resends the signup verification email via `supabase.auth.resend({ type: 'signup', email })`
+ * (since signup uses password-based `supabase.auth.signUp`, never `signInWithOtp`).
+ * Forwards `options.captchaToken` when Cloudflare Turnstile is enabled so `/auth/v1/resend`
+ * succeeds without 400 captcha errors, and maps known Supabase errors to clear Turkish copy.
  */
 export async function resendEmailSignupOtp(
-  emailRaw: string
+  emailRaw: string,
+  captchaToken?: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!isSupabaseConfigured) {
     return { ok: false, error: MISSING_CONFIG_ERROR };
   }
 
-  const email = normalizeEmail(emailRaw);
+  const trimmedEmail = (emailRaw ?? '').trim();
+  if (!trimmedEmail) {
+    return { ok: false, error: 'Lütfen geçerli bir e-posta adresi gir.' };
+  }
+
+  const email = normalizeEmail(trimmedEmail);
   const emailCheck = validateEmail(email);
   if (!emailCheck.valid) {
     return { ok: false, error: emailCheck.error ?? 'Lütfen geçerli bir e-posta adresi gir.' };
   }
 
+  const cleanCaptchaToken =
+    typeof captchaToken === 'string' && captchaToken.trim() ? captchaToken.trim() : undefined;
+
   try {
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email,
+      ...(cleanCaptchaToken ? { options: { captchaToken: cleanCaptchaToken } } : {}),
     });
 
     if (error) {
+      const errWithMeta = error as {
+        status?: number | null;
+        code?: string | null;
+        message?: string | null;
+      };
+      console.error('[authService] resendEmailSignupOtp Supabase error:', {
+        status: errWithMeta.status ?? null,
+        code: errWithMeta.code ?? null,
+        message: errWithMeta.message ?? null,
+        error,
+      });
       return {
         ok: false,
-        error: translateAuthError(error, email),
+        error: mapResendOtpError(errWithMeta, email),
       };
     }
 
     return { ok: true };
-  } catch {
+  } catch (caughtError) {
+    console.error('[authService] resendEmailSignupOtp unexpected error:', caughtError);
     return {
       ok: false,
       error: 'Kod tekrar gönderilemedi. İnternet bağlantını kontrol edip tekrar dene.',

@@ -8765,11 +8765,13 @@ export default function App() {
               onAuthenticated={(session) => void handleAuthenticated(session)}
               onSignedUp={(session) => void handleSignedUp(session)}
               onRequireEmailVerification={(email, signupDraft) => {
+                const cleanEmail = email.trim();
+                if (!cleanEmail) return;
                 isSigningUpRef.current = false;
                 pendingPhotoSetupRef.current = false;
                 setPendingPhotoSetup(false);
                 setIntroDone(true);
-                setPendingEmailVerification({ email, signupDraft });
+                setPendingEmailVerification({ email: cleanEmail, signupDraft });
               }}
               onBeginSignUp={() => {
                 isSigningUpRef.current = true;

@@ -25,13 +25,57 @@ import {
   OTP_INVALID_OR_EXPIRED_ERROR,
   OTP_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
+  OTP_RESEND_SUCCESS_MESSAGE,
   applyOtpBackspace,
   applyOtpDigitInput,
   applyOtpPaste,
   createEmptyOtpDigits,
+  formatResendCooldownLabel,
   getCompleteOtpCode,
 } from '../utils/emailOtpLogic';
 import { DesktopAuthHero } from './DesktopAuthHero';
+
+const TURNSTILE_SITE_KEY = String(import.meta.env.VITE_TURNSTILE_SITE_KEY ?? '').trim();
+const TURNSTILE_SCRIPT_ID = 'cf-turnstile-script';
+const TURNSTILE_SCRIPT_SRC =
+  'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+
+function ensureTurnstileReady(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
+  if (window.turnstile) return Promise.resolve();
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (ok) resolve();
+      else reject(new Error('Turnstile script failed to load'));
+    };
+
+    const timer = window.setTimeout(() => done(false), 10_000);
+    const existing = document.getElementById(TURNSTILE_SCRIPT_ID) as HTMLScriptElement | null;
+    if (existing) {
+      if (window.turnstile) {
+        done(true);
+        return;
+      }
+      existing.addEventListener('load', () => done(true), { once: true });
+      existing.addEventListener('error', () => done(false), { once: true });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = TURNSTILE_SCRIPT_ID;
+    script.src = TURNSTILE_SCRIPT_SRC;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => done(true);
+    script.onerror = () => done(false);
+    document.head.appendChild(script);
+  });
+}
 
 interface EmailOtpVerificationScreenProps {
   email: string;
@@ -50,16 +94,21 @@ export function EmailOtpVerificationScreen({
   onVerified,
   onUseDifferentEmail,
 }: EmailOtpVerificationScreenProps) {
+  const trimmedEmail = email.trim();
   const [digits, setDigits] = useState<string[]>(() => createEmptyOtpDigits());
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
-  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState<number>(OTP_RESEND_COOLDOWN_SECONDS);
   const [resendStatus, setResendStatus] = useState<string | null>(null);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const verifyLockRef = useRef(false);
+  const resendLockRef = useRef(false);
   const lastAutoSubmittedCodeRef = useRef<string | null>(null);
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+  const captchaTokenRef = useRef<string | null>(null);
 
   const focusBox = useCallback((index: number) => {
     const safeIdx = Math.max(0, Math.min(OTP_LENGTH - 1, index));
@@ -70,26 +119,91 @@ export function EmailOtpVerificationScreen({
     }
   }, []);
 
-  // Auto-focus first OTP box on mount or when email changes
+  // Auto-focus first OTP box and start 60s resend cooldown on mount or when email changes
   useEffect(() => {
     setDigits(createEmptyOtpDigits());
     setError(null);
     setResendStatus(null);
+    setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
     lastAutoSubmittedCodeRef.current = null;
     const timer = window.setTimeout(() => {
       focusBox(0);
     }, 50);
     return () => window.clearTimeout(timer);
-  }, [email, focusBox]);
+  }, [trimmedEmail, focusBox]);
 
-  // 60-second resend cooldown countdown
+  // Background interaction-only Cloudflare Turnstile token for `/auth/v1/resend` when enabled
   useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = window.setTimeout(() => {
-      setResendCooldown((prev) => Math.max(0, prev - 1));
+    if (!TURNSTILE_SITE_KEY) return;
+    let cancelled = false;
+
+    void ensureTurnstileReady()
+      .then(() => {
+        if (cancelled || !turnstileContainerRef.current || !window.turnstile) return;
+        const isDark = document.documentElement.classList.contains('dark');
+        turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+          sitekey: TURNSTILE_SITE_KEY,
+          theme: isDark ? 'dark' : 'light',
+          size: 'flexible',
+          appearance: 'interaction-only',
+          language: 'tr',
+          callback: (token: string) => {
+            captchaTokenRef.current = token;
+          },
+          'expired-callback': () => {
+            captchaTokenRef.current = null;
+            if (turnstileWidgetIdRef.current && window.turnstile) {
+              try {
+                window.turnstile.reset(turnstileWidgetIdRef.current);
+              } catch {
+                // ignore if widget already unmounted
+              }
+            }
+          },
+          'timeout-callback': () => {
+            captchaTokenRef.current = null;
+            if (turnstileWidgetIdRef.current && window.turnstile) {
+              try {
+                window.turnstile.reset(turnstileWidgetIdRef.current);
+              } catch {
+                // ignore if widget already unmounted
+              }
+            }
+          },
+          'error-callback': () => {
+            captchaTokenRef.current = null;
+          },
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          captchaTokenRef.current = null;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      captchaTokenRef.current = null;
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.remove(turnstileWidgetIdRef.current);
+        } catch {
+          // ignore if widget already removed
+        }
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [trimmedEmail]);
+
+  // 60-second resend cooldown interval — starts on mount and restarts after each successful resend
+  const isCooldownActive = resendCooldown > 0;
+  useEffect(() => {
+    if (!isCooldownActive) return;
+    const intervalId = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [resendCooldown]);
+    return () => window.clearInterval(intervalId);
+  }, [isCooldownActive]);
 
   const submitOtpCode = useCallback(
     async (codeToVerify: string) => {
@@ -101,7 +215,7 @@ export function EmailOtpVerificationScreen({
 
       try {
         const res = await verifyEmailSignupOtp({
-          email,
+          email: trimmedEmail,
           code: codeToVerify,
           signupDraft,
         });
@@ -118,7 +232,7 @@ export function EmailOtpVerificationScreen({
         setVerifying(false);
       }
     },
-    [email, signupDraft, onBeginVerify, onVerifyFailed, onVerified]
+    [trimmedEmail, signupDraft, onBeginVerify, onVerifyFailed, onVerified]
   );
 
   // Auto-submit once when all 6 digits are entered
@@ -195,24 +309,47 @@ export function EmailOtpVerificationScreen({
     void submitOtpCode(completeCode);
   };
 
+  const resetTurnstileWidget = useCallback(() => {
+    captchaTokenRef.current = null;
+    if (turnstileWidgetIdRef.current && window.turnstile) {
+      try {
+        window.turnstile.reset(turnstileWidgetIdRef.current);
+      } catch {
+        // ignore reset errors if unmounted
+      }
+    }
+  }, []);
+
   const handleResend = async () => {
-    if (resending || verifying || resendCooldown > 0) return;
+    if (resendLockRef.current || resending || verifying || resendCooldown > 0) return;
+    if (!trimmedEmail) {
+      setError('Lütfen geçerli bir e-posta adresi gir.');
+      return;
+    }
+
+    resendLockRef.current = true;
     setError(null);
     setResendStatus(null);
     setResending(true);
 
     try {
-      const res = await resendEmailSignupOtp(email);
+      const tokenToUse = captchaTokenRef.current ?? undefined;
+      const res = await resendEmailSignupOtp(trimmedEmail, tokenToUse);
+      resetTurnstileWidget();
+
       if (!res.ok) {
         setError(res.error || 'Kod tekrar gönderilemedi. Lütfen tekrar dene.');
         return;
       }
+
+      setError(null);
       setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
-      setResendStatus('Doğrulama kodu e-posta adresine tekrar gönderildi.');
+      setResendStatus(OTP_RESEND_SUCCESS_MESSAGE);
       setDigits(createEmptyOtpDigits());
       lastAutoSubmittedCodeRef.current = null;
       focusBox(0);
     } finally {
+      resendLockRef.current = false;
       setResending(false);
     }
   };
@@ -257,7 +394,7 @@ export function EmailOtpVerificationScreen({
                   data-testid="email-otp-address"
                   className="font-semibold text-slate-900 dark:text-[#F8FAFC] break-all"
                 >
-                  {email}
+                  {trimmedEmail}
                 </span>{' '}
                 adresine 6 haneli doğrulama kodu gönderdik. Devam etmek için kodu aşağıya gir.
               </p>
@@ -353,6 +490,13 @@ export function EmailOtpVerificationScreen({
 
             {/* Secondary Actions: Resend with 60s cooldown + Different Email */}
             <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-white/10 flex flex-col gap-2.5">
+              {TURNSTILE_SITE_KEY && (
+                <div
+                  ref={turnstileContainerRef}
+                  className="w-full flex justify-center empty:hidden"
+                />
+              )}
+
               <button
                 type="button"
                 disabled={resending || verifying || resendCooldown > 0}
@@ -369,7 +513,7 @@ export function EmailOtpVerificationScreen({
                   <>
                     <RefreshCw className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8]" aria-hidden="true" />
                     <span className="tabular-nums">
-                      Kodu tekrar gönder ({resendCooldown} sn)
+                      {formatResendCooldownLabel(resendCooldown)}
                     </span>
                   </>
                 ) : (

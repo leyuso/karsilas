@@ -3,25 +3,35 @@ import { describe, it } from 'node:test';
 import {
   OTP_INVALID_OR_EXPIRED_ERROR,
   OTP_LENGTH,
+  OTP_RESEND_ALREADY_VERIFIED_ERROR,
+  OTP_RESEND_CAPTCHA_ERROR,
   OTP_RESEND_COOLDOWN_SECONDS,
+  OTP_RESEND_RATE_LIMIT_ERROR,
+  OTP_RESEND_SUCCESS_MESSAGE,
   applyOtpBackspace,
   applyOtpDigitInput,
   applyOtpPaste,
   canAccessProfileSetupWithSession,
   createEmptyOtpDigits,
+  formatResendCooldownLabel,
   getCompleteOtpCode,
   hasConfirmedEmailSession,
+  mapResendOtpError,
   sanitizeOtpDigits,
 } from './emailOtpLogic';
+import { DEFAULT_TURKISH_AUTH_ERROR, TURKISH_EMAIL_CHAR_ERROR } from './authErrors';
 
 describe('emailOtpLogic — 6-digit OTP input, paste, keyboard, and confirmation gates', () => {
-  it('exposes standard 6-digit length, 60s resend cooldown, and Turkish error copy', () => {
+  it('exposes standard 6-digit length, 60s resend cooldown, and Turkish copy', () => {
     assert.equal(OTP_LENGTH, 6);
     assert.equal(OTP_RESEND_COOLDOWN_SECONDS, 60);
     assert.equal(
       OTP_INVALID_OR_EXPIRED_ERROR,
       'Kod hatalı veya süresi dolmuş. Lütfen tekrar dene.'
     );
+    assert.equal(OTP_RESEND_SUCCESS_MESSAGE, 'Yeni doğrulama kodu gönderildi.');
+    assert.equal(formatResendCooldownLabel(60), 'Kodu tekrar gönder (60s)');
+    assert.equal(formatResendCooldownLabel(7), 'Kodu tekrar gönder (7s)');
   });
 
   it('sanitizes non-numeric characters and caps at 6 digits', () => {
@@ -133,6 +143,62 @@ describe('emailOtpLogic — 6-digit OTP input, paste, keyboard, and confirmation
         emailConfirmedAt: '2026-12-31T10:00:00.000Z',
       }),
       true
+    );
+  });
+
+  it('maps Supabase resend errors (status, code, message) to clear Turkish messages', () => {
+    // 429 / rate limit / security cooldown
+    assert.equal(
+      mapResendOtpError({ status: 429, message: 'Too many requests' }),
+      OTP_RESEND_RATE_LIMIT_ERROR
+    );
+    assert.equal(
+      mapResendOtpError({
+        status: 429,
+        code: 'over_email_send_rate_limit',
+        message: 'For security purposes, you can only request this after 48 seconds.',
+      }),
+      OTP_RESEND_RATE_LIMIT_ERROR
+    );
+    assert.equal(
+      mapResendOtpError({ status: 400, message: 'Email rate limit exceeded' }),
+      OTP_RESEND_RATE_LIMIT_ERROR
+    );
+
+    // Already verified / confirmed
+    assert.equal(
+      mapResendOtpError({ status: 400, message: 'Email already confirmed' }),
+      OTP_RESEND_ALREADY_VERIFIED_ERROR
+    );
+    assert.equal(
+      mapResendOtpError({ status: 400, message: 'User has already been confirmed' }),
+      OTP_RESEND_ALREADY_VERIFIED_ERROR
+    );
+    assert.equal(
+      mapResendOtpError({ status: 400, message: 'User is already verified' }),
+      OTP_RESEND_ALREADY_VERIFIED_ERROR
+    );
+
+    // Captcha failure
+    assert.equal(
+      mapResendOtpError({
+        status: 400,
+        code: 'captcha_failed',
+        message: 'captcha verification process failed',
+      }),
+      OTP_RESEND_CAPTCHA_ERROR
+    );
+
+    // Turkish email character error
+    assert.equal(
+      mapResendOtpError({ status: 400, message: 'Invalid email' }, 'ayşe@example.com'),
+      TURKISH_EMAIL_CHAR_ERROR
+    );
+
+    // Unexpected error falls back to generic Turkish message
+    assert.equal(
+      mapResendOtpError({ status: 500, code: 'unexpected_failure', message: 'Internal failure' }),
+      DEFAULT_TURKISH_AUTH_ERROR
     );
   });
 });

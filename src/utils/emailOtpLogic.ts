@@ -3,10 +3,129 @@
  * session gating helpers. Decoupled from React/DOM for deterministic unit testing.
  */
 
+import {
+  DEFAULT_TURKISH_AUTH_ERROR,
+  INVALID_EMAIL_FORMAT_ERROR,
+  TURKISH_EMAIL_CHAR_ERROR,
+  hasTurkishEmailCharacters,
+} from './authErrors';
+
 export const OTP_LENGTH = 6;
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
 export const OTP_INVALID_OR_EXPIRED_ERROR =
   'Kod hatalı veya süresi dolmuş. Lütfen tekrar dene.';
+export const OTP_RESEND_SUCCESS_MESSAGE = 'Yeni doğrulama kodu gönderildi.';
+export const OTP_RESEND_RATE_LIMIT_ERROR =
+  'Çok sık istek gönderdin. Lütfen 60 saniye bekleyip tekrar dene.';
+export const OTP_RESEND_ALREADY_VERIFIED_ERROR =
+  'Bu e-posta adresi zaten doğrulanmış. Giriş ekranından devam edebilirsin.';
+export const OTP_RESEND_CAPTCHA_ERROR =
+  'Güvenlik doğrulaması tamamlanamadı. Lütfen birkaç saniye bekleyip tekrar dene.';
+
+export interface ResendAuthErrorLike {
+  status?: number | null;
+  code?: string | null;
+  message?: string | null;
+  error_description?: string | null;
+  error?: string | null;
+}
+
+/**
+ * Formats the Turkish cooldown label on the resend button: `Kodu tekrar gönder (${seconds}s)`.
+ */
+export function formatResendCooldownLabel(seconds: number): string {
+  const safeSeconds = Math.max(1, Math.ceil(seconds));
+  return `Kodu tekrar gönder (${safeSeconds}s)`;
+}
+
+/**
+ * Maps Supabase Auth resend errors (`status`, `code`, `message`) to specific,
+ * clear Turkish feedback without swallowing known errors into the generic fallback.
+ */
+export function mapResendOtpError(
+  error: ResendAuthErrorLike | string | null | undefined,
+  emailValue?: string | null
+): string {
+  if (emailValue && hasTurkishEmailCharacters(emailValue)) {
+    return TURKISH_EMAIL_CHAR_ERROR;
+  }
+
+  const status =
+    error && typeof error === 'object' && typeof error.status === 'number'
+      ? error.status
+      : null;
+  const code =
+    error && typeof error === 'object' && typeof error.code === 'string'
+      ? error.code.trim().toLowerCase()
+      : '';
+  const rawMessage =
+    typeof error === 'string'
+      ? error.trim()
+      : error && typeof error === 'object'
+        ? (typeof error.message === 'string' && error.message.trim()) ||
+          (typeof error.error_description === 'string' && error.error_description.trim()) ||
+          (typeof error.error === 'string' && error.error.trim()) ||
+          ''
+        : '';
+  const lowerMessage = rawMessage.toLowerCase();
+
+  // 1. Rate limit / 429 / security cooldown
+  if (
+    status === 429 ||
+    code === 'over_email_send_rate_limit' ||
+    code === 'over_request_rate_limit' ||
+    lowerMessage.includes('for security purposes') ||
+    lowerMessage.includes('rate limit') ||
+    lowerMessage.includes('over_email_send_rate_limit') ||
+    lowerMessage.includes('over_request_rate_limit') ||
+    lowerMessage.includes('too many requests')
+  ) {
+    return OTP_RESEND_RATE_LIMIT_ERROR;
+  }
+
+  // 2. Already verified / confirmed user
+  if (
+    code === 'email_already_confirmed' ||
+    code === 'user_already_confirmed' ||
+    lowerMessage.includes('already confirmed') ||
+    lowerMessage.includes('already verified') ||
+    lowerMessage.includes('already been confirmed') ||
+    lowerMessage.includes('email is already confirmed')
+  ) {
+    return OTP_RESEND_ALREADY_VERIFIED_ERROR;
+  }
+
+  // 3. Captcha verification failure (common cause of 400 on /auth/v1/resend when Turnstile is active)
+  if (
+    code === 'captcha_failed' ||
+    lowerMessage.includes('captcha')
+  ) {
+    return OTP_RESEND_CAPTCHA_ERROR;
+  }
+
+  // 4. Invalid email format
+  if (
+    code === 'email_address_invalid' ||
+    code === 'validation_failed' && lowerMessage.includes('email') ||
+    lowerMessage.includes('unable to validate email address') ||
+    lowerMessage.includes('invalid email') ||
+    lowerMessage.includes('email address is invalid')
+  ) {
+    return INVALID_EMAIL_FORMAT_ERROR;
+  }
+
+  // 5. Network / timeout errors
+  if (
+    lowerMessage.includes('network') ||
+    lowerMessage.includes('fetch') ||
+    lowerMessage.includes('timeout') ||
+    lowerMessage.includes('connection')
+  ) {
+    return 'Bağlantı hatası oluştu. İnternet bağlantını kontrol edip tekrar dene.';
+  }
+
+  return DEFAULT_TURKISH_AUTH_ERROR;
+}
 
 /**
  * Strips all non-ASCII-digit characters and limits length to `OTP_LENGTH` (6).

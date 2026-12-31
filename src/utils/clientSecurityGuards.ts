@@ -92,7 +92,6 @@ export const OWN_PROFILE_SELECT_COLUMNS: readonly string[] = [
   'country_code',
   'is_visible',
   'theme',
-  'distance_band',
   'radar_scope',
   'radar_radius',
   'radius_meters',
@@ -103,6 +102,25 @@ export const OWN_PROFILE_SELECT_COLUMNS: readonly string[] = [
   'explicit_consent_at',
   'show_in_nationwide',
 ];
+
+/**
+ * Pure guard ensuring `rpc('update_user_location')` is NEVER invoked unless
+ * the user has completed onboarding, is in ACTIVE account state (not in photo setup),
+ * and has radar visibility (`is_visible`) enabled.
+ */
+export function canInvokeUpdateUserLocation(state: {
+  isVisible: boolean;
+  onboardingCompleted: boolean;
+  accountGateState: string;
+  pendingPhotoSetup?: boolean;
+}): boolean {
+  return (
+    state.isVisible === true &&
+    state.onboardingCompleted === true &&
+    state.accountGateState === 'ACTIVE' &&
+    state.pendingPhotoSetup !== true
+  );
+}
 
 /**
  * Explicit column list for reading `public.chat_games` (replaces `.select('*')`).

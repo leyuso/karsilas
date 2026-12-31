@@ -230,6 +230,7 @@ import {
 import {
   SELF_INTERACTION_ERROR_MESSAGE,
   buildInboxMessagesMatchIdsFilter,
+  canInvokeUpdateUserLocation,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
   isFrozenOrForbiddenAccountError,
@@ -553,9 +554,13 @@ export default function App() {
       : null
   );
   const [accountGateState, setAccountGateState] = useState<AccountGateState>('VERIFYING');
+  const accountGateStateRef = useRef<AccountGateState>(accountGateState);
+  accountGateStateRef.current = accountGateState;
   const [accountStatusRetrying, setAccountStatusRetrying] = useState<boolean>(false);
   const [hasPassword, setHasPassword] = useState<boolean>(true);
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
+  const pendingPhotoSetupRef = useRef<boolean>(pendingPhotoSetup);
+  pendingPhotoSetupRef.current = pendingPhotoSetup;
   const [needsOnboardingConsent, setNeedsOnboardingConsent] = useState<boolean>(false);
   const [publicLegalTab, setPublicLegalTab] = useState<PublicLegalTab | null>(() =>
     typeof window !== 'undefined' ? parseLegalHashRoute(window.location.hash) : null
@@ -1454,7 +1459,8 @@ export default function App() {
         ? !bootstrap.profile || bootstrap.profile.onboarding_completed === false
         : accountStatus?.account_state === 'NOT_REGISTERED' ||
           accountStatus?.account_state === 'ONBOARDING_REQUIRED' ||
-          accountStatus?.onboarding_completed === false;
+          accountStatus?.onboarding_completed === false ||
+          profileRow?.onboarding_completed === false;
 
       let resolvedAccountGateState: AccountGateState = 'ACTIVE';
       if (isServerFrozen) {
@@ -2152,7 +2158,14 @@ export default function App() {
       radarClosed?: boolean;
       error?: string;
     }> => {
-      if (!isVisibleRef.current) {
+      if (
+        !canInvokeUpdateUserLocation({
+          isVisible: isVisibleRef.current,
+          onboardingCompleted: userRef.current.onboardingCompleted,
+          accountGateState: accountGateStateRef.current,
+          pendingPhotoSetup: pendingPhotoSetupRef.current,
+        })
+      ) {
         return { ok: false, radarClosed: true };
       }
       const target = coordOverride ?? liveCoordsRef.current;
@@ -2675,7 +2688,17 @@ export default function App() {
 
   // Foreground 5-minute location refresh while Radar is ON and app is visible
   useEffect(() => {
-    if (!isAuthenticated || !authGateReady || !authSession?.userId || !isVisible) return;
+    if (
+      !isAuthenticated ||
+      !authGateReady ||
+      !authSession?.userId ||
+      !isVisible ||
+      accountGateState !== 'ACTIVE' ||
+      pendingPhotoSetup ||
+      !user.onboardingCompleted
+    ) {
+      return;
+    }
 
     let cancelled = false;
     const autoLocationTimer = window.setInterval(() => {
@@ -2710,6 +2733,9 @@ export default function App() {
     authGateReady,
     authSession?.userId,
     isVisible,
+    accountGateState,
+    pendingPhotoSetup,
+    user.onboardingCompleted,
     pushUserLocationToServer,
     refreshNearbyProfiles,
     syncOwnOsmLocation,
@@ -2717,7 +2743,14 @@ export default function App() {
 
   // Watch GPS live updates while visible (paused automatically when backgrounded/hidden)
   useEffect(() => {
-    if (!isVisible || !authGateReady || !isAuthenticated) {
+    if (
+      !isVisible ||
+      !authGateReady ||
+      !isAuthenticated ||
+      accountGateState !== 'ACTIVE' ||
+      pendingPhotoSetup ||
+      !user.onboardingCompleted
+    ) {
       setIsLocating(false);
       setIsRadarLoading(false);
       return;
@@ -2814,6 +2847,9 @@ export default function App() {
     isVisible,
     authGateReady,
     isAuthenticated,
+    accountGateState,
+    pendingPhotoSetup,
+    user.onboardingCompleted,
     syncGpsCoordinate,
     refreshNearbyProfiles,
     forceRadarOffFromServer,
@@ -2870,7 +2906,17 @@ export default function App() {
   // On Radar mount (with Visibility ON) & foreground 30s polling (pauses automatically when tab is hidden)
   // Non-blocking GPS: renders/fetches immediately from last known coordinates, then updates asynchronously once GPS resolves.
   useEffect(() => {
-    if (!isVisible || !isAuthenticated || !authGateReady || !authSession?.userId) return;
+    if (
+      !isVisible ||
+      !isAuthenticated ||
+      !authGateReady ||
+      !authSession?.userId ||
+      accountGateState !== 'ACTIVE' ||
+      pendingPhotoSetup ||
+      !user.onboardingCompleted
+    ) {
+      return;
+    }
     if (radarScope === 'turkey') return;
     let cancelled = false;
 
@@ -2936,6 +2982,9 @@ export default function App() {
     isAuthenticated,
     authGateReady,
     authSession?.userId,
+    accountGateState,
+    pendingPhotoSetup,
+    user.onboardingCompleted,
     radarScope,
     refreshNearbyProfiles,
     pushUserLocationToServer,
@@ -5548,23 +5597,67 @@ export default function App() {
   };
 
   const handleSignedUp = async (session: AuthSession) => {
+    isVisibleRef.current = false;
+    setIsVisible(false);
+    savePersistedVisibility(false);
     setAuthSession(session);
+    pendingPhotoSetupRef.current = true;
     setPendingPhotoSetup(true);
     await hydrateLiveUserData(session);
   };
 
-  const handleCompletePhotoSetup = async (updatedSession: AuthSession, uploadedCount: number) => {
-    isSigningUpRef.current = false;
-    setPendingPhotoSetup(false);
+  const handleCompletePhotoSetup = async (
+    updatedSession: AuthSession,
+    uploadedCount: number
+  ): Promise<{ ok: boolean; error?: string }> => {
     setAuthSession(updatedSession);
     if (!userRef.current.kvkkAcceptedAt || !userRef.current.explicitConsentAt) {
       const pendingVersion = readValidPendingOAuthConsents() ?? CURRENT_KVKK_VERSION;
       const consentRes = await recordUserConsentsRpc(pendingVersion);
-      if (consentRes.ok) {
-        clearPendingOAuthConsents();
+      if (!consentRes.ok) {
+        const errMsg = consentRes.error ?? 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
       }
+      clearPendingOAuthConsents();
     }
-    await hydrateLiveUserData(updatedSession);
+
+    let nextGateState = await hydrateLiveUserData(updatedSession);
+
+    if (nextGateState !== 'ACTIVE' || !userRef.current.onboardingCompleted) {
+      const retryUpsertRes = await ensureUserProfileUpsert({
+        userId: updatedSession.userId,
+        displayName: updatedSession.nickname,
+        nickname: updatedSession.nickname,
+        age: updatedSession.age,
+        gender: updatedSession.gender,
+        profession: updatedSession.profession,
+        category: updatedSession.category ?? 'coffee',
+        statusNote: updatedSession.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
+        avatarUrl: updatedSession.avatarUrl ?? null,
+        photos: updatedSession.photoUrls,
+        radarScope: 'turkey',
+        onboardingCompleted: true,
+      });
+      if (!retryUpsertRes.ok) {
+        const errMsg =
+          retryUpsertRes.error ?? 'Profil tamamlanamadı. Lütfen tekrar dene.';
+        showToast(errMsg);
+        return { ok: false, error: errMsg };
+      }
+      nextGateState = await hydrateLiveUserData(updatedSession);
+    }
+
+    if (nextGateState !== 'ACTIVE' || !userRef.current.onboardingCompleted) {
+      const errMsg = 'Profil kurulumu doğrulanamadı. Lütfen tekrar dene.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+
+    isSigningUpRef.current = false;
+    pendingPhotoSetupRef.current = false;
+    setPendingPhotoSetup(false);
+    accountGateStateRef.current = 'ACTIVE';
     radarScopeRef.current = 'turkey';
     setRadarScope('turkey');
     intentFilterRef.current = 'all';
@@ -5581,6 +5674,7 @@ export default function App() {
         ? `Hoş geldin, ${updatedSession.nickname}! Profil fotoğrafların kaydedildi.`
         : `Hoş geldin, ${updatedSession.nickname}!`
     );
+    return { ok: true };
   };
 
   const handleCompleteOnboarding = async (
@@ -5685,8 +5779,10 @@ export default function App() {
       }
     }
 
+    finalUser = { ...finalUser, onboardingCompleted: true };
     userRef.current = finalUser;
     setUser(finalUser);
+    accountGateStateRef.current = 'ACTIVE';
     setAccountGateState('ACTIVE');
     radarScopeRef.current = 'turkey';
     setRadarScope('turkey');
@@ -5709,6 +5805,14 @@ export default function App() {
 
   const handleActivateVisibility = async () => {
     if (visibilityToggleInFlightRef.current) return;
+    if (
+      !userRef.current.onboardingCompleted ||
+      accountGateStateRef.current !== 'ACTIVE' ||
+      pendingPhotoSetupRef.current
+    ) {
+      showToast('Konum paylaşımını açmak için önce profil kurulumunu tamamla.');
+      return;
+    }
     visibilityToggleInFlightRef.current = true;
     activatingVisibilityRef.current = true;
     setIsVisibilityToggling(true);
@@ -5745,7 +5849,15 @@ export default function App() {
 
         // Non-blocking background geolocation probe so Türkiye Geneli is never blocked by slow laptop GPS
         void requestCurrentGpsPosition().then((bgPos) => {
-          if (!isVisibleRef.current || !bgPos.ok || !bgPos.coord) return;
+          if (
+            !isVisibleRef.current ||
+            !userRef.current.onboardingCompleted ||
+            accountGateStateRef.current !== 'ACTIVE' ||
+            !bgPos.ok ||
+            !bgPos.coord
+          ) {
+            return;
+          }
           liveCoordsRef.current = bgPos.coord;
           countCoordsRef.current = { lat: bgPos.coord.lat, lng: bgPos.coord.lng };
           setLiveCoords(bgPos.coord);
@@ -8566,7 +8678,7 @@ export default function App() {
             <ProfilePhotoSetupScreen
               session={authSession}
               onComplete={(updatedSession, count) =>
-                void handleCompletePhotoSetup(updatedSession, count)
+                handleCompletePhotoSetup(updatedSession, count)
               }
             />
           </Suspense>

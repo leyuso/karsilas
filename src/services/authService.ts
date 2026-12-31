@@ -34,7 +34,7 @@ import {
   sanitizeProfilePhotoUrls,
 } from './radarDiscoveryService';
 import { CURRENT_KVKK_VERSION } from '../constants/legal';
-import { savePendingOAuthConsents } from '../utils/legalConsent';
+import { clearPendingOAuthConsents, savePendingOAuthConsents } from '../utils/legalConsent';
 import type { Gender, IntentId, RadiusMeters } from '../types/radar';
 import {
   PASSWORD_UPDATED_SUCCESS_MESSAGE,
@@ -1004,11 +1004,13 @@ export async function saveOnboardingPhotosForSession(
       // ignore metadata update error
     }
 
-    await ensureUserProfileUpsert({
+    const existingProfile = await fetchUserProfileFromSupabase(session.userId);
+    const initialBirthDate = !existingProfile?.birth_date ? session.birthDate : undefined;
+    const baseProfilePayload = {
       userId: session.userId,
       displayName: session.nickname,
       nickname: session.nickname,
-      birthDate: session.birthDate,
+      birthDate: initialBirthDate,
       age: session.age,
       gender: session.gender,
       profession: session.profession,
@@ -1016,7 +1018,53 @@ export async function saveOnboardingPhotosForSession(
       statusNote: session.statusNote ?? 'Şu an yakın çevrede sohbete açığım.',
       avatarUrl: cleanUploadedUrls[0] ?? null,
       photos: cleanUploadedUrls,
+      radarScope: 'turkey' as const,
+    };
+
+    const missingDbConsents =
+      !existingProfile?.kvkk_accepted_at || !existingProfile?.explicit_consent_at;
+
+    let createdInitialRow = false;
+    if (missingDbConsents && !existingProfile) {
+      const preUpsertRes = await ensureUserProfileUpsert({
+        ...baseProfilePayload,
+        onboardingCompleted: false,
+      });
+      if (!preUpsertRes.ok) {
+        return {
+          ok: false,
+          error: preUpsertRes.error ?? 'Profil kaydedilemedi. Lütfen tekrar dene.',
+          photoUrls: finalPhotoUrls,
+        };
+      }
+      createdInitialRow = true;
+    }
+
+    if (missingDbConsents) {
+      const consentRes = await recordUserConsentsRpc(CURRENT_KVKK_VERSION);
+      if (!consentRes.ok) {
+        return {
+          ok: false,
+          error: consentRes.error ?? 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.',
+          photoUrls: finalPhotoUrls,
+        };
+      }
+      clearPendingOAuthConsents();
+    }
+
+    const upsertRes = await ensureUserProfileUpsert({
+      ...baseProfilePayload,
+      birthDate: createdInitialRow ? undefined : initialBirthDate,
+      onboardingCompleted: true,
     });
+
+    if (!upsertRes.ok) {
+      return {
+        ok: false,
+        error: upsertRes.error ?? 'Profil tamamlanamadı. Lütfen tekrar dene.',
+        photoUrls: finalPhotoUrls,
+      };
+    }
 
     return { ok: true, photoUrls: finalPhotoUrls };
   } catch {

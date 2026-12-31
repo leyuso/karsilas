@@ -10,7 +10,10 @@ import { DesktopAuthHero } from './DesktopAuthHero';
 
 interface ProfilePhotoSetupScreenProps {
   session: AuthSession;
-  onComplete: (updatedSession: AuthSession, uploadedCount: number) => void;
+  onComplete: (
+    updatedSession: AuthSession,
+    uploadedCount: number
+  ) => void | Promise<{ ok: boolean; error?: string } | void>;
 }
 
 export function ProfilePhotoSetupScreen({
@@ -24,44 +27,61 @@ export function ProfilePhotoSetupScreen({
   const defaultAvatarSrc = getDefaultAvatarForGender(session.gender).src;
 
   const handleSaveAndContinue = async () => {
+    if (saving) return;
     setError(null);
     setSaving(true);
-    const res = await saveOnboardingPhotosForSession(session, photos);
-    setSaving(false);
+    try {
+      const res = await saveOnboardingPhotosForSession(session, photos);
+      if (!res.ok) {
+        setError(res.error ?? 'Fotoğraflar kaydedilemedi. Lütfen tekrar dene.');
+        return;
+      }
 
-    if (!res.ok) {
-      setError(res.error ?? 'Fotoğraflar kaydedilemedi. Lütfen tekrar dene.');
-      return;
+      const resolvedUrls = res.photoUrls.length > 0 ? res.photoUrls : [defaultAvatarSrc];
+      const completeRes = await onComplete(
+        {
+          ...session,
+          avatarUrl: resolvedUrls[0],
+          photoUrls: resolvedUrls,
+          isNewAccount: false,
+        },
+        photos.length
+      );
+      if (completeRes && typeof completeRes === 'object' && completeRes.ok === false) {
+        setError(completeRes.error ?? 'Profil tamamlanamadı. Lütfen tekrar dene.');
+      }
+    } finally {
+      setSaving(false);
     }
-
-    const resolvedUrls = res.photoUrls.length > 0 ? res.photoUrls : [defaultAvatarSrc];
-    onComplete(
-      {
-        ...session,
-        avatarUrl: resolvedUrls[0],
-        photoUrls: resolvedUrls,
-        isNewAccount: false,
-      },
-      photos.length
-    );
   };
 
   const handleSkip = async () => {
     if (saving) return;
+    setError(null);
     setSaving(true);
-    const res = await saveOnboardingPhotosForSession(session, []);
-    setSaving(false);
-    const fallbackUrls = res.photoUrls.length > 0 ? res.photoUrls : [defaultAvatarSrc];
+    try {
+      const res = await saveOnboardingPhotosForSession(session, []);
+      if (!res.ok) {
+        setError(res.error ?? 'Profil tamamlanamadı. Lütfen tekrar dene.');
+        return;
+      }
 
-    onComplete(
-      {
-        ...session,
-        avatarUrl: fallbackUrls[0],
-        photoUrls: fallbackUrls,
-        isNewAccount: false,
-      },
-      0
-    );
+      const fallbackUrls = res.photoUrls.length > 0 ? res.photoUrls : [defaultAvatarSrc];
+      const completeRes = await onComplete(
+        {
+          ...session,
+          avatarUrl: fallbackUrls[0],
+          photoUrls: fallbackUrls,
+          isNewAccount: false,
+        },
+        0
+      );
+      if (completeRes && typeof completeRes === 'object' && completeRes.ok === false) {
+        setError(completeRes.error ?? 'Profil tamamlanamadı. Lütfen tekrar dene.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

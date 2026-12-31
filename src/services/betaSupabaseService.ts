@@ -251,7 +251,7 @@ async function executeProfileWrite(
   const knownMissingProfileCols = getKnownMissingCols('profiles');
   if (knownMissingProfileCols) {
     for (const col of knownMissingProfileCols) {
-      if (col in payload && col !== 'id' && col !== 'nickname') {
+      if (col in payload && col !== 'id' && col !== 'nickname' && col !== 'onboarding_completed') {
         delete payload[col];
       }
     }
@@ -282,7 +282,13 @@ async function executeProfileWrite(
     }
 
     const missingCol = parseMissingColumnFromPostgrestError(error.message);
-    if (missingCol && missingCol in payload && missingCol !== 'id' && missingCol !== 'nickname') {
+    if (
+      missingCol &&
+      missingCol in payload &&
+      missingCol !== 'id' &&
+      missingCol !== 'nickname' &&
+      missingCol !== 'onboarding_completed'
+    ) {
       rememberMissingColumn('profiles', missingCol);
       delete payload[missingCol];
       if (Object.keys(payload).length === 0) {
@@ -509,7 +515,7 @@ export async function setRadarVisibilityRpc(params: {
   visible: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
-    const { error } = await supabase.rpc('set_radar_visibility', {
+    const { data, error } = await supabase.rpc('set_radar_visibility', {
       p_visible: params.visible,
     });
 
@@ -519,6 +525,17 @@ export async function setRadarVisibilityRpc(params: {
         ok: false,
         error: extractTurkishRpcError(error, 'Görünürlük durumu güncellenemedi.'),
       };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row && typeof row === 'object') {
+      const rec = row as { ok?: unknown; is_visible?: unknown; error?: unknown };
+      if (rec.ok === false || (params.visible && rec.is_visible === false)) {
+        return {
+          ok: false,
+          error: extractTurkishRpcError(rec.error, 'Görünürlük durumu güncellenemedi.'),
+        };
+      }
     }
 
     return { ok: true };

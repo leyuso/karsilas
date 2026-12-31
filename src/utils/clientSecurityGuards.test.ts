@@ -1,12 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALLOWED_PROFILE_EDITABLE_COLUMNS,
   CHAT_GAME_SELECT_COLUMNS,
   MAX_REALTIME_INBOX_MATCH_FILTER_IDS,
   OWN_PROFILE_SELECT_COLUMNS,
   RATE_LIMIT_COOLDOWN_MESSAGE,
   SAFE_QUERY_LIMITS,
   buildInboxMessagesMatchIdsFilter,
+  canInvokeUpdateUserLocation,
   createInFlightKeyLock,
   createMonotonicRequestTracker,
   extractRemovedOwnedStoragePaths,
@@ -164,13 +166,118 @@ describe('createInFlightKeyLock', () => {
 });
 
 describe('explicit query columns and limits', () => {
-  it('includes all required non-coordinate profile columns and excludes coordinates', () => {
+  it('includes only real public.profiles non-coordinate columns and excludes invalid/coordinate columns', () => {
+    const REAL_PROFILES_COLUMNS = new Set([
+      'active_chat_at',
+      'active_chat_match_id',
+      'age',
+      'avatar_id',
+      'avatar_url',
+      'bio',
+      'birth_date',
+      'category',
+      'city',
+      'cookie_consent',
+      'country_code',
+      'display_name',
+      'district',
+      'explicit_consent_at',
+      'frozen_at',
+      'full_name',
+      'gender',
+      'id',
+      'is_frozen',
+      'is_online',
+      'is_premium',
+      'is_test',
+      'is_tester',
+      'is_visible',
+      'kvkk_accepted_at',
+      'kvkk_version',
+      'last_seen',
+      'last_seen_at',
+      'neighborhood',
+      'nickname',
+      'notifications_enabled',
+      'onboarding_completed',
+      'photos',
+      'premium_expires_at',
+      'profession',
+      'radar_radius',
+      'radar_scope',
+      'radius_meters',
+      'referred_by_code',
+      'selective_visibility',
+      'show_in_nationwide',
+      'status_note',
+      'theme',
+      'updated_at',
+      'username',
+      'utm_campaign',
+      'utm_medium',
+      'utm_source',
+      'visible_until',
+    ]);
+
+    for (const col of OWN_PROFILE_SELECT_COLUMNS) {
+      assert.ok(REAL_PROFILES_COLUMNS.has(col), `Invalid profiles select column: ${col}`);
+    }
+    for (const col of ALLOWED_PROFILE_EDITABLE_COLUMNS) {
+      assert.ok(REAL_PROFILES_COLUMNS.has(col), `Invalid profiles editable column: ${col}`);
+    }
     assert.ok(OWN_PROFILE_SELECT_COLUMNS.includes('id'));
     assert.ok(OWN_PROFILE_SELECT_COLUMNS.includes('show_in_nationwide'));
     assert.ok(OWN_PROFILE_SELECT_COLUMNS.includes('kvkk_accepted_at'));
+    assert.equal(OWN_PROFILE_SELECT_COLUMNS.includes('distance_band'), false);
+    assert.equal(OWN_PROFILE_SELECT_COLUMNS.includes('created_at'), false);
     assert.equal(OWN_PROFILE_SELECT_COLUMNS.includes('latitude'), false);
     assert.equal(OWN_PROFILE_SELECT_COLUMNS.includes('longitude'), false);
     assert.equal(OWN_PROFILE_SELECT_COLUMNS.includes('location'), false);
+  });
+
+  it('gates update_user_location strictly on isVisible + onboardingCompleted + ACTIVE state', () => {
+    assert.equal(
+      canInvokeUpdateUserLocation({
+        isVisible: true,
+        onboardingCompleted: true,
+        accountGateState: 'ACTIVE',
+        pendingPhotoSetup: false,
+      }),
+      true
+    );
+    assert.equal(
+      canInvokeUpdateUserLocation({
+        isVisible: false,
+        onboardingCompleted: true,
+        accountGateState: 'ACTIVE',
+      }),
+      false
+    );
+    assert.equal(
+      canInvokeUpdateUserLocation({
+        isVisible: true,
+        onboardingCompleted: false,
+        accountGateState: 'ACTIVE',
+      }),
+      false
+    );
+    assert.equal(
+      canInvokeUpdateUserLocation({
+        isVisible: true,
+        onboardingCompleted: true,
+        accountGateState: 'ONBOARDING_REQUIRED',
+      }),
+      false
+    );
+    assert.equal(
+      canInvokeUpdateUserLocation({
+        isVisible: true,
+        onboardingCompleted: true,
+        accountGateState: 'ACTIVE',
+        pendingPhotoSetup: true,
+      }),
+      false
+    );
   });
 
   it('defines explicit chat_games columns and finite query limits', () => {

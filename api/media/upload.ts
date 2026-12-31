@@ -8,6 +8,7 @@ export interface ApiRequest {
   method?: string;
   headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
+  socket?: { remoteAddress?: string | null };
 }
 
 export interface ApiResponse {
@@ -22,6 +23,10 @@ export const MAX_MEDIA_RAW_BODY_BYTES = 4 * 1024 * 1024; // 4 MB raw JSON envelo
 export const MAX_MEDIA_UPLOAD_BYTES = 2_900_000; // ~2.9 MB decoded binary (~3.87 MB base64)
 export const MAX_MEDIA_BASE64_CHARS = Math.ceil((MAX_MEDIA_UPLOAD_BYTES * 4) / 3) + 128;
 export const MAX_MEDIA_OBJECTS_PER_USER_BUCKET = 20;
+export const MEDIA_IP_RATE_LIMIT_MAX = 15;
+export const MEDIA_IP_RATE_LIMIT_WINDOW_SECONDS = 600;
+export const MEDIA_USER_RATE_LIMIT_MAX = 6;
+export const MEDIA_USER_RATE_LIMIT_WINDOW_SECONDS = 600;
 // Fresh email signup (`signUpWithSupabase`) and Google OAuth `ProfilePhotoSetupScreen`
 // upload initial photos BEFORE `ensureUserProfileUpsert` creates the `public.profiles` row.
 // Therefore `!callerProfile` is permitted ONLY within a 24h onboarding window for an unbanned
@@ -130,9 +135,10 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
     // PRIV-01/UPL-01/RL-03: Enforce IP rate limit BEFORE JSON body parsing, auth.getUser, and base64 decode
     const ipRate = await enforceIpRateLimit(adminClient, {
       headers: req.headers,
+      remoteAddress: req.socket?.remoteAddress,
       action: 'media_upload_ip',
-      maxRequests: 20,
-      windowSeconds: 600,
+      maxRequests: MEDIA_IP_RATE_LIMIT_MAX,
+      windowSeconds: MEDIA_IP_RATE_LIMIT_WINDOW_SECONDS,
     });
     if (!ipRate.allowed) {
       if (ipRate.status === 503) {
@@ -183,14 +189,14 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       return res.status(401).json({ error: 'Oturum geçersiz veya süresi dolmuş.' });
     }
 
-    // Fail-closed per-user upload rate limit: max 10 uploads per 10 minutes
+    // Fail-closed per-user upload rate limit: max 6 uploads per 10 minutes
     const { data: rateLimitAllowed, error: rateLimitError } = await adminClient.rpc(
       'check_rpc_rate_limit',
       {
         p_user_id: verifiedUserId,
         p_action: 'media_upload',
-        p_max_requests: 10,
-        p_window_seconds: 600,
+        p_max_requests: MEDIA_USER_RATE_LIMIT_MAX,
+        p_window_seconds: MEDIA_USER_RATE_LIMIT_WINDOW_SECONDS,
       }
     );
 
@@ -305,17 +311,17 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       return res.status(429).json({ error: MEDIA_STORAGE_QUOTA_ERROR });
     }
 
-    // Upload metadata-stripped buffer under verified user's folder with collision-resistant suffix
+    // Upload metadata-stripped buffer under verified user's folder with collision-resistant suffix (no overwrites)
     const ext = extensionForMime(detectedMime);
     const timestamp = nowMs;
     const suffix = deps.randomSuffix
       ? deps.randomSuffix()
-      : crypto.randomBytes(4).toString('hex');
+      : crypto.randomBytes(8).toString('hex');
     const path = `${verifiedUserId}/${timestamp}-${suffix}.${ext}`;
 
     const { error: uploadError } = await storageBucket.upload(path, stripped.buffer, {
       contentType: detectedMime,
-      upsert: true,
+      upsert: false,
     });
 
     if (uploadError) {

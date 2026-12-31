@@ -8,6 +8,7 @@ export interface AccountDeleteRequest {
   method?: string;
   headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
+  socket?: { remoteAddress?: string | null };
 }
 
 export interface AccountDeleteResponse {
@@ -20,6 +21,10 @@ export type AccountDeleteMode = 'full' | 'unregistered_only';
 
 export const UNREGISTERED_MAX_AGE_MS = 15 * 60 * 1000;
 export const ACCOUNT_STORAGE_BUCKETS = ['profile-photos', 'avatars', 'chat-photos'] as const;
+export const DELETE_MATCH_LOOKUP_PAGE_SIZE = 500;
+export const DELETE_MATCH_LOOKUP_MAX_PAGES = 100;
+const STORAGE_LIST_PAGE_SIZE = 100;
+const STORAGE_LIST_MAX_PAGES = 1000;
 const STORAGE_REMOVE_BATCH_SIZE = 100;
 
 export function extractBearerToken(
@@ -129,21 +134,25 @@ async function listBucketPathsRecursive(
 ): Promise<string[]> {
   if (depth > 3) return [];
   const collected: string[] = [];
+  const seenEntries = new Set<string>();
   let offset = 0;
-  const limit = 100;
 
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < STORAGE_LIST_MAX_PAGES; page += 1) {
     const { data, error } = await adminClient.storage.from(bucket).list(prefix, {
-      limit,
+      limit: STORAGE_LIST_PAGE_SIZE,
       offset,
     });
     if (error || !Array.isArray(data) || data.length === 0) {
       break;
     }
 
+    let addedThisPage = 0;
     for (const entry of data) {
       if (!entry?.name) continue;
       const fullPath = `${prefix}/${entry.name}`;
+      if (seenEntries.has(fullPath)) continue;
+      seenEntries.add(fullPath);
+      addedThisPage += 1;
       // Supabase Storage folder entries have `id === null` and no metadata
       if (entry.id === null && !entry.metadata) {
         const nested = await listBucketPathsRecursive(adminClient, bucket, fullPath, depth + 1);
@@ -153,8 +162,8 @@ async function listBucketPathsRecursive(
       }
     }
 
-    if (data.length < limit) break;
-    offset += limit;
+    if (data.length < STORAGE_LIST_PAGE_SIZE || addedThisPage === 0) break;
+    offset += STORAGE_LIST_PAGE_SIZE;
   }
 
   return collected;
@@ -307,6 +316,7 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
     // PRIV-01/UPL-01/RL-02: Enforce fail-closed IP rate limit BEFORE JSON body parsing & auth.getUser
     const ipRate = await enforceIpRateLimit(adminClient, {
       headers: req.headers,
+      remoteAddress: req.socket?.remoteAddress,
       action: 'account_delete_ip',
       maxRequests: 10,
       windowSeconds: 600,
@@ -428,27 +438,50 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       }
     }
 
-    // PRIV-02: Query user's match IDs BEFORE `delete_my_account` cascades matches so
-    // `cleanupUserStorageBuckets` can also remove `${chatId}/${userId}-*` in `chat-photos`.
-    let userMatchIds: string[] = [];
+    // PRIV-02: Paginate user's match IDs BEFORE `delete_my_account` cascades matches so
+    // `cleanupUserStorageBuckets` removes all `${chatId}/${userId}-*` files in `chat-photos`.
+    const userMatchIdSet = new Set<string>();
     if (typeof adminClient.from === 'function') {
       try {
-        const matchQuery = adminClient
-          .from('matches')
-          .select('id')
-          .or(`user_a.eq.${userId},user_b.eq.${userId}`);
-        const { data: matchRows } =
-          typeof (matchQuery as unknown as { limit?: unknown }).limit === 'function'
-            ? await matchQuery.limit(500)
-            : await matchQuery;
-        if (Array.isArray(matchRows)) {
-          userMatchIds = matchRows
-            .map((row) =>
+        for (let page = 0; page < DELETE_MATCH_LOOKUP_MAX_PAGES; page += 1) {
+          const from = page * DELETE_MATCH_LOOKUP_PAGE_SIZE;
+          const to = from + DELETE_MATCH_LOOKUP_PAGE_SIZE - 1;
+          const matchQuery = adminClient
+            .from('matches')
+            .select('id')
+            .or(`user_a.eq.${userId},user_b.eq.${userId}`);
+
+          const orderedMatchQuery =
+            typeof (matchQuery as unknown as { order?: unknown }).order === 'function'
+              ? matchQuery.order('id', { ascending: true })
+              : matchQuery;
+          const supportsRange =
+            typeof (orderedMatchQuery as unknown as { range?: unknown }).range === 'function';
+          const { data: matchRows, error: matchLookupErr } = supportsRange
+            ? await orderedMatchQuery.range(from, to)
+            : typeof (orderedMatchQuery as unknown as { limit?: unknown }).limit === 'function'
+              ? await orderedMatchQuery.limit(DELETE_MATCH_LOOKUP_PAGE_SIZE)
+              : await orderedMatchQuery;
+
+          if (matchLookupErr || !Array.isArray(matchRows) || matchRows.length === 0) {
+            break;
+          }
+
+          let addedThisPage = 0;
+          for (const row of matchRows) {
+            const idStr =
               row && typeof row === 'object' && 'id' in row && (row as { id?: unknown }).id != null
-                ? String((row as { id: unknown }).id)
-                : ''
-            )
-            .filter(Boolean);
+                ? String((row as { id: unknown }).id).trim()
+                : '';
+            if (idStr && !userMatchIdSet.has(idStr)) {
+              userMatchIdSet.add(idStr);
+              addedThisPage += 1;
+            }
+          }
+
+          if (!supportsRange || matchRows.length < DELETE_MATCH_LOOKUP_PAGE_SIZE || addedThisPage === 0) {
+            break;
+          }
         }
       } catch (matchLookupErr) {
         console.error(
@@ -457,6 +490,7 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
         );
       }
     }
+    const userMatchIds = Array.from(userMatchIdSet);
 
     // Step 1: Delete public.* user data via user-scoped `delete_my_account` RPC.
     // Tolerate already-deleted / missing-profile responses in BOTH modes so retrying

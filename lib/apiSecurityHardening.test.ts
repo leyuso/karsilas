@@ -49,7 +49,9 @@ const CRON_ENV = {
   CRON_SECRET: 'cron-test-secret',
 };
 
-test('extractClientIp prefers Vercel edge header and falls back to 0.0.0.0', () => {
+const TRUSTED_IP_HEADER = { 'x-vercel-forwarded-for': '198.51.100.1' };
+
+test('extractClientIp prefers Vercel edge header, takes rightmost x-forwarded-for, ignores cf-connecting-ip, and returns null when absent', () => {
   assert.equal(
     extractClientIp({
       'x-vercel-forwarded-for': '198.51.100.7, 10.0.0.1',
@@ -57,8 +59,66 @@ test('extractClientIp prefers Vercel edge header and falls back to 0.0.0.0', () 
     }),
     '198.51.100.7'
   );
-  assert.equal(extractClientIp({ 'x-forwarded-for': '203.0.113.42:54321' }), '203.0.113.42');
-  assert.equal(extractClientIp({}), '0.0.0.0');
+  // Ignores spoofed leftmost x-forwarded-for and spoofable cf-connecting-ip; uses rightmost proxy hop
+  assert.equal(
+    extractClientIp({
+      'cf-connecting-ip': '192.0.2.55',
+      'x-forwarded-for': '192.0.2.1, 203.0.113.42:54321',
+    }),
+    '203.0.113.42'
+  );
+  assert.equal(extractClientIp({ 'cf-connecting-ip': '192.0.2.55' }), null);
+  assert.equal(extractClientIp({}), null);
+  assert.equal(extractClientIp({}, '::ffff:198.51.100.9'), '198.51.100.9');
+});
+
+test('enforceIpRateLimit fails closed with 503 when IP is missing (never 0.0.0.0) and calls check_ip_rate_limit once with p_ip', async () => {
+  const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  const handler = createPushSendHandler({
+    env: PUSH_ENV,
+    createAdminClient: () =>
+      ({
+        rpc: async (fn: string, args: Record<string, unknown>) => {
+          rpcCalls.push({ fn, args });
+          return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+        },
+        auth: {
+          getUser: async () => ({ data: { user: { id: SENDER_ID } }, error: null }),
+        },
+      }) as unknown as SupabaseClient,
+  });
+
+  // 1. Missing IP header -> fails closed 503 without calling RPC at all
+  const missingIpRes = createMockRes();
+  await handler(
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      body: { recipientId: SENDER_ID, type: 'test' },
+    },
+    missingIpRes as PushApiResponse
+  );
+  assert.equal(missingIpRes.statusCode, 503);
+  assert.equal(rpcCalls.length, 0);
+
+  // 2. Valid IP with RPC error -> single deterministic p_ip call (no 3x fallback retries)
+  const singleCallRes = createMockRes();
+  await handler(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { recipientId: SENDER_ID, type: 'test' },
+    },
+    singleCallRes as PushApiResponse
+  );
+  assert.equal(singleCallRes.statusCode, 503);
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(rpcCalls[0]?.fn, 'check_ip_rate_limit');
+  assert.equal(rpcCalls[0]?.args.p_ip, '198.51.100.1');
 });
 
 test('RL-01 /api/push/send enforces IP rate limit before auth.getUser and RPC rate limit on test pushes', async () => {
@@ -120,7 +180,11 @@ test('RL-01 /api/push/send enforces IP rate limit before auth.getUser and RPC ra
   await testRateLimitedHandler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
       body: { recipientId: SENDER_ID, type: 'test' },
     },
     testLimitRes as PushApiResponse
@@ -139,12 +203,17 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
 
   function makeAdminClient(opts: {
     senderFrozen?: boolean;
+    senderOnboardingCompleted?: boolean;
+    recipientFrozen?: boolean;
+    recipientNotificationsEnabled?: boolean;
     blocked?: boolean;
     rejected?: boolean;
     activeChat?: boolean;
+    matchDedupAllowed?: boolean;
     messageRow?: Record<string, unknown> | null;
     subscriptions?: Array<Record<string, unknown>>;
     capturedMessageFilters?: Record<string, unknown>;
+    capturedRpcCalls?: Array<{ fn: string; args: Record<string, unknown> }>;
   }) {
     const chain = (res: { data: unknown; error: null }, onEq?: (col: string, val: unknown) => void) => {
       const builder: Record<string, unknown> = {
@@ -168,7 +237,17 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
       auth: {
         getUser: async () => ({ data: { user: { id: SENDER_ID } }, error: null }),
       },
-      rpc: async () => ({ data: true, error: null }),
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        opts.capturedRpcCalls?.push({ fn, args });
+        if (
+          fn === 'check_rpc_rate_limit' &&
+          typeof args.p_action === 'string' &&
+          args.p_action.startsWith('push_match_dedup:')
+        ) {
+          return { data: opts.matchDedupAllowed ?? true, error: null };
+        }
+        return { data: true, error: null };
+      },
       from: (table: string) => {
         if (table === 'profiles') {
           let queriedId = '';
@@ -183,6 +262,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
                 return {
                   data: {
                     is_frozen: Boolean(opts.senderFrozen),
+                    onboarding_completed: opts.senderOnboardingCompleted ?? true,
                     display_name: 'Deniz',
                     nickname: null,
                     full_name: null,
@@ -191,12 +271,13 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
                 };
               }
               return {
-                data: opts.activeChat
-                  ? {
-                      active_chat_match_id: 'match-77',
-                      last_seen_at: new Date(NOW - 5_000).toISOString(),
-                    }
-                  : { active_chat_match_id: null, last_seen_at: null },
+                data: {
+                  id: RECIPIENT_ID,
+                  is_frozen: Boolean(opts.recipientFrozen),
+                  notifications_enabled: opts.recipientNotificationsEnabled ?? true,
+                  active_chat_match_id: opts.activeChat ? 'match-77' : null,
+                  last_seen_at: opts.activeChat ? new Date(NOW - 5_000).toISOString() : null,
+                },
                 error: null,
               };
             },
@@ -246,7 +327,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
     } as unknown as SupabaseClient;
   }
 
-  // 1. Frozen caller rejected with 403
+  // 1. Frozen or incomplete-onboarding caller rejected with 403
   const frozenRes = createMockRes();
   await createPushSendHandler({
     env: PUSH_ENV,
@@ -255,12 +336,35 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
     frozenRes as PushApiResponse
   );
   assert.equal(frozenRes.statusCode, 403);
+
+  const incompleteOnboardingRes = createMockRes();
+  await createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () => makeAdminClient({ senderOnboardingCompleted: false }),
+  })(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    incompleteOnboardingRes as PushApiResponse
+  );
+  assert.equal(incompleteOnboardingRes.statusCode, 403);
 
   // 2. Non-test skip paths (blocked, rejected, active chat, no_subscriptions) return uniform { ok: true }
   for (const scenario of [
@@ -275,27 +379,95 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
       body: { recipientId: RECIPIENT_ID, type: 'message', messageId: MESSAGE_ID, body: 'Spoofed' },
     },
     {
+      name: 'recipient_frozen',
+      opts: {
+        recipientFrozen: true,
+        subscriptions: [{ endpoint: 'https://fcm.googleapis.com/fcm/send/frozen', p256dh: 'P1', auth: 'A1' }],
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    {
+      name: 'recipient_notifications_disabled',
+      opts: {
+        recipientNotificationsEnabled: false,
+        subscriptions: [{ endpoint: 'https://fcm.googleapis.com/fcm/send/optout', p256dh: 'P1', auth: 'A1' }],
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'request' },
+    },
+    {
       name: 'no_subscriptions_non_test',
       opts: { subscriptions: [] },
       body: { recipientId: RECIPIENT_ID, type: 'request' },
     },
   ]) {
+    let deliveredUnexpectedly = 0;
     const res = createMockRes();
     await createPushSendHandler({
       env: PUSH_ENV,
       nowMs: () => NOW,
       createAdminClient: () => makeAdminClient(scenario.opts),
+      sendNotification: async () => {
+        deliveredUnexpectedly += 1;
+      },
     })(
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer tok',
+          ...TRUSTED_IP_HEADER,
+        },
         body: scenario.body,
       },
       res as PushApiResponse
     );
     assert.equal(res.statusCode, 200, scenario.name);
     assert.deepEqual(res.body, { ok: true }, scenario.name);
+    assert.equal(deliveredUnexpectedly, 0, scenario.name);
   }
+
+  // 2b. 'match' push enforces per-(match_id, recipient_id) deduplication
+  const matchRpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  let matchSentCount = 0;
+  const dupMatchRes = createMockRes();
+  await createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeAdminClient({
+        matchDedupAllowed: false,
+        capturedRpcCalls: matchRpcCalls,
+        subscriptions: [
+          { endpoint: 'https://fcm.googleapis.com/fcm/send/match-1', p256dh: 'P1', auth: 'A1' },
+        ],
+      }),
+    sendNotification: async () => {
+      matchSentCount += 1;
+    },
+  })(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'match', matchId: 'match-77' },
+    },
+    dupMatchRes as PushApiResponse
+  );
+  assert.equal(dupMatchRes.statusCode, 200);
+  assert.deepEqual(dupMatchRes.body, { ok: true });
+  assert.equal(matchSentCount, 0);
+  assert.ok(
+    matchRpcCalls.some(
+      (c) =>
+        c.fn === 'check_rpc_rate_limit' &&
+        c.args.p_user_id === RECIPIENT_ID &&
+        c.args.p_action === 'push_match_dedup:match-77' &&
+        c.args.p_max_requests === 1
+    )
+  );
 
   // 3. Test push preserves reason: 'no_subscriptions' for formatPushTestResultMessage compatibility
   const testNoSubRes = createMockRes();
@@ -306,7 +478,11 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
       body: { recipientId: SENDER_ID, type: 'test', body: 'Phishing test body' },
     },
     testNoSubRes as PushApiResponse
@@ -336,7 +512,11 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
       body: { recipientId: RECIPIENT_ID, type: 'request', body: 'Click evil.com now!' },
     },
     reqRes as PushApiResponse
@@ -354,7 +534,11 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
       body: { recipientId: RECIPIENT_ID, type: 'message', messageId: MESSAGE_ID, body: 'Spoofed' },
     },
     missingMsgRes as PushApiResponse
@@ -392,7 +576,11 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
   })(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
       body: {
         recipientId: RECIPIENT_ID,
         type: 'message',
@@ -437,7 +625,15 @@ test('RL-02 /api/account/delete enforces IP rate limit before auth.getUser and R
   });
   const ipRes = createMockRes();
   await ipBlockedHandler(
-    { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer tok' }, body: { mode: 'full' } },
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { mode: 'full' },
+    },
     ipRes as AccountDeleteResponse
   );
   assert.equal(ipRes.statusCode, 429);
@@ -464,7 +660,15 @@ test('RL-02 /api/account/delete enforces IP rate limit before auth.getUser and R
   });
   const rpcRes = createMockRes();
   await rpcBlockedHandler(
-    { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer tok' }, body: { mode: 'full' } },
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { mode: 'full' },
+    },
     rpcRes as AccountDeleteResponse
   );
   assert.equal(rpcRes.statusCode, 429);
@@ -637,4 +841,120 @@ test('IDOR-02/PE-03 /api/push/cron avoids select(*), skips frozen/incomplete pro
       endpoints: ['https://fcm.googleapis.com/fcm/send/gone-no-id'],
     },
   ]);
+});
+
+test('/api/push/cron paginates push_subscriptions and push_campaign_logs via .range(500) and chunks profiles .in() to <=100 UUIDs', async () => {
+  const totalSubs = 620;
+  const allSubs = Array.from({ length: totalSubs }, (_, idx) => ({
+    id: `sub-${String(idx).padStart(4, '0')}`,
+    user_id: `user-${String(idx).padStart(4, '0')}`,
+    endpoint: `https://fcm.googleapis.com/fcm/send/ep-${idx}`,
+    p256dh: 'P1',
+    auth: 'A1',
+  }));
+  // 520 recent campaign logs (spans 2 pages of 500)
+  const allLogs = Array.from({ length: 520 }, (_, idx) => ({
+    user_id: `user-${String(idx).padStart(4, '0')}`,
+  }));
+
+  const subRanges: Array<[number, number]> = [];
+  const logRanges: Array<[number, number]> = [];
+  const profileInChunkSizes: number[] = [];
+  const deliveredEndpoints: string[] = [];
+
+  const mockAdmin = {
+    from: (table: string) => {
+      if (table === 'push_campaign_templates') {
+        const b: Record<string, unknown> = {
+          select: () => b,
+          eq: () => b,
+          in: () => b,
+          order: () => b,
+          limit: async () => ({ data: [], error: null }),
+        };
+        return b;
+      }
+      if (table === 'push_subscriptions') {
+        return {
+          select: () => ({
+            order: () => ({
+              range: async (from: number, to: number) => {
+                subRanges.push([from, to]);
+                return { data: allSubs.slice(from, to + 1), error: null };
+              },
+            }),
+          }),
+        };
+      }
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            in: async (_col: string, ids: string[]) => {
+              profileInChunkSizes.push(ids.length);
+              return {
+                data: ids.map((id) => ({
+                  id,
+                  notifications_enabled: true,
+                  is_frozen: false,
+                  onboarding_completed: true,
+                })),
+                error: null,
+              };
+            },
+          }),
+        };
+      }
+      if (table === 'push_campaign_logs') {
+        return {
+          select: () => ({
+            gt: () => ({
+              order: () => ({
+                range: async (from: number, to: number) => {
+                  logRanges.push([from, to]);
+                  return { data: allLogs.slice(from, to + 1), error: null };
+                },
+              }),
+            }),
+          }),
+          insert: async () => ({ error: null }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  } as unknown as SupabaseClient;
+
+  const cronHandler = createPushCronHandler({
+    env: CRON_ENV,
+    now: () => new Date('2026-06-15T11:00:00Z'),
+    createAdminClient: () => mockAdmin,
+    sendNotification: async (sub) => {
+      deliveredEndpoints.push(sub.endpoint);
+    },
+  });
+
+  const res = createMockRes();
+  await cronHandler(
+    {
+      method: 'GET',
+      headers: { authorization: 'Bearer cron-test-secret' },
+      url: '/api/push/cron',
+    },
+    res as PushCronResponse
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(subRanges, [
+    [0, 499],
+    [500, 999],
+  ]);
+  assert.deepEqual(logRanges, [
+    [0, 499],
+    [500, 999],
+  ]);
+  assert.deepEqual(profileInChunkSizes, [100, 100, 100, 100, 100, 100, 20]);
+  assert.ok(profileInChunkSizes.every((size) => size <= 100));
+  // 620 total users - 520 recently sent = 100 delivered
+  assert.equal(deliveredEndpoints.length, 100);
+  assert.equal(res.body.sent, 100);
+  assert.equal(res.body.skippedUsers, 520);
 });

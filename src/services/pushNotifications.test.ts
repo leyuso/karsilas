@@ -309,6 +309,9 @@ test('public/sw.js enforces v12 static-only cache, Supabase network-only, safe d
   assert.ok(swSource.includes('syncServiceWorkerAppBadge'));
   assert.ok(swSource.includes('self.skipWaiting()'));
   assert.ok(swSource.includes('self.clients.claim()'));
+  assert.ok(swSource.includes('sanitizeNotificationAssetUrl'));
+  assert.ok(swSource.includes('sanitizeNotificationAssetUrl(payload.icon, DEFAULT_PUSH_ICON)'));
+  assert.ok(swSource.includes('sanitizeNotificationAssetUrl(payload.badge, DEFAULT_PUSH_ICON)'));
   assert.ok(swSource.includes('new URL(targetUrl || \'/\', self.location.origin).href'));
   assert.ok(!swSource.includes("cache.put('/', clone)"));
   assert.ok(!swSource.includes('vercel.app'));
@@ -526,7 +529,11 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
     await mockIpPassHandler(
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer tok',
+          'x-vercel-forwarded-for': '198.51.100.1',
+        },
         body: { recipientId: 'invalid', type: 'test' },
       },
       resBadUuid
@@ -537,7 +544,11 @@ test('/api/push/send handler enforces POST, env diagnostics, Bearer auth, and in
     await mockIpPassHandler(
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer tok' },
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer tok',
+          'x-vercel-forwarded-for': '198.51.100.1',
+        },
         body: { recipientId: '11111111-1111-4111-8111-111111111111', type: 'invalid' },
       },
       resBadType
@@ -863,7 +874,14 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
         if (table === 'profiles') {
           return chain(
             opts.profilesResult ?? {
-              data: { is_frozen: false, display_name: 'Test', nickname: null, full_name: null },
+              data: {
+                is_frozen: false,
+                onboarding_completed: true,
+                notifications_enabled: true,
+                display_name: 'Test',
+                nickname: null,
+                full_name: null,
+              },
               error: null,
             }
           );
@@ -894,6 +912,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
   const PUSH_AUTH_HEADERS = {
     'content-type': 'application/json',
     authorization: 'Bearer valid-tok',
+    'x-vercel-forwarded-for': '198.51.100.1',
   };
 
   // 1. Fail-closed rate limit error (503) & denial (429)
@@ -1153,7 +1172,14 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
           error: null,
         },
         profilesResult: {
-          data: { is_frozen: false, display_name: 'Deniz', nickname: null, full_name: null },
+          data: {
+            is_frozen: false,
+            onboarding_completed: true,
+            notifications_enabled: true,
+            display_name: 'Deniz',
+            nickname: null,
+            full_name: null,
+          },
           error: null,
         },
         subscriptionsResult: {

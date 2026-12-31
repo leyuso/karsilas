@@ -6,6 +6,7 @@ import {
   MAX_MEDIA_OBJECTS_PER_USER_BUCKET,
   MEDIA_RATE_LIMIT_ERROR,
   MEDIA_STORAGE_QUOTA_ERROR,
+  MEDIA_USER_RATE_LIMIT_MAX,
   createMediaUploadHandler,
 } from './upload';
 
@@ -60,10 +61,14 @@ const JPEG_WITH_EXIF_BYTES = Buffer.concat([
 ]);
 const JPEG_WITH_EXIF_BASE64 = JPEG_WITH_EXIF_BYTES.toString('base64');
 
-const JSON_HEADERS = { 'content-type': 'application/json' };
+const JSON_HEADERS = {
+  'content-type': 'application/json',
+  'x-vercel-forwarded-for': '198.51.100.1',
+};
 const AUTH_JSON_HEADERS = {
   'content-type': 'application/json',
   authorization: 'Bearer valid-jwt',
+  'x-vercel-forwarded-for': '198.51.100.1',
 };
 
 const TEST_ENV = {
@@ -266,17 +271,24 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     assert.equal(frozenRes.statusCode, 403);
   });
 
-  it('strips EXIF/GPS metadata server-side and uploads safe photo under verified JWT user folder', async () => {
+  it('strips EXIF/GPS metadata server-side, uses upsert: false, enforces tightened user rate limit, and uploads under verified JWT user folder', async () => {
     let uploadedBucket = '';
     let uploadedPath = '';
     let uploadedContentType = '';
+    let uploadedUpsert: boolean | undefined;
     let uploadedBuffer: Buffer | null = null;
+    let capturedUserRateMax: number | undefined;
 
     const mockAdmin = {
       auth: {
         getUser: async () => ({ data: { user: { id: 'u-verified-99' } }, error: null }),
       },
-      rpc: async () => ({ data: true, error: null }),
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        if (fn === 'check_rpc_rate_limit' && args.p_action === 'media_upload') {
+          capturedUserRateMax = Number(args.p_max_requests);
+        }
+        return { data: true, error: null };
+      },
       from: () => ({
         select: () => ({
           eq: () => ({
@@ -287,10 +299,15 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
       storage: {
         from: (bucket: string) => ({
           list: async () => ({ data: [{ name: 'existing-1.jpg' }], error: null }),
-          upload: async (path: string, buf: Buffer, opts: { contentType: string }) => {
+          upload: async (
+            path: string,
+            buf: Buffer,
+            opts: { contentType: string; upsert?: boolean }
+          ) => {
             uploadedBucket = bucket;
             uploadedPath = path;
             uploadedContentType = opts.contentType;
+            uploadedUpsert = opts.upsert;
             uploadedBuffer = buf;
             return { error: null };
           },
@@ -322,6 +339,9 @@ describe('api/media/upload — JWT auth, pre-decode size cap, fail-closed rate l
     assert.equal(uploadedBucket, 'avatars');
     assert.equal(uploadedPath, 'u-verified-99/1700000000123-abcd1234.jpg');
     assert.equal(uploadedContentType, 'image/jpeg');
+    assert.equal(uploadedUpsert, false);
+    assert.equal(capturedUserRateMax, MEDIA_USER_RATE_LIMIT_MAX);
+    assert.equal(MEDIA_USER_RATE_LIMIT_MAX, 6);
     assert.ok(uploadedBuffer);
     assert.equal((uploadedBuffer as Buffer).includes(Buffer.from('GPS_SECRET12')), false);
     assert.deepEqual(res.body, {

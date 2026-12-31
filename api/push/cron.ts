@@ -53,7 +53,12 @@ export interface ExpiredSubscriptionTarget {
 
 export const ENGAGEMENT_PUSH_TAG = 'karsilas-engagement';
 export const ENGAGEMENT_COOLDOWN_MINUTES = 110;
+export const CRON_DB_PAGE_SIZE = 500;
+export const CRON_PROFILE_IN_CHUNK_SIZE = 100;
+export const CRON_MAX_PAGES = 100;
 const SEND_BATCH_SIZE = 25;
+const CLEANUP_DELETE_CHUNK_SIZE = 100;
+const LOG_INSERT_CHUNK_SIZE = 500;
 
 export const DEFAULT_ENGAGEMENT_TEMPLATE: PushCampaignTemplate = {
   id: null,
@@ -486,19 +491,47 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
         // Fallback cleanly to DEFAULT_ENGAGEMENT_TEMPLATE
       }
 
-      const { data: subRows, error: subErr } = await supabaseAdmin
-        .from('push_subscriptions')
-        .select('id, user_id, endpoint, p256dh, auth, subscription');
+      // Paginate push_subscriptions in batches of 500 so PostgREST's 1,000-row cap never truncates recipients
+      const allSubRows: CronSubscriptionRow[] = [];
+      for (let page = 0; page < CRON_MAX_PAGES; page += 1) {
+        const from = page * CRON_DB_PAGE_SIZE;
+        const to = from + CRON_DB_PAGE_SIZE - 1;
+        const subQuery = supabaseAdmin
+          .from('push_subscriptions')
+          .select('id, user_id, endpoint, p256dh, auth, subscription');
 
-      if (subErr) {
-        console.error('[Karşılaş /api/push/cron] Failed to query push_subscriptions:', subErr.message);
-        return res.status(500).json({
-          ok: false,
-          error: 'Failed to load push subscriptions',
-        });
+        const orderedSubQuery =
+          typeof (subQuery as unknown as { order?: unknown }).order === 'function'
+            ? subQuery.order('id', { ascending: true })
+            : subQuery;
+        const pagedSubRes =
+          typeof (orderedSubQuery as unknown as { range?: unknown }).range === 'function'
+            ? await orderedSubQuery.range(from, to)
+            : await orderedSubQuery;
+
+        if (pagedSubRes.error) {
+          console.error(
+            '[Karşılaş /api/push/cron] Failed to query push_subscriptions:',
+            pagedSubRes.error.message
+          );
+          return res.status(500).json({
+            ok: false,
+            error: 'Failed to load push subscriptions',
+          });
+        }
+
+        const pageRows = (Array.isArray(pagedSubRes.data)
+          ? pagedSubRes.data
+          : []) as CronSubscriptionRow[];
+        allSubRows.push(...pageRows);
+        if (
+          pageRows.length < CRON_DB_PAGE_SIZE ||
+          typeof (orderedSubQuery as unknown as { range?: unknown }).range !== 'function'
+        ) {
+          break;
+        }
       }
 
-      const allSubRows = (Array.isArray(subRows) ? subRows : []) as CronSubscriptionRow[];
       const distinctUserIds = Array.from(
         new Set(
           allSubRows
@@ -510,45 +543,57 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
       const optedOutUserIds = new Set<string>();
       const ineligibleUserIds = new Set<string>();
       if (distinctUserIds.length > 0) {
-        let profileRows: unknown[] | null = null;
-        let profErr: { code?: string; message?: string } | null = null;
-
-        const primaryProfQuery = await supabaseAdmin
-          .from('profiles')
-          .select('id, notifications_enabled, is_frozen, onboarding_completed')
-          .in('id', distinctUserIds);
-        profileRows = primaryProfQuery.data;
-        profErr = primaryProfQuery.error;
-
-        if (profErr && isMissingColumnError(profErr)) {
-          const fallbackProfQuery = await supabaseAdmin
-            .from('profiles')
-            .select('id, is_frozen, onboarding_completed')
-            .in('id', distinctUserIds);
-          profileRows = fallbackProfQuery.data;
-          profErr = fallbackProfQuery.error;
-        }
-
-        if (profErr) {
-          console.error('[Karşılaş /api/push/cron] Failed to query profiles:', profErr.message);
-          return res.status(503).json({
-            ok: false,
-            error: 'Failed to verify recipient profiles',
-          });
-        }
-
         const foundProfileIds = new Set<string>();
-        if (Array.isArray(profileRows)) {
-          for (const row of profileRows) {
-            if (row && typeof row === 'object') {
-              const rec = row as Record<string, unknown>;
-              const uid = typeof rec.id === 'string' ? rec.id.trim() : '';
-              if (!uid) continue;
-              foundProfileIds.add(uid);
-              if (isProfileOptedOutOfPush(rec)) {
-                optedOutUserIds.add(uid);
-              } else if (isProfileFrozenOrIncomplete(rec)) {
-                ineligibleUserIds.add(uid);
+        let useFallbackProfileColumns = false;
+
+        // Chunk `.in('id', chunk)` into <= 100 UUIDs to avoid HTTP 414 URI Too Long
+        for (let i = 0; i < distinctUserIds.length; i += CRON_PROFILE_IN_CHUNK_SIZE) {
+          const userIdChunk = distinctUserIds.slice(i, i + CRON_PROFILE_IN_CHUNK_SIZE);
+          let profileRows: unknown[] | null = null;
+          let profErr: { code?: string; message?: string } | null = null;
+
+          if (!useFallbackProfileColumns) {
+            const primaryProfQuery = await supabaseAdmin
+              .from('profiles')
+              .select('id, notifications_enabled, is_frozen, onboarding_completed')
+              .in('id', userIdChunk);
+            profileRows = primaryProfQuery.data;
+            profErr = primaryProfQuery.error;
+
+            if (profErr && isMissingColumnError(profErr)) {
+              useFallbackProfileColumns = true;
+            }
+          }
+
+          if (useFallbackProfileColumns) {
+            const fallbackProfQuery = await supabaseAdmin
+              .from('profiles')
+              .select('id, is_frozen, onboarding_completed')
+              .in('id', userIdChunk);
+            profileRows = fallbackProfQuery.data;
+            profErr = fallbackProfQuery.error;
+          }
+
+          if (profErr) {
+            console.error('[Karşılaş /api/push/cron] Failed to query profiles:', profErr.message);
+            return res.status(503).json({
+              ok: false,
+              error: 'Failed to verify recipient profiles',
+            });
+          }
+
+          if (Array.isArray(profileRows)) {
+            for (const row of profileRows) {
+              if (row && typeof row === 'object') {
+                const rec = row as Record<string, unknown>;
+                const uid = typeof rec.id === 'string' ? rec.id.trim() : '';
+                if (!uid) continue;
+                foundProfileIds.add(uid);
+                if (isProfileOptedOutOfPush(rec)) {
+                  optedOutUserIds.add(uid);
+                } else if (isProfileFrozenOrIncomplete(rec)) {
+                  ineligibleUserIds.add(uid);
+                }
               }
             }
           }
@@ -568,18 +613,40 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
           const cutoffIso = new Date(
             now.getTime() - ENGAGEMENT_COOLDOWN_MINUTES * 60 * 1000
           ).toISOString();
-          const { data: recentLogs, error: logErr } = await supabaseAdmin
-            .from('push_campaign_logs')
-            .select('user_id')
-            .gt('sent_at', cutoffIso);
 
-          if (!logErr && Array.isArray(recentLogs)) {
-            for (const row of recentLogs) {
+          for (let page = 0; page < CRON_MAX_PAGES; page += 1) {
+            const from = page * CRON_DB_PAGE_SIZE;
+            const to = from + CRON_DB_PAGE_SIZE - 1;
+            const logBaseQuery = supabaseAdmin
+              .from('push_campaign_logs')
+              .select('user_id')
+              .gt('sent_at', cutoffIso);
+            const orderedLogQuery =
+              typeof (logBaseQuery as unknown as { order?: unknown }).order === 'function'
+                ? logBaseQuery.order('sent_at', { ascending: true })
+                : logBaseQuery;
+            const pagedLogRes =
+              typeof (orderedLogQuery as unknown as { range?: unknown }).range === 'function'
+                ? await orderedLogQuery.range(from, to)
+                : await orderedLogQuery;
+
+            if (pagedLogRes.error || !Array.isArray(pagedLogRes.data)) {
+              break;
+            }
+
+            for (const row of pagedLogRes.data) {
               const uid =
                 row && typeof (row as Record<string, unknown>).user_id === 'string'
                   ? String((row as Record<string, unknown>).user_id).trim()
                   : '';
               if (uid) recentlySentUserIds.add(uid);
+            }
+
+            if (
+              pagedLogRes.data.length < CRON_DB_PAGE_SIZE ||
+              typeof (orderedLogQuery as unknown as { range?: unknown }).range !== 'function'
+            ) {
+              break;
             }
           }
         } catch {
@@ -680,42 +747,51 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
 
       if (expiredIds.size > 0) {
         const idsList = Array.from(expiredIds);
-        const { error: deleteErr, count } = await supabaseAdmin
-          .from('push_subscriptions')
-          .delete({ count: 'exact' })
-          .in('id', idsList);
-        if (deleteErr) {
-          console.error('[Karşılaş /api/push/cron] Cleanup error (by id):', deleteErr.message);
-        } else {
-          cleanedUp += typeof count === 'number' ? count : idsList.length;
+        for (let i = 0; i < idsList.length; i += CLEANUP_DELETE_CHUNK_SIZE) {
+          const chunk = idsList.slice(i, i + CLEANUP_DELETE_CHUNK_SIZE);
+          const { error: deleteErr, count } = await supabaseAdmin
+            .from('push_subscriptions')
+            .delete({ count: 'exact' })
+            .in('id', chunk);
+          if (deleteErr) {
+            console.error('[Karşılaş /api/push/cron] Cleanup error (by id):', deleteErr.message);
+          } else {
+            cleanedUp += typeof count === 'number' ? count : chunk.length;
+          }
         }
       }
 
       for (const [uid, endpointSet] of endpointsByUserId.entries()) {
         const endpointsList = Array.from(endpointSet);
-        const { error: deleteErr, count } = await supabaseAdmin
-          .from('push_subscriptions')
-          .delete({ count: 'exact' })
-          .eq('user_id', uid)
-          .in('endpoint', endpointsList);
-        if (deleteErr) {
-          console.error('[Karşılaş /api/push/cron] Cleanup error (by user_id+endpoint):', deleteErr.message);
-        } else {
-          cleanedUp += typeof count === 'number' ? count : endpointsList.length;
+        for (let i = 0; i < endpointsList.length; i += CLEANUP_DELETE_CHUNK_SIZE) {
+          const chunk = endpointsList.slice(i, i + CLEANUP_DELETE_CHUNK_SIZE);
+          const { error: deleteErr, count } = await supabaseAdmin
+            .from('push_subscriptions')
+            .delete({ count: 'exact' })
+            .eq('user_id', uid)
+            .in('endpoint', chunk);
+          if (deleteErr) {
+            console.error('[Karşılaş /api/push/cron] Cleanup error (by user_id+endpoint):', deleteErr.message);
+          } else {
+            cleanedUp += typeof count === 'number' ? count : chunk.length;
+          }
         }
       }
 
       if (orphanEndpoints.size > 0) {
         const orphanList = Array.from(orphanEndpoints);
-        const { error: deleteErr, count } = await supabaseAdmin
-          .from('push_subscriptions')
-          .delete({ count: 'exact' })
-          .is('user_id', null)
-          .in('endpoint', orphanList);
-        if (deleteErr) {
-          console.error('[Karşılaş /api/push/cron] Cleanup error (orphan):', deleteErr.message);
-        } else {
-          cleanedUp += typeof count === 'number' ? count : orphanList.length;
+        for (let i = 0; i < orphanList.length; i += CLEANUP_DELETE_CHUNK_SIZE) {
+          const chunk = orphanList.slice(i, i + CLEANUP_DELETE_CHUNK_SIZE);
+          const { error: deleteErr, count } = await supabaseAdmin
+            .from('push_subscriptions')
+            .delete({ count: 'exact' })
+            .is('user_id', null)
+            .in('endpoint', chunk);
+          if (deleteErr) {
+            console.error('[Karşılaş /api/push/cron] Cleanup error (orphan):', deleteErr.message);
+          } else {
+            cleanedUp += typeof count === 'number' ? count : chunk.length;
+          }
         }
       }
 
@@ -727,11 +803,14 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
           sent_at: sentAtIso,
         }));
         try {
-          const { error: insertErr } = await supabaseAdmin
-            .from('push_campaign_logs')
-            .insert(logPayload);
-          if (insertErr) {
-            console.error('[Karşılaş /api/push/cron] Failed to insert campaign logs:', insertErr.message);
+          for (let i = 0; i < logPayload.length; i += LOG_INSERT_CHUNK_SIZE) {
+            const chunk = logPayload.slice(i, i + LOG_INSERT_CHUNK_SIZE);
+            const { error: insertErr } = await supabaseAdmin
+              .from('push_campaign_logs')
+              .insert(chunk);
+            if (insertErr) {
+              console.error('[Karşılaş /api/push/cron] Failed to insert campaign logs:', insertErr.message);
+            }
           }
         } catch {
           // Ignore transient log insert error so delivery counts still return

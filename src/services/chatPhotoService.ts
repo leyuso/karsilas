@@ -89,17 +89,55 @@ export function buildChatPhotoStoragePath(
   return `${cleanChatId}/${cleanUserId}-${timestamp}-${uniqueId}.jpg`;
 }
 
+function readConfiguredSupabaseUrl(): string {
+  const viteEnv =
+    typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ? (import.meta as unknown as { env: Record<string, string | undefined> }).env
+      : undefined;
+  const fromVite = (viteEnv?.VITE_SUPABASE_URL ?? '').trim();
+  if (fromVite) return fromVite;
+  if (typeof process !== 'undefined' && process.env) {
+    return (process.env.VITE_SUPABASE_URL ?? '').trim();
+  }
+  return '';
+}
+
+export function resolveAllowedChatPhotoOrigin(supabaseUrl?: string): string | null {
+  const candidate = (supabaseUrl ?? readConfiguredSupabaseUrl()).trim();
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Validates remote persisted chat photo URLs, blocking javascript:/data:/blob: schemes.
+ * Validates remote persisted chat photo URLs strictly against HTTPS URLs
+ * matching the configured `VITE_SUPABASE_URL` origin, blocking `http:`,
+ * external hosts, credentials, and unsafe schemes (`javascript:`, `data:`, `blob:`).
  */
-export function sanitizeChatImageUrl(raw: unknown): string | null {
+export function sanitizeChatImageUrl(raw: unknown, allowedSupabaseUrl?: string): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    return trimmed;
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+
+  const expectedOrigin = resolveAllowedChatPhotoOrigin(allowedSupabaseUrl);
+  if (!expectedOrigin) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.origin.toLowerCase() !== expectedOrigin) return null;
+    return parsed.href;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**

@@ -281,6 +281,41 @@ function sanitizeNotificationUrl(rawUrl) {
   return '/';
 }
 
+function sanitizeNotificationAssetUrl(rawUrl, fallback = DEFAULT_PUSH_ICON) {
+  if (typeof rawUrl !== 'string') return fallback;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\r\n\u0000\\]/.test(trimmed)) return fallback;
+
+  if (SAFE_RELATIVE_PATH_REGEX.test(trimmed)) {
+    try {
+      const resolved = new URL(trimmed, self.location.origin);
+      if (resolved.origin === self.location.origin) {
+        return `${resolved.pathname}${resolved.search}`;
+      }
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.origin === self.location.origin &&
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        SAFE_RELATIVE_PATH_REGEX.test(parsed.pathname)
+      ) {
+        return `${parsed.pathname}${parsed.search}`;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+
+  return fallback;
+}
+
 function parsePushBadgeCount(payload) {
   if (!payload || typeof payload !== 'object') return null;
   const raw =
@@ -469,14 +504,8 @@ self.addEventListener('push', (event) => {
     pushType = resolvePushNotificationType(payload);
     title = resolvePushNotificationTitle(payload);
     body = formatPushNotificationBody(payload);
-    icon =
-      typeof payload.icon === 'string' && payload.icon.trim()
-        ? payload.icon.trim()
-        : DEFAULT_PUSH_ICON;
-    badge =
-      typeof payload.badge === 'string' && payload.badge.trim()
-        ? payload.badge.trim()
-        : DEFAULT_PUSH_ICON;
+    icon = sanitizeNotificationAssetUrl(payload.icon, DEFAULT_PUSH_ICON);
+    badge = sanitizeNotificationAssetUrl(payload.badge, DEFAULT_PUSH_ICON);
 
     const fallbackUrl =
       pushType === 'message' || pushType === 'match'

@@ -14,6 +14,7 @@ export interface PushApiRequest {
   method?: string;
   headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
+  socket?: { remoteAddress?: string | null };
 }
 
 export interface PushApiResponse {
@@ -385,6 +386,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
       // PRIV-01/UPL-01: Enforce fail-closed IP-level rate limit BEFORE JSON body parsing & auth.getUser
       const ipRate = await enforceIpRateLimit(supabaseAdmin, {
         headers: req.headers,
+        remoteAddress: req.socket?.remoteAddress,
         action: 'push_send_ip',
         maxRequests: 60,
         windowSeconds: 60,
@@ -454,10 +456,10 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         return res.status(429).json({ ok: false, error: 'Too many push requests' });
       }
 
-      // IDOR-03/PE-03: Reject frozen callers (fail-closed) and load sender display name once
+      // IDOR-03/PE-03: Reject frozen or incomplete-onboarding callers (fail-closed) and load sender display name once
       const { data: senderProfile, error: senderProfileErr } = await supabaseAdmin
         .from('profiles')
-        .select('is_frozen, display_name, nickname, full_name')
+        .select('is_frozen, onboarding_completed, display_name, nickname, full_name')
         .eq('id', senderId)
         .maybeSingle();
 
@@ -474,8 +476,12 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         return res.status(403).json({ ok: false, error: 'Sender profile not found' });
       }
 
-      if ((senderProfile as Record<string, unknown>).is_frozen === true) {
+      const senderRecord = senderProfile as Record<string, unknown>;
+      if (senderRecord.is_frozen === true) {
         return res.status(403).json({ ok: false, error: 'Account is frozen' });
+      }
+      if (senderRecord.onboarding_completed !== true) {
+        return res.status(403).json({ ok: false, error: 'Profile onboarding not completed' });
       }
 
       let verifiedMatchId = '';
@@ -621,6 +627,34 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
               ''
           );
 
+          if (pushType === 'match') {
+            if (!verifiedMatchId) {
+              return res
+                .status(403)
+                .json({ ok: false, error: 'No active match between sender and recipient' });
+            }
+            // Server-side per-(match_id, recipient_id) deduplication (max 1 match push per 24h)
+            const { data: matchDedupAllowed, error: matchDedupErr } = await supabaseAdmin.rpc(
+              'check_rpc_rate_limit',
+              {
+                p_user_id: recipientId,
+                p_action: `push_match_dedup:${verifiedMatchId}`,
+                p_max_requests: 1,
+                p_window_seconds: 86400,
+              }
+            );
+            if (matchDedupErr) {
+              console.error(
+                '[Karşılaş /api/push/send] Match push deduplication check failed:',
+                matchDedupErr.message
+              );
+              return res.status(503).json({ ok: false, error: 'Service temporarily unavailable' });
+            }
+            if (matchDedupAllowed !== true) {
+              return res.status(200).json({ ok: true });
+            }
+          }
+
           // PE-01: For 'message' pushes, verify the real public.messages row by (id, match_id, sender_id)
           // and derive preview text strictly from the database row (never trusting client body.body)
           if (pushType === 'message') {
@@ -679,31 +713,67 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
             const hasImage =
               typeof messageRow.image_url === 'string' && messageRow.image_url.trim().length > 0;
             verifiedMessageBody = dbBodyText || (hasImage ? '📷 Fotoğraf' : 'Yeni bir mesajın var.');
+          }
+        }
 
-            // Suppress duplicate OS Web Push if recipient is actively viewing this exact chat screen
-            try {
-              const { data: recipientState } = await supabaseAdmin
-                .from('profiles')
-                .select('active_chat_match_id, last_seen_at')
-                .eq('id', recipientId)
-                .maybeSingle();
-              const activeChatId =
-                recipientState && typeof recipientState === 'object'
-                  ? String((recipientState as Record<string, unknown>).active_chat_match_id ?? '')
-                  : '';
-              const lastSeenRaw =
-                recipientState && typeof recipientState === 'object'
-                  ? String((recipientState as Record<string, unknown>).last_seen_at ?? '')
-                  : '';
-              const lastSeenMs = lastSeenRaw ? Date.parse(lastSeenRaw) : Number.NaN;
-              const isFreshHeartbeat =
-                Number.isFinite(lastSeenMs) && nowMs - lastSeenMs <= 120_000;
-              if (activeChatId === verifiedMatchId && isFreshHeartbeat) {
-                return res.status(200).json({ ok: true });
-              }
-            } catch {
-              // Fail-open on optional active-chat suppression so valid chat push still delivers
-            }
+        // Verify recipient profile is active (not frozen), has notifications enabled,
+        // and for 'message' pushes suppress duplicate OS push if recipient is viewing this exact chat.
+        let recipientProfile: Record<string, unknown> | null = null;
+        let recipientProfileErr: { code?: string; message?: string } | null = null;
+
+        const primaryRecipientQuery = await supabaseAdmin
+          .from('profiles')
+          .select('id, is_frozen, notifications_enabled, active_chat_match_id, last_seen_at')
+          .eq('id', recipientId)
+          .maybeSingle();
+        recipientProfile = (primaryRecipientQuery.data as Record<string, unknown> | null) ?? null;
+        recipientProfileErr = primaryRecipientQuery.error;
+
+        if (recipientProfileErr && isMissingColumnError(recipientProfileErr)) {
+          const fallbackRecipientQuery = await supabaseAdmin
+            .from('profiles')
+            .select('id, is_frozen, notifications_enabled')
+            .eq('id', recipientId)
+            .maybeSingle();
+          recipientProfile = (fallbackRecipientQuery.data as Record<string, unknown> | null) ?? null;
+          recipientProfileErr = fallbackRecipientQuery.error;
+
+          if (recipientProfileErr && isMissingColumnError(recipientProfileErr)) {
+            const minimalRecipientQuery = await supabaseAdmin
+              .from('profiles')
+              .select('id, is_frozen')
+              .eq('id', recipientId)
+              .maybeSingle();
+            recipientProfile =
+              (minimalRecipientQuery.data as Record<string, unknown> | null) ?? null;
+            recipientProfileErr = minimalRecipientQuery.error;
+          }
+        }
+
+        if (recipientProfileErr) {
+          console.error(
+            '[Karşılaş /api/push/send] Recipient profile check failed:',
+            recipientProfileErr.message
+          );
+          return res.status(503).json({ ok: false, error: 'Service temporarily unavailable' });
+        }
+
+        if (
+          !recipientProfile ||
+          recipientProfile.is_frozen === true ||
+          recipientProfile.notifications_enabled === false
+        ) {
+          return res.status(200).json({ ok: true });
+        }
+
+        if (pushType === 'message' && verifiedMatchId) {
+          const activeChatId = String(recipientProfile.active_chat_match_id ?? '');
+          const lastSeenRaw = String(recipientProfile.last_seen_at ?? '');
+          const lastSeenMs = lastSeenRaw ? Date.parse(lastSeenRaw) : Number.NaN;
+          const isFreshHeartbeat =
+            Number.isFinite(lastSeenMs) && nowMs - lastSeenMs <= 120_000;
+          if (activeChatId === verifiedMatchId && isFreshHeartbeat) {
+            return res.status(200).json({ ok: true });
           }
         }
       }

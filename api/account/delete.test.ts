@@ -39,6 +39,11 @@ const TEST_ENV = {
   SUPABASE_SERVICE_ROLE_KEY: 'service-role-test-key',
   SUPABASE_ANON_KEY: 'anon-test-key',
 };
+const AUTH_JSON_HEADERS = {
+  'content-type': 'application/json',
+  authorization: 'Bearer valid-jwt',
+  'x-vercel-forwarded-for': '198.51.100.1',
+};
 
 test('extractBearerToken and parseDeleteMode validate inputs strictly', () => {
   assert.equal(extractBearerToken({ authorization: 'Bearer abc.def.ghi' }), 'abc.def.ghi');
@@ -185,7 +190,11 @@ test('POST /api/account/delete rejects non-POST, bad Content-Type (415), oversiz
   await handler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer jwt-1' },
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer jwt-1',
+        'x-vercel-forwarded-for': '198.51.100.1',
+      },
       body: { mode: 'invalid' },
     },
     badModeMock.res
@@ -265,7 +274,7 @@ test('POST /api/account/delete executes RPC -> Storage (incl. chat-photos matchI
   await handler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      headers: AUTH_JSON_HEADERS,
       // Attacker-supplied userId MUST be ignored
       body: { mode: 'full', userId: 'victim-uid-999' },
     },
@@ -334,7 +343,7 @@ test('POST /api/account/delete returns 200 even if best-effort storage cleanup t
   await handler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      headers: AUTH_JSON_HEADERS,
       body: { mode: 'full' },
     },
     mock.res
@@ -396,7 +405,7 @@ test('POST /api/account/delete checks DB profile existence on RPC error instead 
   await retryHandler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      headers: AUTH_JSON_HEADERS,
       body: { mode: 'full' },
     },
     retryMock.res
@@ -451,7 +460,7 @@ test('POST /api/account/delete checks DB profile existence on RPC error instead 
   await stillExistsHandler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      headers: AUTH_JSON_HEADERS,
       body: { mode: 'full' },
     },
     stillExistsMock.res
@@ -487,7 +496,7 @@ test('POST /api/account/delete checks DB profile existence on RPC error instead 
   await authFailHandler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      headers: AUTH_JSON_HEADERS,
       body: { mode: 'full' },
     },
     authFailMock.res
@@ -595,7 +604,7 @@ test('POST /api/account/delete returns 403 in unregistered_only mode for registe
   await handler(
     {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer valid-jwt' },
+      headers: AUTH_JSON_HEADERS,
       body: { mode: 'unregistered_only' },
     },
     mock.res
@@ -603,4 +612,86 @@ test('POST /api/account/delete returns 403 in unregistered_only mode for registe
 
   assert.equal(mock.getStatus(), 403);
   assert.equal(adminDeleteCalled, false);
+});
+
+test('POST /api/account/delete paginates >500 matches and cleanupUserStorageBuckets paginates >2000 storage objects', async () => {
+  const allMatchRows = Array.from({ length: 650 }, (_, i) => ({
+    id: `match-${String(i).padStart(4, '0')}`,
+  }));
+  const matchRanges: Array<[number, number]> = [];
+  let capturedMatchIds: readonly string[] = [];
+
+  const mockAdminClient = {
+    rpc: async () => ({ data: true, error: null }),
+    from: (table: string) => ({
+      select: () => ({
+        or: () => ({
+          order: () => ({
+            range: async (from: number, to: number) => {
+              if (table === 'matches') {
+                matchRanges.push([from, to]);
+                return { data: allMatchRows.slice(from, to + 1), error: null };
+              }
+              return { data: [], error: null };
+            },
+          }),
+        }),
+      }),
+    }),
+    auth: {
+      getUser: async () => ({
+        data: { user: { id: 'heavy-user', created_at: new Date().toISOString() } },
+        error: null,
+      }),
+      admin: {
+        deleteUser: async () => ({ data: {}, error: null }),
+      },
+    },
+  };
+
+  const handler = createDeleteAccountHandler({
+    env: TEST_ENV,
+    createAdminClient: () => mockAdminClient as never,
+    createUserClient: () => ({ rpc: async () => ({ data: null, error: null }) }) as never,
+    cleanupStorage: async (_client, _uid, matchIds) => {
+      capturedMatchIds = matchIds ?? [];
+    },
+  });
+
+  const mock = createMockRes();
+  await handler({ method: 'POST', headers: AUTH_JSON_HEADERS, body: { mode: 'full' } }, mock.res);
+  assert.equal(mock.getStatus(), 200);
+  assert.deepEqual(matchRanges, [
+    [0, 499],
+    [500, 999],
+  ]);
+  assert.equal(capturedMatchIds.length, 650);
+
+  // Storage cleanup paginates past 20 pages (2,250 objects across 23 pages of 100)
+  const totalFiles = 2250;
+  const allAvatarEntries = Array.from({ length: totalFiles }, (_, i) => ({
+    name: `img-${i}.jpg`,
+    id: `obj-${i}`,
+    metadata: { size: 10 },
+  }));
+  const removedAvatars: string[] = [];
+  const storageClient = {
+    storage: {
+      from: (bucket: string) => ({
+        list: async (_prefix: string, opts?: { limit?: number; offset?: number }) => {
+          if (bucket !== 'avatars') return { data: [], error: null };
+          const offset = opts?.offset ?? 0;
+          const limit = opts?.limit ?? 100;
+          return { data: allAvatarEntries.slice(offset, offset + limit), error: null };
+        },
+        remove: async (paths: string[]) => {
+          if (bucket === 'avatars') removedAvatars.push(...paths);
+          return { data: [], error: null };
+        },
+      }),
+    },
+  };
+
+  await cleanupUserStorageBuckets(storageClient as never, 'heavy-user', []);
+  assert.equal(removedAvatars.length, totalFiles);
 });

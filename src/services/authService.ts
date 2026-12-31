@@ -133,7 +133,7 @@ const NUMBER_REGEX = /[0-9]/;
 const SPECIAL_CHAR_REGEX = /[^A-Za-zÇĞİÖŞÜçğıöşü0-9\s]/;
 
 export const MIN_PASSWORD_LENGTH = 8;
-export const MIN_SIGNUP_PASSWORD_LENGTH = 6;
+export const MIN_SIGNUP_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH;
 
 export const EMAIL_CONFIRMATION_NOTICE =
   'Kayıt başarılı! Giriş yapmak için e-posta adresine gelen onay bağlantısına tıkla.';
@@ -205,13 +205,7 @@ export function validatePassword(password: string): ValidationResult {
 }
 
 export function validateSignUpPassword(password: string): ValidationResult {
-  if (password.length < MIN_SIGNUP_PASSWORD_LENGTH) {
-    return {
-      valid: false,
-      error: `Şifre en az ${MIN_SIGNUP_PASSWORD_LENGTH} karakter olmalıdır.`,
-    };
-  }
-  return { valid: true };
+  return validatePassword(password);
 }
 
 export function validateLoginPassword(password: string): ValidationResult {
@@ -1141,8 +1135,9 @@ export async function createAccountPassword(
   newPassword: string,
   confirmPassword: string
 ): Promise<{ ok: boolean; error?: string; message?: string }> {
-  if (newPassword.length < 6) {
-    return { ok: false, error: 'Şifre en az 6 karakter olmalıdır.' };
+  const pwCheck = validatePassword(newPassword);
+  if (!pwCheck.valid) {
+    return { ok: false, error: pwCheck.error };
   }
   if (newPassword !== confirmPassword) {
     return { ok: false, error: 'Girdiğin şifreler birbiriyle eşleşmiyor.' };

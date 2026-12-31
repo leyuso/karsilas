@@ -192,10 +192,29 @@ describe('authService — Katıl / Giriş Yap validation', () => {
     assert.equal(parseStoredOAuthIntent(null, now), null);
   });
 
-  it('validates native email sign-up (6+ char password, required Ad Soyad, gender, 18+ birthDate, ASCII email)', () => {
+  it('validates native email sign-up with strong 8+ char password policy while keeping legacy 6-char login compatible', () => {
     const refDate = new Date('2026-06-15T12:00:00Z');
     assert.equal(validateSignUpPassword('12345').valid, false);
-    assert.equal(validateSignUpPassword('123456').valid, true);
+    assert.equal(validateSignUpPassword('123456').valid, false);
+    assert.equal(validateSignUpPassword('weakpass').valid, false);
+    assert.equal(validateSignUpPassword('Strong1!').valid, true);
+
+    // Existing 6-char accounts remain able to sign in
+    assert.equal(validateBetaSignIn({ email: 'deniz@karsilas.com', password: 'secret' }).valid, true);
+
+    assert.equal(
+      validateEmailSignUp(
+        {
+          email: 'deniz@karsilas.com',
+          fullName: 'Deniz Yılmaz',
+          gender: 'male',
+          birthDate: '1998-05-14',
+          password: 'Password1!',
+        },
+        refDate
+      ).valid,
+      true
+    );
 
     assert.equal(
       validateEmailSignUp(
@@ -208,7 +227,7 @@ describe('authService — Katıl / Giriş Yap validation', () => {
         },
         refDate
       ).valid,
-      true
+      false
     );
 
     assert.equal(
@@ -218,7 +237,7 @@ describe('authService — Katıl / Giriş Yap validation', () => {
           fullName: 'Deniz Yılmaz',
           gender: 'male',
           birthDate: '1998-05-14',
-          password: 'secret',
+          password: 'Password1!',
         },
         refDate
       ).valid,
@@ -232,7 +251,7 @@ describe('authService — Katıl / Giriş Yap validation', () => {
           fullName: 'D',
           gender: 'female',
           birthDate: '1998-05-14',
-          password: 'secret',
+          password: 'Password1!',
         },
         refDate
       ).valid,
@@ -246,7 +265,7 @@ describe('authService — Katıl / Giriş Yap validation', () => {
           fullName: 'Deniz Yılmaz',
           gender: 'prefer_not_to_say',
           birthDate: '2010-05-14',
-          password: 'secret',
+          password: 'Password1!',
         },
         refDate
       ).valid,

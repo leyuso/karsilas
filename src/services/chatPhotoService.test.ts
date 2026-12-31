@@ -76,16 +76,45 @@ test('buildChatPhotoStoragePath sanitizes identifiers and creates expected path 
   assert.equal(path, 'match-123/user_456-1700000000000-abc-def.jpg');
 });
 
-test('sanitizeChatImageUrl allows only http(s) URLs and rejects unsafe schemes', () => {
+test('sanitizeChatImageUrl allows ONLY https URLs matching configured VITE_SUPABASE_URL origin', () => {
+  const configuredUrl = 'https://example.supabase.co';
   assert.equal(
-    sanitizeChatImageUrl('https://example.supabase.co/storage/v1/object/public/chat-photos/a/b.jpg'),
+    sanitizeChatImageUrl(
+      'https://example.supabase.co/storage/v1/object/public/chat-photos/a/b.jpg',
+      configuredUrl
+    ),
     'https://example.supabase.co/storage/v1/object/public/chat-photos/a/b.jpg'
   );
-  assert.equal(sanitizeChatImageUrl('javascript:alert(1)'), null);
-  assert.equal(sanitizeChatImageUrl('data:image/png;base64,abc'), null);
-  assert.equal(sanitizeChatImageUrl('blob:http://localhost:3000/123'), null);
-  assert.equal(sanitizeChatImageUrl('   '), null);
-  assert.equal(sanitizeChatImageUrl(null), null);
+  // Reject non-HTTPS, external origins, embedded credentials, and unsafe schemes
+  assert.equal(
+    sanitizeChatImageUrl(
+      'http://example.supabase.co/storage/v1/object/public/chat-photos/a/b.jpg',
+      configuredUrl
+    ),
+    null
+  );
+  assert.equal(
+    sanitizeChatImageUrl('https://evil.example/tracker.jpg', configuredUrl),
+    null
+  );
+  assert.equal(
+    sanitizeChatImageUrl('https://user:pass@example.supabase.co/storage/v1/a.jpg', configuredUrl),
+    null
+  );
+  assert.equal(sanitizeChatImageUrl('javascript:alert(1)', configuredUrl), null);
+  assert.equal(sanitizeChatImageUrl('data:image/png;base64,abc', configuredUrl), null);
+  assert.equal(sanitizeChatImageUrl('blob:http://localhost:3000/123', configuredUrl), null);
+  assert.equal(sanitizeChatImageUrl('   ', configuredUrl), null);
+  assert.equal(sanitizeChatImageUrl(null, configuredUrl), null);
+  // Fails closed when Supabase URL is absent or non-HTTPS
+  assert.equal(
+    sanitizeChatImageUrl('https://example.supabase.co/storage/v1/a.jpg', ''),
+    null
+  );
+  assert.equal(
+    sanitizeChatImageUrl('http://example.supabase.co/storage/v1/a.jpg', 'http://example.supabase.co'),
+    null
+  );
 });
 
 test('formatChatListLastMessagePreview formats photo-only, photo+caption, and text-only previews', () => {

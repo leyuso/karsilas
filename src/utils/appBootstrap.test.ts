@@ -139,6 +139,7 @@ describe('appBootstrap — get_app_bootstrap() parser & mappers', () => {
     assert.equal(active.expiresAt, Date.parse('2026-12-24T12:08:00.000Z'));
     assert.ok(typeof active.timerStartedAt === 'number');
     assert.equal(active.unreadCount, 2);
+    assert.equal(active.partnerIsOnline, true);
     assert.equal(active.messages[0]?.text, 'Selam!');
 
     const waiting = threads[1];
@@ -146,6 +147,7 @@ describe('appBootstrap — get_app_bootstrap() parser & mappers', () => {
     assert.equal(waiting.status, 'active');
     assert.equal(waiting.expiresAt, null);
     assert.equal(waiting.timerStartedAt, null);
+    assert.equal(waiting.partnerIsOnline, false);
 
     assert.deepEqual(extractBootstrapOnlinePeerIds(parsed.active_matches), [
       '22222222-2222-4222-8222-222222222222',

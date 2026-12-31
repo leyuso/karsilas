@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ChatMessage } from '../types/radar';
 import {
   CHAT_REALTIME_FALLBACK_POLL_MS,
   MAX_IN_MEMORY_MESSAGES_PER_MATCH,
   applyRealtimeMessageToMatchesIfChanged,
+  canRunPresenceHeartbeat,
+  canTrackScopedChatPresence,
+  extractScopedMatchOnlineUserIds,
   isChatRealtimeSubscribedStatus,
+  isPartnerOnline,
   mergeChatMessages,
   mergeMatchesPreservingMessages,
   mergeMatchesPreservingMessagesIfChanged,
@@ -479,5 +485,113 @@ test('mergeChatMessages caps stored messages per match to the latest 200 in asce
   assert.equal(afterNewer[0].id, 'm-026');
   assert.equal(afterNewer[199].id, 'm-225');
 });
+
+test('scoped presence & heartbeat guards block frozen, un-onboarded, and blocked accounts', () => {
+  const activeOnboarded = {
+    isAuthenticated: true,
+    authGateReady: true,
+    accountGateState: 'ACTIVE',
+    onboardingCompleted: true,
+    isFrozen: false,
+    matchId: 'match-123',
+    isMatchBlocked: false,
+  };
+
+  assert.equal(canRunPresenceHeartbeat(activeOnboarded), true);
+  assert.equal(canTrackScopedChatPresence(activeOnboarded), true);
+
+  // Frozen account MUST NEVER track presence or send heartbeat
+  assert.equal(canRunPresenceHeartbeat({ ...activeOnboarded, isFrozen: true }), false);
+  assert.equal(canTrackScopedChatPresence({ ...activeOnboarded, isFrozen: true }), false);
+  assert.equal(canRunPresenceHeartbeat({ ...activeOnboarded, accountGateState: 'FROZEN' }), false);
+  assert.equal(canTrackScopedChatPresence({ ...activeOnboarded, accountGateState: 'FROZEN' }), false);
+
+  // Incomplete onboarding MUST NEVER track presence or send heartbeat
+  assert.equal(canRunPresenceHeartbeat({ ...activeOnboarded, onboardingCompleted: false }), false);
+  assert.equal(canTrackScopedChatPresence({ ...activeOnboarded, onboardingCompleted: false }), false);
+  assert.equal(
+    canTrackScopedChatPresence({ ...activeOnboarded, accountGateState: 'ONBOARDING_REQUIRED' }),
+    false
+  );
+
+  // Blocked match or missing matchId MUST NOT track scoped chat presence
+  assert.equal(canTrackScopedChatPresence({ ...activeOnboarded, isMatchBlocked: true }), false);
+  assert.equal(canTrackScopedChatPresence({ ...activeOnboarded, matchId: null }), false);
+  assert.equal(canTrackScopedChatPresence({ ...activeOnboarded, matchId: '   ' }), false);
+});
+
+test('extractScopedMatchOnlineUserIds isolates expected match partner and ignores self/strangers', () => {
+  const state = {
+    'user-self': [{ user_id: 'user-self', online_at: '2026-12-31T00:00:00Z' }],
+    'user-partner': [{ user_id: 'user-partner', online_at: '2026-12-31T00:00:00Z' }],
+    'user-stranger': [{ user_id: 'user-stranger', online_at: '2026-12-31T00:00:00Z' }],
+  };
+
+  const scopedWithPartner = extractScopedMatchOnlineUserIds(state, {
+    currentUserId: 'user-self',
+    expectedPartnerId: 'user-partner',
+  });
+  assert.deepEqual([...scopedWithPartner], ['user-partner']);
+
+  const scopedWithoutPartnerId = extractScopedMatchOnlineUserIds(state, {
+    currentUserId: 'user-self',
+  });
+  assert.equal(scopedWithoutPartnerId.has('user-self'), false);
+  assert.equal(scopedWithoutPartnerId.has('user-partner'), true);
+});
+
+test('isPartnerOnline works via server-filtered fields without a global presence channel', () => {
+  const nowMs = Date.parse('2026-12-31T10:00:00.000Z');
+
+  // Server-filtered match row marks partner online + recent last_seen_at -> online even with empty Set
+  assert.equal(
+    isPartnerOnline({
+      partnerId: 'peer-1',
+      onlineUserIds: new Set(),
+      isOnlineFlag: true,
+      lastSeenAt: '2026-12-31T09:59:30.000Z',
+      nowMs,
+    }),
+    true
+  );
+
+  // Server-filtered match row marks partner offline -> offline
+  assert.equal(
+    isPartnerOnline({
+      partnerId: 'peer-1',
+      onlineUserIds: new Set(),
+      isOnlineFlag: false,
+      lastSeenAt: '2026-12-31T09:59:50.000Z',
+      nowMs,
+    }),
+    false
+  );
+
+  // Scoped active chat-room presence marks partner online immediately
+  assert.equal(
+    isPartnerOnline({
+      partnerId: 'peer-1',
+      onlineUserIds: new Set(['peer-1']),
+      isOnlineFlag: false,
+      lastSeenAt: null,
+      nowMs,
+    }),
+    true
+  );
+});
+
+test('no global all-user Realtime presence broadcast channel remains in App.tsx or chatRealtimeService.ts', () => {
+  const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const serviceSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/chatRealtimeService.ts'),
+    'utf8'
+  );
+
+  assert.equal(appSource.includes('kar-presence-global'), false);
+  assert.equal(appSource.includes('GLOBAL_PRESENCE_CHANNEL_NAME'), false);
+  assert.equal(serviceSource.includes('kar-presence-global'), false);
+  assert.equal(serviceSource.includes('GLOBAL_PRESENCE_CHANNEL_NAME'), false);
+});
+
 
 

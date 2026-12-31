@@ -364,6 +364,7 @@ export function mapBootstrapMatchesToThreads(
       endedAt: parsedEndedAt,
       endedBy: null,
       unreadCount: asNonNegativeInt(row.unread_count),
+      partnerIsOnline: typeof row.peer_is_online === 'boolean' ? row.peer_is_online : undefined,
       anomalyWarningActive: false,
       isSupabaseMatch: true,
       messages: hasPreview

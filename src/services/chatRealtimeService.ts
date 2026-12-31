@@ -5,7 +5,6 @@ import { mergeMatchLifecycleFields } from '../utils/matchChatLifecycle';
 
 export const MAX_IN_MEMORY_MESSAGES_PER_MATCH = SAFE_QUERY_LIMITS.matchMessages;
 
-export const GLOBAL_PRESENCE_CHANNEL_NAME = 'kar-presence-global';
 export const ONLINE_RECENCY_WINDOW_MS = 60_000;
 export const PRESENCE_DB_HEARTBEAT_INTERVAL_MS = 30_000;
 export const TYPING_BROADCAST_DEBOUNCE_MS = 450;
@@ -16,8 +15,51 @@ export const TYPING_PARTNER_STALE_MS = 4_500;
 export type MessageReceiptStatus = 'pending' | 'delivered' | 'read';
 
 /**
- * Extracts normalized user IDs from Supabase Realtime `channel.presenceState()`.
- * Checks both the presence key (preferred) and each entry's `user_id` field.
+ * Returns true ONLY when the signed-in account is active, fully onboarded, and not frozen,
+ * permitting foreground `heartbeat_my_presence` updates.
+ */
+export function canRunPresenceHeartbeat(params: {
+  isAuthenticated: boolean;
+  authGateReady: boolean;
+  accountGateState: string;
+  onboardingCompleted: boolean;
+  isFrozen?: boolean | null;
+}): boolean {
+  return (
+    params.isAuthenticated === true &&
+    params.authGateReady === true &&
+    params.accountGateState === 'ACTIVE' &&
+    params.onboardingCompleted === true &&
+    params.isFrozen !== true
+  );
+}
+
+/**
+ * Returns true ONLY when the signed-in account is active, fully onboarded, not frozen,
+ * and viewing an open non-blocked match room — preventing any frozen or incomplete account
+ * from calling `.track()` on a scoped `chat-room:<matchId>` Realtime Presence channel.
+ */
+export function canTrackScopedChatPresence(params: {
+  isAuthenticated: boolean;
+  authGateReady: boolean;
+  accountGateState: string;
+  onboardingCompleted: boolean;
+  isFrozen?: boolean | null;
+  matchId?: string | null;
+  isMatchBlocked?: boolean;
+}): boolean {
+  if (!canRunPresenceHeartbeat(params)) {
+    return false;
+  }
+  if (params.isMatchBlocked === true) {
+    return false;
+  }
+  return typeof params.matchId === 'string' && params.matchId.trim().length > 0;
+}
+
+/**
+ * Extracts normalized user IDs from a scoped `chat-room:<matchId>` Supabase Realtime
+ * `channel.presenceState()`. Checks both the presence key (preferred) and each entry's `user_id`.
  */
 export function extractOnlineUserIdsFromPresenceState(
   presenceState: Record<string, unknown> | null | undefined
@@ -49,10 +91,36 @@ export function extractOnlineUserIdsFromPresenceState(
 }
 
 /**
+ * Extracts scoped peer presence IDs from a `chat-room:<matchId>` channel,
+ * excluding the current user and (when `expectedPartnerId` is known) keeping only
+ * that match's partner ID so unrelated accounts can never leak into client online state.
+ */
+export function extractScopedMatchOnlineUserIds(
+  presenceState: Record<string, unknown> | null | undefined,
+  options?: {
+    currentUserId?: string | null;
+    expectedPartnerId?: string | null;
+  }
+): Set<string> {
+  const raw = extractOnlineUserIdsFromPresenceState(presenceState);
+  const currentUid = options?.currentUserId?.trim() || null;
+  const expectedPartnerId = options?.expectedPartnerId?.trim() || null;
+  const scoped = new Set<string>();
+
+  for (const id of raw) {
+    if (currentUid && id === currentUid) continue;
+    if (expectedPartnerId && id !== expectedPartnerId) continue;
+    scoped.add(id);
+  }
+
+  return scoped;
+}
+
+/**
  * Determines whether a chat partner is currently online ("Çevrimiçi").
  * Partner is considered online when:
- *  1. Actively present in the global Supabase Realtime Presence channel, OR
- *  2. Profile explicitly has `is_online === true` (and not stale beyond 60s when timestamp exists), OR
+ *  1. Actively present in the scoped per-match Realtime Presence channel (`chat-room:<matchId>`), OR
+ *  2. Server-filtered profile data has `is_online === true` (and not stale beyond 60s when timestamp exists), OR
  *  3. `last_seen_at` / `last_seen` timestamp is within the last 60 seconds (unless explicitly `is_online === false`).
  */
 export function isPartnerOnline(params: {

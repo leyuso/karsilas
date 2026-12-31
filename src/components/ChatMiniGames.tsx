@@ -167,7 +167,12 @@ export function useChatMiniGames({
     } else {
       void withTimeout(
         Promise.resolve(
-          supabase.from('matches').select('user_a').eq('id', matchId).maybeSingle()
+          supabase
+            .from('matches')
+            .select('user_a')
+            .eq('id', matchId)
+            .or(`user_a.eq.${currentUserId},user_b.eq.${currentUserId}`)
+            .maybeSingle()
         ),
         CHAT_GAME_RPC_TIMEOUT_MS,
         'chat_games_match_user_a'
@@ -452,6 +457,7 @@ export function useChatMiniGames({
         const payload = (Array.isArray(data) ? data[0] : data) as
           | {
               ok?: boolean;
+              expired?: boolean;
               revealed?: boolean;
               draw?: boolean;
               game?: ChatGameRecord | null;
@@ -461,7 +467,37 @@ export function useChatMiniGames({
           | null
           | undefined;
 
+        if (!error && payload?.ok === false && payload.expired === true) {
+          if (payload.game) {
+            setGames((prev) =>
+              upsertChatGameInList(prev, payload.game!, SAFE_QUERY_LIMITS.chatGames)
+            );
+          } else {
+            setGames((prev) => prev.filter((g) => g.id !== gameId));
+          }
+          if (focusedGameIdRef.current === (payload.game?.id ?? gameId)) {
+            setFocusedGameId(null);
+          }
+          setErrorMsg(
+            payload.message ||
+              payload.error ||
+              'Oyun süresi dolduğu için iptal edildi.'
+          );
+          return;
+        }
+
         if (error || payload?.ok !== true) {
+          if (payload?.game) {
+            setGames((prev) =>
+              upsertChatGameInList(prev, payload.game!, SAFE_QUERY_LIMITS.chatGames)
+            );
+            if (
+              (payload.game.status === 'cancelled' || payload.game.status === 'expired') &&
+              focusedGameIdRef.current === payload.game.id
+            ) {
+              setFocusedGameId(null);
+            }
+          }
           if (isRateLimitError(error) || isRateLimitError(payload)) {
             setErrorMsg(RATE_LIMIT_COOLDOWN_MESSAGE);
             return;

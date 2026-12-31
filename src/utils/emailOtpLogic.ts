@@ -18,7 +18,7 @@ export const OTP_RESEND_SUCCESS_MESSAGE = 'Yeni doğrulama kodu gönderildi.';
 export const OTP_RESEND_RATE_LIMIT_ERROR =
   'Çok sık istek gönderdin. Lütfen 60 saniye bekleyip tekrar dene.';
 export const OTP_RESEND_ALREADY_VERIFIED_ERROR =
-  'Bu e-posta adresi zaten doğrulanmış. Giriş ekranından devam edebilirsin.';
+  'İşlem tamamlanamadı. Hesabın zaten doğrulanmış olabilir; giriş ekranından devam etmeyi deneyebilirsin.';
 export const OTP_RESEND_CAPTCHA_ERROR =
   'Güvenlik doğrulaması tamamlanamadı. Lütfen birkaç saniye bekleyip tekrar dene.';
 

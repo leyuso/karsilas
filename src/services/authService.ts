@@ -1132,12 +1132,14 @@ export async function resendEmailSignupOtp(
         code?: string | null;
         message?: string | null;
       };
-      console.error('[authService] resendEmailSignupOtp Supabase error:', {
-        status: errWithMeta.status ?? null,
-        code: errWithMeta.code ?? null,
-        message: errWithMeta.message ?? null,
-        error,
-      });
+      if (import.meta.env.DEV) {
+        console.error('[authService] resendEmailSignupOtp Supabase error:', {
+          status: errWithMeta.status ?? null,
+          code: errWithMeta.code ?? null,
+          message: errWithMeta.message ?? null,
+          error,
+        });
+      }
       return {
         ok: false,
         error: mapResendOtpError(errWithMeta, email),
@@ -1146,7 +1148,9 @@ export async function resendEmailSignupOtp(
 
     return { ok: true };
   } catch (caughtError) {
-    console.error('[authService] resendEmailSignupOtp unexpected error:', caughtError);
+    if (import.meta.env.DEV) {
+      console.error('[authService] resendEmailSignupOtp unexpected error:', caughtError);
+    }
     return {
       ok: false,
       error: 'Kod tekrar gönderilemedi. İnternet bağlantını kontrol edip tekrar dene.',

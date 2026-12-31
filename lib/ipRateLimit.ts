@@ -10,10 +10,22 @@ export interface IpRateLimitParams {
   windowSeconds: number;
 }
 
+export type IpRateLimitFailureReasonCode =
+  | 'missing_client_ip'
+  | 'missing_ip_hash_salt'
+  | 'ip_rate_limit_rpc_error';
+
 export type IpRateLimitResult =
   | { allowed: true; status: 200; clientIp: string }
   | { allowed: false; status: 429; clientIp: string }
-  | { allowed: false; status: 503; clientIp: string; errorMessage: string };
+  | {
+      allowed: false;
+      status: 503;
+      clientIp: string;
+      reasonCode: IpRateLimitFailureReasonCode;
+      errorCode?: string | null;
+      errorMessage: string;
+    };
 
 const IPV4_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const IPV6_REGEX = /^[0-9a-fA-F:]+$/;
@@ -131,10 +143,21 @@ export function extractClientIp(
   return null;
 }
 
+function classifyIpRateLimitRpcFailure(
+  error: { code?: unknown; message?: unknown } | null | undefined
+): IpRateLimitFailureReasonCode {
+  const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+  if (msg.includes('ip_hash_salt') || msg.includes('hash_salt')) {
+    return 'missing_ip_hash_salt';
+  }
+  return 'ip_rate_limit_rpc_error';
+}
+
 /**
  * Enforces fail-closed IP-level throttling via `public.check_ip_rate_limit`
  * using a single deterministic `p_ip` RPC signature before expensive auth/DB/decode work.
  * Fails closed when client IP cannot be determined (never collapses into `'0.0.0.0'`).
+ * Caller MUST pass a `service_role` admin SupabaseClient.
  */
 export async function enforceIpRateLimit(
   adminClient: SupabaseClient,
@@ -146,6 +169,8 @@ export async function enforceIpRateLimit(
       allowed: false,
       status: 503,
       clientIp: '',
+      reasonCode: 'missing_client_ip',
+      errorCode: null,
       errorMessage: 'Client IP header missing or invalid',
     };
   }
@@ -162,6 +187,8 @@ export async function enforceIpRateLimit(
       allowed: false,
       status: 503,
       clientIp,
+      reasonCode: classifyIpRateLimitRpcFailure(error),
+      errorCode: typeof error.code === 'string' ? error.code : null,
       errorMessage: error.message || 'IP rate limit check failed',
     };
   }

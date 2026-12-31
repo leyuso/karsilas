@@ -94,6 +94,7 @@ import {
   RATE_LIMIT_COOLDOWN_MESSAGE,
   SAFE_QUERY_LIMITS,
   SELF_INTERACTION_ERROR_MESSAGE,
+  createInFlightKeyLock,
   extractRemovedOwnedStoragePaths,
   extractTurkishRpcError,
   isOnboardingRequiredRpcError,
@@ -114,6 +115,22 @@ const MAX_PROFILE_PROFESSION_LENGTH = 40;
 const MAX_PROFILE_STATUS_NOTE_LENGTH = 90;
 const MAX_PROFILE_BIO_LENGTH = 160;
 const MAX_CHAT_MESSAGE_BODY_LENGTH = 2000;
+const MAX_INTERACTION_NOTE_LENGTH = 300;
+
+const serviceRpcLock = createInFlightKeyLock();
+const IN_FLIGHT_DUPLICATE_ERROR = 'İşlem zaten devam ediyor, lütfen bekle.';
+
+function isMissingRpcFunctionError(error: { code?: unknown; message?: unknown } | null | undefined): boolean {
+  if (!error) return false;
+  const code = typeof error.code === 'string' ? error.code.trim().toUpperCase() : '';
+  const msg = typeof error.message === 'string' ? error.message.toLowerCase() : '';
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'))
+  );
+}
 
 function resolveNonEmptyCategory(
   candidate: string | null | undefined,
@@ -1673,6 +1690,11 @@ export async function swipeUserRpc(params: {
     return { ok: false, matched: false, error: SELF_INTERACTION_ERROR_MESSAGE };
   }
 
+  const lockKey = `swipe_user:${targetUuid}:${params.action}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, matched: false, error: IN_FLIGHT_DUPLICATE_ERROR };
+  }
+
   try {
     const { data, error } = await supabase.rpc('swipe_user', {
       p_target_id: targetUuid,
@@ -1746,12 +1768,15 @@ export async function swipeUserRpc(params: {
       matched: false,
       error: extractTurkishRpcError(err, 'İşlem tamamlanamadı. Lütfen tekrar dene.'),
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 
 export async function sendInteractionRpc(params: {
   targetId: string;
   type?: 'wave' | 'like' | 'pass';
+  noteText?: string | null;
 }): Promise<{
   ok: boolean;
   matched: boolean;
@@ -1765,11 +1790,34 @@ export async function sendInteractionRpc(params: {
     return { ok: false, matched: false, error: 'Hedef kullanıcı bulunamadı.' };
   }
 
+  let safeNoteText: string | undefined;
+  if (typeof params.noteText === 'string') {
+    const trimmedNote = sanitizeDisplayUnicode(params.noteText).trim();
+    if (trimmedNote.length > MAX_INTERACTION_NOTE_LENGTH) {
+      return {
+        ok: false,
+        matched: false,
+        error: `Not en fazla ${MAX_INTERACTION_NOTE_LENGTH} karakter olabilir.`,
+      };
+    }
+    if (trimmedNote.length > 0) {
+      safeNoteText = trimmedNote;
+    }
+  }
+
+  const interactionType = params.type ?? 'like';
+  const lockKey = `send_interaction:${targetUuid}:${interactionType}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, matched: false, error: IN_FLIGHT_DUPLICATE_ERROR };
+  }
+
   try {
-    const { data, error } = await supabase.rpc('send_interaction', {
+    const rpcArgs: Record<string, unknown> = {
       p_target_id: targetUuid,
-      p_type: params.type ?? 'like',
-    });
+      p_type: interactionType,
+      ...(safeNoteText !== undefined ? { p_note_text: safeNoteText } : {}),
+    };
+    const { data, error } = await supabase.rpc('send_interaction', rpcArgs);
 
     if (error) {
       if (isMeetupRequestRejectedErrorText(error)) {
@@ -1838,6 +1886,8 @@ export async function sendInteractionRpc(params: {
       matched: false,
       error: extractTurkishRpcError(err, 'Etkileşim gönderilemedi. Lütfen tekrar dene.'),
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 
@@ -1861,12 +1911,18 @@ export async function sendMeetupRequestRpc(targetId: string): Promise<{
 }> {
   const targetUuid = toSupabaseUuid(targetId);
   if (!targetUuid) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
-  const currentUid = await getCurrentSessionUserId();
-  if (isSelfInteraction(currentUid, targetUuid)) {
-    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+
+  const lockKey = `send_meetup_request:${targetUuid}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, error: IN_FLIGHT_DUPLICATE_ERROR };
   }
 
   try {
+    const currentUid = await getCurrentSessionUserId();
+    if (isSelfInteraction(currentUid, targetUuid)) {
+      return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+    }
+
     const { data, error } = await supabase.rpc('send_meetup_request', {
       p_target_id: targetUuid,
     });
@@ -1939,6 +1995,8 @@ export async function sendMeetupRequestRpc(targetId: string): Promise<{
       ok: false,
       error: extractTurkishRpcError(err, 'Tanışma isteği gönderilemedi. Lütfen tekrar dene.'),
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 
@@ -2270,52 +2328,63 @@ export async function undoLastPassInSupabase(
   if (!fromUuid || !toUuid) {
     return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   }
+  if (isSelfInteraction(fromUuid, toUuid)) {
+    return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
 
-  let lastError: string | undefined;
-
-  try {
-    const { error: skipDeleteError } = await supabase
-      .from('radar_skips')
-      .delete()
-      .match({ user_id: fromUuid, skipped_user_id: toUuid });
-    if (skipDeleteError) {
-      lastError = extractTurkishRpcError(skipDeleteError, 'Geri alma işlemi kaydedilemedi.');
-      console.error(
-        '[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete error:',
-        formatSafeErrorLog(skipDeleteError)
-      );
-    }
-  } catch (err) {
-    lastError = extractTurkishRpcError(err, 'Geri alma işlemi kaydedilemedi.');
-    console.error(
-      '[Karşılaş Supabase] undoLastPassInSupabase radar_skips delete exception:',
-      formatSafeErrorLog(err)
-    );
+  const lockKey = `undo_last_pass:${toUuid}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, error: IN_FLIGHT_DUPLICATE_ERROR };
   }
 
   try {
-    const { error: swipeDeleteError } = await supabase
-      .from('swipes')
-      .delete()
-      .eq('from_user', fromUuid)
-      .eq('to_user', toUuid)
-      .eq('action', 'pass');
-    if (swipeDeleteError) {
-      lastError = extractTurkishRpcError(swipeDeleteError, 'Geri alma işlemi kaydedilemedi.');
+    const { data, error } = await supabase.rpc('undo_last_pass', {
+      p_target_user_id: toUuid,
+    });
+    if (error) {
       console.error(
-        '[Karşılaş Supabase] undoLastPassInSupabase swipes delete error:',
-        formatSafeErrorLog(swipeDeleteError)
+        '[Karşılaş Supabase] undo_last_pass RPC error:',
+        formatSafeErrorLog(error)
       );
+      return {
+        ok: false,
+        error: extractTurkishRpcError(error, 'Geri alma işlemi kaydedilemedi.'),
+      };
     }
+
+    if (
+      data &&
+      typeof data === 'object' &&
+      'ok' in data &&
+      (data as { ok?: unknown }).ok === false
+    ) {
+      const rpcErr =
+        typeof (data as { error?: unknown }).error === 'string'
+          ? ((data as { error?: string }).error ?? '').trim()
+          : typeof (data as { message?: unknown }).message === 'string'
+            ? ((data as { message?: string }).message ?? '').trim()
+            : '';
+      return {
+        ok: false,
+        error: isRateLimitError(rpcErr)
+          ? RATE_LIMIT_COOLDOWN_MESSAGE
+          : rpcErr || 'Geri alma işlemi kaydedilemedi.',
+      };
+    }
+
+    return { ok: true };
   } catch (err) {
-    lastError = extractTurkishRpcError(err, 'Geri alma işlemi kaydedilemedi.');
     console.error(
-      '[Karşılaş Supabase] undoLastPassInSupabase swipes delete exception:',
+      '[Karşılaş Supabase] undo_last_pass exception:',
       formatSafeErrorLog(err)
     );
+    return {
+      ok: false,
+      error: extractTurkishRpcError(err, 'Geri alma işlemi kaydedilemedi.'),
+    };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
-
-  return lastError ? { ok: false, error: lastError } : { ok: true };
 }
 
 /**
@@ -2436,6 +2505,9 @@ async function selectRowsWithMissingColumnFallback<T>(
     if (!res.error) {
       return { rows: (res.data as T[] | null) ?? [], error: null };
     }
+    if (isRateLimitError(res.error)) {
+      return { rows: null, error: res.error };
+    }
     const missingCol = parseMissingColumnFromPostgrestError(res.error.message ?? '');
     if (missingCol && cols.includes(missingCol)) {
       rememberMissingColumn(table, missingCol);
@@ -2462,6 +2534,10 @@ export async function acceptMeetupRequestRpc(
   if (!senderUuid) {
     return { ok: false, error: 'İstek kabul edilemedi.' };
   }
+  const lockKey = `accept_meetup_request:${senderUuid}:${notificationId ?? ''}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, error: IN_FLIGHT_DUPLICATE_ERROR };
+  }
   try {
     const { data, error } = await supabase.rpc('accept_meetup_request', {
       p_sender_id: senderUuid,
@@ -2476,6 +2552,8 @@ export async function acceptMeetupRequestRpc(
       ok: false,
       error: err instanceof Error && err.message ? err.message : 'İstek kabul edilemedi.',
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 
@@ -2947,7 +3025,13 @@ export async function fetchSingleMatchStatusFromSupabase(
         'chat_theme_a',
         'chat_theme_b',
       ],
-      (cols) => supabase.from('matches').select(cols).eq('id', matchId).limit(1)
+      (cols) =>
+        supabase
+          .from('matches')
+          .select(cols)
+          .eq('id', matchId)
+          .or(`user_a.eq.${supabaseUserId},user_b.eq.${supabaseUserId}`)
+          .limit(1)
     );
 
     if (error || !Array.isArray(rows)) return null;
@@ -3086,6 +3170,10 @@ export function parseChatExtensionPayload(data: unknown): ChatExtensionResult {
 
 export async function handleChatExtensionRpc(matchId: string): Promise<ChatExtensionResult> {
   if (!matchId) return { ok: false, error: 'Sohbet kimliği eksik.' };
+  const lockKey = `handle_chat_extension:${matchId}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, error: IN_FLIGHT_DUPLICATE_ERROR };
+  }
   try {
     const { data, error } = await supabase.rpc('handle_chat_extension', {
       p_match_id: matchId,
@@ -3105,6 +3193,8 @@ export async function handleChatExtensionRpc(matchId: string): Promise<ChatExten
       ok: false,
       error: extractTurkishRpcError(err, 'Süre uzatma başarısız.'),
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 
@@ -3440,6 +3530,14 @@ export async function sendMessageToSupabase(params: {
         };
       }
 
+      if (isRateLimitError(error)) {
+        return {
+          ok: false,
+          code: error.code ? String(error.code) : undefined,
+          error: RATE_LIMIT_COOLDOWN_MESSAGE,
+        };
+      }
+
       const missingCol = parseMissingColumnFromPostgrestError(error.message);
       if (
         missingCol &&
@@ -3561,6 +3659,25 @@ export async function markIncomingMessagesReadInSupabase(
   if (!currentUuid || !matchId) return { ok: false, error: 'Eksik oturum veya sohbet bilgisi.' };
   try {
     const nowIso = new Date().toISOString();
+
+    // Primary hardened path: `mark_match_messages_read(p_match_id)` RPC
+    const { error: rpcError } = await supabase.rpc('mark_match_messages_read', {
+      p_match_id: matchId,
+    });
+    if (!rpcError) {
+      return { ok: true, readAt: nowIso };
+    }
+    if (isRateLimitError(rpcError)) {
+      return { ok: false, error: RATE_LIMIT_COOLDOWN_MESSAGE };
+    }
+    if (!isMissingRpcFunctionError(rpcError)) {
+      return {
+        ok: false,
+        error: extractTurkishRpcError(rpcError, 'Okundu bilgisi güncellenemedi.'),
+      };
+    }
+
+    // Zero-downtime fallback ONLY if `mark_match_messages_read` RPC is not yet deployed
     const payload: Record<string, unknown> = {
       is_read: true,
       read_at: nowIso,
@@ -3582,6 +3699,10 @@ export async function markIncomingMessagesReadInSupabase(
         return { ok: true, readAt: nowIso };
       }
 
+      if (isRateLimitError(error)) {
+        return { ok: false, error: RATE_LIMIT_COOLDOWN_MESSAGE };
+      }
+
       const missingCol = parseMissingColumnFromPostgrestError(error.message);
       if (missingCol && missingCol in payload) {
         delete payload[missingCol];
@@ -3591,14 +3712,14 @@ export async function markIncomingMessagesReadInSupabase(
         continue;
       }
 
-      return { ok: false, error: error.message };
+      return { ok: false, error: extractTurkishRpcError(error, 'Okundu bilgisi güncellenemedi.') };
     }
 
     return { ok: true, readAt: nowIso };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Okundu bilgisi güncellenemedi.',
+      error: extractTurkishRpcError(err, 'Okundu bilgisi güncellenemedi.'),
     };
   }
 }
@@ -3618,6 +3739,11 @@ export async function reportUserInSupabase(params: {
   if (!targetUuid) return { ok: false, error: 'Kullanıcı kimliği eksik.' };
   if (isSelfInteraction(params.reporterId, targetUuid)) {
     return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
+  }
+
+  const lockKey = `create_user_report:${targetUuid}:${params.matchId ?? ''}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, error: IN_FLIGHT_DUPLICATE_ERROR };
   }
 
   const cleanDetails = (params.details ?? '').trim().slice(0, 1000) || null;
@@ -3660,6 +3786,8 @@ export async function reportUserInSupabase(params: {
       ok: false,
       error: extractTurkishRpcError(err, 'Şikayet gönderilemedi.'),
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 
@@ -3739,6 +3867,10 @@ export async function blockUserInSupabase(params: {
   if (isSelfInteraction(params.reporterId, targetUuid)) {
     return { ok: false, error: SELF_INTERACTION_ERROR_MESSAGE };
   }
+  const lockKey = `block_user:${targetUuid}`;
+  if (!serviceRpcLock.acquire(lockKey)) {
+    return { ok: false, error: IN_FLIGHT_DUPLICATE_ERROR };
+  }
   try {
     const { data, error } = await supabase.rpc('block_user', {
       p_target_user_id: targetUuid,
@@ -3773,6 +3905,8 @@ export async function blockUserInSupabase(params: {
       ok: false,
       error: extractTurkishRpcError(err, 'Kullanıcı engellenemedi.'),
     };
+  } finally {
+    serviceRpcLock.release(lockKey);
   }
 }
 

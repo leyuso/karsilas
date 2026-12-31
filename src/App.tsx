@@ -431,7 +431,6 @@ import { playNotificationChime } from './services/notificationSoundService';
 import {
   clearAllNotificationsInSupabase,
   computeUnreadNotificationCount,
-  createNotificationInSupabase,
   dedupeAndPrependNotification,
   deleteNotificationInSupabase,
   enrichSingleNotificationRow,
@@ -6619,23 +6618,8 @@ export default function App() {
         )
       );
 
-      // Optional non-blocking in-app notification for the requester (only after RPC success)
-      try {
-        const myName = userRef.current.firstName.trim() || 'Bir kullanıcı';
-        void createNotificationInSupabase({
-          userId: requesterId,
-          actorId: user.id,
-          type: 'match',
-          title: 'Eşleştiniz ✨',
-          body: `${myName} tanışma isteğini kabul etti ✨ 10 dakikalık sohbet başladı.`,
-          status: 'info',
-          referenceId: matchId,
-        }).catch(() => {});
-      } catch {
-        // Non-blocking: never prevent opening the confirmed chat room
-      }
-      // Web Push for new matches is dispatched server-side by DB trigger `trg_queue_new_match_notification`
-      // (do NOT fire a duplicate frontend push request here).
+      // In-app match notification and Web Push are created/queued server-side atomically
+      // by `accept_meetup_request` and DB trigger `trg_queue_new_match_notification`.
 
       const [freshMatches, freshNotifications] = await withTimeout(
         Promise.all([

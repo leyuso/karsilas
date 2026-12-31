@@ -2,6 +2,32 @@ import { supabase } from '../lib/supabase';
 import { findPresetAvatar } from './complianceService';
 
 const AVATARS_PUBLIC_MARKER = '/storage/v1/object/public/avatars/';
+export const MAX_AVATAR_PUBLIC_URL_CACHE_ENTRIES = 500;
+const avatarPublicUrlCache = new Map<string, string>();
+
+function getCachedAvatarPublicUrl(relativePath: string): string | null {
+  const cached = avatarPublicUrlCache.get(relativePath);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const { data } = supabase.storage.from('avatars').getPublicUrl(relativePath);
+  const resolved = data?.publicUrl?.trim() || null;
+  if (!resolved) return null;
+
+  if (avatarPublicUrlCache.size >= MAX_AVATAR_PUBLIC_URL_CACHE_ENTRIES) {
+    const oldestKey = avatarPublicUrlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      avatarPublicUrlCache.delete(oldestKey);
+    }
+  }
+  avatarPublicUrlCache.set(relativePath, resolved);
+  return resolved;
+}
+
+export function clearAvatarPublicUrlCacheForTests(): void {
+  avatarPublicUrlCache.clear();
+}
 
 /**
  * Resolves ONLY uploaded remote/Storage photo URLs (excluding built-in preset avatars,
@@ -29,15 +55,13 @@ export function resolveUploadedPhotoUrl(raw: string | null | undefined): string 
       .split('#')[0]
       .replace(/^\/+/, '');
     if (!relativePath) return null;
-    const { data } = supabase.storage.from('avatars').getPublicUrl(relativePath);
-    return data?.publicUrl?.trim() || null;
+    return getCachedAvatarPublicUrl(relativePath);
   }
 
   if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
     const relativePath = trimmed.split('?')[0].split('#')[0].replace(/^\/+/, '');
     if (!relativePath) return null;
-    const { data } = supabase.storage.from('avatars').getPublicUrl(relativePath);
-    return data?.publicUrl?.trim() || null;
+    return getCachedAvatarPublicUrl(relativePath);
   }
 
   return trimmed;

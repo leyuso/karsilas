@@ -227,7 +227,7 @@ export async function fetchNotificationsFromSupabase(
         .select('id, user_id, actor_id, type, title, body, status, reference_id, is_read, created_at')
         .eq('user_id', supabaseUserId)
         .order('created_at', { ascending: false })
-        .limit(60),
+        .limit(SAFE_QUERY_LIMITS.notifications),
       fetchAllBlockedPeerIdsFromSupabase(supabaseUserId),
     ]);
 
@@ -283,57 +283,6 @@ export async function enrichSingleNotificationRow(
     actorProfile = profileMap.get(actorUuid) ?? null;
   }
   return mapNotificationRowWithProfile(row, actorProfile);
-}
-
-export async function createNotificationInSupabase(params: {
-  userId: string;
-  actorId?: string | null;
-  type: NotificationType;
-  title: string;
-  body: string;
-  status?: NotificationStatus;
-  referenceId?: string | null;
-}): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const targetUuid = toSupabaseUuid(params.userId);
-  if (!targetUuid) return { ok: false, error: 'Hedef kullanıcı bulunamadı.' };
-  const actorUuid = params.actorId ? toSupabaseUuid(params.actorId) || null : null;
-  try {
-    const { data, error } = await supabase
-      .from('notifications')
-      .insert({
-        user_id: targetUuid,
-        actor_id: actorUuid,
-        type: params.type,
-        title: params.title,
-        body: params.body,
-        status: params.status ?? 'info',
-        reference_id: params.referenceId ?? null,
-        is_read: false,
-      })
-      .select('id')
-      .maybeSingle();
-
-    if (error) {
-      console.error(
-        '[Karşılaş Supabase] createNotificationInSupabase error:',
-        error.code ?? error.message
-      );
-      return {
-        ok: false,
-        error: extractTurkishRpcError(error, 'Bildirim oluşturulamadı.'),
-      };
-    }
-    return { ok: true, id: data?.id ? String(data.id) : undefined };
-  } catch (err) {
-    console.error(
-      '[Karşılaş Supabase] createNotificationInSupabase exception:',
-      err instanceof Error ? err.message : 'unknown'
-    );
-    return {
-      ok: false,
-      error: extractTurkishRpcError(err, 'Bildirim oluşturulamadı.'),
-    };
-  }
 }
 
 async function resolveNotificationOwnerUid(userId?: string): Promise<string> {

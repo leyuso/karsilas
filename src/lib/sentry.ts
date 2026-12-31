@@ -14,7 +14,7 @@ const PHONE_PATTERN =
 // Matches standalone 11-digit T.C. Kimlik No patterns without touching 13-digit epoch timestamps or hex UUIDs
 const TC_ID_PATTERN = /(?<![a-zA-Z0-9])\d{11}(?![a-zA-Z0-9])/g;
 
-const SENSITIVE_LOCATION_KEYS = new Set([
+export const SENSITIVE_LOCATION_KEYS = new Set([
   'lat',
   'lng',
   'lon',
@@ -25,6 +25,11 @@ const SENSITIVE_LOCATION_KEYS = new Set([
   'p_lng',
   'grid_lat',
   'grid_lng',
+  'center',
+  'center_lat',
+  'center_lng',
+  'blind_zone',
+  'blind_zones',
   'coords',
   'coordinates',
   'location',

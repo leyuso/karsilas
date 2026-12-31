@@ -1,7 +1,13 @@
 import { APP_VERSION } from '../constants/appVersion';
-import { scrubSensitiveText, captureSafeSentryException } from '../lib/sentry';
+import {
+  SENSITIVE_LOCATION_KEYS,
+  scrubSensitiveText,
+  captureSafeSentryException,
+} from '../lib/sentry';
 import { supabase } from '../lib/supabase';
 import { toSupabaseUuid } from '../utils/userId';
+
+export { SENSITIVE_LOCATION_KEYS };
 
 export const MAX_ERROR_REPORTS_PER_SESSION = 5;
 export const ERROR_DEDUPE_WINDOW_MS = 60_000;

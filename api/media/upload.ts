@@ -84,6 +84,25 @@ export function parseGeminiModerationResponse(_payload: unknown): {
   return { safe: true, reason: 'moderation_disabled' };
 }
 
+function sanitizeSafeLogMessage(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED_JWT]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[REDACTED_EMAIL]')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]')
+    .trim()
+    .slice(0, 180);
+}
+
+function classifyUserRateLimitFailure(error: { message?: unknown } | null | undefined): string {
+  const msg = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+  if (msg.includes('ip_hash_salt') || msg.includes('hash_salt')) {
+    return 'missing_ip_hash_salt';
+  }
+  return 'user_rate_limit_rpc_error';
+}
+
 export interface MediaUploadHandlerDeps {
   env?: Record<string, string | undefined>;
   createAdminClient?: (url: string, serviceRoleKey: string) => SupabaseClient;
@@ -132,7 +151,7 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
           auth: { autoRefreshToken: false, persistSession: false },
         });
 
-    // PRIV-01/UPL-01/RL-03: Enforce IP rate limit BEFORE JSON body parsing, auth.getUser, and base64 decode
+    // PRIV-01/UPL-01/RL-03: Enforce IP rate limit via `service_role` adminClient BEFORE JSON body parsing, auth.getUser, and base64 decode
     const ipRate = await enforceIpRateLimit(adminClient, {
       headers: req.headers,
       remoteAddress: req.socket?.remoteAddress,
@@ -142,10 +161,12 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
     });
     if (!ipRate.allowed) {
       if (ipRate.status === 503) {
-        console.error(
-          '[Karşılaş /api/media/upload] IP rate-limit check failed:',
-          ipRate.errorMessage
-        );
+        console.error('[Karşılaş /api/media/upload] IP rate-limit check failed:', {
+          reasonCode: ipRate.reasonCode,
+          rpc: 'check_ip_rate_limit',
+          errorCode: ipRate.errorCode ?? null,
+          errorMessage: sanitizeSafeLogMessage(ipRate.errorMessage),
+        });
         return res
           .status(503)
           .json({ error: 'Yükleme kontrolü şu an yapılamıyor. Lütfen tekrar dene.' });
@@ -189,7 +210,7 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
       return res.status(401).json({ error: 'Oturum geçersiz veya süresi dolmuş.' });
     }
 
-    // Fail-closed per-user upload rate limit: max 6 uploads per 10 minutes
+    // Fail-closed per-user upload rate limit via `service_role` adminClient: max 6 uploads per 10 minutes
     const { data: rateLimitAllowed, error: rateLimitError } = await adminClient.rpc(
       'check_rpc_rate_limit',
       {
@@ -201,10 +222,12 @@ export function createMediaUploadHandler(deps: MediaUploadHandlerDeps = {}) {
     );
 
     if (rateLimitError) {
-      console.error(
-        '[Karşılaş /api/media/upload] Upload rate-limit check failed:',
-        rateLimitError.message
-      );
+      console.error('[Karşılaş /api/media/upload] Upload rate-limit check failed:', {
+        reasonCode: classifyUserRateLimitFailure(rateLimitError),
+        rpc: 'check_rpc_rate_limit',
+        errorCode: typeof rateLimitError.code === 'string' ? rateLimitError.code : null,
+        errorMessage: sanitizeSafeLogMessage(rateLimitError.message),
+      });
       return res
         .status(503)
         .json({ error: 'Yükleme kontrolü şu an yapılamıyor. Lütfen tekrar dene.' });

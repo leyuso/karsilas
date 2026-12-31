@@ -61,6 +61,8 @@ export const PROTECTED_PROFILE_COLUMNS = new Set<string>([
   'is_frozen',
   'kvkk_version',
   'explicit_consent_at',
+  'active_chat_match_id',
+  'active_chat_at',
   'role',
   'is_admin',
 ]);
@@ -326,6 +328,17 @@ export function isSelfInteraction(
 /**
  * Detects HTTP 429 or Supabase/Postgres RPC rate-limit / cooldown exceptions.
  */
+const P0001_THROTTLE_KEYWORDS = [
+  'saniye',
+  'bekle',
+  'çok sık',
+  'çok fazla',
+  'limit',
+  'hızlı',
+  'rate',
+  'throttl',
+] as const;
+
 export function isRateLimitError(error: unknown): boolean {
   if (!error) return false;
 
@@ -339,12 +352,17 @@ export function isRateLimitError(error: unknown): boolean {
       details?: unknown;
     };
     if (record.status === 429 || record.statusCode === 429) return true;
-    if (record.code === 429 || String(record.code ?? '').trim() === '429') return true;
+    const normalizedCode = String(record.code ?? '').trim().toUpperCase();
+    if (record.code === 429 || normalizedCode === '429') return true;
     const combined = [record.message, record.error, record.details]
       .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
       .join(' ');
     if (combined) {
-      return isRateLimitErrorText(combined);
+      if (isRateLimitErrorText(combined)) return true;
+      if (normalizedCode === 'P0001') {
+        const lowerCombined = combined.toLowerCase();
+        return P0001_THROTTLE_KEYWORDS.some((kw) => lowerCombined.includes(kw));
+      }
     }
     return false;
   }

@@ -39,6 +39,8 @@ describe('sanitizeProfileWritePayload', () => {
       latitude: 41.0,
       longitude: 29.0,
       is_frozen: false,
+      active_chat_match_id: '33333333-3333-4333-8333-333333333333',
+      active_chat_at: '2026-12-31T00:00:00Z',
       birth_date: '1998-05-01',
       unknown_column: 'hack',
     });
@@ -55,6 +57,8 @@ describe('sanitizeProfileWritePayload', () => {
     assert.equal('is_tester' in out, false);
     assert.equal('city' in out, false);
     assert.equal('district' in out, false);
+    assert.equal('active_chat_match_id' in out, false);
+    assert.equal('active_chat_at' in out, false);
     assert.equal('birth_date' in out, false);
     assert.equal('unknown_column' in out, false);
   });
@@ -128,9 +132,13 @@ describe('isSelfInteraction', () => {
 });
 
 describe('isRateLimitError', () => {
-  it('detects HTTP 429 status, code 429, and rate-limit RPC error messages', () => {
+  it('detects HTTP 429 status, code 429, P0001 throttle exceptions, and rate-limit RPC error messages', () => {
     assert.equal(isRateLimitError({ status: 429, message: 'Error' }), true);
     assert.equal(isRateLimitError({ code: '429', message: 'Limit' }), true);
+    assert.equal(isRateLimitError({ code: 'P0001', message: 'Lütfen 30 saniye bekle.' }), true);
+    assert.equal(isRateLimitError({ code: 'P0001', message: 'Çok sık istek gönderdin.' }), true);
+    assert.equal(isRateLimitError({ code: 'P0001', message: 'İşlem limiti aşıldı.' }), true);
+    assert.equal(isRateLimitError({ code: 'P0001', message: 'Profil bulunamadı.' }), false);
     assert.equal(isRateLimitError({ message: 'Too many requests, please slow down' }), true);
     assert.equal(isRateLimitError({ message: 'rate_limit_exceeded' }), true);
     assert.equal(isRateLimitError('HTTP 429 rate limit'), true);

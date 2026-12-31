@@ -52,6 +52,11 @@ describe('sentry privacy hardening', () => {
         p_lng: 28.97843,
         latitude: 41.00821,
         longitude: 28.97843,
+        center: '41.0,28.9',
+        center_lat: 41.00821,
+        center_lng: 28.97843,
+        blind_zone: { radius: 500 },
+        blind_zones: [{ id: 'bz-1' }],
         body: 'Merhaba saat 8de buluşalım mı?',
         nested: {
           message: 'Gizli mesaj içeriği',
@@ -104,6 +109,11 @@ describe('sentry privacy hardening', () => {
     assert.equal(extra.p_lng, '[REDACTED_LOCATION]');
     assert.equal(extra.latitude, '[REDACTED_LOCATION]');
     assert.equal(extra.longitude, '[REDACTED_LOCATION]');
+    assert.equal(extra.center, '[REDACTED_LOCATION]');
+    assert.equal(extra.center_lat, '[REDACTED_LOCATION]');
+    assert.equal(extra.center_lng, '[REDACTED_LOCATION]');
+    assert.equal(extra.blind_zone, '[REDACTED_LOCATION]');
+    assert.equal(extra.blind_zones, '[REDACTED_LOCATION]');
     assert.equal(extra.body, '[REDACTED_CONTENT]');
     assert.equal((extra.nested as Record<string, unknown>).message, '[REDACTED_CONTENT]');
     assert.equal((extra.nested as Record<string, unknown>).safeFlag, true);

@@ -114,7 +114,7 @@ export function translateAuthError(error: unknown, emailValue?: string | null): 
     lower.includes('already exists') ||
     lower.includes('user_already_exists')
   ) {
-    return 'Bu e-posta adresiyle kayıtlı bir hesap zaten bulunuyor.';
+    return 'İşlem tamamlanamadı. Bu e-posta ile zaten bir hesabın olabilir; giriş ekranından devam etmeyi deneyebilirsin.';
   }
 
   if (

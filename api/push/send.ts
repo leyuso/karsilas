@@ -778,11 +778,12 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         }
       }
 
-      // Fetch push subscriptions for recipient across iOS PWA, Android, and desktop using Service Role
+      // Fetch push subscriptions for recipient across iOS PWA, Android, and desktop using Service Role (capped to 20)
       const { data: subscriptionRows, error: subError } = await supabaseAdmin
         .from('push_subscriptions')
         .select('endpoint, p256dh, auth, subscription')
-        .eq('user_id', recipientId);
+        .eq('user_id', recipientId)
+        .limit(20);
 
       if (subError) {
         console.error(

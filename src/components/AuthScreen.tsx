@@ -26,6 +26,7 @@ import {
   validateEmail,
   validateFullName,
   type AuthSession,
+  type EmailSignupDraft,
 } from '../services/authService';
 import {
   CURRENT_KVKK_VERSION,
@@ -282,6 +283,7 @@ function GoogleBrandIcon() {
 interface AuthScreenProps {
   onAuthenticated: (session: AuthSession) => void;
   onSignedUp: (session: AuthSession) => void;
+  onRequireEmailVerification?: (email: string, signupDraft?: EmailSignupDraft) => void;
   onBeginSignUp?: () => void;
   onSignUpFailed?: () => void;
   initialTab?: AuthTab;
@@ -296,6 +298,7 @@ type AuthTab = 'login' | 'signup';
 export function AuthScreen({
   onAuthenticated,
   onSignedUp,
+  onRequireEmailVerification,
   onBeginSignUp,
   onSignUpFailed,
   initialTab = 'signup',
@@ -456,6 +459,10 @@ export function AuthScreen({
 
       if (!res.ok || !res.session) {
         resetCaptcha();
+        if (res.requiresEmailVerification && res.pendingEmail && onRequireEmailVerification) {
+          onRequireEmailVerification(res.pendingEmail);
+          return;
+        }
         setError(res.error || 'E-posta adresi veya şifre hatalı.');
         return;
       }
@@ -593,14 +600,23 @@ export function AuthScreen({
         return;
       }
 
-      if (!res.session) {
+      if (res.requiresEmailVerification || !res.session) {
         resetCaptcha();
         onSignUpFailed?.();
+        const targetEmail = res.pendingEmail || trimmedEmail;
+        if (onRequireEmailVerification) {
+          onRequireEmailVerification(targetEmail, {
+            fullName: cleanFullName,
+            gender,
+            birthDate,
+          });
+          return;
+        }
         setSignupInfo(res.info || EMAIL_CONFIRMATION_NOTICE);
         return;
       }
 
-      // Step 1 succeeded with active session -> transition to Step 2 ("Profilini Tamamla")
+      // Step 1 succeeded with confirmed active session -> transition to Step 2 ("Profilini Tamamla")
       onSignedUp(res.session);
     } finally {
       submitLockRef.current = false;

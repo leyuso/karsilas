@@ -48,7 +48,12 @@ import {
   restoreSupabaseSession,
   signOutAccount,
   type AuthSession,
+  type EmailSignupDraft,
 } from './services/authService';
+import {
+  canAccessProfileSetupWithSession,
+  hasConfirmedEmailSession,
+} from './utils/emailOtpLogic';
 import {
   DEFAULT_DEMO_AREA,
   calculateHaversineDistanceMeters,
@@ -324,6 +329,11 @@ const SHORT_RESUME_SYNC_TIMEOUT_MS = 10_000;
 const AuthScreen = lazy(() =>
   import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
 );
+const EmailOtpVerificationScreen = lazy(() =>
+  import('./components/EmailOtpVerificationScreen').then((m) => ({
+    default: m.EmailOtpVerificationScreen,
+  }))
+);
 const FrozenAccountScreen = lazy(() =>
   import('./components/FrozenAccountScreen').then((m) => ({ default: m.FrozenAccountScreen }))
 );
@@ -560,6 +570,10 @@ export default function App() {
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState<boolean>(false);
   const pendingPhotoSetupRef = useRef<boolean>(pendingPhotoSetup);
   pendingPhotoSetupRef.current = pendingPhotoSetup;
+  const [pendingEmailVerification, setPendingEmailVerification] = useState<{
+    email: string;
+    signupDraft?: EmailSignupDraft;
+  } | null>(null);
   const [needsOnboardingConsent, setNeedsOnboardingConsent] = useState<boolean>(false);
   const [publicLegalTab, setPublicLegalTab] = useState<PublicLegalTab | null>(() =>
     typeof window !== 'undefined' ? parseLegalHashRoute(window.location.hash) : null
@@ -1851,12 +1865,27 @@ export default function App() {
       sbUser: {
         id: string;
         email?: string | null;
+        email_confirmed_at?: string | null;
         app_metadata?: Record<string, unknown>;
         user_metadata?: Record<string, unknown>;
       },
       options?: { skipIfRecentlyHydrated?: boolean }
     ) => {
       if (cancelled || isSigningUpRef.current || isPasswordRecoveryRef.current) return;
+      // Strictly block profile setup / photo setup / app access unless email_confirmed_at is set
+      if (!hasConfirmedEmailSession({ user: sbUser })) {
+        clearStartupCache();
+        initialStartupCacheRef.current = null;
+        pendingPhotoSetupRef.current = false;
+        setPendingPhotoSetup(false);
+        setAuthSession(null);
+        if (sbUser.email && sbUser.email.trim()) {
+          setIntroDone(true);
+          setPendingEmailVerification({ email: sbUser.email.trim().toLowerCase() });
+        }
+        finishAuthLoading();
+        return;
+      }
       const nowMs = Date.now();
       if (
         options?.skipIfRecentlyHydrated !== false &&
@@ -1926,6 +1955,7 @@ export default function App() {
         lastAuthHydratedRef.current = null;
         setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
+        setPendingEmailVerification(null);
         setAccountGateState('UNAUTHENTICATED');
         radarScopeRef.current = 'turkey';
         setRadarScope('turkey');
@@ -5629,7 +5659,19 @@ export default function App() {
 
   // Handlers
   const handleAuthenticated = async (session: AuthSession) => {
+    if (!canAccessProfileSetupWithSession(session)) {
+      isSigningUpRef.current = false;
+      pendingPhotoSetupRef.current = false;
+      setPendingPhotoSetup(false);
+      setAuthSession(null);
+      if (session.email && session.email.trim()) {
+        setIntroDone(true);
+        setPendingEmailVerification({ email: session.email.trim().toLowerCase() });
+      }
+      return;
+    }
     isSigningUpRef.current = false;
+    setPendingEmailVerification(null);
     setPendingPhotoSetup(false);
     setAuthSession(session);
     await hydrateLiveUserData(session);
@@ -5640,9 +5682,21 @@ export default function App() {
   };
 
   const handleSignedUp = async (session: AuthSession) => {
+    if (!canAccessProfileSetupWithSession(session)) {
+      isSigningUpRef.current = false;
+      pendingPhotoSetupRef.current = false;
+      setPendingPhotoSetup(false);
+      setAuthSession(null);
+      if (session.email && session.email.trim()) {
+        setIntroDone(true);
+        setPendingEmailVerification({ email: session.email.trim().toLowerCase() });
+      }
+      return;
+    }
     isVisibleRef.current = false;
     setIsVisible(false);
     savePersistedVisibility(false);
+    setPendingEmailVerification(null);
     setAuthSession(session);
     pendingPhotoSetupRef.current = true;
     setPendingPhotoSetup(true);
@@ -8670,6 +8724,32 @@ export default function App() {
               onCancelToLogin={handleCancelPasswordRecovery}
             />
           </Suspense>
+        ) : pendingEmailVerification ? (
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <EmailOtpVerificationScreen
+              email={pendingEmailVerification.email}
+              signupDraft={pendingEmailVerification.signupDraft}
+              onBeginVerify={() => {
+                isSigningUpRef.current = true;
+              }}
+              onVerifyFailed={() => {
+                isSigningUpRef.current = false;
+              }}
+              onVerified={(session) => void handleSignedUp(session)}
+              onUseDifferentEmail={() => {
+                isSigningUpRef.current = false;
+                pendingPhotoSetupRef.current = false;
+                setPendingPhotoSetup(false);
+                setPendingEmailVerification(null);
+                setAuthSession(null);
+                setAuthInitialTab('signup');
+                setIntroDone(true);
+                if (isSupabaseConfigured) {
+                  void supabase.auth.signOut().catch(() => undefined);
+                }
+              }}
+            />
+          </Suspense>
         ) : !authSession && !introDone && !recoveryAuthError ? (
           <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
             <IntroOnboardingScreen onComplete={handleCompleteIntro} />
@@ -8684,6 +8764,13 @@ export default function App() {
               maintenanceMessage={appConfig.maintenance_message}
               onAuthenticated={(session) => void handleAuthenticated(session)}
               onSignedUp={(session) => void handleSignedUp(session)}
+              onRequireEmailVerification={(email, signupDraft) => {
+                isSigningUpRef.current = false;
+                pendingPhotoSetupRef.current = false;
+                setPendingPhotoSetup(false);
+                setIntroDone(true);
+                setPendingEmailVerification({ email, signupDraft });
+              }}
               onBeginSignUp={() => {
                 isSigningUpRef.current = true;
               }}
@@ -8755,6 +8842,31 @@ export default function App() {
               displayName={user.firstName}
               onUnfreeze={handleUnfreezeAccount}
               onSignOut={() => void handleLogout()}
+            />
+          </Suspense>
+        ) : !canAccessProfileSetupWithSession(authSession) ? (
+          <Suspense fallback={SCREEN_SUSPENSE_FALLBACK}>
+            <AuthScreen
+              initialTab={authInitialTab}
+              initialError={recoveryAuthError}
+              onClearInitialError={() => setRecoveryAuthError(null)}
+              signupsEnabled={appConfig.signups_enabled}
+              maintenanceMessage={appConfig.maintenance_message}
+              onAuthenticated={(session) => void handleAuthenticated(session)}
+              onSignedUp={(session) => void handleSignedUp(session)}
+              onRequireEmailVerification={(email, signupDraft) => {
+                isSigningUpRef.current = false;
+                pendingPhotoSetupRef.current = false;
+                setPendingPhotoSetup(false);
+                setIntroDone(true);
+                setPendingEmailVerification({ email, signupDraft });
+              }}
+              onBeginSignUp={() => {
+                isSigningUpRef.current = true;
+              }}
+              onSignUpFailed={() => {
+                isSigningUpRef.current = false;
+              }}
             />
           </Suspense>
         ) : pendingPhotoSetup ? (

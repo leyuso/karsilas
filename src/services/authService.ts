@@ -57,11 +57,18 @@ import {
   getDaysInMonth,
   getIstanbulDateParts,
 } from '../utils/birthDatePicker';
+import {
+  OTP_INVALID_OR_EXPIRED_ERROR,
+  OTP_LENGTH,
+  hasConfirmedEmailSession,
+  sanitizeOtpDigits,
+} from '../utils/emailOtpLogic';
 
 export interface AuthSession {
   userId: string;
   username?: string | null;
   email: string;
+  emailConfirmedAt?: string | null;
   nickname: string;
   age?: number;
   birthDate?: string;
@@ -122,6 +129,8 @@ export interface AuthActionResult {
   error?: string;
   info?: string;
   session?: AuthSession;
+  requiresEmailVerification?: boolean;
+  pendingEmail?: string;
   recoveryCode?: string;
   redirecting?: boolean;
 }
@@ -466,6 +475,7 @@ export async function buildSessionFromSupabaseUser(
   user: {
     id: string;
     email?: string | null;
+    email_confirmed_at?: string | null;
     app_metadata?: Record<string, unknown>;
     user_metadata?: Record<string, unknown>;
   },
@@ -629,10 +639,16 @@ export async function buildSessionFromSupabaseUser(
       ? user.user_metadata.explicit_consent_at.trim()
       : null;
 
+  const emailConfirmedAt =
+    typeof user.email_confirmed_at === 'string' && user.email_confirmed_at.trim()
+      ? user.email_confirmed_at.trim()
+      : null;
+
   return {
     userId: user.id,
     username: resolvedUsername,
     email: user.email ?? '',
+    emailConfirmedAt,
     nickname: resolvedNickname,
     age: resolvedAge,
     birthDate: rawBirthDate,
@@ -753,7 +769,7 @@ export async function restoreSupabaseSession(): Promise<AuthSession | null> {
   if (!isSupabaseConfigured) return null;
   try {
     const { data, error } = await getCentralizedSession();
-    if (!error && data.session?.user) {
+    if (!error && data.session?.user && hasConfirmedEmailSession(data.session)) {
       return await buildSessionFromSupabaseUser(data.session.user);
     }
   } catch {
@@ -785,14 +801,32 @@ export async function signInWithSupabase(
     });
 
     if (error) {
+      const normalizedErrMsg = (error.message ?? '').toLowerCase();
+      if (normalizedErrMsg.includes('email not confirmed')) {
+        return {
+          ok: false,
+          requiresEmailVerification: true,
+          pendingEmail: email,
+          error: translateAuthError(error, email),
+        };
+      }
       return {
         ok: false,
         error: translateAuthError(error, email),
       };
     }
 
-    if (!data.user) {
+    if (!data.user || !data.session) {
       return { ok: false, error: 'Oturum başlatılamadı. Lütfen tekrar dene.' };
+    }
+
+    if (!hasConfirmedEmailSession(data.session)) {
+      return {
+        ok: false,
+        requiresEmailVerification: true,
+        pendingEmail: email,
+        error: 'Giriş yapmadan önce e-posta adresini doğrulaman gerekiyor.',
+      };
     }
 
     const session = await buildSessionFromSupabaseUser(data.user);
@@ -859,12 +893,14 @@ export async function signUpWithSupabase(
       return { ok: false, error: 'Hesap oluşturulamadı. Lütfen tekrar dene.' };
     }
 
-    // When email confirmation is enabled (or duplicate signup is suppressed by Supabase),
-    // Supabase returns no active session yet: save pending consent flag and show confirmation notice.
-    if (!activeSession) {
+    // Strictly require BOTH an active session AND a confirmed email (`email_confirmed_at`)
+    // before unlocking profile setup or profile photo selection.
+    if (!activeSession || !hasConfirmedEmailSession({ user: activeUser })) {
       savePendingOAuthConsents(CURRENT_KVKK_VERSION);
       return {
         ok: true,
+        requiresEmailVerification: true,
+        pendingEmail: email,
         info: EMAIL_CONFIRMATION_NOTICE,
       };
     }
@@ -935,6 +971,159 @@ export async function signUpWithSupabase(
     return {
       ok: false,
       error: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    };
+  }
+}
+
+export interface EmailSignupDraft {
+  fullName?: string;
+  gender?: Gender;
+  birthDate?: string;
+  profession?: string;
+}
+
+/**
+ * Verifies the 6-digit email OTP sent right after signup via
+ * `supabase.auth.verifyOtp({ email, token: code, type: 'email' })`.
+ * Strictly requires an active `session` AND `user.email_confirmed_at` before
+ * completing profile registration and returning a confirmed `AuthSession`.
+ */
+export async function verifyEmailSignupOtp(params: {
+  email: string;
+  code: string;
+  signupDraft?: EmailSignupDraft;
+}): Promise<AuthActionResult> {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
+  }
+
+  const email = normalizeEmail(params.email);
+  const emailCheck = validateEmail(email);
+  if (!emailCheck.valid) {
+    return { ok: false, error: emailCheck.error ?? 'Lütfen geçerli bir e-posta adresi gir.' };
+  }
+
+  const cleanCode = sanitizeOtpDigits(params.code);
+  if (cleanCode.length !== OTP_LENGTH) {
+    return { ok: false, error: OTP_INVALID_OR_EXPIRED_ERROR };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.verifyOtp({
+      email,
+      token: cleanCode,
+      type: 'email',
+    });
+
+    const verifiedUser = data?.session?.user ?? data?.user ?? null;
+    if (error || !data?.session || !verifiedUser || !hasConfirmedEmailSession({ user: verifiedUser })) {
+      return {
+        ok: false,
+        error: OTP_INVALID_OR_EXPIRED_ERROR,
+      };
+    }
+
+    const meta = (verifiedUser.user_metadata ?? {}) as Record<string, unknown>;
+    const resolvedFullName =
+      params.signupDraft?.fullName?.trim() ||
+      (typeof meta.display_name === 'string' ? meta.display_name.trim() : '') ||
+      (typeof meta.full_name === 'string' ? meta.full_name.trim() : '') ||
+      '';
+    const resolvedGender: Gender =
+      params.signupDraft?.gender ??
+      normalizeGender(meta.gender) ??
+      'prefer_not_to_say';
+    const resolvedBirthDate =
+      params.signupDraft?.birthDate?.trim() ||
+      (typeof meta.birth_date === 'string' ? meta.birth_date.trim() : '') ||
+      '';
+    const resolvedProfession =
+      params.signupDraft?.profession?.trim() ||
+      (typeof meta.profession === 'string' ? meta.profession.trim() : '') ||
+      undefined;
+    const kvkkAcceptedAt =
+      (typeof meta.kvkk_accepted_at === 'string' && meta.kvkk_accepted_at.trim()) ||
+      new Date().toISOString();
+
+    if (resolvedFullName && resolvedBirthDate) {
+      const registrationProfile = buildRegistrationProfilePayload({
+        userId: verifiedUser.id,
+        fullName: resolvedFullName,
+        gender: resolvedGender,
+        birthDate: resolvedBirthDate,
+        profession: resolvedProfession,
+        photos: [],
+        kvkkAcceptedAt,
+      });
+      await ensureUserProfileUpsert(registrationProfile);
+    }
+
+    await recordUserConsentsRpc(CURRENT_KVKK_VERSION);
+    clearPendingOAuthConsents();
+
+    const defaultGenderAvatar = getDefaultAvatarForGender(resolvedGender).src;
+    const session = await buildSessionFromSupabaseUser(
+      verifiedUser,
+      resolvedFullName || undefined,
+      [defaultGenderAvatar],
+      {
+        gender: resolvedGender,
+        profession: resolvedProfession,
+        birthDate: resolvedBirthDate || undefined,
+        kvkkAcceptedAt,
+      }
+    );
+
+    return {
+      ok: true,
+      session: {
+        ...session,
+        isNewAccount: true,
+        emailConfirmedAt: verifiedUser.email_confirmed_at ?? session.emailConfirmedAt ?? null,
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Doğrulama sırasında bağlantı kurulamadı. Lütfen tekrar dene.',
+    };
+  }
+}
+
+/**
+ * Resends the signup verification email via `supabase.auth.resend({ type: 'signup', email })`.
+ */
+export async function resendEmailSignupOtp(
+  emailRaw: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: MISSING_CONFIG_ERROR };
+  }
+
+  const email = normalizeEmail(emailRaw);
+  const emailCheck = validateEmail(email);
+  if (!emailCheck.valid) {
+    return { ok: false, error: emailCheck.error ?? 'Lütfen geçerli bir e-posta adresi gir.' };
+  }
+
+  try {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: translateAuthError(error, email),
+      };
+    }
+
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      error: 'Kod tekrar gönderilemedi. İnternet bağlantını kontrol edip tekrar dene.',
     };
   }
 }

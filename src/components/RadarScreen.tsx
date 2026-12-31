@@ -272,6 +272,7 @@ interface RadarScreenProps {
   isRefreshingLocation: boolean;
   isRefreshingRadar: boolean;
   locationPermissionDenied: boolean;
+  locationUnavailable?: boolean;
   nearbyActiveCount: number | null;
   nearbyCountPermission: NearbyCountPermissionState;
   radarScope: RadarScope;
@@ -323,6 +324,7 @@ export function RadarScreen({
   isRefreshingLocation,
   isRefreshingRadar,
   locationPermissionDenied,
+  locationUnavailable = false,
   radarScope,
   intentFilter,
   queue,
@@ -857,7 +859,7 @@ export function RadarScreen({
           pullTouchStartRef.current = null;
           setPullDistance(0);
         }}
-        className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2 pb-2 overflow-hidden lg:flex-1 lg:flex lg:flex-col lg:items-center lg:justify-center lg:px-8 lg:py-6"
+        className="relative z-10 flex-1 min-h-0 flex flex-col px-3.5 pt-2 pb-2 overflow-hidden lg:overflow-y-auto lg:flex-1 lg:flex lg:flex-col lg:items-center lg:justify-center lg:px-8 lg:py-6"
       >
         {(pullDistance > 0 || isPullRefreshing) && (
           <div
@@ -1018,6 +1020,56 @@ export function RadarScreen({
               <MapPin className="w-4 h-4" />
               <span>Konum İznini Tekrar Dene</span>
             </button>
+            {nationwideFeedEnabled && (
+              <button
+                type="button"
+                data-testid="location-permission-switch-turkey-btn"
+                onClick={() => onSelectRadarScope('turkey')}
+                className="mt-2.5 min-h-[42px] px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 dark:bg-[#101426] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <span>Türkiye Geneline Geç</span>
+              </button>
+            )}
+          </div>
+        ) : !isTurkeyScope && locationUnavailable ? (
+          /* State 2b: Geolocation Timeout / Unavailable Fallback (nearby scopes, e.g. desktop Wi-Fi) */
+          <div
+            data-testid="location-unavailable-fallback"
+            className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-5"
+          >
+            <div className="w-full max-w-[360px] rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/12 px-5 py-6 flex flex-col items-center shadow-sm dark:shadow-none">
+              <div className="w-14 h-14 rounded-2xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center mb-3.5">
+                <MapPin className="w-7 h-7 text-cyan-600 dark:text-[#00E5FF]" strokeWidth={2} />
+              </div>
+
+              <h2 className="text-lg font-bold text-slate-900 dark:text-[#F8FAFC]">
+                Konum Bilgisi Alınamadı
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-[#94A3B8] mt-2 max-w-[300px] leading-relaxed">
+                Tarayıcı konum servisi şu an yanıt vermedi. Tekrar deneyebilir ya da Türkiye genelindeki profilleri keşfedebilirsin.
+              </p>
+
+              <button
+                type="button"
+                data-testid="retry-unavailable-location-btn"
+                onClick={onRetryLocationPermission}
+                className="mt-5 w-full min-h-[46px] px-5 rounded-2xl border-0 bg-neon-gradient bg-no-repeat bg-origin-border bg-clip-border overflow-hidden hover:brightness-110 shadow-none text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Konumu Tekrar Dene</span>
+              </button>
+
+              {nationwideFeedEnabled && (
+                <button
+                  type="button"
+                  data-testid="location-unavailable-switch-turkey-btn"
+                  onClick={() => onSelectRadarScope('turkey')}
+                  className="mt-2.5 w-full min-h-[44px] px-4 rounded-2xl bg-slate-100 hover:bg-slate-200/80 border border-slate-200/90 text-slate-800 dark:bg-white/[0.06] dark:border-white/12 dark:text-[#F8FAFC] dark:hover:bg-white/10 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <span>Türkiye Geneline Geç</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : isTurkeyScope && !nationwideFeedEnabled ? (
           /* State 3: Nationwide Feed Temporarily Disabled via app_config */
@@ -1055,9 +1107,9 @@ export function RadarScreen({
             data-testid="radar-loading-state"
             aria-busy="true"
             aria-live="polite"
-            className="flex-1 min-h-0 flex flex-col items-center justify-center px-1 pb-1"
+            className="flex-1 min-h-0 flex flex-col items-center justify-center px-1 pb-1 lg:w-full"
           >
-            <div className="relative w-full max-w-[400px] lg:max-w-[430px] flex-1 min-h-0 max-h-[560px] lg:flex-none lg:h-[min(740px,calc(100vh-140px))] lg:max-h-none rounded-[26px] lg:rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 overflow-hidden flex flex-col justify-end p-5">
+            <div className="relative w-full max-w-[400px] lg:max-w-[430px] flex-1 min-h-0 max-h-[560px] lg:flex-none lg:h-[min(740px,calc(100vh-140px))] lg:min-h-[540px] lg:max-h-none rounded-[26px] lg:rounded-3xl bg-white dark:bg-[#101426] border border-slate-200/90 dark:border-white/10 overflow-hidden flex flex-col justify-end p-5">
               <div className="absolute inset-0 bg-gradient-to-b from-slate-100/80 via-slate-200/60 to-slate-200/90 dark:from-[#141930] dark:via-[#101426] dark:to-[#0B0F1E] animate-pulse" />
               <div className="relative z-10 flex flex-col gap-3">
                 <div className="inline-flex items-center gap-2 self-start px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#161C34]/90 border border-slate-200/80 dark:border-white/10">
@@ -1212,8 +1264,8 @@ export function RadarScreen({
           </div>
         ) : (
           /* State 5: Full-Height Photo-First Swipeable Card Stack */
-          <div className="ios-radar-stage relative flex-1 min-h-0 flex flex-col lg:flex-none lg:w-full lg:max-w-[430px] lg:h-[min(740px,calc(100vh-140px))]">
-            <div className="relative flex-1 min-h-0 flex flex-col">
+          <div className="ios-radar-stage relative flex-1 min-h-0 flex flex-col lg:flex-none lg:w-full lg:max-w-[430px] lg:h-[min(740px,calc(100vh-140px))] lg:min-h-[540px] lg:relative">
+            <div className="relative flex-1 min-h-0 flex flex-col lg:w-full lg:h-full lg:relative">
               {secondCard && (
                 <div
                   aria-hidden="true"
@@ -1251,7 +1303,7 @@ export function RadarScreen({
                 onPointerMove={handleCardPointerMove}
                 onPointerUp={handleCardPointerEnd}
                 onPointerCancel={handleCardPointerEnd}
-                className="ios-radar-card relative flex-1 min-h-0 w-full rounded-[28px] lg:rounded-3xl overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] lg:shadow-xl select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
+                className="ios-radar-card relative flex-1 min-h-0 w-full lg:h-full rounded-[28px] lg:rounded-3xl overflow-hidden bg-slate-900 dark:bg-[#101426] border border-slate-300/80 dark:border-white/15 shadow-[0_10px_30px_rgba(15,23,42,0.10)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45)] lg:shadow-xl select-none touch-none cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 animate-card-enter"
                 style={{
                   transform: `translate3d(${effectiveTranslateX}px, 0, 0) rotate(${effectiveRotateDeg}deg)`,
                   opacity: exitDirection === 'right' ? 0 : cardPhysics.opacity,

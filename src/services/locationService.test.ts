@@ -14,8 +14,10 @@ import {
   parseDistrictFromNominatim,
   parseRadarPlaceFromNominatim,
   RADAR_PLACE_GEOCODE_TTL_MS,
+  requestCurrentGpsPosition,
   reverseGeocodeCityAndDistrict,
   shouldSyncRadarLocation,
+  startHighAccuracyWatch,
 } from './locationService';
 
 describe('locationService — Nominatim 3-level Turkish extraction & GPS throttling', () => {
@@ -357,6 +359,161 @@ describe('locationService — Nominatim 3-level Turkish extraction & GPS throttl
         delete (globalThis as { window?: unknown }).window;
       } else {
         (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it('retries requestCurrentGpsPosition once with low-accuracy Wi-Fi options on code 2/3 and accepts coarse desktop accuracy', async () => {
+    const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const calls: PositionOptions[] = [];
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        geolocation: {
+          getCurrentPosition: (
+            success: PositionCallback,
+            error: PositionErrorCallback,
+            opts?: PositionOptions
+          ) => {
+            calls.push(opts ?? {});
+            if (calls.length === 1) {
+              error({ code: 3, message: 'Timeout expired' } as GeolocationPositionError);
+              return;
+            }
+            success({
+              coords: {
+                latitude: 41.0082,
+                longitude: 28.9784,
+                accuracy: 1850,
+              } as GeolocationCoordinates,
+              timestamp: 1_700_000_000_000,
+            } as GeolocationPosition);
+          },
+        },
+      },
+    });
+
+    try {
+      const res = await requestCurrentGpsPosition({ forceFresh: true });
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0]?.enableHighAccuracy, true);
+      assert.deepEqual(calls[1], {
+        enableHighAccuracy: false,
+        timeout: 15_000,
+        maximumAge: 300_000,
+      });
+      assert.equal(res.ok, true);
+      assert.equal(res.coord?.lat, 41.0082);
+      assert.equal(res.coord?.lng, 28.9784);
+      assert.equal(res.coord?.accuracy, 1850);
+      assert.equal(res.coord?.source, 'gps');
+    } finally {
+      if (prevNavigatorDesc) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    }
+  });
+
+  it('does NOT retry requestCurrentGpsPosition when permission is denied (code 1)', async () => {
+    const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let attempts = 0;
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        geolocation: {
+          getCurrentPosition: (_success: PositionCallback, error: PositionErrorCallback) => {
+            attempts += 1;
+            error({ code: 1, message: 'User denied Geolocation' } as GeolocationPositionError);
+          },
+        },
+      },
+    });
+
+    try {
+      const res = await requestCurrentGpsPosition();
+      assert.equal(attempts, 1);
+      assert.equal(res.ok, false);
+      assert.equal(res.errorReason, 'permission_denied');
+    } finally {
+      if (prevNavigatorDesc) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    }
+  });
+
+  it('falls back to low-accuracy watchPosition on code 2/3 and clears the fallback watch ID on cleanup', () => {
+    const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const watchCalls: PositionOptions[] = [];
+    const clearedIds: number[] = [];
+    const positions: Array<{ lat: number; lng: number; accuracy: number }> = [];
+    let fallbackCount = 0;
+    let nextId = 10;
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        geolocation: {
+          watchPosition: (
+            success: PositionCallback,
+            error: PositionErrorCallback,
+            opts?: PositionOptions
+          ) => {
+            watchCalls.push(opts ?? {});
+            const id = ++nextId;
+            if (watchCalls.length === 1) {
+              error({ code: 2, message: 'Position unavailable' } as GeolocationPositionError);
+            } else {
+              success({
+                coords: {
+                  latitude: 39.9334,
+                  longitude: 32.8597,
+                  accuracy: 2400,
+                } as GeolocationCoordinates,
+                timestamp: 1_700_000_001_000,
+              } as GeolocationPosition);
+            }
+            return id;
+          },
+          clearWatch: (id: number) => {
+            clearedIds.push(id);
+          },
+        },
+      },
+    });
+
+    try {
+      const stop = startHighAccuracyWatch({
+        onPosition: (coord) => {
+          positions.push({ lat: coord.lat, lng: coord.lng, accuracy: coord.accuracy });
+        },
+        onFallback: () => {
+          fallbackCount += 1;
+        },
+      });
+
+      assert.equal(watchCalls.length, 2);
+      assert.equal(watchCalls[0]?.enableHighAccuracy, true);
+      assert.deepEqual(watchCalls[1], {
+        enableHighAccuracy: false,
+        timeout: 15_000,
+        maximumAge: 300_000,
+      });
+      assert.equal(fallbackCount, 0);
+      assert.deepEqual(positions, [{ lat: 39.9334, lng: 32.8597, accuracy: 2400 }]);
+
+      stop();
+      assert.deepEqual(clearedIds, [11, 12]);
+    } finally {
+      if (prevNavigatorDesc) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
       }
     }
   });

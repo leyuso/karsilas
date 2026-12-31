@@ -586,6 +586,7 @@ export default function App() {
 
   const [intentFilter, setIntentFilter] = useState<IntentFilter>('all');
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
+  const [locationUnavailable, setLocationUnavailable] = useState<boolean>(false);
   const [isRefreshingLocation, setIsRefreshingLocation] = useState<boolean>(false);
   const [isRefreshingRadar, setIsRefreshingRadar] = useState<boolean>(false);
   const [nearbyActiveCount, setNearbyActiveCount] = useState<number | null>(null);
@@ -2120,6 +2121,7 @@ export default function App() {
       isVisibleRef.current = false;
       setIsVisible(false);
       setIsLocating(false);
+      setLocationUnavailable(false);
       savePersistedVisibility(false);
       radarFetchSeqRef.current += 1;
       setIsRadarLoading(false);
@@ -2463,6 +2465,7 @@ export default function App() {
       if (!isVisibleRef.current) {
         if (normalized === 'turkey') {
           setLocationPermissionDenied(false);
+          setLocationUnavailable(false);
         }
         setIsRadarLoading(false);
         return;
@@ -2470,6 +2473,7 @@ export default function App() {
 
       if (normalized === 'turkey') {
         setLocationPermissionDenied(false);
+        setLocationUnavailable(false);
         setIsRadarLoading(true);
         await refreshNearbyProfiles({
           force: true,
@@ -2481,6 +2485,7 @@ export default function App() {
         return;
       }
 
+      setLocationUnavailable(false);
       setIsRadarLoading(true);
 
       // Nearby scopes ('near_500m' / 'near_5km'): only request GPS if coordinates are missing
@@ -2499,9 +2504,11 @@ export default function App() {
           if (posRes.errorReason === 'permission_denied') {
             setNearbyCountPermission('denied');
             setLocationPermissionDenied(true);
+            setLocationUnavailable(false);
             showToast('Yakındaki kişileri görmek için konum izni ver.');
           } else {
-            showToast('Konum şu an alınamadı. Lütfen tekrar dene.');
+            setLocationUnavailable(true);
+            showToast('Konum şu an alınamadı. Tekrar deneyebilir veya Türkiye geneline geçebilirsin.');
           }
           return;
         }
@@ -2511,6 +2518,7 @@ export default function App() {
         setLiveCoords(posRes.coord);
         setNearbyCountPermission('granted');
         setLocationPermissionDenied(false);
+        setLocationUnavailable(false);
         void syncOwnOsmLocation(posRes.coord);
 
         if (isVisibleRef.current) {
@@ -2552,6 +2560,7 @@ export default function App() {
       if (coord.source === 'gps') {
         countCoordsRef.current = { lat: coord.lat, lng: coord.lng };
         setNearbyCountPermission('granted');
+        setLocationUnavailable(false);
       }
       setLiveCoords(coord);
       setLocationPermissionDenied(false);
@@ -2600,6 +2609,7 @@ export default function App() {
         setLiveCoords(posRes.coord);
         setNearbyCountPermission('granted');
         setLocationPermissionDenied(false);
+        setLocationUnavailable(false);
         await syncOwnOsmLocation(posRes.coord);
       } else if (posRes.errorReason === 'permission_denied') {
         countCoordsRef.current = null;
@@ -2731,7 +2741,13 @@ export default function App() {
         return;
       }
 
-      setIsLocating(true);
+      const needsBlockingFix =
+        radarScopeRef.current !== 'turkey' &&
+        !countCoordsRef.current &&
+        liveCoordsRef.current.source !== 'gps';
+      if (needsBlockingFix) {
+        setIsLocating(true);
+      }
       stopCurrentWatch = startHighAccuracyWatch({
         onPosition: (coord) => {
           if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
@@ -2756,6 +2772,14 @@ export default function App() {
         onFallback: () => {
           if (cancelled || !isVisibleRef.current || activatingVisibilityRef.current) return;
           setIsLocating(false);
+          const hasRealGps = Boolean(
+            countCoordsRef.current || liveCoordsRef.current.source === 'gps'
+          );
+          if (radarScopeRef.current !== 'turkey' && !hasRealGps) {
+            setLocationUnavailable(true);
+            setIsRadarLoading(false);
+            return;
+          }
           if (isAuthenticated) {
             void refreshNearbyProfiles({ syncOwnFirst: false });
           }
@@ -5689,13 +5713,54 @@ export default function App() {
     activatingVisibilityRef.current = true;
     setIsVisibilityToggling(true);
     clearToast();
-    setIsLocating(true);
+    setLocationUnavailable(false);
     setIsRadarLoading(true);
+    const isTurkey = radarScopeRef.current === 'turkey';
+    if (!isTurkey) {
+      setIsLocating(true);
+    }
     try {
+      if (isTurkey) {
+        const visRes = await setRadarVisibilityRpc({ visible: true });
+        if (!visRes.ok) {
+          showToast(visRes.error ?? 'Konum paylaşımı açılamadı. Lütfen tekrar dene.');
+          return;
+        }
+
+        lastActivatedAtRef.current = Date.now();
+        setLocationPermissionDenied(false);
+        setLocationUnavailable(false);
+        isVisibleRef.current = true;
+        setIsVisible(true);
+        savePersistedVisibility(true);
+
+        await refreshNearbyProfiles({
+          force: true,
+          showLoading: true,
+          syncOwnFirst: false,
+          scopeOverride: 'turkey',
+        });
+
+        showToast('Konum paylaşımı açıldı · Profil kartları listeleniyor.');
+
+        // Non-blocking background geolocation probe so Türkiye Geneli is never blocked by slow laptop GPS
+        void requestCurrentGpsPosition().then((bgPos) => {
+          if (!isVisibleRef.current || !bgPos.ok || !bgPos.coord) return;
+          liveCoordsRef.current = bgPos.coord;
+          countCoordsRef.current = { lat: bgPos.coord.lat, lng: bgPos.coord.lng };
+          setLiveCoords(bgPos.coord);
+          setNearbyCountPermission('granted');
+          void syncOwnOsmLocation(bgPos.coord);
+          void pushUserLocationToServer(bgPos.coord, { force: true, silent: true });
+        });
+        return;
+      }
+
       const posRes = await requestCurrentGpsPosition({ forceFresh: true });
 
       if (!posRes.ok && posRes.errorReason === 'permission_denied') {
         setLocationPermissionDenied(true);
+        setLocationUnavailable(false);
         forceRadarOffFromServer();
         return;
       }
@@ -5712,10 +5777,32 @@ export default function App() {
       setIsVisible(true);
       savePersistedVisibility(true);
 
-      const activeCoord = posRes.ok && posRes.coord ? posRes.coord : createFallbackCoordinate();
-      await syncGpsCoordinate(activeCoord, { fetchAfter: true, forceUpload: true, forceGeocode: true });
+      const cachedRealCoord: LiveGpsCoordinate | null = countCoordsRef.current
+        ? {
+            lat: countCoordsRef.current.lat,
+            lng: countCoordsRef.current.lng,
+            accuracy: liveCoordsRef.current.accuracy || 50,
+            timestamp: Date.now(),
+            source: 'gps',
+          }
+        : liveCoordsRef.current.source === 'gps'
+          ? liveCoordsRef.current
+          : null;
 
-      showToast('Konum paylaşımı açıldı · Profil kartları listeleniyor.');
+      const resolvedCoord = posRes.ok && posRes.coord ? posRes.coord : cachedRealCoord;
+      if (resolvedCoord) {
+        setLocationUnavailable(false);
+        await syncGpsCoordinate(resolvedCoord, {
+          fetchAfter: true,
+          forceUpload: true,
+          forceGeocode: true,
+        });
+        showToast('Konum paylaşımı açıldı · Profil kartları listeleniyor.');
+      } else {
+        setLocationUnavailable(true);
+        setProfiles([]);
+        showToast('Konum şu an alınamadı. Tekrar deneyebilir veya Türkiye geneline geçebilirsin.');
+      }
     } finally {
       activatingVisibilityRef.current = false;
       visibilityToggleInFlightRef.current = false;
@@ -5962,7 +6049,26 @@ export default function App() {
         return;
       }
 
-      const nextCoord = posRes.ok && posRes.coord ? posRes.coord : liveCoordsRef.current;
+      const cachedRealCoord: LiveGpsCoordinate | null = countCoordsRef.current
+        ? {
+            lat: countCoordsRef.current.lat,
+            lng: countCoordsRef.current.lng,
+            accuracy: liveCoordsRef.current.accuracy || 50,
+            timestamp: Date.now(),
+            source: 'gps',
+          }
+        : liveCoordsRef.current.source === 'gps'
+          ? liveCoordsRef.current
+          : null;
+
+      const nextCoord = posRes.ok && posRes.coord ? posRes.coord : cachedRealCoord;
+      if (!nextCoord) {
+        setLocationUnavailable(true);
+        await syncAuxiliaryData();
+        return;
+      }
+
+      setLocationUnavailable(false);
       await Promise.all([
         syncGpsCoordinate(nextCoord, { fetchAfter: true, forceUpload: true }),
         syncAuxiliaryData(),
@@ -5978,6 +6084,7 @@ export default function App() {
 
   const handleRetryLocationPermission = () => {
     setLocationPermissionDenied(false);
+    setLocationUnavailable(false);
     void handleActivateVisibility();
   };
 
@@ -5998,6 +6105,7 @@ export default function App() {
     setLiveCoords(posRes.coord);
     setNearbyCountPermission('granted');
     setLocationPermissionDenied(false);
+    setLocationUnavailable(false);
     await syncOwnOsmLocation(posRes.coord);
   };
 
@@ -8498,6 +8606,7 @@ export default function App() {
                     isRefreshingLocation={isRefreshingLocation}
                     isRefreshingRadar={isRefreshingRadar}
                     locationPermissionDenied={locationPermissionDenied}
+                    locationUnavailable={locationUnavailable}
                     nearbyActiveCount={nearbyActiveCount}
                     nearbyCountPermission={nearbyCountPermission}
                     radarScope={radarScope}

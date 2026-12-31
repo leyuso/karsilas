@@ -745,20 +745,22 @@ export interface CurrentPositionResult {
   errorReason?: 'unsupported' | 'permission_denied' | 'timeout_or_unavailable';
 }
 
-export function requestCurrentGpsPosition(
-  options: { forceFresh?: boolean } = {}
-): Promise<CurrentPositionResult> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return Promise.resolve({ ok: false, errorReason: 'unsupported' });
-  }
+const LOW_ACCURACY_FALLBACK_GEO_OPTIONS: PositionOptions = {
+  enableHighAccuracy: false,
+  timeout: 15_000,
+  maximumAge: 300_000,
+};
 
+function readCurrentPositionWithOptions(
+  geoOptions: PositionOptions
+): Promise<CurrentPositionResult & { errorCode?: number }> {
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const lat = position.coords?.latitude;
         const lng = position.coords?.longitude;
         if (!isValidLatLng(lat, lng)) {
-          resolve({ ok: false, errorReason: 'timeout_or_unavailable' });
+          resolve({ ok: false, errorReason: 'timeout_or_unavailable', errorCode: 2 });
           return;
         }
         resolve({
@@ -774,18 +776,54 @@ export function requestCurrentGpsPosition(
       },
       (err) => {
         if (err && err.code === 1) {
-          resolve({ ok: false, errorReason: 'permission_denied' });
+          resolve({ ok: false, errorReason: 'permission_denied', errorCode: 1 });
           return;
         }
-        resolve({ ok: false, errorReason: 'timeout_or_unavailable' });
+        resolve({
+          ok: false,
+          errorReason: 'timeout_or_unavailable',
+          errorCode: err?.code,
+        });
       },
-      {
-        enableHighAccuracy: true,
-        timeout: 10_000,
-        maximumAge: options.forceFresh ? 0 : 10_000,
-      }
+      geoOptions
     );
   });
+}
+
+export async function requestCurrentGpsPosition(
+  options: { forceFresh?: boolean } = {}
+): Promise<CurrentPositionResult> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return { ok: false, errorReason: 'unsupported' };
+  }
+
+  const highAccuracyRes = await readCurrentPositionWithOptions({
+    enableHighAccuracy: true,
+    timeout: 10_000,
+    maximumAge: options.forceFresh ? 0 : 10_000,
+  });
+
+  if (highAccuracyRes.ok || highAccuracyRes.errorReason === 'permission_denied') {
+    return {
+      ok: highAccuracyRes.ok,
+      coord: highAccuracyRes.coord,
+      errorReason: highAccuracyRes.errorReason,
+    };
+  }
+
+  if (highAccuracyRes.errorCode === 2 || highAccuracyRes.errorCode === 3) {
+    const fallbackRes = await readCurrentPositionWithOptions(LOW_ACCURACY_FALLBACK_GEO_OPTIONS);
+    return {
+      ok: fallbackRes.ok,
+      coord: fallbackRes.coord,
+      errorReason: fallbackRes.errorReason,
+    };
+  }
+
+  return {
+    ok: false,
+    errorReason: highAccuracyRes.errorReason ?? 'timeout_or_unavailable',
+  };
 }
 
 export interface GpsWatchCallbacks {
@@ -800,40 +838,76 @@ export function startHighAccuracyWatch(callbacks: GpsWatchCallbacks): () => void
     return () => {};
   }
 
-  const watchId = navigator.geolocation.watchPosition(
-    (position) => {
-      const lat = position.coords?.latitude;
-      const lng = position.coords?.longitude;
-      if (!isValidLatLng(lat, lng)) {
-        return;
-      }
-      callbacks.onPosition({
-        lat,
-        lng,
-        accuracy: Math.round(position.coords.accuracy || 25),
-        timestamp: position.timestamp || Date.now(),
-        source: 'gps',
-      });
-    },
-    (err) => {
-      if (err && err.code === 1) {
-        callbacks.onPermissionDenied?.();
-      } else {
-        callbacks.onFallback?.(err?.message || 'Konum alınamadı');
-      }
-    },
-    {
-      enableHighAccuracy: true,
-      maximumAge: 10_000,
-      timeout: 10_000,
-    }
-  );
+  let stopped = false;
+  let usedLowAccuracyFallback = false;
+  let activeWatchId: number | null = null;
+  let watchGeneration = 0;
 
-  return () => {
+  const clearWatchId = (id: number) => {
     try {
-      navigator.geolocation.clearWatch(watchId);
+      navigator.geolocation.clearWatch(id);
     } catch {
       // ignore cleanup errors
     }
+  };
+
+  const clearCurrentWatch = () => {
+    if (activeWatchId === null) return;
+    const idToClear = activeWatchId;
+    activeWatchId = null;
+    clearWatchId(idToClear);
+  };
+
+  const attachWatch = (geoOptions: PositionOptions) => {
+    if (stopped) return;
+    const generation = ++watchGeneration;
+    const id = navigator.geolocation.watchPosition(
+      (position) => {
+        if (stopped || generation !== watchGeneration) return;
+        const lat = position.coords?.latitude;
+        const lng = position.coords?.longitude;
+        if (!isValidLatLng(lat, lng)) {
+          return;
+        }
+        callbacks.onPosition({
+          lat,
+          lng,
+          accuracy: Math.round(position.coords.accuracy || 25),
+          timestamp: position.timestamp || Date.now(),
+          source: 'gps',
+        });
+      },
+      (err) => {
+        if (stopped || generation !== watchGeneration) return;
+        if (err && err.code === 1) {
+          callbacks.onPermissionDenied?.();
+          return;
+        }
+        if (!usedLowAccuracyFallback && err && (err.code === 2 || err.code === 3)) {
+          usedLowAccuracyFallback = true;
+          clearCurrentWatch();
+          attachWatch(LOW_ACCURACY_FALLBACK_GEO_OPTIONS);
+          return;
+        }
+        callbacks.onFallback?.(err?.message || 'Konum alınamadı');
+      },
+      geoOptions
+    );
+    if (stopped || generation !== watchGeneration) {
+      clearWatchId(id);
+    } else {
+      activeWatchId = id;
+    }
+  };
+
+  attachWatch({
+    enableHighAccuracy: true,
+    maximumAge: 10_000,
+    timeout: 10_000,
+  });
+
+  return () => {
+    stopped = true;
+    clearCurrentWatch();
   };
 }

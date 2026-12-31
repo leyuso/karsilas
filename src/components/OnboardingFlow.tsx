@@ -41,6 +41,7 @@ const LegalHubModal = lazy(() =>
 );
 import { type CroppedPhotoResult, PhotoCropperModal } from './PhotoCropperModal';
 import { UserAvatar } from './UserAvatar';
+import { DesktopAuthHero } from './DesktopAuthHero';
 import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 import { stripLegacyBoilerplateNote } from '../utils/radarCardHelpers';
 import {
@@ -275,7 +276,11 @@ export function OnboardingFlow({
 
   return (
     <div className="flex flex-col flex-1 bg-[#070913] text-[#F8FAFC] overflow-y-auto">
-      <header className="sticky top-0 z-20 bg-[#0b0d17] border-b border-white/10 px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 shadow-none">
+      <div className="flex flex-col flex-1 w-full lg:grid lg:grid-cols-12 lg:min-h-screen lg:w-full lg:items-center lg:max-w-6xl lg:mx-auto lg:px-10 lg:py-6 lg:gap-12">
+      <DesktopAuthHero forceDark />
+      <div className="flex flex-col flex-1 w-full lg:col-span-6 lg:flex-none lg:flex lg:justify-center lg:items-center">
+      <div className="flex flex-col flex-1 w-full lg:flex-none lg:w-full lg:max-w-[460px] lg:rounded-3xl lg:bg-[#0E1222] lg:border lg:border-white/10 lg:overflow-hidden lg:shadow-2xl">
+      <header className="sticky top-0 z-20 bg-[#0b0d17] border-b border-white/10 px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3 shadow-none lg:static lg:pt-4 lg:px-6">
         <div className="flex items-center justify-between gap-2 min-h-[44px]">
           {step === 2 ? (
             <button
@@ -685,6 +690,9 @@ export function OnboardingFlow({
           </div>
         )}
       </main>
+      </div>
+      </div>
+      </div>
 
       <PhotoCropperModal
         open={Boolean(pendingCropSource)}

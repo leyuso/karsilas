@@ -48,6 +48,7 @@ import {
 const LegalHubModal = lazy(() =>
   import('./LegalHubModal').then((m) => ({ default: m.LegalHubModal }))
 );
+import { DesktopAuthHero } from './DesktopAuthHero';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
   hasTurkishEmailCharacters,
@@ -799,11 +800,28 @@ export function AuthScreen({
 
       <div
         data-testid="auth-safe-container"
-        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+14px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+14px)] pb-[calc(env(safe-area-inset-bottom)+24px)] lg:grid lg:grid-cols-12 lg:min-h-screen lg:w-full lg:items-center lg:max-w-6xl lg:mx-auto lg:px-10 lg:py-6 lg:gap-12"
       >
-        <div className="my-auto w-full min-w-0 flex flex-col">
-          {/* Centered Enlarged Logo & Clean Title */}
-          <div className="flex flex-col items-center text-center">
+        <DesktopAuthHero />
+
+        <div className="my-auto w-full min-w-0 flex flex-col lg:col-span-6 lg:flex lg:flex-col lg:items-center lg:justify-center lg:my-0">
+          <div className="w-full min-w-0 flex flex-col lg:w-full lg:max-w-[440px] lg:rounded-3xl lg:bg-white dark:lg:bg-[#0E1222] lg:border lg:border-slate-200/90 dark:lg:border-white/10 lg:p-6 lg:shadow-2xl dark:lg:shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+          {/* Desktop Compact Card Header */}
+          <div className="hidden lg:flex lg:items-center lg:justify-between lg:mb-3.5">
+            <h1 className="text-lg font-extrabold tracking-tight text-slate-950 dark:text-[#F8FAFC]">
+              {tab === 'signup'
+                ? 'Hesap Oluştur'
+                : forgotMode
+                  ? 'Şifre Sıfırlama'
+                  : 'Tekrar Hoş Geldin'}
+            </h1>
+            <span className="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">
+              {tab === 'signup' ? 'Ücretsiz katıl' : forgotMode ? 'Güvenli kurtarma' : 'Giriş yap'}
+            </span>
+          </div>
+
+          {/* Centered Enlarged Logo & Clean Title (Mobile / Tablet only; lg: uses left split hero) */}
+          <div className="flex flex-col items-center text-center lg:hidden">
             <div className="w-[104px] h-[104px] rounded-[26px] dark:shadow-neon-dual overflow-hidden flex items-center justify-center">
               <img
                 src="/logo.png"
@@ -831,7 +849,7 @@ export function AuthScreen({
           <div
             role="tablist"
             aria-label="Hesap işlemleri"
-            className="mt-3.5 w-full grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-[#101426] border border-slate-200 dark:border-white/[0.08]"
+            className="mt-3.5 lg:mt-0 w-full grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-[#101426] border border-slate-200 dark:border-white/[0.08]"
           >
             <button
               type="button"
@@ -839,7 +857,7 @@ export function AuthScreen({
               aria-selected={tab === 'signup'}
               data-testid="auth-tab-signup"
               onClick={() => switchTab('signup')}
-              className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-[38px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 tab === 'signup'
                   ? 'bg-neon-gradient text-white shadow-none dark:shadow-neon-cyan'
                   : 'text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
@@ -853,7 +871,7 @@ export function AuthScreen({
               aria-selected={tab === 'login'}
               data-testid="auth-tab-login"
               onClick={() => switchTab('login')}
-              className={`min-h-[40px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`min-h-[40px] lg:min-h-[38px] rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 tab === 'login'
                   ? 'bg-neon-gradient text-white shadow-none dark:shadow-neon-cyan'
                   : 'text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
@@ -864,9 +882,9 @@ export function AuthScreen({
           </div>
 
           {/* Auth Form Container */}
-          <div className="mt-3 w-full max-w-full min-w-0 rounded-3xl glass-surface p-4 overflow-hidden">
+          <div className="mt-3 lg:mt-3.5 w-full max-w-full min-w-0 rounded-3xl glass-surface lg-auth-card-inner p-4 lg:p-0 lg:rounded-none overflow-hidden">
             {tab === 'signup' ? (
-              <form onSubmit={handleSignUpSubmit} className="space-y-3" noValidate>
+              <form onSubmit={handleSignUpSubmit} className="space-y-3 lg:space-y-2" noValidate>
                 {!signupsEnabled && (
                   <div
                     role="status"
@@ -904,7 +922,7 @@ export function AuthScreen({
                 </div>
 
                 {/* 1. E-posta */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 lg:space-y-1">
                   <label
                     htmlFor="signup-email"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -932,19 +950,19 @@ export function AuthScreen({
                       autoCorrect="off"
                       autoComplete="email"
                       required
-                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base lg:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                   </div>
                   <p
                     data-testid="signup-email-helper"
-                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                    className="text-[11.5px] lg:text-[11px] text-slate-500 dark:text-slate-400 mt-1 lg:mt-0.5 leading-snug"
                   >
                     Yalnızca giriş ve şifre sıfırlama için; profilinde görünmez.
                   </p>
                 </div>
 
                 {/* 2. Ad Soyad (Zorunlu) */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 lg:space-y-1">
                   <label
                     htmlFor="signup-full-name"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -972,19 +990,19 @@ export function AuthScreen({
                       }}
                       autoComplete="name"
                       required
-                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base lg:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                   </div>
                   <p
                     data-testid="signup-fullname-helper"
-                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                    className="text-[11.5px] lg:text-[11px] text-slate-500 dark:text-slate-400 mt-1 lg:mt-0.5 leading-snug"
                   >
                     Profil kartında bu isimle görünürsün.
                   </p>
                 </div>
 
                 {/* 3. Cinsiyet (Kompakt Select) */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 lg:space-y-1">
                   <label
                     htmlFor="signup-gender"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -1002,7 +1020,7 @@ export function AuthScreen({
                         setSignupInfo(null);
                       }}
                       required
-                      className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-3.5 pr-10 text-base focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                      className={`w-full max-w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-3.5 pr-10 text-base lg:text-sm focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors cursor-pointer dark:[color-scheme:dark] ${
                         gender
                           ? 'text-slate-900 dark:text-[#F8FAFC]'
                           : 'text-slate-400 dark:text-[#94A3B8]/55'
@@ -1030,7 +1048,7 @@ export function AuthScreen({
                 </div>
 
                 {/* 4. Doğum Tarihi (Gün / Ay / Yıl — 18+ kontrolü) */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 lg:space-y-1">
                   <span
                     id="signup-birthdate-label"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -1057,7 +1075,7 @@ export function AuthScreen({
                           setSignupInfo(null);
                         }}
                         required
-                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
                           birthDateStatus.isUnderage
                             ? 'border-red-500/75 focus:border-red-500'
                             : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
@@ -1101,7 +1119,7 @@ export function AuthScreen({
                           setSignupInfo(null);
                         }}
                         required
-                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
                           birthDateStatus.isUnderage
                             ? 'border-red-500/75 focus:border-red-500'
                             : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
@@ -1145,7 +1163,7 @@ export function AuthScreen({
                           setSignupInfo(null);
                         }}
                         required
-                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
+                        className={`w-full min-w-0 block box-border appearance-none h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border pl-3 pr-7 text-sm font-medium focus:outline-none transition-colors cursor-pointer dark:[color-scheme:dark] ${
                           birthDateStatus.isUnderage
                             ? 'border-red-500/75 focus:border-red-500'
                             : 'border-slate-200 dark:border-white/12 focus:border-cyan-500 dark:focus:border-[#00E5FF]'
@@ -1173,7 +1191,7 @@ export function AuthScreen({
                   </div>
                   <p
                     data-testid="signup-birthdate-helper"
-                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                    className="text-[11.5px] lg:text-[11px] text-slate-500 dark:text-slate-400 mt-1 lg:mt-0.5 leading-snug"
                   >
                     Profil kartında yalnızca yaşın görünür.
                   </p>
@@ -1190,7 +1208,7 @@ export function AuthScreen({
                 </div>
 
                 {/* 5. Şifre (Güçlü şifre politikası — yalnızca Katıl ekranında) */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 lg:space-y-1">
                   <label
                     htmlFor="signup-password"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -1217,7 +1235,7 @@ export function AuthScreen({
                       }}
                       autoComplete="new-password"
                       required
-                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] lg:h-[40px] lg:min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base lg:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                     <button
                       type="button"
@@ -1231,7 +1249,7 @@ export function AuthScreen({
 
                   <p
                     data-testid="signup-password-helper"
-                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                    className="text-[11.5px] lg:text-[11px] text-slate-500 dark:text-slate-400 mt-1 lg:mt-0.5 leading-snug"
                   >
                     Hesabını korumak için güçlü bir şifre belirle.
                   </p>
@@ -1273,10 +1291,10 @@ export function AuthScreen({
                 </div>
 
                 {/* 6. İki Ayrı Yasal Onay Kutucuğu (Aydınlatma + Koşullar + Yaş ve Açık Rıza) */}
-                <div className="space-y-2" data-testid="signup-consents-group">
+                <div className="space-y-2 lg:space-y-1.5" data-testid="signup-consents-group">
                   <label
                     htmlFor="signup-kvkk-checkbox"
-                    className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
+                    className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 lg:p-2 cursor-pointer select-none"
                   >
                     <input
                       id="signup-kvkk-checkbox"
@@ -1293,7 +1311,7 @@ export function AuthScreen({
                       }}
                       className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
                     />
-                    <span className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+                    <span className="text-[11.5px] lg:text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
                       <button
                         type="button"
                         data-testid="signup-kvkk-open-btn"
@@ -1323,7 +1341,7 @@ export function AuthScreen({
 
                   <label
                     htmlFor="signup-explicit-consent-checkbox"
-                    className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 cursor-pointer select-none"
+                    className="flex items-start gap-2.5 rounded-xl bg-slate-50/90 dark:bg-[#070913]/75 border border-slate-200 dark:border-white/10 p-2.5 lg:p-2 cursor-pointer select-none"
                   >
                     <input
                       id="signup-explicit-consent-checkbox"
@@ -1336,7 +1354,7 @@ export function AuthScreen({
                       }}
                       className="mt-0.5 w-4 h-4 rounded accent-cyan-600 dark:accent-[#00E5FF] shrink-0 cursor-pointer"
                     />
-                    <span className="text-[11.5px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
+                    <span className="text-[11.5px] lg:text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-snug">
                       {EXPLICIT_CONSENT_LABEL}
                     </span>
                   </label>
@@ -1369,7 +1387,7 @@ export function AuthScreen({
                   type="submit"
                   disabled={isSignupDisabled}
                   data-testid="signup-submit-btn"
-                  className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none"
+                  className="w-full min-h-[50px] lg:min-h-[44px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none"
                 >
                   {submitting ? (
                     <>
@@ -1487,8 +1505,8 @@ export function AuthScreen({
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleLoginSubmit} className="space-y-4" noValidate>
-                <div className="space-y-1.5">
+              <form onSubmit={handleLoginSubmit} className="space-y-4 lg:space-y-3" noValidate>
+                <div className="space-y-1.5 lg:space-y-1">
                   <label
                     htmlFor="login-email"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -1515,18 +1533,18 @@ export function AuthScreen({
                       autoCorrect="off"
                       autoComplete="email"
                       required
-                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] lg:h-[42px] lg:min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-3.5 text-base lg:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                   </div>
                   <p
                     data-testid="login-email-helper"
-                    className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-1 leading-snug"
+                    className="text-[11.5px] lg:text-[11px] text-slate-500 dark:text-slate-400 mt-1 lg:mt-0.5 leading-snug"
                   >
                     Kayıtlı e-posta adresini gir.
                   </p>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 lg:space-y-1">
                   <label
                     htmlFor="login-password"
                     className="block text-xs font-semibold text-slate-700 dark:text-[#E2E8F0]"
@@ -1551,7 +1569,7 @@ export function AuthScreen({
                       }}
                       autoComplete="current-password"
                       required
-                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
+                      className="w-full max-w-full min-w-0 block box-border h-[46px] min-h-[46px] lg:h-[42px] lg:min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#070913]/90 border border-slate-200 dark:border-white/12 pl-10 pr-11 text-base lg:text-sm text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/55 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] transition-colors"
                     />
                     <button
                       type="button"
@@ -1562,10 +1580,10 @@ export function AuthScreen({
                       {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
-                  <div className="flex items-center justify-between gap-2 mt-1">
+                  <div className="flex items-center justify-between gap-2 mt-1 lg:mt-0.5">
                     <p
                       data-testid="login-password-helper"
-                      className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-snug min-w-0"
+                      className="text-[11.5px] lg:text-[11px] text-slate-500 dark:text-slate-400 leading-snug min-w-0"
                     >
                       Hesabına ait şifreni gir.
                     </p>
@@ -1602,7 +1620,7 @@ export function AuthScreen({
                   type="submit"
                   disabled={submitting || googleLoading}
                   data-testid="login-submit-btn"
-                  className="w-full min-h-[50px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] dark:shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-full min-h-[50px] lg:min-h-[44px] mt-1 rounded-2xl bg-neon-gradient hover:brightness-110 active:scale-[0.99] dark:shadow-neon-dual text-white font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {submitting ? (
                     <>
@@ -1621,7 +1639,7 @@ export function AuthScreen({
           {/* Public Legal & 5651 Künye Footer (Accessible Without Logging In) */}
           <footer
             data-testid="auth-legal-footer"
-            className="mt-4 pt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-500 dark:text-[#94A3B8]"
+            className="mt-4 lg:mt-3.5 pt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-500 dark:text-[#94A3B8]"
           >
             <a
               href={LEGAL_PAGE_PATHS.privacy}
@@ -1669,6 +1687,7 @@ export function AuthScreen({
               Çocuk Güvenliği
             </a>
           </footer>
+          </div>
         </div>
       </div>
 

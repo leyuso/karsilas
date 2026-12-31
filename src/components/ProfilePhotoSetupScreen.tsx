@@ -6,6 +6,7 @@ import {
 } from '../services/authService';
 import { getDefaultAvatarForGender } from '../services/complianceService';
 import { ProfilePhotoUploader, type ManagedPhotoItem } from './ProfilePhotoUploader';
+import { DesktopAuthHero } from './DesktopAuthHero';
 
 interface ProfilePhotoSetupScreenProps {
   session: AuthSession;
@@ -76,8 +77,13 @@ export function ProfilePhotoSetupScreen({
         <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[340px] h-[260px] rounded-full opacity-15 dark:opacity-25 blur-3xl bg-[radial-gradient(circle,_rgba(0,229,255,0.45)_0%,_rgba(139,92,246,0.32)_50%,_rgba(236,72,153,0.26)_100%)]" />
       </div>
 
+      {/* Split Hero Wrapper on Desktop (pass-through flex column on mobile) */}
+      <div className="relative z-10 flex flex-col flex-1 w-full lg:grid lg:grid-cols-12 lg:min-h-screen lg:w-full lg:items-center lg:max-w-6xl lg:mx-auto lg:px-10 lg:py-6 lg:gap-12">
+      <DesktopAuthHero />
+      <div className="flex flex-col flex-1 w-full lg:col-span-6 lg:flex-none lg:flex lg:justify-center lg:items-center">
+      <div className="flex flex-col flex-1 w-full lg:flex-none lg:w-full lg:max-w-[440px] lg:rounded-3xl lg:bg-white dark:lg:bg-[#0E1222] lg:border lg:border-slate-200/90 dark:lg:border-white/10 lg:p-6 lg:shadow-2xl dark:lg:shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
       {/* Compact Top Step Bar */}
-      <header className="relative z-10 px-5 pt-[calc(env(safe-area-inset-top)+16px)] pb-2 shrink-0">
+      <header className="relative z-10 px-5 pt-[calc(env(safe-area-inset-top)+16px)] pb-2 shrink-0 lg:px-0 lg:pt-0">
         <div className="flex items-center justify-between gap-2 min-h-[36px]">
           <div className="flex items-center gap-2.5">
             <div className="h-[44px] sm:h-[52px] w-auto rounded-[11px] overflow-hidden flex items-center justify-center shrink-0">
@@ -113,7 +119,7 @@ export function ProfilePhotoSetupScreen({
         </div>
       </header>
 
-      <div className="relative z-10 flex-1 flex flex-col px-5 pt-4 pb-safe">
+      <div className="relative z-10 flex-1 flex flex-col px-5 pt-4 pb-safe lg:px-0 lg:pb-0">
         {/* Heading */}
         <div className="text-center space-y-1.5">
           <h1
@@ -129,7 +135,7 @@ export function ProfilePhotoSetupScreen({
         </div>
 
         {/* Glassmorphic 3-Slot Photo Uploader Card */}
-        <div className="mt-5 rounded-3xl glass-surface p-4 space-y-4">
+        <div className="mt-5 rounded-3xl glass-surface lg-auth-card-inner p-4 lg:p-0 lg:rounded-none space-y-4">
           <ProfilePhotoUploader
             photos={photos}
             onChange={setPhotos}
@@ -187,6 +193,9 @@ export function ProfilePhotoSetupScreen({
             Atla ve Radara Geç
           </button>
         </div>
+      </div>
+      </div>
+      </div>
       </div>
     </div>
   );

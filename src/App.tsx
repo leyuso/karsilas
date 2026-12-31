@@ -8129,8 +8129,8 @@ export default function App() {
     <div
       className={`fixed inset-0 sm:static h-[100dvh] min-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-white dark:bg-[#0e0f17] sm:bg-[#EAEFF5] dark:sm:bg-[#050710] sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.08),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.08),_transparent_45%)] dark:sm:bg-[radial-gradient(circle_at_top_left,_rgba(0,229,255,0.09),_transparent_45%),radial-gradient(circle_at_bottom_right,_rgba(236,72,153,0.09),_transparent_45%)] flex flex-col sm:items-center sm:justify-center sm:py-4 ${
         isMainAppShell
-          ? 'lg:fixed lg:inset-0 lg:h-screen lg:min-h-screen lg:py-0 lg:items-stretch lg:justify-start lg:bg-white dark:lg:bg-[#0b0d17] lg:bg-none'
-          : 'lg:py-8 lg:items-center lg:justify-center lg:bg-[#F5F7FA] dark:lg:bg-[#070913]'
+          ? 'lg:fixed lg:inset-0 lg:w-full lg:max-w-none lg:h-screen lg:min-h-screen lg:py-0 lg:items-stretch lg:justify-start lg:bg-white dark:lg:bg-[#0b0d17] lg:bg-none dark:lg:bg-none'
+          : 'lg:fixed lg:inset-0 lg:w-full lg:max-w-none lg:h-screen lg:min-h-screen lg:py-0 lg:items-stretch lg:justify-start lg:bg-[#F5F7FA] dark:lg:bg-[#070913] lg:bg-none dark:lg:bg-none'
       }`}
     >
       {showLaunchSplash && <SplashScreen onFinish={() => setShowLaunchSplash(false)} />}
@@ -8138,8 +8138,8 @@ export default function App() {
       <div
         className={`relative w-full flex-1 min-h-0 h-full sm:flex-none sm:max-w-[430px] sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[32px] bg-white dark:bg-[#0e0f17] sm:border sm:border-slate-200/90 dark:sm:border-white/10 sm:shadow-[0_24px_80px_rgba(15,23,42,0.12)] dark:sm:shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden ${
           isMainAppShell
-            ? 'lg:flex-1 lg:max-w-none lg:h-full lg:rounded-none lg:border-0 lg:shadow-none lg:flex-row lg:bg-[#F5F7FA] dark:lg:bg-[#070913]'
-            : 'lg:max-w-[460px] lg:w-full lg:h-[min(820px,calc(100dvh-4rem))] lg:my-8 lg:rounded-3xl lg:border lg:border-slate-200/90 dark:lg:border-white/10 lg:shadow-xl'
+            ? 'lg:flex-1 lg:w-full lg:max-w-none lg:h-full lg:rounded-none lg:border-0 lg:shadow-none dark:lg:shadow-none lg:flex-row lg:bg-[#F5F7FA] dark:lg:bg-[#070913]'
+            : 'lg:flex-1 lg:w-full lg:max-w-none lg:h-full lg:rounded-none lg:border-0 lg:shadow-none dark:lg:shadow-none lg:bg-[#F5F7FA] dark:lg:bg-[#070913]'
         }`}
       >
         {isMainAppShell && (

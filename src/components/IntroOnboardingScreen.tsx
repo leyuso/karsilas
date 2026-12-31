@@ -6,6 +6,7 @@ import {
   getPrevIntroSlideIndex,
   type IntroSlideItem,
 } from '../services/introOnboardingService';
+import { DesktopAuthHero } from './DesktopAuthHero';
 
 interface IntroOnboardingScreenProps {
   onComplete: () => void;
@@ -136,8 +137,12 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
 
       <div
         data-testid="intro-safe-container"
-        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col justify-between px-5 pt-[calc(env(safe-area-inset-top)+28px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col justify-between px-5 pt-[calc(env(safe-area-inset-top)+28px)] pb-[calc(env(safe-area-inset-bottom)+24px)] lg:grid lg:grid-cols-12 lg:min-h-screen lg:w-full lg:items-center lg:max-w-6xl lg:mx-auto lg:px-10 lg:py-8 lg:gap-12"
       >
+        <DesktopAuthHero forceDark />
+
+        <div className="flex-1 flex flex-col justify-between lg:col-span-6 lg:flex-none lg:flex lg:justify-center lg:items-center">
+        <div className="flex-1 flex flex-col justify-between w-full lg:flex-none lg:w-full lg:max-w-[440px] lg:rounded-3xl lg:bg-[#0E1222] lg:border lg:border-white/10 lg:p-6 lg:shadow-2xl">
         {/* Top Bar with Right-Aligned Skip Button */}
         <header className="flex items-center justify-end shrink-0">
           <button
@@ -151,9 +156,9 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
         </header>
 
         {/* Center Brand Hero + Smooth 3-Slide Carousel */}
-        <div className="my-auto py-2 flex flex-col items-center w-full min-w-0">
-          {/* Enlarged Sharp Brand Logo */}
-          <div className="flex flex-col items-center text-center mb-5">
+        <div className="my-auto py-2 flex flex-col items-center w-full min-w-0 lg:my-4">
+          {/* Enlarged Sharp Brand Logo (Mobile / Tablet only; lg: uses left split hero) */}
+          <div className="flex flex-col items-center text-center mb-5 lg:hidden">
             <div className="w-[108px] h-[108px] rounded-[27px] shadow-neon-dual overflow-hidden flex items-center justify-center">
               <img
                 src="/logo.png"
@@ -239,6 +244,8 @@ export function IntroOnboardingScreen({ onComplete }: IntroOnboardingScreenProps
             <span>{isLastSlide ? 'Başla' : 'İleri'}</span>
             <ArrowRight className="w-4 h-4" strokeWidth={2.4} />
           </button>
+        </div>
+        </div>
         </div>
       </div>
     </div>

@@ -944,6 +944,10 @@
   }
 }
 
-
-
-
+/* Desktop (>= 1024px) split-screen auth card inner wrapper reset — leaves < 1024px mobile glass-surface untouched */
+@media (min-width: 1024px) {
+  .lg-auth-card-inner.glass-surface {
+    background: transparent;
+    border: 0;
+  }
+}

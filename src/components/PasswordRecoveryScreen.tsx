@@ -7,6 +7,7 @@ import {
   validateRecoveryNewPassword,
 } from '../services/passwordRecoveryService';
 import { translateAuthError } from '../utils/authErrors';
+import { DesktopAuthHero } from './DesktopAuthHero';
 
 interface PasswordRecoveryScreenProps {
   onSuccess: () => void | Promise<void>;
@@ -80,12 +81,15 @@ export function PasswordRecoveryScreen({
 
       <div
         data-testid="recovery-safe-container"
-        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        className="relative z-10 w-full max-w-full min-w-0 min-h-full flex flex-col mx-auto px-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-[calc(env(safe-area-inset-bottom)+24px)] lg:grid lg:grid-cols-12 lg:min-h-screen lg:w-full lg:items-center lg:max-w-6xl lg:mx-auto lg:px-10 lg:py-6 lg:gap-12"
       >
-        <div className="my-auto w-full min-w-0 flex flex-col">
+        <DesktopAuthHero />
+
+        <div className="my-auto w-full min-w-0 flex flex-col lg:col-span-6 lg:flex lg:flex-col lg:items-center lg:justify-center lg:my-0">
+          <div className="w-full min-w-0 flex flex-col lg:w-full lg:max-w-[440px] lg:rounded-3xl lg:bg-white dark:lg:bg-[#0E1222] lg:border lg:border-slate-200/90 dark:lg:border-white/10 lg:p-6 lg:shadow-2xl dark:lg:shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
           {/* Enlarged Sharp Brand Logo */}
-          <div className="flex flex-col items-center text-center">
-            <div className="w-[92px] h-[92px] rounded-[23px] dark:shadow-neon-dual overflow-hidden flex items-center justify-center">
+          <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
+            <div className="w-[92px] h-[92px] rounded-[23px] dark:shadow-neon-dual overflow-hidden flex items-center justify-center lg:hidden">
               <img
                 src="/logo.png"
                 alt="Karşılaş"
@@ -95,17 +99,17 @@ export function PasswordRecoveryScreen({
 
             <h1
               data-testid="recovery-heading"
-              className="mt-2.5 text-[23px] font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
+              className="mt-2.5 lg:mt-0 text-[23px] lg:text-lg font-extrabold tracking-tight text-slate-900 dark:text-[#F8FAFC]"
             >
               Yeni Şifre Belirle
             </h1>
-            <p className="mt-1 text-xs text-slate-600 dark:text-[#94A3B8] max-w-[300px] leading-snug">
+            <p className="mt-1 text-xs text-slate-600 dark:text-[#94A3B8] max-w-[300px] lg:max-w-none leading-snug">
               Hesabın için yeni ve güvenli bir şifre oluştur.
             </p>
           </div>
 
           {/* Glassmorphic Form Card */}
-          <div className="mt-5 w-full max-w-full min-w-0 rounded-3xl glass-surface p-5 overflow-hidden">
+          <div className="mt-5 lg:mt-4 w-full max-w-full min-w-0 rounded-3xl glass-surface lg-auth-card-inner p-5 lg:p-0 lg:rounded-none overflow-hidden">
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <div className="flex items-center gap-2.5 pb-1 border-b border-slate-200/80 dark:border-white/[0.06]">
                 <div className="w-9 h-9 rounded-xl bg-cyan-50 dark:bg-[#00E5FF]/12 border border-cyan-200 dark:border-[#00E5FF]/30 flex items-center justify-center shrink-0">
@@ -276,6 +280,7 @@ export function PasswordRecoveryScreen({
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.2} />
               <span>Giriş Ekranına Dön</span>
             </button>
+          </div>
           </div>
         </div>
       </div>

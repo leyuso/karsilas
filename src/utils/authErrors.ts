@@ -8,10 +8,10 @@
 export const TURKISH_EMAIL_CHARS_REGEX = /[çğıİöşüÇĞÖŞÜ]/;
 
 export const TURKISH_EMAIL_CHAR_ERROR =
-  'E-posta adresinde Türkçe karakter (ı, ş, ğ, ü, ö, ç) kullanılamaz. Lütfen geçerli bir e-posta adresi girin.';
+  'E-posta adresinde Türkçe karakter (ı, ş, ğ, ü, ö, ç) kullanılamaz. Lütfen geçerli bir e-posta adresi gir.';
 
 export const INVALID_EMAIL_FORMAT_ERROR =
-  'Geçersiz e-posta adresi. Türkçe karakter kullanmadan geçerli bir e-posta girin.';
+  'Geçersiz e-posta adresi. Türkçe karakter kullanmadan geçerli bir e-posta gir.';
 
 export const DEFAULT_TURKISH_AUTH_ERROR =
   'İşlem sırasında bir hata oluştu. Lütfen bilgilerini kontrol edip tekrar dene.';
@@ -114,7 +114,7 @@ export function translateAuthError(error: unknown, emailValue?: string | null): 
     lower.includes('already exists') ||
     lower.includes('user_already_exists')
   ) {
-    return 'İşlem tamamlanamadı. Bu e-posta ile zaten bir hesabın olabilir; giriş ekranından devam etmeyi deneyebilirsin.';
+    return 'Kayıt işlemi tamamlanamadı. Bu e-posta ile zaten bir hesabın varsa giriş ekranından devam edebilirsin.';
   }
 
   if (

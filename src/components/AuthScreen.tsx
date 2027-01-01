@@ -857,7 +857,7 @@ export function AuthScreen({
               data-testid="auth-slogan"
               className="mt-1 px-2 text-xs sm:text-sm text-slate-600 dark:text-[#94A3B8] leading-snug text-center whitespace-nowrap"
             >
-              Aynı ortamda anlık karşılaş ve sosyalleş.
+              Yakınında veya Türkiye genelinde anlık karşılaş.
             </p>
           </div>
 
@@ -997,7 +997,7 @@ export function AuthScreen({
                       type="text"
                       minLength={2}
                       maxLength={50}
-                      placeholder="Adınız Soyadınız"
+                      placeholder="Adın Soyadın"
                       value={fullName}
                       onChange={(e) => {
                         setFullName(e.target.value);
@@ -1043,7 +1043,7 @@ export function AuthScreen({
                       }`}
                     >
                       <option value="" disabled>
-                        Cinsiyet seçin
+                        Cinsiyet seç
                       </option>
                       <option value="male">Erkek</option>
                       <option value="female">Kadın</option>
@@ -1465,7 +1465,7 @@ export function AuthScreen({
                       id="reset-email"
                       data-testid="forgot-email-input"
                       type="email"
-                      placeholder="E-posta adresiniz"
+                      placeholder="E-posta adresin"
                       value={resetEmail}
                       onChange={(e) => {
                         setResetEmail(e.target.value);
@@ -1539,7 +1539,7 @@ export function AuthScreen({
                       id="login-email"
                       data-testid="login-email-input"
                       type="email"
-                      placeholder="E-posta adresiniz"
+                      placeholder="E-posta adresin"
                       value={loginEmail}
                       onChange={(e) => {
                         setLoginEmail(e.target.value);
@@ -1577,7 +1577,7 @@ export function AuthScreen({
                       id="login-password"
                       data-testid="login-password-input"
                       type={showLoginPw ? 'text' : 'password'}
-                      placeholder="Şifreniz"
+                      placeholder="Şifren"
                       value={loginPassword}
                       onChange={(e) => {
                         setLoginPassword(e.target.value);

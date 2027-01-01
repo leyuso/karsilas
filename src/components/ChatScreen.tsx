@@ -4275,9 +4275,11 @@ export function ChatScreen({
                   <strong className="text-slate-900 dark:text-[#F8FAFC]">halka açık mekanları</strong> seç.
                 </p>
                 <p>
-                  • Bu sohbet{' '}
-                  <strong className="text-cyan-700 dark:text-[#00E5FF]">10 dakika sonunda otomatik silinir</strong>.
-                  Şüpheli durumda sağ üstteki menüden anında şikayet edebilirsin.
+                  • İkiniz de sohbete katıldığında{' '}
+                  <strong className="text-cyan-700 dark:text-[#00E5FF]">10 dakikalık süre</strong>{' '}
+                  başlar ve karşılıklı onayla tek seferlik +10 dakika uzatılabilir. Süre dolduğunda
+                  sohbet yazışmaya kapanır (kayıtlar gizlilik politikamıza göre en geç 30 gün içinde
+                  temizlenir). Şüpheli durumda sağ üstteki menüden anında bildirebilirsin.
                 </p>
               </div>
 
@@ -4354,8 +4356,8 @@ export function ChatScreen({
             className="mx-4 mt-2.5 mb-1 rounded-2xl bg-slate-50 dark:bg-[#101426] border border-slate-200 dark:border-white/12 shadow-none p-3 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
           >
             <span>
-              <strong className="text-slate-900 dark:text-[#F8FAFC]">{expiredPurgedMatchName}</strong> ile 10 dakikalık
-              sohbet süresi doldu ve temizlendi.
+              <strong className="text-slate-900 dark:text-[#F8FAFC]">{expiredPurgedMatchName}</strong> ile sohbet
+              süresi doldu ve sohbet yazışmaya kapandı.
             </span>
             <button
               type="button"

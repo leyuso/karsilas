@@ -48,7 +48,7 @@ test('validateChatImageFile rejects non-image files, empty files, and > 15 MB fi
     size: CHAT_PHOTO_MAX_BYTES + 1,
   });
   assert.equal(oversized.valid, false);
-  assert.ok(oversized.error?.includes('15 MB'));
+  assert.ok(oversized.error?.includes('sohbet içinde fotoğraf'));
 });
 
 test('computeConstrainedImageDimensions scales longest side to 1280px while preserving ratio', () => {

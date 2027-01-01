@@ -52,7 +52,8 @@ export function MatchCelebrationModal({
             {match.displayName} ile eşleştin ✨
           </h2>
           <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1.5 leading-relaxed">
-            10 dakikalık anlık sohbet açıldı. İstersen hemen merhaba de, gerisi gerçek hayatta.
+            İkiniz de sohbete girdiğinizde 10 dakikalık süre başlar (karşılıklı onayla +10 dk
+            uzatılabilir). İstersen hemen merhaba de!
           </p>
         </div>
 

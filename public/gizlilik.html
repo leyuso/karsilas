@@ -780,9 +780,9 @@
               tarihi beyanı, cinsiyet bilgisi ile isteğe bağlı eşleşme ve keşif tercihleri.
             </li>
             <li>
-              <strong>Profil İçerikleri:</strong> Profiline yüklediğin fotoğraflar, isteğe bağlı
-              kısa durum notu (biyografi), anlık buluşma veya sosyalleşme niyeti etiketi ve
-              profilinde gösterilen şehir bilgisi.
+              <strong>Profil İçerikleri:</strong> Yüklediğin profil fotoğrafları (en fazla 3 adet),
+              durum notu, şehir/ilçe (ve yakın kapsamda isteğe bağlı kamusal mekan/mahalle etiketi)
+              ile keşif tercihleri.
             </li>
             <li>
               <strong>Yaklaşık Konum Verisi (~111m Yuvarlanmış):</strong> Konum bilgin
@@ -790,9 +790,11 @@
               tarayıcı veya cihaz konum iznini açıkça verdiğinde işlenir. Hassas GPS koordinatları
               diğer kullanıcılara gösterilmez; konum verisi gizlilik amacıyla yaklaşık
               <strong>111 metre (0,001 derece) düzeyine yuvarlanarak</strong> mesafe bandı ve yakın
-              çevre eşleştirmesi hesaplanır. Diğer kullanıcılara yalnızca şehir ve/veya genel mesafe
-              aralığı gösterilir; mahalle, sokak veya kesin harita noktası paylaşılmaz. Görünürlüğü
-              kapattığında konum yayını durdurulur.
+              çevre eşleştirmesi hesaplanır. Diğer kullanıcılara kesin harita noktası, açık adres
+              veya sokak bilgisi hiçbir zaman paylaşılmaz. Seçilen keşif kapsamına göre Türkiye
+              genelinde yalnızca şehir; Yakın çevrende (~5 km) yaklaşık mesafe (~50 m adımlarla) ve
+              ilçe; Çok yakınında (~500 m) ise yaklaşık mesafe, ilçe ve varsa kamusal mekan/mahalle
+              etiketi gösterilir. Görünürlüğü kapattığında konum yayını durdurulur.
             </li>
             <li>
               <strong>Eşleşme, Mesaj ve Etkileşim Verileri:</strong> Gönderilen veya alınan
@@ -998,13 +1000,34 @@
                     Oturum kaydı kapalı ve kişisel verilerden (PII) arındırılmış teknik hata yığını, tarayıcı sürümü ve uygulama kararlılık kayıtları (kullanıcı mesajları, e-posta veya hassas içerikler gönderilmez).
                   </td>
                 </tr>
+                <tr>
+                  <td data-label="Sağlayıcı"><strong>Google Tag Manager / Google Analytics (Onaylı)</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">
+                    Açık Onaylı Anonim Trafik ve Kullanım Ölçümü
+                  </td>
+                  <td data-label="Bölge / Konum">AB / ABD</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Yalnızca kullanıcının çerez tercihinde açık onay vermesi hâlinde anonim sayfa görüntüleme ve temel etkileşim metrikleri (reklam ve kişiselleştirme çerezleri kapalıdır).
+                  </td>
+                </tr>
+                <tr>
+                  <td data-label="Sağlayıcı"><strong>OpenStreetMap Nominatim</strong></td>
+                  <td data-label="Altyapı / Hizmet Rolü">
+                    Ters Coğrafi Kodlama (Şehir / İlçe / Kamusal Mekan Etiketi)
+                  </td>
+                  <td data-label="Bölge / Konum">AB / Uluslararası</td>
+                  <td data-label="İşlenen Veri Kapsamı">
+                    Yalnızca görünürlük açıkken yaklaşık ~111 m düzeyine yuvarlanmış koordinat ile şehir, ilçe ve varsa kamusal mekan/mahalle etiketi çözümlemesi (kimlik veya hesap bilgisi gönderilmez).
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
 
           <p>
             <strong>Yurt Dışı Aktarım Özeti:</strong> Yukarıda listelenen Supabase (AB/Frankfurt),
-            Vercel, Cloudflare, Google OAuth ve Sentry altyapılarının sunucuları Türkiye dışında
+            Vercel, Cloudflare, Google OAuth, Sentry, açık onaylı Google Tag Manager / Google
+            Analytics ve OpenStreetMap Nominatim altyapılarının sunucuları Türkiye dışında
             bulunduğundan, uygulamanın kullanımı bu teknik sağlayıcılar üzerinden yurt dışına veri
             aktarımı içerir. Aktarımlar veri minimizasyonu, aktarım şifrelemesi ve 6698 sayılı
             KVKK'nın 9. maddesinde öngörülen hukuki güvenceler çerçevesinde yürütülür. Yurt dışı
@@ -1017,9 +1040,10 @@
           <h2>6. Çerezler, LocalStorage ve Veri Güvenliği</h2>
           <h3>6.1. Çerezler ve Tarayıcı Yerel Depolaması (LocalStorage / SessionStorage)</h3>
           <p>
-            Karşılaş; üçüncü taraf reklam veya çapraz site izleme çerezleri kullanmaz. Uygulamanın
-            düzgün çalışabilmesi için yalnızca aşağıdaki zorunlu ve işlevsel tarayıcı depolama
-            mekanizmaları kullanılır:
+            Karşılaş; reklam veya kişiselleştirme amaçlı üçüncü taraf çerezleri kullanmaz.
+            Uygulamanın düzgün çalışması için kullanılan zorunlu/işlevsel tarayıcı depolamasına ek
+            olarak, yalnızca açık onayınla etkinleşen anonim trafik ölçümü için Google Tag Manager /
+            Google Analytics çerezleri kullanılabilir:
           </p>
           <ul>
             <li>
@@ -1033,7 +1057,12 @@
             <li>
               <strong>Güvenlik ve Temel Ölçümleme:</strong> Bot doğrulama çerezleri (Cloudflare
               Turnstile) ile uygulamanın hangi davet veya kampanya bağlantısından ziyaret edildiğini
-              anlamaya yarayan anonim ilk temas parametreleri.
+              anlamaya yarayan anonim ilk temas parametreleri;
+            </li>
+            <li>
+              <strong>İsteğe Bağlı Analitik Çerezler (Google Tag Manager / Google Analytics):</strong>
+              Yalnızca çerez bildiriminde açık onay verdiğinde (Kabul Et) anonim trafik ve kullanım
+              ölçümü için etkinleştirilir; reklam ve kişiselleştirme çerezleri kapalıdır.
             </li>
           </ul>
           <p>

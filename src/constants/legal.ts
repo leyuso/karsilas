@@ -65,7 +65,7 @@ export const KVKK_SECTIONS: readonly KvkkSection[] = [
       },
       {
         label: 'Profil İçeriği:',
-        text: 'Yüklediğin profil fotoğrafları, durum notu, şehir ve isteğe bağlı keşif tercihleri.',
+        text: 'Yüklediğin profil fotoğrafları (en fazla 3 adet), durum notu, şehir/ilçe (ve yakın kapsamda isteğe bağlı kamusal mekan/mahalle etiketi) ile keşif tercihleri.',
       },
       {
         label: 'Yaklaşık Konum Verisi:',
@@ -90,7 +90,7 @@ export const KVKK_SECTIONS: readonly KvkkSection[] = [
   {
     id: 'transfer_and_infra',
     heading: '5. Yurt Dışı Veri Aktarımı (KVKK m.9 — 2024 Değişikliği) ve Altyapı:',
-    body: 'Uygulamanın teknik altyapısında kullanılan bulut hizmet sağlayıcıları (Supabase AB/Frankfurt, Vercel, Cloudflare, isteğe bağlı Google OAuth ve kişisel verilerden arındırılmış hata izleme için Sentry) yurt dışında konumlandığından bu kapsamda yurt dışına veri aktarımı gerçekleşmektedir (AB/Frankfurt sunucuları da KVKK kapsamında yurt dışı aktarım sayılır). Olağan hizmet akışındaki yurt dışı aktarımlar, 6698 sayılı KVKK’nın 2024 değişikliği sonrası yürürlükte olan 9. maddesi çerçevesinde uygun güvenceler, veri işleme sözleşmeleri / standart sözleşme süreçleri ve teknik-idari güvenlik tedbirleri doğrultusunda yürütülür; açık rıza yalnızca kanunen arızi (istisnai) hâller için değerlendirilir.',
+    body: 'Uygulamanın teknik altyapısında kullanılan bulut hizmet sağlayıcıları (Supabase AB/Frankfurt, Vercel, Cloudflare, isteğe bağlı Google OAuth, kişisel verilerden arındırılmış hata izleme için Sentry, açık onaylı anonim trafik ölçümü için Google Tag Manager / Google Analytics ve ~111 m yuvarlanmış koordinatla şehir/ilçe/mekan etiketi çözümleme için OpenStreetMap Nominatim) yurt dışında konumlandığından bu kapsamda yurt dışına veri aktarımı gerçekleşmektedir (AB/Frankfurt sunucuları da KVKK kapsamında yurt dışı aktarım sayılır). Olağan hizmet akışındaki yurt dışı aktarımlar, 6698 sayılı KVKK’nın 2024 değişikliği sonrası yürürlükte olan 9. maddesi çerçevesinde uygun güvenceler, veri işleme sözleşmeleri / standart sözleşme süreçleri ve teknik-idari güvenlik tedbirleri doğrultusunda yürütülür; açık rıza yalnızca kanunen arızi (istisnai) hâller için değerlendirilir.',
   },
   {
     id: 'kvkk_article_11',

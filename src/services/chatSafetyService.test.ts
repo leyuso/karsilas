@@ -45,6 +45,6 @@ test('safety reminders and warning copy match exact Turkish specifications', () 
   assert.equal(CHAT_REPORT_REASONS.length, 4);
   assert.equal(
     CHAT_LAST_5_MIN_WARNING_TEXT,
-    'Sohbetin bitmesine son 2 dakika kaldı. Süre dolduğunda mesajlar otomatik olarak silinecek.'
+    'Sohbetin bitmesine son 2 dakika kaldı. İstersen +10 dakika uzatma isteği gönderebilirsin; süre dolduğunda sohbet yazışmaya kapanır.'
   );
 });

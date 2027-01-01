@@ -32,7 +32,8 @@ export const MEDIA_USER_RATE_LIMIT_WINDOW_SECONDS = 600;
 // Therefore `!callerProfile` is permitted ONLY within a 24h onboarding window for an unbanned
 // auth user, and fails closed (403) for older or deleted accounts whose profile row was removed.
 export const ONBOARDING_MISSING_PROFILE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-export const UNSAFE_PHOTO_ERROR = 'Uygunsuz veya sakıncalı fotoğraf yüklenemez.';
+export const UNSAFE_PHOTO_ERROR =
+  'Desteklenmeyen veya bozuk görsel formatı. Lütfen geçerli bir JPEG, PNG veya WebP fotoğrafı seç.';
 export const MEDIA_RATE_LIMIT_ERROR =
   'Kısa sürede çok fazla fotoğraf yükledin. Lütfen birkaç dakika sonra tekrar dene.';
 export const MEDIA_STORAGE_QUOTA_ERROR =

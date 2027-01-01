@@ -163,8 +163,8 @@ export function ReportSheet({ targetName, onSubmit, onClose }: ReportSheetProps)
         )}
 
         <p className="mt-3 text-[11px] text-slate-500 dark:text-[#94A3B8] leading-relaxed">
-          Acil güvenlik ve 18 yaş altı ihbarları öncelikli sıraya alınır ve en geç 2–4 saat içinde
-          incelenerek gerekli işlem uygulanır.
+          Acil güvenlik ve 18 yaş altı ihbarları en yüksek öncelikle ele alınır ve genellikle 24
+          saat içinde (acil vakalarda en kısa sürede) incelenerek gerekli işlem uygulanır.
         </p>
 
         <div className="mt-4 flex gap-2.5">

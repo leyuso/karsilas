@@ -9,9 +9,9 @@ export interface IntroSlideItem {
 export const INTRO_ONBOARDING_SLIDES: readonly IntroSlideItem[] = [
   {
     id: 'proximity',
-    title: 'Aynı Anda, Aynı Ortamda',
+    title: 'Yakınında veya Türkiye Genelinde',
     description:
-      'Şu an bulunduğun mekandaki insanları keşfet, anlık karşılaş ve sosyalleş.',
+      'Bulunduğun çevredeki ya da Türkiye genelindeki aktif insanları keşfet, anlık karşılaş ve sosyalleş.',
   },
   {
     id: 'ephemeral',

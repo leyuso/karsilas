@@ -39,7 +39,7 @@ test('translateAuthError maps every Supabase/Auth error to natural Turkish with 
   );
   assert.equal(
     translateAuthError({ message: 'User already registered' }),
-    'İşlem tamamlanamadı. Bu e-posta ile zaten bir hesabın olabilir; giriş ekranından devam etmeyi deneyebilirsin.'
+    'Kayıt işlemi tamamlanamadı. Bu e-posta ile zaten bir hesabın varsa giriş ekranından devam edebilirsin.'
   );
   assert.equal(
     translateAuthError('Invalid login credentials'),

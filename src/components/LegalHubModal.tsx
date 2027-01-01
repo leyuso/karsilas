@@ -450,9 +450,11 @@ export function LegalHubModal({
                   <p>
                     Konum verin yalnızca görünürlük açıkken yaklaşık 111 metreye yuvarlanarak
                     işlenir; haritada tam konumun gösterilmez. Hizmet; Supabase (AB/Frankfurt),
-                    Vercel, Cloudflare, isteğe bağlı Google OAuth ve kişisel verilerden arındırılmış
-                    hata izleme için Sentry altyapıları üzerinde KVKK m.9 güvenceleriyle çalışır.
-                    Verilerin üçüncü kişilere satılmaz.
+                    Vercel, Cloudflare, isteğe bağlı Google OAuth, kişisel verilerden arındırılmış
+                    hata izleme için Sentry, açık onaylı anonim trafik ölçümü için Google Tag
+                    Manager / Google Analytics ve yaklaşık ~111 m koordinatla şehir/ilçe/mekan
+                    etiketi çözümleme için OpenStreetMap Nominatim altyapıları üzerinde KVKK m.9
+                    güvenceleriyle çalışır. Verilerin üçüncü kişilere satılmaz.
                   </p>
                 </div>
               </div>

@@ -27,7 +27,7 @@ export function validateChatImageFile(file: {
   if (!isImageMime && !(mime === '' && hasImageExtension)) {
     return {
       valid: false,
-      error: 'Yalnızca fotoğraf dosyaları gönderilebilir.',
+      error: 'Güvenlik nedeniyle sohbet içinde fotoğraf ve medya gönderimi kapalıdır.',
     };
   }
 
@@ -41,7 +41,7 @@ export function validateChatImageFile(file: {
   if (file.size > CHAT_PHOTO_MAX_BYTES) {
     return {
       valid: false,
-      error: 'Fotoğraf boyutu en fazla 15 MB olabilir.',
+      error: 'Güvenlik nedeniyle sohbet içinde fotoğraf ve medya gönderimi kapalıdır.',
     };
   }
 

@@ -28,7 +28,8 @@ const HERO_FEATURES = [
     id: 'privacy',
     Icon: ShieldCheck,
     title: 'Gizlilik Odaklı Konum Kontrolü',
-    description: 'Görünürlüğünü tek dokunuşla açıp kapat; tam konumun hiçbir zaman paylaşılmaz.',
+    description:
+      'Görünürlüğünü tek dokunuşla açıp kapat (süre dolunca otomatik kapanır); tam konumun haritada hiçbir zaman paylaşılmaz.',
     iconWrapAdaptive:
       'bg-emerald-50 border-emerald-200/90 text-emerald-600 dark:bg-[#10B981]/14 dark:border-[#10B981]/30 dark:text-[#34D399]',
     iconWrapDark: 'bg-[#10B981]/14 border-[#10B981]/30 text-[#34D399]',
@@ -82,7 +83,7 @@ export function DesktopAuthHero({ forceDark = false }: DesktopAuthHeroProps) {
         <h2
           className={`text-[38px] xl:text-[44px] font-extrabold tracking-tight leading-[1.12] ${titleClass}`}
         >
-          Aynı ortamda anlık karşılaş ve sosyalleş.
+          Yakınında veya Türkiye genelinde anlık karşılaş.
         </h2>
         <p className={`text-[15px] leading-relaxed ${subtitleClass}`}>
           Yakın çevrendeki ya da Türkiye genelindeki gerçek insanlarla anında eşleş, ortak planlar

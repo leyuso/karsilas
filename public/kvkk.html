@@ -813,9 +813,9 @@
               anahtarı (push token).
             </li>
             <li>
-              <strong>Profil ve Görsel İçerik Verisi:</strong> Kullanıcı tarafından yüklenen profil
-              fotoğrafları, isteğe bağlı kısa durum notu (biyografi), sosyalleşme/buluşma niyeti
-              seçimi, şehir bilgisi ve keşif tercihleri.
+              <strong>Profil ve Görsel İçerik Verisi:</strong> Yüklediğin profil fotoğrafları (en
+              fazla 3 adet), durum notu, şehir/ilçe (ve yakın kapsamda isteğe bağlı kamusal
+              mekan/mahalle etiketi) ile keşif tercihleri.
             </li>
             <li>
               <strong>Yaklaşık Konum Verisi:</strong> Yalnızca kullanıcı görünürlük modunu açtığında
@@ -871,7 +871,7 @@
                     Sözleşmenin kurulması veya ifasıyla doğrudan doğruya ilgili olması
                   </td>
                   <td data-label="İşlenen Veri Kategorileri">
-                    Kimlik, e-posta, profil fotoğrafları, durum notu, şehir, eşleşme ve 10 dakikalık (+10 dk uzatılabilir) sohbet mesajları
+                    Kimlik, e-posta, profil fotoğrafları (en fazla 3 adet), durum notu, şehir/ilçe (yakın kapsamda isteğe bağlı mekan/mahalle etiketi), eşleşme ve 10 dakikalık (+10 dk uzatılabilir) sohbet mesajları
                   </td>
                   <td data-label="İşlenme Amaçları">
                     Üyelik sözleşmesinin kurulması, hesap ve profil yönetimi, keşif ve eşleşme akışının çalıştırılması, süreli sohbet ve buz kırıcı özelliklerin sunulması.
@@ -952,8 +952,10 @@
             <span class="callout-title">KVKK Madde 9 Hukuki Dayanak Açıklaması</span>
             <p>
               Uygulamanın teknik altyapısında kullanılan bulut hizmet sağlayıcıları (Supabase
-              AB/Frankfurt, Vercel, Cloudflare, isteğe bağlı Google OAuth ve kişisel verilerden
-              arındırılmış hata izleme için Sentry) yurt dışında konumlandığından bu kapsamda yurt
+              AB/Frankfurt, Vercel, Cloudflare, isteğe bağlı Google OAuth, kişisel verilerden
+              arındırılmış hata izleme için Sentry, açık onaylı anonim trafik ölçümü için Google Tag
+              Manager / Google Analytics ve ~111 m yuvarlanmış koordinatla şehir/ilçe/mekan etiketi
+              çözümleme için OpenStreetMap Nominatim) yurt dışında konumlandığından bu kapsamda yurt
               dışına veri aktarımı gerçekleşmektedir (AB/Frankfurt sunucuları da KVKK kapsamında yurt
               dışı aktarım sayılır). Olağan hizmet akışındaki yurt dışı aktarımlar, 6698 sayılı
               KVKK'nın 2024 değişikliği sonrası yürürlükte olan 9. maddesi çerçevesinde uygun
@@ -986,6 +988,16 @@
               <strong>Sentry:</strong> Uygulama çökmelerini ve teknik hataları gidermek için
               oturum kaydı kapalı ve kişisel tanımlayıcılardan (e-posta, mesaj, token vb.)
               arındırılmış anonim hata izleme kayıtları işlenir.
+            </li>
+            <li>
+              <strong>Google Tag Manager / Google Analytics (Onaylı):</strong> Yalnızca kullanıcının
+              çerez bildiriminde açık onay vermesi hâlinde anonim trafik ve kullanım ölçümü için
+              çalıştırılır; reklam ve kişiselleştirme çerezleri kapalıdır.
+            </li>
+            <li>
+              <strong>OpenStreetMap Nominatim:</strong> Yalnızca görünürlük açıkken yaklaşık ~111 m
+              yuvarlanmış koordinat ile şehir, ilçe ve varsa kamusal mekan/mahalle etiketi
+              çözümlemesi için kullanılır; hesap veya kimlik verisi aktarılmaz.
             </li>
           </ul>
 
@@ -1034,7 +1046,7 @@
                 </tr>
                 <tr>
                   <td data-label="Veri Grubu"><strong>Yaklaşık Konum Kaydı (~111m)</strong></td>
-                  <td data-label="Azami Saklama Süresi">Aktif görünürlük süresince / 30–60 dakika</td>
+                  <td data-label="Azami Saklama Süresi">Aktif görünürlük süresince (varsayılan 30–60 dakika, en fazla 24 saat; görünürlük kapandığında anında sonlanır)</td>
                   <td data-label="Süre Sonu İşlemi">
                     Görünürlük kapatıldığında veya hareketsizlik süresi dolduğunda temizlenir.
                   </td>

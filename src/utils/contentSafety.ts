@@ -4,7 +4,8 @@ export { detectImageMagicBytes, type SupportedImageMagicMime };
 
 export const TC_ID_BLOCK_ERROR = 'Güvenliğin için T.C. kimlik numarası paylaşamazsın.';
 export const PROFANITY_BLOCK_ERROR = 'Küfür, argo veya saygısız ifadeler kullanılamaz.';
-export const INVALID_PHOTO_ERROR = 'Uygunsuz veya geçersiz fotoğraf yüklenemez.';
+export const INVALID_PHOTO_ERROR =
+  'Desteklenmeyen veya bozuk görsel formatı. Lütfen geçerli bir JPEG, PNG veya WebP fotoğrafı seç.';
 export const USERNAME_REGEX = /^[a-z0-9._]{3,24}$/;
 
 const BIDI_OVERRIDE_CONTROL_REGEX = /[\u202A-\u202E\u2066-\u2069]/g;

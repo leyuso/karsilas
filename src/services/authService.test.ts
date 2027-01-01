@@ -162,7 +162,7 @@ describe('authService — Katıl / Giriş Yap validation', () => {
       mapSupabaseAuthError('Invalid login credentials'),
       'E-posta adresi veya şifre hatalı.'
     );
-    assert.ok(mapSupabaseAuthError('User already registered').includes('zaten bulunuyor'));
+    assert.ok(mapSupabaseAuthError('User already registered').includes('Kayıt işlemi tamamlanamadı'));
     assert.ok(mapSupabaseAuthError('Unsupported provider: provider is not enabled').includes('Google'));
     assert.ok(mapSupabaseAuthError('access_denied').includes('iptal'));
     assert.ok(mapSupabaseAuthError('Email rate limit exceeded').includes('Çok fazla'));

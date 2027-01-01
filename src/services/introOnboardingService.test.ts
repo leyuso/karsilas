@@ -22,7 +22,7 @@ function createMemoryStorage() {
 describe('introOnboardingService — 3-step intro carousel & localStorage state', () => {
   test('exposes the exact 3 Turkish intro slides in order without nickname wording on slide 3', () => {
     assert.equal(INTRO_ONBOARDING_SLIDES.length, 3);
-    assert.equal(INTRO_ONBOARDING_SLIDES[0].title, 'Aynı Anda, Aynı Ortamda');
+    assert.equal(INTRO_ONBOARDING_SLIDES[0].title, 'Yakınında veya Türkiye Genelinde');
     assert.equal(INTRO_ONBOARDING_SLIDES[1].title, '10 Dakikalık Anlık Sohbet');
     assert.equal(INTRO_ONBOARDING_SLIDES[2].title, 'Güvenli ve Gizli');
     assert.equal(

@@ -5,7 +5,7 @@ export const LAST_TWO_MINUTES_MS = 2 * 60 * 1000;
 export const LAST_FIVE_MINUTES_MS = LAST_TWO_MINUTES_MS;
 
 export const CHAT_LAST_5_MIN_WARNING_TEXT =
-  'Sohbetin bitmesine son 2 dakika kaldı. Süre dolduğunda mesajlar otomatik olarak silinecek.';
+  'Sohbetin bitmesine son 2 dakika kaldı. İstersen +10 dakika uzatma isteği gönderebilirsin; süre dolduğunda sohbet yazışmaya kapanır.';
 
 export type ChatReportReasonId =
   | 'harassment'
@@ -52,9 +52,9 @@ export const CHAT_SAFETY_REMINDERS: SafetyReminderItem[] = [
   {
     id: 'ephemeral_10_min',
     icon: 'clock',
-    title: '10 Dakikalık Geçici Sohbet',
+    title: '10 Dakikalık Süreli Sohbet',
     description:
-      'Sohbetler 10 dakika sonunda otomatik olarak silinir; karşılıklı gizliliğe ve sınırlarına saygı göster.',
+      'İkiniz de odaya katıldığında 10 dakikalık süre başlar, karşılıklı onayla tek seferlik +10 dakika uzatılabilir. Süre dolduğunda sohbet yazışmaya kapanır; karşılıklı gizliliğe ve sınırlarına saygı göster.',
   },
   {
     id: 'report_suspicious',

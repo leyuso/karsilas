@@ -1291,7 +1291,7 @@ export async function saveOnboardingPhotosForSession(
 }
 
 const PASSWORD_RESET_UNIFORM_CONFIRMATION =
-  'Eğer bu e-posta adresiyle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi. Gelen kutunu ve spam klasörünü kontrol et.';
+  'Bu e-posta adresiyle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi. Gelen kutunu ve Spam / Gereksiz klasörünü kontrol et.';
 
 function isPasswordResetRateLimitError(error: unknown): boolean {
   if (isRateLimitError(error)) return true;

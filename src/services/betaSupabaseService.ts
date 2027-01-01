@@ -1405,7 +1405,7 @@ export async function uploadModeratedPhotoViaApi(
         error:
           payload.error ||
           (response.status === 422
-            ? 'Uygunsuz veya sakıncalı fotoğraf yüklenemez.'
+            ? 'Desteklenmeyen veya bozuk görsel formatı. Lütfen geçerli bir JPEG, PNG veya WebP fotoğrafı seç.'
             : 'Fotoğraf depolama alanına yüklenemedi. Lütfen tekrar dene.'),
       };
     }

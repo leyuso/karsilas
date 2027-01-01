@@ -150,7 +150,8 @@ export function ProfilePhotoSetupScreen({
           </h1>
           <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-[300px] mx-auto leading-relaxed">
             Hoş geldin, <span className="text-slate-900 dark:text-[#F8FAFC] font-semibold">{session.nickname}</span>.
-            Yakındaki insanların seni tanıması için en fazla 3 profil fotoğrafı ekleyebilirsin.
+            İnsanların seni tanıması için en fazla 3 profil fotoğrafı ekleyebilirsin. Tanışma isteği
+            göndermek için en az 1 gerçek fotoğraf gerekir.
           </p>
         </div>
 

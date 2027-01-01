@@ -83,14 +83,15 @@ export function SafetyPillarsCard() {
         <p className="flex items-start gap-2">
           <Clock className="w-3.5 h-3.5 text-cyan-600 dark:text-[#00E5FF] shrink-0 mt-0.5" />
           <span>
-            Sohbetler 10 dk sonunda otomatik silinir; görünürlük kapandığında konumun anında
-            sıfırlanır.
+            Sohbetler 10 dk sonunda (karşılıklı +10 dk uzatmada toplam 20 dk sonunda) yazışmaya
+            kapanır; görünürlüğün kapandığında veya süresi dolduğunda konum yayının anında durur.
           </span>
         </p>
         <p className="flex items-start gap-2">
           <ShieldAlert className="w-3.5 h-3.5 text-pink-600 dark:text-[#EC4899] shrink-0 mt-0.5" />
           <span>
-            Acil güvenlik ve 18 yaş altı ihbarları öncelikli incelenir (2–4 saat içinde müdahale).
+            Acil güvenlik ve 18 yaş altı ihbarları en yüksek öncelikle ele alınır ve genellikle 24
+            saat içinde (acil vakalarda en kısa sürede) incelenerek gerekli işlem uygulanır.
           </span>
         </p>
       </div>

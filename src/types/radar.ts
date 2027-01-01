@@ -47,7 +47,7 @@ export const DISTANCE_BAND_OPTIONS: readonly {
   label: string;
   hint: string;
 }[] = [
-  { id: 'very_close', label: 'Çok yakında', hint: 'Aynı mekan ve yakın sokak' },
+  { id: 'very_close', label: 'Çok yakında', hint: '500 m çevrende (~50 m yaklaşık mesafe)' },
   { id: 'nearby', label: 'Yakın çevrede', hint: 'Yürüme mesafesi' },
   { id: 'area', label: 'Türkiye Geneli', hint: 'Türkiye geneli' },
 ];

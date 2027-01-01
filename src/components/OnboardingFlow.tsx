@@ -327,7 +327,8 @@ export function OnboardingFlow({
             <div>
               <h1 className="text-2xl font-bold tracking-tight">Profilini tamamla</h1>
               <p className="text-sm text-[#94A3B8] mt-1 leading-relaxed">
-                Fotoğrafını veya avatarını seç, adını ve mesleğini ekle.
+                Fotoğrafını (tanışma isteği göndermek için en az 1 gerçek fotoğraf gerekir) veya
+                avatarını seç, adını ve mesleğini ekle.
               </p>
             </div>
 
@@ -590,8 +591,9 @@ export function OnboardingFlow({
             <div className="rounded-2xl bg-[#101426] border border-white/[0.08] p-3.5 flex items-start gap-2.5">
               <MapPin className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
               <p className="text-xs text-[#94A3B8] leading-relaxed">
-                Karşılaş yalnızca sen <strong className="text-[#F8FAFC]">Görünürüm</strong> modunu
-                açık tuttuğun sürece konumunu kullanır; kapattığında konumun anında gizlenir.
+                Karşılaş konumunu yalnızca <strong className="text-[#F8FAFC]">Görünürüm</strong>{' '}
+                modu açıkken (~111 m yuvarlanmış olarak) kullanır; kapattığında veya görünürlük
+                süresi otomatik dolduğunda konumun anında gizlenir.
               </p>
             </div>
 

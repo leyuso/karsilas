@@ -726,13 +726,13 @@ export function ProfileSettingsModals({
                     {
                       key: 'messages',
                       title: 'Mesajlar',
-                      desc: 'Aktif 10 dakikalık sohbetlerden yeni mesaj geldiğinde uyar.',
+                      desc: 'Aktif süreli sohbetlerden yeni mesaj geldiğinde uyar.',
                       Icon: Bell,
                     },
                     {
                       key: 'radarTimerReminder',
                       title: 'Sohbet Süre Uyarıları',
-                      desc: '10 dakikalık sohbette son 2 dakika ve son 1 dakika kaldığında hatırlat.',
+                      desc: 'Aktif sohbette son 2 dakika ve son 1 dakika kaldığında hatırlat.',
                       Icon: Clock,
                     },
                   ] as const
@@ -1248,8 +1248,9 @@ export function ProfileSettingsModals({
                       Hesabı Kalıcı Sil (Tüm Verileri Yok Et)
                     </h3>
                     <p className="text-[11px] text-red-700/85 dark:text-[#FECACA]/90 mt-0.5 leading-relaxed">
-                      <strong className="text-red-900 dark:text-white">Kalıcı İmha:</strong> Profil kaydın, kör
-                      bölgelerin, ayarların ve aktif oturumların geri döndürülemez biçimde silinir.
+                      <strong className="text-red-900 dark:text-white">Kalıcı İmha:</strong> Profil kaydın,
+                      fotoğrafların, eşleşme ve mesaj geçmişin, ayarların ve aktif oturumların geri
+                      döndürülemez biçimde silinir.
                     </p>
                   </div>
                 </div>

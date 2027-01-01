@@ -23,6 +23,7 @@ import { MATCH_TTL_MS } from './radarService';
 import {
   fetchAllBlockedPeerIdsFromSupabase,
   fetchPublicProfilesRpc,
+  formatSafeErrorLog,
   swipeUserRpc,
 } from './betaSupabaseService';
 import { toSupabaseUuid } from '../utils/userId';
@@ -232,7 +233,12 @@ export async function fetchNotificationsFromSupabase(
     ]);
 
     if (notifRes.error) {
-      console.error('[Karşılaş Supabase] fetchNotificationsFromSupabase error:', notifRes.error);
+      if (import.meta.env?.DEV) {
+        console.error(
+          '[Karşılaş Supabase] fetchNotificationsFromSupabase error:',
+          formatSafeErrorLog(notifRes.error)
+        );
+      }
       return null;
     }
 
@@ -268,7 +274,12 @@ export async function fetchNotificationsFromSupabase(
       )
     );
   } catch (err) {
-    console.error('[Karşılaş Supabase] fetchNotificationsFromSupabase exception:', err);
+    if (import.meta.env?.DEV) {
+      console.error(
+        '[Karşılaş Supabase] fetchNotificationsFromSupabase exception:',
+        formatSafeErrorLog(err)
+      );
+    }
     return null;
   }
 }
@@ -310,16 +321,20 @@ export async function markNotificationReadInSupabase(
       .eq('id', notificationId)
       .eq('user_id', currentUid);
     if (error) {
-      console.error(
-        '[Karşılaş Supabase] markNotificationReadInSupabase error:',
-        error.code ?? error.message
-      );
+      if (import.meta.env?.DEV) {
+        console.error(
+          '[Karşılaş Supabase] markNotificationReadInSupabase error:',
+          formatSafeErrorLog(error)
+        );
+      }
     }
   } catch (err) {
-    console.error(
-      '[Karşılaş Supabase] markNotificationReadInSupabase exception:',
-      err instanceof Error ? err.message : 'unknown'
-    );
+    if (import.meta.env?.DEV) {
+      console.error(
+        '[Karşılaş Supabase] markNotificationReadInSupabase exception:',
+        formatSafeErrorLog(err)
+      );
+    }
   }
 }
 
@@ -335,10 +350,12 @@ export async function markAllNotificationsReadInSupabase(
       .eq('user_id', supabaseUserId)
       .eq('is_read', false);
     if (error) {
-      console.error(
-        '[Karşılaş Supabase] markAllNotificationsReadInSupabase error:',
-        error.code ?? error.message
-      );
+      if (import.meta.env?.DEV) {
+        console.error(
+          '[Karşılaş Supabase] markAllNotificationsReadInSupabase error:',
+          formatSafeErrorLog(error)
+        );
+      }
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Bildirimler okundu işaretlenemedi.'),
@@ -346,10 +363,12 @@ export async function markAllNotificationsReadInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error(
-      '[Karşılaş Supabase] markAllNotificationsReadInSupabase exception:',
-      err instanceof Error ? err.message : 'unknown'
-    );
+    if (import.meta.env?.DEV) {
+      console.error(
+        '[Karşılaş Supabase] markAllNotificationsReadInSupabase exception:',
+        formatSafeErrorLog(err)
+      );
+    }
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bildirimler okundu işaretlenemedi.'),
@@ -371,10 +390,12 @@ export async function deleteNotificationInSupabase(
       .eq('id', notificationId)
       .eq('user_id', currentUid);
     if (error) {
-      console.error(
-        '[Karşılaş Supabase] deleteNotificationInSupabase error:',
-        error.code ?? error.message
-      );
+      if (import.meta.env?.DEV) {
+        console.error(
+          '[Karşılaş Supabase] deleteNotificationInSupabase error:',
+          formatSafeErrorLog(error)
+        );
+      }
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Bildirim silinemedi.'),
@@ -382,10 +403,12 @@ export async function deleteNotificationInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error(
-      '[Karşılaş Supabase] deleteNotificationInSupabase exception:',
-      err instanceof Error ? err.message : 'unknown'
-    );
+    if (import.meta.env?.DEV) {
+      console.error(
+        '[Karşılaş Supabase] deleteNotificationInSupabase exception:',
+        formatSafeErrorLog(err)
+      );
+    }
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bildirim silinemedi.'),
@@ -404,10 +427,12 @@ export async function clearAllNotificationsInSupabase(
       .delete()
       .eq('user_id', supabaseUserId);
     if (error) {
-      console.error(
-        '[Karşılaş Supabase] clearAllNotificationsInSupabase error:',
-        error.code ?? error.message
-      );
+      if (import.meta.env?.DEV) {
+        console.error(
+          '[Karşılaş Supabase] clearAllNotificationsInSupabase error:',
+          formatSafeErrorLog(error)
+        );
+      }
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'Bildirimler temizlenemedi.'),
@@ -415,10 +440,12 @@ export async function clearAllNotificationsInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error(
-      '[Karşılaş Supabase] clearAllNotificationsInSupabase exception:',
-      err instanceof Error ? err.message : 'unknown'
-    );
+    if (import.meta.env?.DEV) {
+      console.error(
+        '[Karşılaş Supabase] clearAllNotificationsInSupabase exception:',
+        formatSafeErrorLog(err)
+      );
+    }
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'Bildirimler temizlenemedi.'),
@@ -441,7 +468,12 @@ export async function respondToMeetupRequestInSupabase(
       .eq('id', notificationId)
       .eq('user_id', currentUid);
     if (error) {
-      console.error('[Karşılaş Supabase] respondToMeetupRequestInSupabase error:', error);
+      if (import.meta.env?.DEV) {
+        console.error(
+          '[Karşılaş Supabase] respondToMeetupRequestInSupabase error:',
+          formatSafeErrorLog(error)
+        );
+      }
       return {
         ok: false,
         error: extractTurkishRpcError(error, 'İstek güncellenemedi.'),
@@ -449,7 +481,12 @@ export async function respondToMeetupRequestInSupabase(
     }
     return { ok: true };
   } catch (err) {
-    console.error('[Karşılaş Supabase] respondToMeetupRequestInSupabase exception:', err);
+    if (import.meta.env?.DEV) {
+      console.error(
+        '[Karşılaş Supabase] respondToMeetupRequestInSupabase exception:',
+        formatSafeErrorLog(err)
+      );
+    }
     return {
       ok: false,
       error: extractTurkishRpcError(err, 'İstek güncellenemedi.'),
@@ -506,7 +543,9 @@ export async function ensureMatchOnAcceptRequest(
       }
     }
   } catch (err) {
-    console.error('[Karşılaş Supabase] ensureMatchOnAcceptRequest error:', err);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Supabase] ensureMatchOnAcceptRequest error:', formatSafeErrorLog(err));
+    }
   }
 
   return { ok: false, error: swipeRes.error };

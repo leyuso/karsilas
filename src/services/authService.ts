@@ -51,6 +51,7 @@ import {
   hasTurkishEmailCharacters,
   translateAuthError,
 } from '../utils/authErrors';
+import { isRateLimitError } from '../utils/clientSecurityGuards';
 import {
   MAX_ADULT_AGE,
   MIN_ADULT_AGE,
@@ -1289,6 +1290,23 @@ export async function saveOnboardingPhotosForSession(
   }
 }
 
+const PASSWORD_RESET_UNIFORM_CONFIRMATION =
+  'Eğer bu e-posta adresiyle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi. Gelen kutunu ve spam klasörünü kontrol et.';
+
+function isPasswordResetRateLimitError(error: unknown): boolean {
+  if (isRateLimitError(error)) return true;
+  if (!error || typeof error !== 'object') return false;
+  const msg =
+    typeof (error as { message?: unknown }).message === 'string'
+      ? (error as { message: string }).message.toLowerCase()
+      : '';
+  return (
+    msg.includes('for security purposes') ||
+    msg.includes('over_email_send_rate_limit') ||
+    msg.includes('over_request_rate_limit')
+  );
+}
+
 export async function requestPasswordReset(
   emailRaw: string,
   captchaToken?: string
@@ -1310,14 +1328,20 @@ export async function requestPasswordReset(
       ...(captchaToken ? { captchaToken } : {}),
     });
     if (error) {
+      if (isPasswordResetRateLimitError(error)) {
+        return {
+          ok: false,
+          error: translateAuthError(error, email),
+        };
+      }
       return {
-        ok: false,
-        error: translateAuthError(error, email),
+        ok: true,
+        message: PASSWORD_RESET_UNIFORM_CONFIRMATION,
       };
     }
     return {
       ok: true,
-      message: 'Şifre sıfırlama bağlantısı e-posta adresine gönderildi.',
+      message: PASSWORD_RESET_UNIFORM_CONFIRMATION,
     };
   } catch {
     return {

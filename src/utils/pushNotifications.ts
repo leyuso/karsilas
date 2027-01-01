@@ -236,7 +236,9 @@ export async function ensureFreshPushSubscription<
     try {
       await existingSub.unsubscribe();
     } catch (unsubErr) {
-      console.warn('[Karşılaş Push] Failed to unsubscribe mismatched push subscription:', unsubErr);
+      if (import.meta.env?.DEV) {
+        console.warn('[Karşılaş Push] Failed to unsubscribe mismatched push subscription:', unsubErr);
+      }
     }
   }
 
@@ -351,7 +353,9 @@ export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistra
     await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     return await navigator.serviceWorker.ready;
   } catch (err) {
-    console.error('[Karşılaş Push] Service Worker registration error:', err);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] Service Worker registration error:', err);
+    }
     return null;
   }
 }
@@ -370,7 +374,9 @@ export async function getCurrentPushState(): Promise<PushSubscriptionStatus> {
     const existing = await readyReg.pushManager.getSubscription();
     return existing ? 'subscribed' : 'unsubscribed';
   } catch (err) {
-    console.error('[Karşılaş Push] getCurrentPushState error:', err);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] getCurrentPushState error:', err);
+    }
     return 'unsubscribed';
   }
 }
@@ -419,7 +425,9 @@ export async function resubscribeAfterPushRlsConflict(
   try {
     await ctx.subscription.unsubscribe();
   } catch (unsubErr) {
-    console.warn('[Karşılaş Push] Failed to unsubscribe conflicted push subscription:', unsubErr);
+    if (import.meta.env?.DEV) {
+      console.warn('[Karşılaş Push] Failed to unsubscribe conflicted push subscription:', unsubErr);
+    }
   }
   const applicationServerKey = urlBase64ToUint8Array(cleanedKey);
   const freshSubscription = await ctx.pushManager.subscribe({
@@ -458,7 +466,9 @@ async function upsertPushSubscriptionRecord(
       return { ok: true };
     }
 
-    console.error('[Karşılaş Push] push_subscriptions upsert error:', error);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] push_subscriptions upsert error:', error);
+    }
 
     // RLS-02: Shared-browser endpoint collision (42501) -> unsubscribe & re-subscribe once
     if (
@@ -472,7 +482,9 @@ async function upsertPushSubscriptionRecord(
           return upsertPushSubscriptionRecord(supabaseUserId, freshSerialized, undefined, true);
         }
       } catch (resubErr) {
-        console.error('[Karşılaş Push] RLS conflict re-subscribe failed:', resubErr);
+        if (import.meta.env?.DEV) {
+          console.error('[Karşılaş Push] RLS conflict re-subscribe failed:', resubErr);
+        }
       }
       return {
         ok: false,
@@ -510,7 +522,9 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
 
   const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY ?? '').trim();
   if (!vapidPublicKey) {
-    console.error('[Karşılaş Push] Missing VITE_VAPID_PUBLIC_KEY environment variable.');
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] Missing VITE_VAPID_PUBLIC_KEY environment variable.');
+    }
     return {
       ok: false,
       status: 'unsubscribed',
@@ -593,17 +607,21 @@ export async function subscribeToPushNotifications(userId?: string): Promise<Pus
         .eq('endpoint', replacedEndpoint)
         .eq('user_id', supabaseUserId);
       if (cleanupError) {
-        console.error(
-          '[Karşılaş Push] Failed to delete replaced push subscription endpoint:',
-          cleanupError
-        );
+        if (import.meta.env?.DEV) {
+          console.error(
+            '[Karşılaş Push] Failed to delete replaced push subscription endpoint:',
+            cleanupError
+          );
+        }
       }
     }
 
     syncedPushSessionUserId = supabaseUserId;
     return { ok: true, status: 'subscribed' };
   } catch (err) {
-    console.error('[Karşılaş Push] subscribeToPushNotifications exception:', err);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] subscribeToPushNotifications exception:', err);
+    }
     return {
       ok: false,
       status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
@@ -650,7 +668,9 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
     });
 
     if (!cleanupRes.ok && cleanupRes.error) {
-      console.error('[Karşılaş Push] push_subscriptions delete error:', cleanupRes.error);
+      if (import.meta.env?.DEV) {
+        console.error('[Karşılaş Push] push_subscriptions delete error:', cleanupRes.error);
+      }
       return {
         ok: false,
         status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
@@ -666,7 +686,9 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
       status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
     };
   } catch (err) {
-    console.error('[Karşılaş Push] unsubscribeFromPushNotifications exception:', err);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] unsubscribeFromPushNotifications exception:', err);
+    }
     return {
       ok: false,
       status: Notification.permission === 'denied' ? 'denied' : 'unsubscribed',
@@ -704,7 +726,9 @@ export async function syncPushSubscriptionIfGranted(
 
   const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY?.trim() ?? '';
   if (!vapidPublicKey) {
-    console.error('[Karşılaş Push] Missing VITE_VAPID_PUBLIC_KEY environment variable.');
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] Missing VITE_VAPID_PUBLIC_KEY environment variable.');
+    }
     return { synced: false };
   }
 
@@ -739,16 +763,20 @@ export async function syncPushSubscriptionIfGranted(
             .eq('endpoint', replacedEndpoint)
             .eq('user_id', supabaseUserId);
           if (cleanupError) {
-            console.error(
-              '[Karşılaş Push] Failed to delete replaced push subscription endpoint during sync:',
-              cleanupError
-            );
+            if (import.meta.env?.DEV) {
+              console.error(
+                '[Karşılaş Push] Failed to delete replaced push subscription endpoint during sync:',
+                cleanupError
+              );
+            }
           }
         }
       }
       return { synced: dbRes.ok };
     } catch (err) {
-      console.error('[Karşılaş Push] syncPushSubscriptionIfGranted error:', err);
+      if (import.meta.env?.DEV) {
+        console.error('[Karşılaş Push] syncPushSubscriptionIfGranted error:', err);
+      }
       return { synced: false };
     } finally {
       if (inFlightPushSessionSync?.userId === supabaseUserId) {
@@ -843,7 +871,9 @@ export async function triggerServerPushNotification(
     const parsed = (await response.json().catch(() => null)) as ServerPushDeliveryResponse | null;
     if (!response.ok) {
       const errMsg = parsed?.error || `HTTP ${response.status}`;
-      console.error('[Karşılaş Push] /api/push/send error:', response.status, errMsg);
+      if (import.meta.env?.DEV) {
+        console.error('[Karşılaş Push] /api/push/send error:', response.status, errMsg);
+      }
       return {
         ok: false,
         error: errMsg,
@@ -859,7 +889,9 @@ export async function triggerServerPushNotification(
       : err instanceof Error
         ? err.message
         : 'Ağ hatası oluştu.';
-    console.error('[Karşılaş Push] triggerServerPushNotification error:', message);
+    if (import.meta.env?.DEV) {
+      console.error('[Karşılaş Push] triggerServerPushNotification error:', message);
+    }
     return { ok: false, error: message };
   }
 }

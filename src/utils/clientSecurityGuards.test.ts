@@ -39,6 +39,10 @@ describe('sanitizeProfileWritePayload', () => {
       latitude: 41.0,
       longitude: 29.0,
       is_frozen: false,
+      is_online: true,
+      last_seen: '2026-12-31T00:00:00Z',
+      last_seen_at: '2026-12-31T00:00:00Z',
+      kvkk_accepted_at: '2026-12-31T00:00:00Z',
       active_chat_match_id: '33333333-3333-4333-8333-333333333333',
       active_chat_at: '2026-12-31T00:00:00Z',
       birth_date: '1998-05-01',
@@ -57,6 +61,10 @@ describe('sanitizeProfileWritePayload', () => {
     assert.equal('is_tester' in out, false);
     assert.equal('city' in out, false);
     assert.equal('district' in out, false);
+    assert.equal('is_online' in out, false);
+    assert.equal('last_seen' in out, false);
+    assert.equal('last_seen_at' in out, false);
+    assert.equal('kvkk_accepted_at' in out, false);
     assert.equal('active_chat_match_id' in out, false);
     assert.equal('active_chat_at' in out, false);
     assert.equal('birth_date' in out, false);

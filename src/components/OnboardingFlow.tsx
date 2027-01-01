@@ -24,6 +24,7 @@ import {
   validateFullName,
 } from '../services/authService';
 import {
+  cleanupRemovedOwnedProfilePhotos,
   uploadProfileAvatarToSupabase,
   validateProfilePhotoFile,
 } from '../services/betaSupabaseService';
@@ -42,7 +43,6 @@ const LegalHubModal = lazy(() =>
 import { type CroppedPhotoResult, PhotoCropperModal } from './PhotoCropperModal';
 import { UserAvatar } from './UserAvatar';
 import { DesktopAuthHero } from './DesktopAuthHero';
-import { TURKISH_CITIES, normalizeTurkishCityName } from '../constants/turkishCities';
 import { stripLegacyBoilerplateNote } from '../utils/radarCardHelpers';
 import {
   EXPLICIT_CONSENT_LABEL,
@@ -70,8 +70,8 @@ export function OnboardingFlow({
   const [step, setStep] = useState<1 | 2>(1);
   const [nickname, setNickname] = useState(initialUser.firstName);
   const [occupation, setOccupation] = useState(initialUser.occupation ?? '');
-  const [city, setCity] = useState<string>(() => normalizeTurkishCityName(initialUser.city) ?? '');
   const needsBirthDate = !initialUser.birthDate;
+  const uncommittedUploadedUrlsRef = useRef<string[]>([]);
   const [birthDate, setBirthDate] = useState(initialUser.birthDate ?? '');
   const [avatarSrc, setAvatarSrc] = useState(
     initialUser.photos[0]?.src || ABSTRACT_AVATARS[0].src
@@ -146,7 +146,26 @@ export function OnboardingFlow({
         setPendingCropSource(null);
         return;
       }
-      setAvatarSrc(res.publicUrl);
+      const previousAvatarSrc = avatarSrc;
+      const newPublicUrl = res.publicUrl;
+      if (!uncommittedUploadedUrlsRef.current.includes(newPublicUrl)) {
+        uncommittedUploadedUrlsRef.current.push(newPublicUrl);
+      }
+      if (
+        previousAvatarSrc &&
+        previousAvatarSrc !== newPublicUrl &&
+        uncommittedUploadedUrlsRef.current.includes(previousAvatarSrc)
+      ) {
+        uncommittedUploadedUrlsRef.current = uncommittedUploadedUrlsRef.current.filter(
+          (url) => url !== previousAvatarSrc
+        );
+        void cleanupRemovedOwnedProfilePhotos(
+          initialUser.id,
+          [previousAvatarSrc],
+          [newPublicUrl]
+        );
+      }
+      setAvatarSrc(newPublicUrl);
       if (originalIfFile) {
         setSelectedPhotoOriginal(originalIfFile);
       }
@@ -234,7 +253,7 @@ export function OnboardingFlow({
           birthDate: resolvedBirthDate,
           age: computedAge,
           occupation: occupation.trim() || undefined,
-          city: normalizeTurkishCityName(city) ?? null,
+          city: initialUser?.city ?? null,
           selectedAvatarId: matchedPreset ? matchedPreset.id : null,
           photos: [
             {
@@ -256,7 +275,15 @@ export function OnboardingFlow({
       );
       const isExplicitSuccess =
         result && typeof result === 'object' && 'ok' in result && result.ok === true;
-      if (!isExplicitSuccess) {
+      if (isExplicitSuccess) {
+        const leftoverUploads = uncommittedUploadedUrlsRef.current.filter(
+          (url) => url !== avatarSrc
+        );
+        uncommittedUploadedUrlsRef.current = [];
+        if (leftoverUploads.length > 0) {
+          void cleanupRemovedOwnedProfilePhotos(initialUser.id, leftoverUploads, [avatarSrc]);
+        }
+      } else {
         finishLockRef.current = false;
         setSubmittingFinish(false);
         if (result && typeof result === 'object' && result.ok === false) {
@@ -398,6 +425,18 @@ export function OnboardingFlow({
                         key={avatar.id}
                         type="button"
                         onClick={() => {
+                          if (avatarSrc && uncommittedUploadedUrlsRef.current.includes(avatarSrc)) {
+                            const replacedUrl = avatarSrc;
+                            uncommittedUploadedUrlsRef.current =
+                              uncommittedUploadedUrlsRef.current.filter(
+                                (url) => url !== replacedUrl
+                              );
+                            void cleanupRemovedOwnedProfilePhotos(
+                              initialUser.id,
+                              [replacedUrl],
+                              [avatar.src]
+                            );
+                          }
                           setAvatarSrc(avatar.src);
                           setSelectedPhotoOriginal(null);
                         }}
@@ -459,29 +498,6 @@ export function OnboardingFlow({
                 maxLength={40}
                 className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-[#00E5FF]"
               />
-            </div>
-
-            <div>
-              <label
-                htmlFor="onboarding-city"
-                className="block text-xs font-medium text-[#94A3B8] mb-1.5"
-              >
-                Şehir (İsteğe bağlı)
-              </label>
-              <select
-                id="onboarding-city"
-                data-testid="onboarding-city-select"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full min-h-[46px] rounded-xl bg-[#101426] border border-white/10 px-3.5 text-sm text-[#F8FAFC] focus:outline-none focus:border-[#00E5FF] [color-scheme:dark]"
-              >
-                <option value="">Şehir seç (opsiyonel)</option>
-                {TURKISH_CITIES.map((cityName) => (
-                  <option key={cityName} value={cityName}>
-                    {cityName}
-                  </option>
-                ))}
-              </select>
             </div>
 
             {needsBirthDate && (

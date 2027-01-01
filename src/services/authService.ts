@@ -18,6 +18,7 @@ import {
   getDefaultAvatarForGender,
 } from './complianceService';
 import {
+  cleanupRemovedOwnedProfilePhotos,
   clearLocalUserPhotoUrls,
   ensureUserProfileUpsert,
   fetchUserProfileFromSupabase,
@@ -1172,6 +1173,18 @@ export async function saveOnboardingPhotosForSession(
   const defaultGenderAvatar = getDefaultAvatarForGender(session.gender).src;
   const selected = photos.slice(0, 3);
 
+  const newlyUploadedUrls: string[] = [];
+  const rollbackNewlyUploaded = async () => {
+    if (newlyUploadedUrls.length === 0) return;
+    const toRemove = [...newlyUploadedUrls];
+    newlyUploadedUrls.length = 0;
+    try {
+      await cleanupRemovedOwnedProfilePhotos(session.userId, toRemove, []);
+    } catch {
+      // Best-effort orphan cleanup; never mask the primary error
+    }
+  };
+
   try {
     const uploadedUrls: string[] = [];
     let lastUploadError: string | undefined;
@@ -1185,6 +1198,7 @@ export async function saveOnboardingPhotosForSession(
         );
         if (res.ok && res.publicUrl) {
           uploadedUrls.push(res.publicUrl);
+          newlyUploadedUrls.push(res.publicUrl);
         } else if (res.error) {
           lastUploadError = res.error;
         }
@@ -1204,19 +1218,6 @@ export async function saveOnboardingPhotosForSession(
     const cleanUploadedUrls = sanitizeProfilePhotoUrls(uploadedUrls);
     const finalPhotoUrls =
       cleanUploadedUrls.length > 0 ? cleanUploadedUrls : [defaultGenderAvatar];
-    saveLocalUserPhotoUrls(session.userId, cleanUploadedUrls);
-
-    try {
-      await supabase.auth.updateUser({
-        data: {
-          gender: session.gender ?? null,
-          profession: session.profession ?? null,
-          photo_urls: cleanUploadedUrls,
-        },
-      });
-    } catch {
-      // ignore metadata update error
-    }
 
     const existingProfile = await fetchUserProfileFromSupabase(session.userId);
     const initialBirthDate = !existingProfile?.birth_date ? session.birthDate : undefined;
@@ -1245,6 +1246,7 @@ export async function saveOnboardingPhotosForSession(
         onboardingCompleted: false,
       });
       if (!preUpsertRes.ok) {
+        await rollbackNewlyUploaded();
         return {
           ok: false,
           error: preUpsertRes.error ?? 'Profil kaydedilemedi. Lütfen tekrar dene.',
@@ -1257,6 +1259,7 @@ export async function saveOnboardingPhotosForSession(
     if (missingDbConsents) {
       const consentRes = await recordUserConsentsRpc(CURRENT_KVKK_VERSION);
       if (!consentRes.ok) {
+        await rollbackNewlyUploaded();
         return {
           ok: false,
           error: consentRes.error ?? 'Yasal onaylar kaydedilemedi. Lütfen tekrar dene.',
@@ -1273,6 +1276,7 @@ export async function saveOnboardingPhotosForSession(
     });
 
     if (!upsertRes.ok) {
+      await rollbackNewlyUploaded();
       return {
         ok: false,
         error: upsertRes.error ?? 'Profil tamamlanamadı. Lütfen tekrar dene.',
@@ -1280,8 +1284,22 @@ export async function saveOnboardingPhotosForSession(
       };
     }
 
+    saveLocalUserPhotoUrls(session.userId, cleanUploadedUrls);
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          gender: session.gender ?? null,
+          profession: session.profession ?? null,
+          photo_urls: cleanUploadedUrls,
+        },
+      });
+    } catch {
+      // ignore metadata update error
+    }
+
     return { ok: true, photoUrls: finalPhotoUrls };
   } catch {
+    await rollbackNewlyUploaded();
     return {
       ok: false,
       error: 'Fotoğraflar kaydedilirken bir sorun oluştu. Lütfen tekrar dene.',

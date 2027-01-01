@@ -43,6 +43,7 @@ import {
 } from '../services/complianceService';
 import { validateFullName, validateProfession } from '../services/authService';
 import {
+  cleanupRemovedOwnedProfilePhotos,
   fetchUserProfileFromSupabase,
   uploadCompressedPhotoBlobWithResult,
 } from '../services/betaSupabaseService';
@@ -526,9 +527,20 @@ export function ProfileScreen({
     void hydrateProfileFromSupabase({ populateEditForm: false });
   }, [user.id, hydrateProfileFromSupabase]);
 
+  const uncommittedEditUploadsRef = useRef<string[]>([]);
+
+  const cleanupUncommittedEditUploads = useCallback(() => {
+    const uncommitted = uncommittedEditUploadsRef.current;
+    if (uncommitted.length === 0) return;
+    uncommittedEditUploadsRef.current = [];
+    const savedPhotoUrls = userSnapshotRef.current.photos.map((photo) => photo.src);
+    void cleanupRemovedOwnedProfilePhotos(resolvedSupabaseUserId, uncommitted, savedPhotoUrls);
+  }, [resolvedSupabaseUserId]);
+
   const openEdit = useCallback(() => {
     const current = userSnapshotRef.current;
     const parsedBirth = parseIsoBirthDate(current.birthDate);
+    uncommittedEditUploadsRef.current = [];
     markEditDirty(false);
     setDiscardConfirmOpen(false);
     setEditNickname(current.firstName);
@@ -559,9 +571,10 @@ export function ProfileScreen({
       setDiscardConfirmOpen(true);
       return;
     }
+    cleanupUncommittedEditUploads();
     markEditDirty(false);
     setEditing(false);
-  }, [isEditDirty, markEditDirty]);
+  }, [cleanupUncommittedEditUploads, isEditDirty, markEditDirty]);
 
   useSwipeBack({
     enabled: editing,
@@ -571,6 +584,7 @@ export function ProfileScreen({
   });
 
   const handleConfirmDiscardEdit = () => {
+    cleanupUncommittedEditUploads();
     setDiscardConfirmOpen(false);
     markEditDirty(false);
     setEditing(false);
@@ -583,6 +597,26 @@ export function ProfileScreen({
   ) => {
     markEditDirty(true);
     const trimmedPhotos = nextPhotos.slice(0, MAX_PROFILE_PHOTOS);
+    if (uncommittedEditUploadsRef.current.length > 0) {
+      const nextSrcs = new Set(trimmedPhotos.map((photo) => photo.src));
+      const removedUncommitted = uncommittedEditUploadsRef.current.filter(
+        (url) => !nextSrcs.has(url)
+      );
+      if (removedUncommitted.length > 0) {
+        uncommittedEditUploadsRef.current = uncommittedEditUploadsRef.current.filter((url) =>
+          nextSrcs.has(url)
+        );
+        const keepUrls = [
+          ...trimmedPhotos.map((photo) => photo.src),
+          ...userSnapshotRef.current.photos.map((photo) => photo.src),
+        ];
+        void cleanupRemovedOwnedProfilePhotos(
+          resolvedSupabaseUserId,
+          removedUncommitted,
+          keepUrls
+        );
+      }
+    }
     setEditPhotos(trimmedPhotos);
 
     if (trimmedPhotos.length === 0) {
@@ -720,6 +754,9 @@ export function ProfileScreen({
             return;
           }
           const uploadedUrl = uploadRes.publicUrl;
+          if (!uncommittedEditUploadsRef.current.includes(uploadedUrl)) {
+            uncommittedEditUploadsRef.current.push(uploadedUrl);
+          }
           setEditPhotos((prev) =>
             prev.map((entry) =>
               entry.id === item.id ? { ...entry, src: uploadedUrl, blob: undefined } : entry
@@ -783,6 +820,18 @@ export function ProfileScreen({
             : 'Değişiklikler kaydedilemedi. Lütfen tekrar dene.'
         );
         return;
+      }
+
+      const orphanedEditUploads = uncommittedEditUploadsRef.current.filter(
+        (url) => !cleanUrls.includes(url)
+      );
+      uncommittedEditUploadsRef.current = [];
+      if (orphanedEditUploads.length > 0) {
+        await cleanupRemovedOwnedProfilePhotos(
+          resolvedSupabaseUserId,
+          orphanedEditUploads,
+          cleanUrls
+        );
       }
 
       markEditDirty(false);

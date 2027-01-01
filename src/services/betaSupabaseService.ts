@@ -75,7 +75,7 @@ import {
   sanitizeProfilePhotoUrls,
   type RawSupabaseProfileRow,
 } from './radarDiscoveryService';
-import { resolveAvatarUrl } from './avatarUrlService';
+import { resolveAvatarUrl, resolveUploadedPhotoUrl } from './avatarUrlService';
 import { detectScamOrOffPlatformContent, scanMessageForAnomaly } from './trustSafetyService';
 import {
   parsePublicProfilesRpcRows,
@@ -1108,15 +1108,28 @@ export function clearLocalUserPhotoUrls(userId?: string | null): void {
   }
 }
 
-async function cleanupRemovedOwnedProfilePhotos(
+export async function cleanupRemovedOwnedProfilePhotos(
   supabaseUserId: string,
   previousUrls: readonly (string | null | undefined)[],
   nextUrls: readonly (string | null | undefined)[]
 ): Promise<void> {
+  const normalizedUid = toSupabaseUuid(supabaseUserId);
+  if (!normalizedUid) return;
+
+  const normalizeStorageCandidate = (raw: string | null | undefined): string | null => {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return trimmed;
+    }
+    return resolveUploadedPhotoUrl(trimmed);
+  };
+
   const removed = extractRemovedOwnedStoragePaths({
-    userId: supabaseUserId,
-    previousUrls,
-    nextUrls,
+    userId: normalizedUid,
+    previousUrls: previousUrls.map(normalizeStorageCandidate),
+    nextUrls: nextUrls.map(normalizeStorageCandidate),
   });
 
   const buckets = ['avatars', 'profile-photos'] as const;
@@ -1232,11 +1245,18 @@ export async function updateUserProfileInSupabase(
 
   if (options?.previousPhotoUrls && options.previousPhotoUrls.length > 0) {
     const nextStorageUrls: (string | null)[] = [...resolvedPhotosArray, resolvedPrimaryPhoto];
-    void cleanupRemovedOwnedProfilePhotos(
-      supabaseUserId,
-      options.previousPhotoUrls,
-      nextStorageUrls
-    );
+    try {
+      await cleanupRemovedOwnedProfilePhotos(
+        supabaseUserId,
+        options.previousPhotoUrls,
+        nextStorageUrls
+      );
+    } catch (cleanupErr) {
+      logSupabaseDevWarn(
+        '[Karşılaş Supabase] Best-effort removed photo cleanup failed:',
+        cleanupErr
+      );
+    }
   }
 
   try {

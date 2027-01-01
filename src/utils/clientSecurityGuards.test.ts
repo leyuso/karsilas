@@ -420,7 +420,7 @@ describe('sanitizeExternalHttpUrl', () => {
 describe('canAutoCompleteOnboardingFromDbProfile', () => {
   const fixedNow = new Date('2026-06-15T12:00:00Z');
 
-  it('returns true only when onboarding_completed is false and all required fields & consents exist', () => {
+  it('returns true when onboarding_completed is false and required fields & consents exist even without city', () => {
     assert.equal(
       canAutoCompleteOnboardingFromDbProfile(
         {
@@ -442,7 +442,22 @@ describe('canAutoCompleteOnboardingFromDbProfile', () => {
           onboarding_completed: false,
           display_name: 'Mert',
           age: 26,
-          city: 'İzmir',
+          city: null,
+          kvkk_accepted_at: '2026-01-01T10:00:00Z',
+          explicit_consent_at: '2026-01-01T10:00:00Z',
+        },
+        fixedNow
+      ),
+      true
+    );
+
+    assert.equal(
+      canAutoCompleteOnboardingFromDbProfile(
+        {
+          onboarding_completed: false,
+          display_name: 'Deniz',
+          age: 25,
+          city: '',
           kvkk_accepted_at: '2026-01-01T10:00:00Z',
           explicit_consent_at: '2026-01-01T10:00:00Z',
         },
@@ -452,7 +467,7 @@ describe('canAutoCompleteOnboardingFromDbProfile', () => {
     );
   });
 
-  it('returns false when any required field, adult age, or consent is missing or onboarding_completed is not false', () => {
+  it('returns false when display_name, adult age, or consent is missing or onboarding_completed is not false', () => {
     assert.equal(canAutoCompleteOnboardingFromDbProfile(null, fixedNow), false);
     assert.equal(
       canAutoCompleteOnboardingFromDbProfile(
@@ -472,9 +487,8 @@ describe('canAutoCompleteOnboardingFromDbProfile', () => {
       canAutoCompleteOnboardingFromDbProfile(
         {
           onboarding_completed: false,
-          display_name: 'Deniz',
-          birth_date: '2012-05-10',
-          age: 14,
+          display_name: 'A',
+          age: 25,
           city: 'İstanbul',
           kvkk_accepted_at: '2026-01-01T10:00:00Z',
           explicit_consent_at: '2026-01-01T10:00:00Z',
@@ -488,8 +502,9 @@ describe('canAutoCompleteOnboardingFromDbProfile', () => {
         {
           onboarding_completed: false,
           display_name: 'Deniz',
-          age: 25,
-          city: '',
+          birth_date: '2012-05-10',
+          age: 14,
+          city: 'İstanbul',
           kvkk_accepted_at: '2026-01-01T10:00:00Z',
           explicit_consent_at: '2026-01-01T10:00:00Z',
         },

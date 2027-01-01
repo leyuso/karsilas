@@ -181,9 +181,6 @@ export function canAutoCompleteOnboardingFromDbProfile(
     profile.age <= 120;
   if (!hasValidBirthDate && !hasValidAdultAge) return false;
 
-  const city = typeof profile.city === 'string' ? profile.city.trim() : '';
-  if (!city) return false;
-
   const kvkkAcceptedAt =
     typeof profile.kvkk_accepted_at === 'string' ? profile.kvkk_accepted_at.trim() : '';
   const explicitConsentAt =

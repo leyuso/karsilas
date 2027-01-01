@@ -57,15 +57,15 @@ export const KVKK_SECTIONS: readonly KvkkSection[] = [
   {
     id: 'processed_data',
     heading: '2. İşlenen Kişisel Veriler ve KVKK m.6:',
-    body: 'T.C. kimlik numarası, kimlik görseli, biyometrik şablon veya kart/IBAN bilgisi talep edilmez. KVKK m.6 kapsamındaki özel nitelikli verilerin doğrudan toplanması amaçlanmaz; ancak kullanıcının kendi yüklediği profil fotoğrafı, biyografi metni veya tercihler dolaylı olarak bu alanlara temas edebilir ve tamamen kullanıcının kontrolündedir. Hizmet kapsamında şu veriler işlenir:',
+    body: 'T.C. kimlik numarası, kimlik görseli, biyometrik şablon veya kart/IBAN bilgisi talep edilmez. KVKK m.6 kapsamındaki özel nitelikli verilerin doğrudan toplanması amaçlanmaz; ancak kullanıcının kendi yüklediği profil fotoğrafı, durum notu veya tercihler dolaylı olarak bu alanlara temas edebilir ve tamamen kullanıcının kontrolündedir. Hizmet kapsamında şu veriler işlenir:',
     bullets: [
       {
         label: 'Kimlik ve Hesap:',
-        text: 'E-posta adresi, görünen ad/takma ad, doğum tarihi beyanı (sunucu tarafı 18 yaş kontrolü ve yaş gösterimi için), cinsiyet.',
+        text: 'E-posta adresi ve parola (yalnızca giriş ve hesap güvenliği için), ad/soyad, doğum tarihi beyanı (sunucu tarafı 18 yaş kontrolü ve yaş gösterimi için) ve seçilen cinsiyet.',
       },
       {
         label: 'Profil İçeriği:',
-        text: 'Yüklediğin profil fotoğrafları (en fazla 3 adet), durum notu, şehir/ilçe (ve yakın kapsamda isteğe bağlı kamusal mekan/mahalle etiketi) ile keşif tercihleri.',
+        text: 'İsteğe bağlı yüklenen en fazla 3 profil fotoğrafı tamamen kullanıcının kontrolündedir ve kullanıcı sildiğinde sunucu depolamasından kalıcı olarak silinir; buna ek olarak isteğe bağlı durum notu/meslek ile konum izni verildiğinde otomatik belirlenen şehir/ilçe (ve yakın kapsamda kamusal mekan/mahalle etiketi) işlenir.',
       },
       {
         label: 'Yaklaşık Konum Verisi:',

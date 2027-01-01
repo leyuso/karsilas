@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   Clock,
-  Copy,
   ExternalLink,
   FileText,
   Scale,
@@ -22,7 +21,6 @@ import {
   LEGAL_HUB_URLS,
   LEGAL_PAGE_PATHS,
 } from '../constants/legal';
-import { copyTextToClipboard } from '../utils/inAppBrowser';
 import { hasScrolledToBottom, type PublicLegalTab } from '../utils/legalConsent';
 
 interface LegalHubModalProps {
@@ -53,9 +51,7 @@ export function LegalHubModal({
 }: LegalHubModalProps) {
   const [activeTab, setActiveTab] = useState<PublicLegalTab>(initialTab);
   const [hasReachedBottom, setHasReachedBottom] = useState(false);
-  const [copiedLegalLink, setCopiedLegalLink] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
 
   const checkScrollPosition = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -75,7 +71,6 @@ export function LegalHubModal({
     if (!open) return;
     setActiveTab(requireScrollConfirm ? 'kvkk' : initialTab);
     setHasReachedBottom(false);
-    setCopiedLegalLink(false);
 
     const frame = window.requestAnimationFrame(() => {
       if (scrollContainerRef.current) {
@@ -97,14 +92,6 @@ export function LegalHubModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
   if (!open) return null;
 
   const effectiveTab: PublicLegalTab = requireScrollConfirm ? 'kvkk' : activeTab;
@@ -117,18 +104,6 @@ export function LegalHubModal({
         : effectiveTab === 'privacy'
           ? 'Gizlilik Politikası'
           : 'Künye & İletişim';
-
-  const handleCopyKvkkUrl = async () => {
-    await copyTextToClipboard(LEGAL_HUB_URLS.kvkk);
-    setCopiedLegalLink(true);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopiedLegalLink(false);
-      copyTimerRef.current = null;
-    }, 2000);
-  };
 
   return (
     <div
@@ -268,24 +243,16 @@ export function LegalHubModal({
                           <span className="truncate">{LEGAL_HUB_URLS.kvkk}</span>
                           <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                         </a>
-                        <button
-                          type="button"
-                          data-testid="signup-kvkk-copy-legal-btn"
-                          onClick={() => void handleCopyKvkkUrl()}
+                        <a
+                          href={LEGAL_PAGE_PATHS.kvkk}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid="signup-kvkk-open-legal-btn"
                           className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/12 text-[11px] font-semibold text-slate-700 dark:text-[#F8FAFC] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                         >
-                          {copiedLegalLink ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-500" strokeWidth={2.4} />
-                              <span>Kopyalandı</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" strokeWidth={2.1} />
-                              <span>Kopyala</span>
-                            </>
-                          )}
-                        </button>
+                          <ExternalLink className="w-3 h-3" strokeWidth={2.1} aria-hidden="true" />
+                          <span>Linki Aç</span>
+                        </a>
                       </div>
                       <div className="grid grid-cols-2 gap-1.5 pt-1">
                         <a
@@ -499,6 +466,9 @@ export function LegalHubModal({
                     {item.href ? (
                       <a
                         href={item.href}
+                        {...(item.href.startsWith('http://') || item.href.startsWith('https://')
+                          ? { target: '_blank', rel: 'noopener noreferrer' }
+                          : {})}
                         className="font-semibold text-cyan-700 dark:text-[#00E5FF] hover:underline sm:text-right break-all"
                       >
                         {item.value}

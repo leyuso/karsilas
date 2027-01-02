@@ -10,6 +10,7 @@ import {
   OSM_GEOCODE_CACHE_STORAGE_KEY,
   OSM_GEOCODE_CELL_CACHE_STORAGE_KEY,
   OSM_GEOCODE_LEGACY_CACHE_STORAGE_KEY,
+  OSM_GEOCODE_MIN_INTERVAL_MS,
   parseCityAndDistrictFromNominatim,
   parseDistrictFromNominatim,
   parseRadarPlaceFromNominatim,
@@ -514,6 +515,95 @@ describe('locationService — Nominatim 3-level Turkish extraction & GPS throttl
         Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
       } else {
         delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    }
+  });
+
+  it('rejects stale or different-cell cached city/venue when Nominatim fails, while keeping same-cell cache within 30 minutes', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    };
+
+    try {
+      clearLocationCaches();
+      const t0 = 1_800_000_000_000;
+      const istanbulFetch: typeof fetch = async () =>
+        new Response(
+          JSON.stringify({
+            category: 'amenity',
+            type: 'cafe',
+            name: 'Moda Kahve',
+            address: {
+              province: 'İstanbul',
+              town: 'Kadıköy',
+              suburb: 'Moda Mahallesi',
+              country_code: 'tr',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+
+      const initial = await reverseGeocodeCityAndDistrict(40.987, 29.026, {
+        fetchFn: istanbulFetch,
+        nowMs: t0,
+      });
+      assert.equal(initial.city, 'İstanbul');
+      assert.equal(initial.venue_name, 'Moda Kahve');
+
+      const failingFetch: typeof fetch = async () => new Response('Too Many Requests', { status: 429 });
+
+      // 1. Different cell (Ankara) when Nominatim fails -> NEVER return cached İstanbul/Moda
+      const ankaraFailure = await reverseGeocodeCityAndDistrict(39.921, 32.854, {
+        fetchFn: failingFetch,
+        nowMs: t0 + 60_000,
+      });
+      assert.deepEqual(ankaraFailure, {
+        city: null,
+        district: null,
+        neighborhood: null,
+        venue_name: null,
+        country_code: null,
+        label: 'Konum Aktif',
+      });
+
+      // 2. Same cell within 30 minutes (after 5-min cell cache expires) -> safe fallback to cached İstanbul
+      const sameCellWithin30Min = await reverseGeocodeCityAndDistrict(40.987, 29.026, {
+        fetchFn: failingFetch,
+        nowMs: t0 + RADAR_PLACE_GEOCODE_TTL_MS + 60_000,
+      });
+      assert.equal(sameCellWithin30Min.city, 'İstanbul');
+      assert.equal(sameCellWithin30Min.district, 'Kadıköy');
+      assert.equal(sameCellWithin30Min.venue_name, 'Moda Kahve');
+
+      // 3. Same cell older than 30 minutes -> expired cache rejected, returns neutral Konum Aktif
+      const sameCellExpired = await reverseGeocodeCityAndDistrict(40.987, 29.026, {
+        fetchFn: failingFetch,
+        nowMs: t0 + OSM_GEOCODE_MIN_INTERVAL_MS + 1,
+      });
+      assert.deepEqual(sameCellExpired, {
+        city: null,
+        district: null,
+        neighborhood: null,
+        venue_name: null,
+        country_code: null,
+        label: 'Konum Aktif',
+      });
+    } finally {
+      clearLocationCaches();
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
       }
     }
   });

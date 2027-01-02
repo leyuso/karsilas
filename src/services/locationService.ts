@@ -696,7 +696,15 @@ export async function reverseGeocodeCityAndDistrict(
     }
   }
 
-  if (cached) {
+  const isSameRecentCellCache = Boolean(
+    cached &&
+      cached.cellKey === cellKey &&
+      typeof cached.timestamp === 'number' &&
+      Number.isFinite(cached.timestamp) &&
+      nowMs - cached.timestamp >= 0 &&
+      nowMs - cached.timestamp <= OSM_GEOCODE_MIN_INTERVAL_MS
+  );
+  if (isSameRecentCellCache && cached) {
     return {
       city: cached.city,
       district: cached.district,

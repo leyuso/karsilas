@@ -74,6 +74,10 @@ import {
   getDefaultAvatarForGender,
 } from './services/complianceService';
 import { resolveUploadedPhotoUrl } from './services/avatarUrlService';
+import {
+  clearPublicProfileCache,
+  evictCachedPublicProfile,
+} from './services/publicProfileCardService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { getCentralizedSession, resetCentralizedSessionGate } from './services/sessionGate';
 import { useLongIdleResume } from './hooks/useLongIdleResume';
@@ -813,6 +817,7 @@ export default function App() {
   }> | null>(null);
   const nearbyRefreshInFlightRef = useRef<Promise<void> | null>(null);
   const radarFetchSeqRef = useRef<number>(0);
+  const manualScopeSwitchRef = useRef<{ scope: RadarScope; at: number } | null>(null);
   const radarRequestTrackerRef = useRef<RadarRequestTracker | null>(null);
   if (!radarRequestTrackerRef.current) {
     radarRequestTrackerRef.current = createRadarRequestTracker();
@@ -999,10 +1004,12 @@ export default function App() {
     (previousUserId?: string | null) => {
       const uidForCleanup = previousUserId ?? userRef.current?.id;
       clearLocationCaches();
+      clearPublicProfileCache();
       clearLocalUserPhotoUrls(uidForCleanup);
       clearPersistedUserPrefs(uidForCleanup);
       resetCentralizedSessionGate();
       resetServerClock();
+      manualScopeSwitchRef.current = null;
       firedCountdownWarningsRef.current.clear();
       firedTimerPhaseSyncKeysRef.current.clear();
       lastRadarFetchCoordRef.current = null;
@@ -2430,12 +2437,8 @@ export default function App() {
             ? { lat: liveCoordsRef.current.lat, lng: liveCoordsRef.current.lng }
             : null);
 
-      const pLat =
-        realGpsCoord?.lat ??
-        (activeScope !== 'turkey' && options?.coords ? options.coords.lat : null);
-      const pLng =
-        realGpsCoord?.lng ??
-        (activeScope !== 'turkey' && options?.coords ? options.coords.lng : null);
+      const pLat = realGpsCoord?.lat ?? null;
+      const pLng = realGpsCoord?.lng ?? null;
 
       const tracker = radarRequestTrackerRef.current!;
       const requestKey = buildRadarRequestKey({
@@ -2620,6 +2623,10 @@ export default function App() {
   const handleSelectRadarScope = useCallback(
     async (nextScope: RadarScope) => {
       const normalized = normalizeRadarScope(nextScope);
+      const previousScope = radarScopeRef.current;
+      if (isVisibleRef.current && normalized !== previousScope) {
+        manualScopeSwitchRef.current = { scope: normalized, at: Date.now() };
+      }
       radarScopeRef.current = normalized;
       setRadarScope(normalized);
 
@@ -3038,8 +3045,18 @@ export default function App() {
     }
     if (radarScope !== 'turkey') return;
 
-    // Skip duplicate RPC burst when handleActivateVisibility just synced location & radar
-    if (Date.now() - lastActivatedAtRef.current >= 4000) {
+    const pendingManualSwitch = manualScopeSwitchRef.current;
+    const isManualSwitch = Boolean(
+      pendingManualSwitch &&
+        pendingManualSwitch.scope === 'turkey' &&
+        Date.now() - pendingManualSwitch.at < 3000
+    );
+    if (pendingManualSwitch && pendingManualSwitch.scope === 'turkey') {
+      manualScopeSwitchRef.current = null;
+    }
+
+    // Skip duplicate RPC burst when handleActivateVisibility or handleSelectRadarScope just triggered the fetch
+    if (!isManualSwitch && Date.now() - lastActivatedAtRef.current >= 4000) {
       void refreshNearbyProfiles({
         force: true,
         showLoading: true,
@@ -3093,10 +3110,15 @@ export default function App() {
       if (Date.now() - lastActivatedAtRef.current < 4000) {
         return;
       }
-      // 1. Immediately refresh Radar using last known location state without blocking on navigator.geolocation
+      // 1. Immediately refresh Radar using last known real GPS state without blocking on navigator.geolocation
+      // Never send fallback demo coordinates (`source !== 'gps'`) to nearby radar RPCs.
       const lastKnownCoord = liveCoordsRef.current;
       let didInitialFetch = false;
-      if (Number.isFinite(lastKnownCoord.lat) && Number.isFinite(lastKnownCoord.lng)) {
+      if (
+        lastKnownCoord.source === 'gps' &&
+        Number.isFinite(lastKnownCoord.lat) &&
+        Number.isFinite(lastKnownCoord.lng)
+      ) {
         didInitialFetch = true;
         lastRadarFetchCoordRef.current = { lat: lastKnownCoord.lat, lng: lastKnownCoord.lng };
         void refreshNearbyProfiles({
@@ -3132,7 +3154,19 @@ export default function App() {
       });
     };
 
-    runInitialMountSync();
+    const pendingManualSwitch = manualScopeSwitchRef.current;
+    const isManualSwitch = Boolean(
+      pendingManualSwitch &&
+        pendingManualSwitch.scope === radarScope &&
+        Date.now() - pendingManualSwitch.at < 3000
+    );
+    if (pendingManualSwitch && pendingManualSwitch.scope === radarScope) {
+      manualScopeSwitchRef.current = null;
+    }
+
+    if (!isManualSwitch) {
+      runInitialMountSync();
+    }
 
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -5093,6 +5127,7 @@ export default function App() {
       if (eventType === 'INSERT') {
         if (resolved.peerId) {
           const peerId = resolved.peerId;
+          evictCachedPublicProfile(peerId);
           if (!blockedPeerIdsRef.current.includes(peerId)) {
             blockedPeerIdsRef.current = [...blockedPeerIdsRef.current, peerId];
           }
@@ -7725,6 +7760,7 @@ export default function App() {
         matchId?: string | null;
       }
     ) => {
+      evictCachedPublicProfile(targetId);
       const matchedProfile = profiles.find((p) => p.id === targetId);
       const matchedThread = matchesRef.current.find(
         (m) => m.profileId === targetId || (meta?.matchId && m.id === meta.matchId)

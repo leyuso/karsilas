@@ -21,6 +21,7 @@ import {
   buildOptimisticProfileCard,
   fetchPublicProfileCardById,
   getCachedPublicProfile,
+  shouldFallbackToOptimisticProfile,
   type InitialUserProfilePreview,
   type NormalizedPublicProfileCard,
 } from '../services/publicProfileCardService';
@@ -274,7 +275,10 @@ export function UserProfileCardModal({
               : res.profile.isOnline,
         });
         setErrorMessage(null);
-      } else if (preferInitialOnError && optimisticCard) {
+      } else if (
+        shouldFallbackToOptimisticProfile(res.reason, preferInitialOnError) &&
+        optimisticCard
+      ) {
         setProfile(optimisticCard);
         setErrorMessage(null);
       } else {

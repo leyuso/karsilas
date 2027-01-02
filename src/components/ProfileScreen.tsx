@@ -314,11 +314,30 @@ export function ProfileScreen({
     [onEditDirtyChange]
   );
 
+  const isMountedRef = useRef(true);
+  const hydrateSeqRef = useRef(0);
+  const uncommittedEditUploadsRef = useRef<string[]>([]);
+  const onEditDirtyChangeRef = useRef(onEditDirtyChange);
+  onEditDirtyChangeRef.current = onEditDirtyChange;
+
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      onEditDirtyChange?.(false);
+      isMountedRef.current = false;
+      hydrateSeqRef.current += 1;
+      const uncommitted = uncommittedEditUploadsRef.current;
+      if (uncommitted.length > 0) {
+        uncommittedEditUploadsRef.current = [];
+        const savedPhotoUrls = userSnapshotRef.current.photos.map((photo) => photo.src);
+        void cleanupRemovedOwnedProfilePhotos(
+          resolvedSupabaseUserIdRef.current,
+          uncommitted,
+          savedPhotoUrls
+        );
+      }
+      onEditDirtyChangeRef.current?.(false);
     };
-  }, [onEditDirtyChange]);
+  }, []);
 
   const [activeModal, setActiveModal] = useState<ProfileSettingsModalId>(null);
   const profileScrollRef = useRef<HTMLElement | null>(null);
@@ -361,6 +380,8 @@ export function ProfileScreen({
   }, [pushSyncVersion]);
 
   const resolvedSupabaseUserId = toSupabaseUuid(user.id || '');
+  const resolvedSupabaseUserIdRef = useRef(resolvedSupabaseUserId);
+  resolvedSupabaseUserIdRef.current = resolvedSupabaseUserId;
 
   const [notePlaceholderIndex, setNotePlaceholderIndex] = useState(0);
 
@@ -419,10 +440,19 @@ export function ProfileScreen({
   const hydrateProfileFromSupabase = useCallback(
     async (options?: { populateEditForm?: boolean }) => {
       const current = userSnapshotRef.current;
-      if (!current.id) return;
+      const targetUserId = current.id;
+      if (!targetUserId) return;
+      const requestSeq = ++hydrateSeqRef.current;
 
-      const row = await fetchUserProfileFromSupabase(current.id);
-      if (!row) return;
+      const row = await fetchUserProfileFromSupabase(targetUserId);
+      if (
+        !row ||
+        !isMountedRef.current ||
+        requestSeq !== hydrateSeqRef.current ||
+        userSnapshotRef.current.id !== targetUserId
+      ) {
+        return;
+      }
 
       const cleanPhotoUrls = sanitizeProfilePhotoUrls(
         row.photos,
@@ -526,8 +556,6 @@ export function ProfileScreen({
   useEffect(() => {
     void hydrateProfileFromSupabase({ populateEditForm: false });
   }, [user.id, hydrateProfileFromSupabase]);
-
-  const uncommittedEditUploadsRef = useRef<string[]>([]);
 
   const cleanupUncommittedEditUploads = useCallback(() => {
     const uncommitted = uncommittedEditUploadsRef.current;
@@ -822,6 +850,7 @@ export function ProfileScreen({
         return;
       }
 
+      hydrateSeqRef.current += 1;
       const orphanedEditUploads = uncommittedEditUploadsRef.current.filter(
         (url) => !cleanUrls.includes(url)
       );

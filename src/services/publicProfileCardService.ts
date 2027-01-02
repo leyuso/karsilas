@@ -17,6 +17,7 @@ import { sanitizeDisplayUnicode } from '../utils/contentSafety';
 import type { Gender, IntentId } from '../types/radar';
 
 export const PUBLIC_PROFILE_CACHE_TTL_MS = 60_000;
+export const MAX_PUBLIC_PROFILE_CACHE_ENTRIES = 200;
 
 export const PROFILE_UNAVAILABLE_MESSAGE = 'Bu profil şu an görüntülenemiyor.';
 export const PROFILE_RATE_LIMITED_MESSAGE =
@@ -313,14 +314,43 @@ export function setCachedPublicProfile(
 ): void {
   const cleanId = toSupabaseUuid(userId);
   if (!cleanId) return;
+  if (publicProfileCache.has(cleanId)) {
+    publicProfileCache.delete(cleanId);
+  }
+  if (publicProfileCache.size >= MAX_PUBLIC_PROFILE_CACHE_ENTRIES) {
+    for (const [key, entry] of publicProfileCache.entries()) {
+      if (nowMs >= entry.expiresAt) {
+        publicProfileCache.delete(key);
+      }
+    }
+  }
+  while (publicProfileCache.size >= MAX_PUBLIC_PROFILE_CACHE_ENTRIES) {
+    const oldestKey = publicProfileCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    publicProfileCache.delete(oldestKey);
+  }
   publicProfileCache.set(cleanId, {
     profile,
     expiresAt: nowMs + PUBLIC_PROFILE_CACHE_TTL_MS,
   });
 }
 
+export function evictCachedPublicProfile(userId: string): void {
+  const cleanId = toSupabaseUuid(userId);
+  if (!cleanId) return;
+  publicProfileCache.delete(cleanId);
+}
+
 export function clearPublicProfileCache(): void {
   publicProfileCache.clear();
+}
+
+export function shouldFallbackToOptimisticProfile(
+  reason: 'unavailable' | 'rate_limited' | 'error',
+  preferInitialOnError: boolean
+): boolean {
+  if (!preferInitialOnError) return false;
+  return reason !== 'unavailable';
 }
 
 export type PublicProfileRpcInvoker = (

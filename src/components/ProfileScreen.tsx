@@ -302,6 +302,8 @@ export function ProfileScreen({
 
   const savedBirthParts = useMemo(() => parseIsoBirthDate(user.birthDate), [user.birthDate]);
   const isBirthDateLocked = Boolean(savedBirthParts.year);
+  const savedGender = useMemo(() => normalizeProfileGender(user.gender), [user.gender]);
+  const isGenderLocked = Boolean(savedGender);
   const eligibleBirthYears = useMemo(() => getEligibleBirthYears(), []);
 
   const markEditDirty = useCallback(
@@ -659,6 +661,7 @@ export function ProfileScreen({
   };
 
   const handleSelectEditGender = (nextGender: Gender) => {
+    if (isGenderLocked) return;
     markEditDirty(true);
     setEditGender(nextGender);
     setEditError(null);
@@ -795,7 +798,9 @@ export function ProfileScreen({
         }
       }
 
-      const resolvedGender: Gender | undefined = editGender || user.gender;
+      const resolvedGender: Gender | undefined = isGenderLocked
+        ? savedGender
+        : editGender || user.gender;
       const explicitPresetAvatar = findPresetAvatar(editSelectedAvatarId);
       const fallbackPresetAvatar = getDefaultAvatarForGender(resolvedGender);
       const cleanUrls = sanitizeProfilePhotoUrls(finalUploadedUrls, null, MAX_PROFILE_PHOTOS);
@@ -1069,12 +1074,14 @@ export function ProfileScreen({
                 : !activeYear && !activeMonth && !activeDay && typeof user.age === 'number' && user.age >= 18
                   ? `${user.age} yaşında`
                   : null;
+            const lockedBoxClass =
+              'w-full max-w-full min-w-0 box-border h-[42px] min-h-[42px] rounded-xl border px-3 flex items-center text-base font-medium bg-slate-100/90 dark:bg-[#101426]/65 border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-[#94A3B8] cursor-not-allowed select-none';
+            const lockedMonthLabel =
+              TURKISH_MONTHS.find((m) => m.value === activeMonth)?.label ?? '—';
             const selectBaseClass = `w-full max-w-full min-w-0 block box-border appearance-none h-[42px] min-h-[42px] rounded-xl border pl-2.5 pr-6 text-base font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30 transition-colors select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] dark:[color-scheme:dark] ${
-              isBirthDateLocked
-                ? 'bg-slate-100/90 dark:bg-[#101426]/65 border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-[#94A3B8] cursor-not-allowed'
-                : birthEval.status === 'underage'
-                  ? 'bg-white dark:bg-[#101426] border-red-400 dark:border-red-500/70 text-slate-900 dark:text-[#F8FAFC] focus:border-red-500 cursor-pointer'
-                  : 'bg-white dark:bg-[#101426] border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F8FAFC] focus:border-cyan-500 dark:focus:border-[#00E5FF] cursor-pointer'
+              birthEval.status === 'underage'
+                ? 'bg-white dark:bg-[#101426] border-red-400 dark:border-red-500/70 text-slate-900 dark:text-[#F8FAFC] focus:border-red-500 cursor-pointer'
+                : 'bg-white dark:bg-[#101426] border-slate-200 dark:border-white/10 text-slate-900 dark:text-[#F8FAFC] focus:border-cyan-500 dark:focus:border-[#00E5FF] cursor-pointer'
             }`;
 
             return (
@@ -1093,111 +1100,134 @@ export function ProfileScreen({
                   )}
                 </div>
 
-                <div className="grid grid-cols-[0.82fr_1.3fr_0.98fr] gap-1.5">
-                  {/* Gün */}
-                  <div className="relative min-w-0 overflow-hidden rounded-xl">
-                    <select
-                      id="edit-birth-day"
-                      data-testid="edit-birth-day-select"
+                {isBirthDateLocked ? (
+                  <div className="grid grid-cols-[0.82fr_1.3fr_0.98fr] gap-1.5">
+                    <div
+                      data-testid="edit-birth-day-locked"
                       aria-label="Doğum günü"
-                      disabled={isBirthDateLocked}
-                      value={activeDay}
-                      onChange={(e) => {
-                        if (isBirthDateLocked) return;
-                        markEditDirty(true);
-                        setEditBirthDay(e.target.value);
-                        setEditError(null);
-                      }}
-                      className={`${selectBaseClass} ${
-                        !activeDay && !isBirthDateLocked ? '!text-slate-400 dark:!text-[#94A3B8]/55' : ''
-                      }`}
+                      aria-readonly="true"
+                      className={`${lockedBoxClass} tabular-nums`}
                     >
-                      <option value="">Gün</option>
-                      {dayOptions.map((d) => (
-                        <option key={d} value={d}>
-                          {Number(d)}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
-                      strokeWidth={2}
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  {/* Ay */}
-                  <div className="relative min-w-0 overflow-hidden rounded-xl">
-                    <select
-                      id="edit-birth-month"
-                      data-testid="edit-birth-month-select"
+                      <span className="truncate">{activeDay ? Number(activeDay) : '—'}</span>
+                    </div>
+                    <div
+                      data-testid="edit-birth-month-locked"
                       aria-label="Doğum ayı"
-                      disabled={isBirthDateLocked}
-                      value={activeMonth}
-                      onChange={(e) => {
-                        if (isBirthDateLocked) return;
-                        const nextMonth = e.target.value;
-                        markEditDirty(true);
-                        setEditBirthMonth(nextMonth);
-                        setEditBirthDay((prevDay) =>
-                          clampDayForMonthYear(prevDay, nextMonth, editBirthYear)
-                        );
-                        setEditError(null);
-                      }}
-                      className={`${selectBaseClass} ${
-                        !activeMonth && !isBirthDateLocked ? '!text-slate-400 dark:!text-[#94A3B8]/55' : ''
-                      }`}
+                      aria-readonly="true"
+                      className={lockedBoxClass}
                     >
-                      <option value="">Ay</option>
-                      {TURKISH_MONTHS.map((m) => (
-                        <option key={m.value} value={m.value}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
-                      strokeWidth={2}
-                      aria-hidden="true"
-                    />
-                  </div>
-
-                  {/* Yıl */}
-                  <div className="relative min-w-0 overflow-hidden rounded-xl">
-                    <select
-                      id="edit-birth-year"
-                      data-testid="edit-birth-year-select"
+                      <span className="truncate">{lockedMonthLabel}</span>
+                    </div>
+                    <div
+                      data-testid="edit-birth-year-locked"
                       aria-label="Doğum yılı"
-                      disabled={isBirthDateLocked}
-                      value={activeYear}
-                      onChange={(e) => {
-                        if (isBirthDateLocked) return;
-                        const nextYear = e.target.value;
-                        markEditDirty(true);
-                        setEditBirthYear(nextYear);
-                        setEditBirthDay((prevDay) =>
-                          clampDayForMonthYear(prevDay, editBirthMonth, nextYear)
-                        );
-                        setEditError(null);
-                      }}
-                      className={`${selectBaseClass} tabular-nums ${
-                        !activeYear && !isBirthDateLocked ? '!text-slate-400 dark:!text-[#94A3B8]/55' : ''
-                      }`}
+                      aria-readonly="true"
+                      className={`${lockedBoxClass} tabular-nums`}
                     >
-                      <option value="">Yıl</option>
-                      {eligibleBirthYears.map((y) => (
-                        <option key={y} value={String(y)}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
-                      strokeWidth={2}
-                      aria-hidden="true"
-                    />
+                      <span className="truncate">{activeYear || '—'}</span>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="grid grid-cols-[0.82fr_1.3fr_0.98fr] gap-1.5">
+                    {/* Gün */}
+                    <div className="relative min-w-0 overflow-hidden rounded-xl">
+                      <select
+                        id="edit-birth-day"
+                        data-testid="edit-birth-day-select"
+                        aria-label="Doğum günü"
+                        value={activeDay}
+                        onChange={(e) => {
+                          markEditDirty(true);
+                          setEditBirthDay(e.target.value);
+                          setEditError(null);
+                        }}
+                        className={`${selectBaseClass} ${
+                          !activeDay ? '!text-slate-400 dark:!text-[#94A3B8]/55' : ''
+                        }`}
+                      >
+                        <option value="">Gün</option>
+                        {dayOptions.map((d) => (
+                          <option key={d} value={d}>
+                            {Number(d)}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    {/* Ay */}
+                    <div className="relative min-w-0 overflow-hidden rounded-xl">
+                      <select
+                        id="edit-birth-month"
+                        data-testid="edit-birth-month-select"
+                        aria-label="Doğum ayı"
+                        value={activeMonth}
+                        onChange={(e) => {
+                          const nextMonth = e.target.value;
+                          markEditDirty(true);
+                          setEditBirthMonth(nextMonth);
+                          setEditBirthDay((prevDay) =>
+                            clampDayForMonthYear(prevDay, nextMonth, editBirthYear)
+                          );
+                          setEditError(null);
+                        }}
+                        className={`${selectBaseClass} ${
+                          !activeMonth ? '!text-slate-400 dark:!text-[#94A3B8]/55' : ''
+                        }`}
+                      >
+                        <option value="">Ay</option>
+                        {TURKISH_MONTHS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    {/* Yıl */}
+                    <div className="relative min-w-0 overflow-hidden rounded-xl">
+                      <select
+                        id="edit-birth-year"
+                        data-testid="edit-birth-year-select"
+                        aria-label="Doğum yılı"
+                        value={activeYear}
+                        onChange={(e) => {
+                          const nextYear = e.target.value;
+                          markEditDirty(true);
+                          setEditBirthYear(nextYear);
+                          setEditBirthDay((prevDay) =>
+                            clampDayForMonthYear(prevDay, editBirthMonth, nextYear)
+                          );
+                          setEditError(null);
+                        }}
+                        className={`${selectBaseClass} tabular-nums ${
+                          !activeYear ? '!text-slate-400 dark:!text-[#94A3B8]/55' : ''
+                        }`}
+                      >
+                        <option value="">Yıl</option>
+                        {eligibleBirthYears.map((y) => (
+                          <option key={y} value={String(y)}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {isBirthDateLocked ? (
                   <p
@@ -1219,48 +1249,85 @@ export function ProfileScreen({
             );
           })()}
 
-          {/* Compact Gender Dropdown (matches Sign Up selector) */}
-          <div>
-            <label
-              htmlFor="edit-gender"
-              className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
-            >
-              Cinsiyet
-            </label>
-            <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
-              <select
-                id="edit-gender"
-                data-testid="edit-gender-select"
-                aria-label="Cinsiyet"
-                value={editGender}
-                onChange={(e) => {
-                  const val = e.target.value as Gender | '';
-                  if (val) {
-                    handleSelectEditGender(val);
-                  }
-                }}
-                className={`w-full max-w-full min-w-0 block box-border appearance-none h-[42px] min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 pl-3 pr-9 text-base focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] dark:[color-scheme:dark] ${
-                  editGender
-                    ? 'text-slate-900 dark:text-[#F8FAFC]'
-                    : 'text-slate-400 dark:text-[#94A3B8]/55'
-                }`}
-              >
-                {!editGender && (
-                  <option value="" disabled>
-                    Cinsiyet seçin
-                  </option>
-                )}
-                <option value="male">Erkek</option>
-                <option value="female">Kadın</option>
-                <option value="prefer_not_to_say">Belirtmek istemiyorum</option>
-              </select>
-              <ChevronDown
-                className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                strokeWidth={2}
-                aria-hidden="true"
-              />
-            </div>
-          </div>
+          {/* Compact Gender Field (Locked Once Saved, Matches Birth Date) */}
+          {(() => {
+            const lockedGenderLabel =
+              savedGender === 'male'
+                ? 'Erkek'
+                : savedGender === 'female'
+                  ? 'Kadın'
+                  : savedGender === 'prefer_not_to_say'
+                    ? 'Belirtmek istemiyorum'
+                    : '';
+
+            if (isGenderLocked) {
+              return (
+                <div data-testid="edit-gender-section" className="space-y-1">
+                  <span className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8]">
+                    Cinsiyet
+                  </span>
+                  <div
+                    data-testid="edit-gender-locked"
+                    aria-label="Cinsiyet"
+                    aria-readonly="true"
+                    className="w-full max-w-full min-w-0 box-border h-[42px] min-h-[42px] rounded-xl border px-3 flex items-center text-base font-medium bg-slate-100/90 dark:bg-[#101426]/65 border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-[#94A3B8] cursor-not-allowed select-none"
+                  >
+                    <span className="truncate">{lockedGenderLabel}</span>
+                  </div>
+                  <p
+                    data-testid="edit-gender-locked-caption"
+                    className="text-[11px] text-slate-500 dark:text-[#94A3B8]"
+                  >
+                    Cinsiyet bilgin kaydedildi.
+                  </p>
+                </div>
+              );
+            }
+
+            return (
+              <div data-testid="edit-gender-section">
+                <label
+                  htmlFor="edit-gender"
+                  className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1"
+                >
+                  Cinsiyet
+                </label>
+                <div className="relative w-full min-w-0 overflow-hidden rounded-xl">
+                  <select
+                    id="edit-gender"
+                    data-testid="edit-gender-select"
+                    aria-label="Cinsiyet"
+                    value={editGender}
+                    onChange={(e) => {
+                      const val = e.target.value as Gender | '';
+                      if (val) {
+                        handleSelectEditGender(val);
+                      }
+                    }}
+                    className={`w-full max-w-full min-w-0 block box-border appearance-none h-[42px] min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 pl-3 pr-9 text-base focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30 transition-colors cursor-pointer select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] dark:[color-scheme:dark] ${
+                      editGender
+                        ? 'text-slate-900 dark:text-[#F8FAFC]'
+                        : 'text-slate-400 dark:text-[#94A3B8]/55'
+                    }`}
+                  >
+                    {!editGender && (
+                      <option value="" disabled>
+                        Cinsiyet seçin
+                      </option>
+                    )}
+                    <option value="male">Erkek</option>
+                    <option value="female">Kadın</option>
+                    <option value="prefer_not_to_say">Belirtmek istemiyorum</option>
+                  </select>
+                  <ChevronDown
+                    className="w-4 h-4 text-slate-400 dark:text-[#94A3B8] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Profession (Optional) */}
           <div>

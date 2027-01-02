@@ -32,6 +32,7 @@ import {
   type TopBannerNotification,
 } from './types/radar';
 import {
+  VISIBILITY_PERSIST_STORAGE_KEY,
   getDiscoveryQueue,
   loadPersistedVisibility,
   savePersistedVisibility,
@@ -386,6 +387,20 @@ const PushOptInModal = lazy(() =>
 const SCREEN_SUSPENSE_FALLBACK = (
   <div className="flex-1 min-h-0 w-full bg-[#F5F7FA] dark:bg-[#070913]" aria-busy="true" />
 );
+
+const ACCOUNT_FROZEN_SYNC_STORAGE_KEY = 'karsilas_account_frozen_sync_v1';
+
+function writeAccountFrozenSyncState(userId: string, frozen: boolean): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    window.localStorage.setItem(
+      ACCOUNT_FROZEN_SYNC_STORAGE_KEY,
+      JSON.stringify({ userId, frozen, ts: Date.now() })
+    );
+  } catch {
+    // ignore localStorage errors
+  }
+}
 
 interface PendingDeepLinkTarget {
   tab: AppTab | null;
@@ -846,10 +861,15 @@ export default function App() {
   const isAuthenticated = Boolean(authSession?.userId);
   const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
   isAuthenticatedRef.current = isAuthenticated;
+  const authSessionRef = useRef<AuthSession | null>(authSession);
+  authSessionRef.current = authSession;
   const activeAuthUidRef = useRef<string | null>(null);
   activeAuthUidRef.current = isAuthenticated
     ? toSupabaseUuid(user.id || authSession?.userId || '')
     : null;
+  const hydrateLiveUserDataRef = useRef<
+    ((session: AuthSession) => Promise<AccountGateState>) | null
+  >(null);
   const authGateReadyRef = useRef<boolean>(authGateReady);
   authGateReadyRef.current = authGateReady;
   const inboxChannelSeqRef = useRef<number>(0);
@@ -1031,6 +1051,7 @@ export default function App() {
           window.localStorage.removeItem(CHAT_SAFETY_ACK_STORAGE_KEY);
           window.localStorage.removeItem(FEEDBACK_STORAGE_KEY);
           window.localStorage.removeItem(SELECTIVE_VISIBILITY_STORAGE_KEY);
+          window.localStorage.removeItem(ACCOUNT_FROZEN_SYNC_STORAGE_KEY);
         } catch {
           // ignore localStorage errors
         }
@@ -1085,6 +1106,29 @@ export default function App() {
       setTopBanner(null);
     },
     [clearDeepLinkParamsOnLogout]
+  );
+
+  const applyLocalFrozenAccountState = useCallback(
+    (options?: { persistVisibility?: boolean }) => {
+      pushSyncedUserIdRef.current = null;
+      resetPushSessionSyncFlag();
+      isVisibleRef.current = false;
+      setIsVisible(false);
+      if (options?.persistVisibility !== false) {
+        savePersistedVisibility(false);
+      }
+      clearLocationCaches();
+      setProfiles([]);
+      setMatches([]);
+      setNotifications([]);
+      setCachedUnreadNotificationsCount(0);
+      setActiveMatchId(null);
+      setTopBanner(null);
+      accountGateStateRef.current = 'FROZEN';
+      setAccountGateState('FROZEN');
+      void clearAppBadge();
+    },
+    []
   );
 
   // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=notifications, ?tab=chats).
@@ -1299,12 +1343,62 @@ export default function App() {
       const isAuthTokenKey =
         typeof e.key === 'string' && e.key.startsWith('sb-') && e.key.endsWith('-auth-token');
       const isStartupCacheKey = e.key === STARTUP_CACHE_STORAGE_KEY;
-      if (e.key !== null && !isAuthTokenKey && !isStartupCacheKey) return;
+      const isVisibilityKey = e.key === VISIBILITY_PERSIST_STORAGE_KEY;
+      const isAccountFrozenSyncKey = e.key === ACCOUNT_FROZEN_SYNC_STORAGE_KEY;
+      if (
+        e.key !== null &&
+        !isAuthTokenKey &&
+        !isStartupCacheKey &&
+        !isVisibilityKey &&
+        !isAccountFrozenSyncKey
+      ) {
+        return;
+      }
 
       const currentUid = activeAuthUidRef.current;
       if (e.key === null) {
         if (currentUid) {
           applyCrossTabSignOut();
+        }
+        return;
+      }
+
+      if (isVisibilityKey) {
+        if (!currentUid || accountGateStateRef.current !== 'ACTIVE') return;
+        const nextVisible = e.newValue === '1' || e.newValue === 'true';
+        if (isVisibleRef.current !== nextVisible) {
+          isVisibleRef.current = nextVisible;
+          setIsVisible(nextVisible);
+          if (!nextVisible) {
+            setProfiles([]);
+          }
+        }
+        return;
+      }
+
+      if (isAccountFrozenSyncKey) {
+        if (!currentUid || !e.newValue) return;
+        try {
+          const parsed = JSON.parse(e.newValue) as {
+            userId?: string;
+            frozen?: boolean;
+          } | null;
+          const payloadUid = parsed?.userId ? toSupabaseUuid(parsed.userId) : null;
+          if (!payloadUid || payloadUid !== currentUid) return;
+          if (parsed?.frozen === true) {
+            applyLocalFrozenAccountState({ persistVisibility: false });
+          } else if (
+            parsed?.frozen === false &&
+            accountGateStateRef.current === 'FROZEN'
+          ) {
+            const liveSession = authSessionRef.current;
+            const hydrateFn = hydrateLiveUserDataRef.current;
+            if (liveSession && hydrateFn) {
+              void hydrateFn(liveSession);
+            }
+          }
+        } catch {
+          // Ignore malformed cross-tab freeze sync payload
         }
         return;
       }
@@ -1362,7 +1456,7 @@ export default function App() {
       window.removeEventListener('storage', handleStorageSync);
       cancelPendingStartupCache();
     };
-  }, [flushPendingStartupCache, cancelPendingStartupCache]);
+  }, [flushPendingStartupCache, cancelPendingStartupCache, applyLocalFrozenAccountState]);
 
   const hydrateLiveUserData = useCallback(
     async (session: AuthSession): Promise<AccountGateState> => {
@@ -1947,6 +2041,7 @@ export default function App() {
     },
     [setThemePreference]
   );
+  hydrateLiveUserDataRef.current = hydrateLiveUserData;
 
   // 1. Live Supabase Auth Session Persistence & Password Recovery Flow (`PASSWORD_RECOVERY`, PKCE, Hash)
   useEffect(() => {
@@ -3734,13 +3829,11 @@ export default function App() {
         return;
       }
       if (!sessionData.session?.user) {
+        cancelPendingStartupCache();
         clearStartupCache();
-        resetServerClock();
-        resetCentralizedSessionGate();
-        setAuthSession(null);
-        setMatches([]);
-        setNotifications([]);
-        setCachedUnreadNotificationsCount(0);
+        clearOAuthIntent();
+        void clearAppBadge();
+        resetClientSessionState(uid);
         return;
       }
       if (
@@ -3772,10 +3865,8 @@ export default function App() {
 
         if (bootstrap.profile) {
           if (bootstrap.profile.is_frozen === true) {
-            setAccountGateState('FROZEN');
-            isVisibleRef.current = false;
-            setIsVisible(false);
-            savePersistedVisibility(false);
+            applyLocalFrozenAccountState();
+            return;
           } else if (typeof bootstrap.profile.is_visible === 'boolean') {
             isVisibleRef.current = bootstrap.profile.is_visible;
             setIsVisible(bootstrap.profile.is_visible);
@@ -3869,22 +3960,120 @@ export default function App() {
               NETWORK_REQUEST_TIMEOUT_MS,
               'resume_block_states'
             ),
-          ]).then(([msgsSettled]) => {
+          ]).then(([msgsSettled, matchStatusSettled]) => {
             if (
               !chatMessageLoadTrackerRef.current.isLatest(resumeLoadRequestId) ||
               activeMatchIdRef.current !== openMatchId
             ) {
               return;
             }
-            if (msgsSettled.status === 'fulfilled' && msgsSettled.value) {
-              const freshMsgs = msgsSettled.value;
+            const freshMsgs =
+              msgsSettled.status === 'fulfilled' ? msgsSettled.value : null;
+            const matchSnap =
+              matchStatusSettled.status === 'fulfilled' ? matchStatusSettled.value : null;
+
+            if (matchSnap?.found && matchSnap.deletedByMe) {
+              setMatches((prev) => prev.filter((m) => m.id !== openMatchId));
+              if (activeMatchIdRef.current === openMatchId) {
+                setActiveMatchId(null);
+              }
+              return;
+            }
+
+            if (freshMsgs || matchSnap) {
               setMatches((prev) =>
-                prev.map((m) =>
-                  m.id === openMatchId
-                    ? { ...m, messages: mergeChatMessages(m.messages, freshMsgs) }
-                    : m
-                )
+                prev.map((m) => {
+                  if (m.id !== openMatchId) return m;
+                  const nextMessages = freshMsgs
+                    ? mergeChatMessages(m.messages, freshMsgs)
+                    : m.messages;
+
+                  if (matchSnap && !matchSnap.found) {
+                    return { ...m, status: 'expired', messages: nextMessages };
+                  }
+
+                  const mergedTimer = matchSnap?.found
+                    ? mergeMatchTimerFields(m, {
+                        status: matchSnap.status,
+                        endedAt: matchSnap.endedAt,
+                        timerStartedAt: matchSnap.timerStartedAt,
+                        expiresAt: matchSnap.expiresAt,
+                        extendedOnce: matchSnap.extendedOnce,
+                        extensionRequestedBy: matchSnap.extensionRequestedBy,
+                      })
+                    : null;
+                  const mergedLifecycle = matchSnap?.found
+                    ? mergeMatchLifecycleFields(m, {
+                        status: matchSnap.status,
+                        expiresAt: matchSnap.expiresAt,
+                        userAId: matchSnap.userAId,
+                        userBId: matchSnap.userBId,
+                        endedBy: matchSnap.endedBy,
+                        endedAt: matchSnap.endedAt,
+                        clearedByAAt: matchSnap.clearedByAAt,
+                        clearedByBAt: matchSnap.clearedByBAt,
+                      })
+                    : null;
+
+                  return {
+                    ...m,
+                    messages: nextMessages,
+                    ...(matchSnap?.found && mergedTimer && mergedLifecycle
+                      ? {
+                          status: mergedTimer.status ?? m.status,
+                          timerStartedAt: mergedTimer.timerStartedAt,
+                          expiresAt: mergedTimer.expiresAt ?? null,
+                          extendedOnce: mergedTimer.extendedOnce,
+                          extensionRequestedBy: mergedTimer.extensionRequestedBy,
+                          userAId: mergedLifecycle.userAId,
+                          userBId: mergedLifecycle.userBId,
+                          endedBy: mergedLifecycle.endedBy,
+                          endedAt: mergedLifecycle.endedAt,
+                          clearedByAAt: mergedLifecycle.clearedByAAt,
+                          clearedByBAt: mergedLifecycle.clearedByBAt,
+                          ...(matchSnap.chatTheme !== undefined
+                            ? { chatTheme: matchSnap.chatTheme }
+                            : {}),
+                          ...(matchSnap.chatThemeA !== undefined
+                            ? { chatThemeA: matchSnap.chatThemeA }
+                            : {}),
+                          ...(matchSnap.chatThemeB !== undefined
+                            ? { chatThemeB: matchSnap.chatThemeB }
+                            : {}),
+                        }
+                      : {}),
+                  };
+                })
               );
+            }
+
+            const isViewingOpenChat =
+              activeTabRef.current === 'chat' &&
+              activeMatchIdRef.current === openMatchId &&
+              (typeof document === 'undefined' || document.visibilityState === 'visible');
+
+            const effectiveClearedAt = resolveMyClearedAtMs(
+              matchSnap?.found
+                ? {
+                    userAId: matchSnap.userAId ?? currentMatch?.userAId,
+                    userBId: matchSnap.userBId ?? currentMatch?.userBId,
+                    isCurrentUserA: currentMatch?.isCurrentUserA,
+                    clearedByAAt: matchSnap.clearedByAAt ?? currentMatch?.clearedByAAt,
+                    clearedByBAt: matchSnap.clearedByBAt ?? currentMatch?.clearedByBAt,
+                  }
+                : currentMatch,
+              uid
+            );
+            const visibleLoadedMessages = freshMsgs
+              ? filterVisibleMessagesForUser(freshMsgs, effectiveClearedAt)
+              : null;
+
+            if (
+              isViewingOpenChat &&
+              visibleLoadedMessages &&
+              hasUnreadPartnerMessages(visibleLoadedMessages, uid)
+            ) {
+              markMatchIncomingMessagesReadRef.current(openMatchId);
             }
           });
         }
@@ -8506,6 +8695,7 @@ export default function App() {
           showToast(errMsg, 4200, 'warning');
           return { ok: false, error: errMsg };
         }
+        writeAccountFrozenSyncState(user.id || authSession.userId, false);
       } else {
         setAccountGateState('ACTIVE');
       }
@@ -8539,22 +8729,9 @@ export default function App() {
             // Never block account deactivation on push cleanup errors
           }
           await clearMyLocationInSupabase(user.id);
+          writeAccountFrozenSyncState(user.id, true);
         }
-        pushSyncedUserIdRef.current = null;
-        resetPushSessionSyncFlag();
-        isVisibleRef.current = false;
-        setIsVisible(false);
-        savePersistedVisibility(false);
-        clearLocationCaches();
-        setProfiles([]);
-        setMatches([]);
-        setNotifications([]);
-        setCachedUnreadNotificationsCount(0);
-        setActiveMatchId(null);
-        setTopBanner(null);
-        accountGateStateRef.current = 'FROZEN';
-        setAccountGateState('FROZEN');
-        void clearAppBadge();
+        applyLocalFrozenAccountState();
         showToast('Hesabın geçici olarak donduruldu. Görünürlüğün ve konumun kapatıldı.');
         return true;
       }

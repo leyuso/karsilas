@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   LogOut,
   Mail,
-  MapPin,
   Pencil,
   Send,
   Settings,
@@ -875,8 +874,6 @@ export function ProfileScreen({
 
   // Profile Edit View (NO Age Input, Nickname-Only + Compressed Photo Upload or 6 Abstract Avatars)
   if (editing) {
-    const resolvedAutoCity = normalizeTurkishCityName(user.city);
-    const resolvedAutoDistrict = user.district?.trim() || null;
     return (
       <div
         className="relative flex flex-col flex-1 min-h-0 bg-[#F5F7FA] dark:bg-[#070913]"
@@ -1284,24 +1281,6 @@ export function ProfileScreen({
               placeholder="Mesleğiniz"
               className="w-full max-w-full min-w-0 box-border min-h-[42px] rounded-xl bg-white dark:bg-[#101426] border border-slate-200 dark:border-white/10 px-3 text-base text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8]/50 focus:outline-none focus:border-cyan-500 dark:focus:border-[#00E5FF] focus-visible:ring-2 focus-visible:ring-cyan-500/30 dark:focus-visible:ring-[#00E5FF]/30"
             />
-          </div>
-
-          {/* Auto-detected City / District (Read-only — synced exclusively via GPS RPC) */}
-          <div>
-            <span className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1">
-              Konum
-            </span>
-            <div
-              data-testid="edit-auto-location-readonly"
-              className="w-full min-h-[40px] rounded-xl bg-slate-100/90 dark:bg-[#101426]/80 border border-slate-200/80 dark:border-white/10 px-3 py-2 flex items-center gap-2 text-xs text-slate-600 dark:text-[#CBD5E1]"
-            >
-              <MapPin className="w-4 h-4 text-cyan-600 dark:text-[#00E5FF] shrink-0" strokeWidth={2} />
-              <span className="truncate">
-                {resolvedAutoCity
-                  ? `Otomatik konum: ${resolvedAutoCity}${resolvedAutoDistrict ? ` / ${resolvedAutoDistrict}` : ''}`
-                  : 'Konum izniyle otomatik belirlenir'}
-              </span>
-            </div>
           </div>
 
           {/* Strictly 4 Neutral Categories */}

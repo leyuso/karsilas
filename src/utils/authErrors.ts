@@ -16,6 +16,45 @@ export const INVALID_EMAIL_FORMAT_ERROR =
 export const DEFAULT_TURKISH_AUTH_ERROR =
   'İşlem sırasında bir hata oluştu. Lütfen bilgilerini kontrol edip tekrar dene.';
 
+export const TURNSTILE_REQUIRED_ERROR = 'Lütfen güvenlik doğrulamasını tamamla.';
+
+export const TURNSTILE_LOAD_ERROR =
+  'Güvenlik doğrulaması yüklenemedi. Sayfayı yenileyip tekrar dene.';
+
+export function isTurnstileAuthError(message: string | null | undefined): boolean {
+  if (typeof message !== 'string') return false;
+  const trimmed = message.trim();
+  return trimmed === TURNSTILE_REQUIRED_ERROR || trimmed === TURNSTILE_LOAD_ERROR;
+}
+
+/**
+ * Only clears the active auth error banner on a Turnstile token callback when
+ * the currently shown error was caused by Turnstile itself. Preserves OAuth
+ * redirect warnings (`initialError`) and form submission errors.
+ */
+export function resolveErrorAfterTurnstileToken(
+  currentError: string | null,
+  token: string | null,
+  wasTurnstileError: boolean = false
+): string | null {
+  if (!token || !currentError) return currentError;
+  if (wasTurnstileError || isTurnstileAuthError(currentError)) {
+    return null;
+  }
+  return currentError;
+}
+
+/**
+ * Prevents a background Turnstile load/widget failure from overwriting an already
+ * visible OAuth/redirect warning (`initialError`) or form submission error.
+ */
+export function resolveErrorAfterTurnstileError(currentError: string | null): string {
+  if (currentError && !isTurnstileAuthError(currentError)) {
+    return currentError;
+  }
+  return TURNSTILE_LOAD_ERROR;
+}
+
 export function hasTurkishEmailCharacters(email?: string | null): boolean {
   if (typeof email !== 'string') return false;
   return TURKISH_EMAIL_CHARS_REGEX.test(email.trim());

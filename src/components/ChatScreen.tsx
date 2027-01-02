@@ -1766,21 +1766,10 @@ export function ChatScreen({
     };
   }, []);
 
-  // Clear transient composer states immediately if the open chat ends
+  // Clear all transient composer states, overlays, modals, and mini-games immediately whenever the chat locks
+  // (expired, ended by either peer, blocked, or suspended)
   useEffect(() => {
-    if (!isChatExpired) return;
-    setReplyingTo(null);
-    setEditingMessage(null);
-    setEditDraft('');
-    setEditError(null);
-    setPendingLinkWarning(null);
-    setModerationError(null);
-    setActionMessage(null);
-  }, [isChatExpired]);
-
-  // Clear transient overlays, menus, and mini-games immediately if blocked mid-chat
-  useEffect(() => {
-    if (!isBlockedByOther) return;
+    if (!isChatLocked) return;
     setReplyingTo(null);
     setEditingMessage(null);
     setEditDraft('');
@@ -1794,7 +1783,25 @@ export function ChatScreen({
     setEndChatModalOpen(false);
     setBlockModalOpen(false);
     miniGames.closeSheet();
-  }, [isBlockedByOther, miniGames.closeSheet]);
+  }, [isChatLocked, miniGames.closeSheet]);
+
+  // Reconcile replyingTo and editingMessage against live visibleMessages so a deleted target never lingers or sends an orphaned replyToId
+  useEffect(() => {
+    if (replyingTo) {
+      const liveReplyTarget = visibleMessages.find((msg) => msg.id === replyingTo.id);
+      if (!liveReplyTarget || liveReplyTarget.isDeleted) {
+        setReplyingTo(null);
+      }
+    }
+    if (editingMessage) {
+      const liveEditTarget = visibleMessages.find((msg) => msg.id === editingMessage.id);
+      if (!liveEditTarget || liveEditTarget.isDeleted) {
+        setEditingMessage(null);
+        setEditDraft('');
+        setEditError(null);
+      }
+    }
+  }, [visibleMessages, replyingTo, editingMessage]);
 
   // 45-second DB window active-chat push silence sync: refresh every 25s while visible,
   // and immediately clear via `keepalive: true` on visibilitychange(hidden), pagehide, and unmount.

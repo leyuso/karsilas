@@ -72,7 +72,11 @@ export function parseDeleteMode(rawBody: unknown): {
 
 export interface UnregisteredEligibilityInput {
   user: Pick<User, 'id' | 'created_at' | 'app_metadata' | 'identities'>;
-  profile: { onboarding_completed?: boolean | null } | null;
+  profile: {
+    onboarding_completed?: boolean | null;
+    kvkk_accepted_at?: string | null;
+    explicit_consent_at?: string | null;
+  } | null;
   matchCount: number;
   messageCount: number;
   nowMs?: number;
@@ -81,7 +85,8 @@ export interface UnregisteredEligibilityInput {
 /**
  * Strict server-side guard for `mode === 'unregistered_only'`.
  * ONLY allows automatic cleanup of freshly created OAuth accounts that have not completed
- * registration and have zero social activity (0 matches, 0 messages, no email/password identity).
+ * registration, have not recorded legal consents, and have zero social activity
+ * (0 matches, 0 messages, no email/password identity).
  */
 export function evaluateUnregisteredOnlyEligibility(input: UnregisteredEligibilityInput): {
   eligible: boolean;
@@ -92,6 +97,14 @@ export function evaluateUnregisteredOnlyEligibility(input: UnregisteredEligibili
 
   if (profile && profile.onboarding_completed === true) {
     return { eligible: false, reason: 'onboarding_completed' };
+  }
+
+  const hasRecordedConsent = Boolean(
+    (typeof profile?.kvkk_accepted_at === 'string' && profile.kvkk_accepted_at.trim()) ||
+      (typeof profile?.explicit_consent_at === 'string' && profile.explicit_consent_at.trim())
+  );
+  if (hasRecordedConsent) {
+    return { eligible: false, reason: 'consent_already_recorded' };
   }
 
   const providers = new Set<string>();
@@ -313,31 +326,6 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
           auth: { autoRefreshToken: false, persistSession: false },
         });
 
-    // PRIV-01/UPL-01/RL-02: Enforce fail-closed IP rate limit BEFORE JSON body parsing & auth.getUser
-    const ipRate = await enforceIpRateLimit(adminClient, {
-      headers: req.headers,
-      remoteAddress: req.socket?.remoteAddress,
-      action: 'account_delete_ip',
-      maxRequests: 10,
-      windowSeconds: 600,
-    });
-    if (!ipRate.allowed) {
-      if (ipRate.status === 503) {
-        console.error(
-          '[Karşılaş /api/account/delete] IP rate-limit check failed:',
-          ipRate.errorMessage
-        );
-        return res.status(503).json({
-          deleted: false,
-          error: 'İşlem şu an doğrulanamıyor. Lütfen kısa süre sonra tekrar dene.',
-        });
-      }
-      return res.status(429).json({
-        deleted: false,
-        error: 'Çok fazla hesap silme denemesi yapıldı. Lütfen birkaç dakika sonra tekrar dene.',
-      });
-    }
-
     const parsedBody = parseBoundedJsonBody(req.body, {
       maxBytes: MAX_DELETE_BODY_BYTES,
       allowEmptyBody: true,
@@ -358,6 +346,38 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
     }
     const mode = modeParse.mode;
 
+    const ipRateAction =
+      mode === 'unregistered_only' ? 'account_delete_unregistered_ip' : 'account_delete_ip';
+    const ipRateMax = mode === 'unregistered_only' ? 60 : 10;
+    const userRateAction =
+      mode === 'unregistered_only' ? 'account_delete_unregistered' : 'account_delete';
+    const userRateMax = mode === 'unregistered_only' ? 6 : 3;
+
+    // PRIV-01/UPL-01/RL-02: Enforce fail-closed IP rate limit BEFORE auth.getUser and DB/Storage work
+    const ipRate = await enforceIpRateLimit(adminClient, {
+      headers: req.headers,
+      remoteAddress: req.socket?.remoteAddress,
+      action: ipRateAction,
+      maxRequests: ipRateMax,
+      windowSeconds: 600,
+    });
+    if (!ipRate.allowed) {
+      if (ipRate.status === 503) {
+        console.error(
+          '[Karşılaş /api/account/delete] IP rate-limit check failed:',
+          ipRate.errorMessage
+        );
+        return res.status(503).json({
+          deleted: false,
+          error: 'İşlem şu an doğrulanamıyor. Lütfen kısa süre sonra tekrar dene.',
+        });
+      }
+      return res.status(429).json({
+        deleted: false,
+        error: 'Çok fazla hesap silme denemesi yapıldı. Lütfen birkaç dakika sonra tekrar dene.',
+      });
+    }
+
     const { data: userData, error: authError } = await adminClient.auth.getUser(token);
     const verifiedUser = userData?.user;
     if (authError || !verifiedUser?.id) {
@@ -369,13 +389,13 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
 
     const userId = verifiedUser.id;
 
-    // RL-02: Fail-closed per-user RPC rate limit (3 req / 10 min) BEFORE DB/Storage work
+    // RL-02: Fail-closed per-user RPC rate limit BEFORE DB/Storage work
     const { data: rateLimitAllowed, error: rateLimitError } = await adminClient.rpc(
       'check_rpc_rate_limit',
       {
         p_user_id: userId,
-        p_action: 'account_delete',
-        p_max_requests: 3,
+        p_action: userRateAction,
+        p_max_requests: userRateMax,
         p_window_seconds: 600,
       }
     );
@@ -402,7 +422,7 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
       const [profileRes, matchesRes, messagesRes] = await Promise.all([
         adminClient
           .from('profiles')
-          .select('id, onboarding_completed')
+          .select('id, onboarding_completed, kvkk_accepted_at, explicit_consent_at')
           .eq('id', userId)
           .maybeSingle(),
         adminClient
@@ -424,7 +444,11 @@ export function createDeleteAccountHandler(deps: DeleteAccountHandlerDeps = {}) 
 
       const eligibility = evaluateUnregisteredOnlyEligibility({
         user: verifiedUser,
-        profile: profileRes.data as { onboarding_completed?: boolean | null } | null,
+        profile: profileRes.data as {
+          onboarding_completed?: boolean | null;
+          kvkk_accepted_at?: string | null;
+          explicit_consent_at?: string | null;
+        } | null,
         matchCount: matchesRes.count ?? 0,
         messageCount: messagesRes.count ?? 0,
         nowMs: deps.nowMs ? deps.nowMs() : Date.now(),

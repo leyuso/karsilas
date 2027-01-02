@@ -694,35 +694,56 @@ export function parseStoredOAuthIntent(
 }
 
 export function saveOAuthIntent(intent: OAuthAuthIntent, nowMs: number = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify({ intent, ts: nowMs });
+  let savedToSession = false;
   try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(
-        OAUTH_INTENT_STORAGE_KEY,
-        JSON.stringify({ intent, ts: nowMs })
-      );
+    if (window.sessionStorage) {
+      window.sessionStorage.setItem(OAUTH_INTENT_STORAGE_KEY, serialized);
+      savedToSession = true;
     }
   } catch {
-    // ignore storage errors
+    // Fallback to localStorage below when sessionStorage is unavailable
+  }
+  if (!savedToSession) {
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(OAUTH_INTENT_STORAGE_KEY, serialized);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }
 }
 
 export function readValidOAuthIntent(nowMs: number = Date.now()): OAuthAuthIntent | null {
+  if (typeof window === 'undefined') return null;
   try {
-    if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(OAUTH_INTENT_STORAGE_KEY);
-    return parseStoredOAuthIntent(raw, nowMs);
+    const sessionRaw = window.sessionStorage?.getItem(OAUTH_INTENT_STORAGE_KEY);
+    const sessionIntent = parseStoredOAuthIntent(sessionRaw, nowMs);
+    if (sessionIntent) return sessionIntent;
+  } catch {
+    // ignore sessionStorage errors
+  }
+  try {
+    const localRaw = window.localStorage?.getItem(OAUTH_INTENT_STORAGE_KEY);
+    return parseStoredOAuthIntent(localRaw, nowMs);
   } catch {
     return null;
   }
 }
 
 export function clearOAuthIntent(): void {
+  if (typeof window === 'undefined') return;
   try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem(OAUTH_INTENT_STORAGE_KEY);
-    }
+    window.sessionStorage?.removeItem(OAUTH_INTENT_STORAGE_KEY);
   } catch {
-    // ignore storage errors
+    // ignore sessionStorage errors
+  }
+  try {
+    window.localStorage?.removeItem(OAUTH_INTENT_STORAGE_KEY);
+  } catch {
+    // ignore localStorage errors
   }
 }
 
@@ -1465,8 +1486,38 @@ async function runWithShortTimeout<T>(promise: Promise<T>, timeoutMs: number): P
   }
 }
 
+const LOGOUT_LOCAL_STORAGE_KEYS = [
+  'karsilas_notif_prefs_v2',
+  'karsilas_chat_safety_ack_v1',
+  'karsilas_beta_feedback_v1',
+  'karsilas_selective_visibility_v1',
+] as const;
+
+const LOGOUT_SESSION_STORAGE_KEYS = [
+  'karsilas_auto_opened_match_ids_v1',
+  'karsilas_push_prompt_dismissed_session_v1',
+] as const;
+
+export function clearUserScopedBrowserStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    for (const key of LOGOUT_LOCAL_STORAGE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    for (const key of LOGOUT_SESSION_STORAGE_KEYS) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function signOutAccount(): Promise<void> {
-  // RLS-02 & PUSH-01: Best-effort current-device-only push endpoint removal & local unsubscribe
+  // RLS-02 & PUSH-01: Current-device-only local browser unsubscribe + best-effort server endpoint delete
   // BEFORE signing out (bounded timeout inside try/catch so logout never hangs and other devices stay active).
   let currentUserId: string | undefined;
   try {
@@ -1481,11 +1532,12 @@ export async function signOutAccount(): Promise<void> {
     resetPushSessionSyncFlag();
   }
 
-  // PRIV-05: Clear all client-side user caches (startup, location, photo URLs, user prefs)
+  // PRIV-05: Clear all client-side user caches & user-scoped browser storage
   clearStartupCache();
   clearLocationCaches();
   clearLocalUserPhotoUrls(currentUserId);
   clearPersistedUserPrefs(currentUserId);
+  clearUserScopedBrowserStorage();
   resetCentralizedSessionGate();
   try {
     await supabase.auth.signOut();

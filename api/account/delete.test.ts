@@ -97,6 +97,36 @@ test('evaluateUnregisteredOnlyEligibility enforces all 4 safety guards', () => {
     false
   );
 
+  // KVKK or explicit consent already recorded -> forbidden (in-progress Katıl signup)
+  assert.deepEqual(
+    evaluateUnregisteredOnlyEligibility({
+      user: baseGoogleUser,
+      profile: {
+        onboarding_completed: false,
+        kvkk_accepted_at: new Date(now - 60_000).toISOString(),
+        explicit_consent_at: null,
+      },
+      matchCount: 0,
+      messageCount: 0,
+      nowMs: now,
+    }),
+    { eligible: false, reason: 'consent_already_recorded' }
+  );
+  assert.deepEqual(
+    evaluateUnregisteredOnlyEligibility({
+      user: baseGoogleUser,
+      profile: {
+        onboarding_completed: false,
+        kvkk_accepted_at: null,
+        explicit_consent_at: new Date(now - 60_000).toISOString(),
+      },
+      matchCount: 0,
+      messageCount: 0,
+      nowMs: now,
+    }),
+    { eligible: false, reason: 'consent_already_recorded' }
+  );
+
   // Has email/password identity -> forbidden
   assert.equal(
     evaluateUnregisteredOnlyEligibility({
@@ -612,6 +642,96 @@ test('POST /api/account/delete returns 403 in unregistered_only mode for registe
 
   assert.equal(mock.getStatus(), 403);
   assert.equal(adminDeleteCalled, false);
+});
+
+test('POST /api/account/delete in unregistered_only mode rejects consented profiles (403) and uses dedicated rate-limit buckets', async () => {
+  const now = Date.parse('2026-12-15T12:00:00.000Z');
+  let adminDeleteCalled = false;
+  const rateLimitCalls: Array<{ fn: string; action: unknown; max: unknown; window: unknown }> = [];
+
+  const mockAdminClient = {
+    rpc: async (fnName: string, args: Record<string, unknown>) => {
+      rateLimitCalls.push({
+        fn: fnName,
+        action: args.p_action,
+        max: args.p_max_requests,
+        window: args.p_window_seconds,
+      });
+      return { data: true, error: null };
+    },
+    auth: {
+      getUser: async () => ({
+        data: {
+          user: {
+            id: 'consented-in-progress-uid',
+            created_at: new Date(now - 60_000).toISOString(),
+            app_metadata: { provider: 'google', providers: ['google'] },
+            identities: [{ provider: 'google' }],
+          },
+        },
+        error: null,
+      }),
+      admin: {
+        deleteUser: async () => {
+          adminDeleteCalled = true;
+          return { data: {}, error: null };
+        },
+      },
+    },
+    from: (table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data:
+              table === 'profiles'
+                ? {
+                    id: 'consented-in-progress-uid',
+                    onboarding_completed: false,
+                    kvkk_accepted_at: new Date(now - 30_000).toISOString(),
+                    explicit_consent_at: new Date(now - 30_000).toISOString(),
+                  }
+                : null,
+            error: null,
+          }),
+          then: (resolve: (v: unknown) => void) => resolve({ count: 0, error: null }),
+        }),
+        or: async () => ({ count: 0, error: null }),
+      }),
+    }),
+  };
+
+  const handler = createDeleteAccountHandler({
+    env: TEST_ENV,
+    createAdminClient: () => mockAdminClient as never,
+    nowMs: () => now,
+  });
+
+  const mock = createMockRes();
+  await handler(
+    {
+      method: 'POST',
+      headers: AUTH_JSON_HEADERS,
+      body: { mode: 'unregistered_only' },
+    },
+    mock.res
+  );
+
+  assert.equal(mock.getStatus(), 403);
+  assert.equal(adminDeleteCalled, false);
+  assert.deepEqual(rateLimitCalls, [
+    {
+      fn: 'check_ip_rate_limit',
+      action: 'account_delete_unregistered_ip',
+      max: 60,
+      window: 600,
+    },
+    {
+      fn: 'check_rpc_rate_limit',
+      action: 'account_delete_unregistered',
+      max: 6,
+      window: 600,
+    },
+  ]);
 });
 
 test('POST /api/account/delete paginates >500 matches and cleanupUserStorageBuckets paginates >2000 storage objects', async () => {

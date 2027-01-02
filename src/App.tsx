@@ -68,6 +68,7 @@ import {
 import { normalizeTurkishCityName } from './constants/turkishCities';
 import {
   FEEDBACK_STORAGE_KEY,
+  SELECTIVE_VISIBILITY_STORAGE_KEY,
   findPresetAvatar,
   formatPresetAvatarValue,
   getDefaultAvatarForGender,
@@ -194,6 +195,7 @@ import {
   resolveMyClearedAtMs,
 } from './utils/matchChatLifecycle';
 import {
+  AUTO_OPENED_MATCH_IDS_STORAGE_KEY,
   getAutoOpenedMatchIds,
   markMatchIdAutoOpened,
   shouldAutoOpenIncomingMatch,
@@ -907,10 +909,17 @@ export default function App() {
     recordSignupAttributionOnce(authSession.userId);
   }, [authGateReady, isAuthenticated, authSession?.userId]);
 
-  // PUSH-01: Multi-device Web Push sync — at most ONCE per session when permission is granted
+  // PUSH-01: Multi-device Web Push sync — at most ONCE per session when permission is granted & account is ACTIVE
   const pushSyncedUserIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!authGateReady || !isAuthenticated || !authSession?.userId) return;
+    if (
+      !authGateReady ||
+      !isAuthenticated ||
+      accountGateState !== 'ACTIVE' ||
+      !authSession?.userId
+    ) {
+      return;
+    }
     const uid = authSession.userId;
     if (pushSyncedUserIdRef.current === uid) return;
     pushSyncedUserIdRef.current = uid;
@@ -925,7 +934,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authGateReady, isAuthenticated, authSession?.userId]);
+  }, [authGateReady, isAuthenticated, accountGateState, authSession?.userId]);
 
   const clearConsumedDeepLinkFromUrl = useCallback(() => {
     if (typeof window === 'undefined' || !window.history?.replaceState) return;
@@ -961,6 +970,115 @@ export default function App() {
       // ignore URL parsing errors
     }
   }, []);
+
+  const clearDeepLinkParamsOnLogout = useCallback(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    try {
+      const url = new URL(window.location.href);
+      if (
+        !url.searchParams.has('tab') &&
+        !url.searchParams.has('chat') &&
+        !url.searchParams.has('matchId') &&
+        !url.searchParams.has('match')
+      ) {
+        return;
+      }
+      url.searchParams.delete('tab');
+      url.searchParams.delete('chat');
+      url.searchParams.delete('matchId');
+      url.searchParams.delete('match');
+      const nextSearch = url.searchParams.toString();
+      const cleaned = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+      window.history.replaceState(window.history.state, '', cleaned);
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
+
+  const resetClientSessionState = useCallback(
+    (previousUserId?: string | null) => {
+      const uidForCleanup = previousUserId ?? userRef.current?.id;
+      clearLocationCaches();
+      clearLocalUserPhotoUrls(uidForCleanup);
+      clearPersistedUserPrefs(uidForCleanup);
+      resetCentralizedSessionGate();
+      resetServerClock();
+      firedCountdownWarningsRef.current.clear();
+      firedTimerPhaseSyncKeysRef.current.clear();
+      lastRadarFetchCoordRef.current = null;
+      initialStartupCacheRef.current = null;
+      lastAuthHydratedRef.current = null;
+      lastMatchesFetchedAtRef.current = 0;
+      countCoordsRef.current = null;
+      lastSyncedCityDistrictRef.current = '';
+      blockedIdsRef.current = [];
+      blockedPeerIdsRef.current = [];
+      pendingDeepLinkRef.current = null;
+      pushSyncedUserIdRef.current = null;
+      resetPushSessionSyncFlag();
+      clearDeepLinkParamsOnLogout();
+
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(NOTIF_STORAGE_KEY);
+          window.localStorage.removeItem(CHAT_SAFETY_ACK_STORAGE_KEY);
+          window.localStorage.removeItem(FEEDBACK_STORAGE_KEY);
+          window.localStorage.removeItem(SELECTIVE_VISIBILITY_STORAGE_KEY);
+        } catch {
+          // ignore localStorage errors
+        }
+        try {
+          window.sessionStorage.removeItem(AUTO_OPENED_MATCH_IDS_STORAGE_KEY);
+          window.sessionStorage.removeItem(PUSH_OPT_IN_DISMISSED_SESSION_KEY);
+        } catch {
+          // ignore sessionStorage errors
+        }
+      }
+
+      const fallbackCoord = createFallbackCoordinate();
+      liveCoordsRef.current = fallbackCoord;
+      setLiveCoords(fallbackCoord);
+      setLiveLocationLabel(DEFAULT_DEMO_AREA);
+
+      radarScopeRef.current = 'turkey';
+      setRadarScope('turkey');
+      intentFilterRef.current = 'all';
+      setIntentFilter('all');
+      isVisibleRef.current = false;
+      setIsVisible(false);
+      savePersistedVisibility(false);
+
+      accountGateStateRef.current = 'UNAUTHENTICATED';
+      setAccountGateState('UNAUTHENTICATED');
+      setAuthSession(null);
+      setUser(createEmptyUserProfile());
+      setProfiles([]);
+      setPassedIds([]);
+      setWavedIds([]);
+      setSkippedHistory([]);
+      setMutedRadarIds([]);
+      setPartnerTypingByMatch({});
+      setOnlineUserIds(new Set());
+      setExpiredPurgedMatchName(null);
+      setProximityToast(null);
+      setPendingTabSwitch(null);
+      setPhotoRequiredPromptOpen(false);
+      setAutoOpenPhotoUpload(false);
+      setBlockedIds([]);
+      setBlockedUserRecords({});
+      setMutedRequesterRecords([]);
+      setNearbyActiveCount(null);
+      setNearbyCountPermission('unknown');
+      setCelebrationMatch(null);
+      setReportTarget(null);
+      setMatches([]);
+      setNotifications([]);
+      setCachedUnreadNotificationsCount(0);
+      setActiveMatchId(null);
+      setTopBanner(null);
+    },
+    [clearDeepLinkParamsOnLogout]
+  );
 
   // Deep-link handling when opening the app from a Web Push notification (?chat=<matchId>, ?tab=notifications, ?tab=chats).
   // Preserves target in `pendingDeepLinkRef` until `authGateReady` confirms a live session (surviving bootstrap & re-login).
@@ -1145,31 +1263,9 @@ export default function App() {
       if (!cached || (previousUid && cached.userId === previousUid)) {
         clearStartupCache();
       }
-      clearLocationCaches();
-      clearLocalUserPhotoUrls(userRef.current?.id);
-      resetCentralizedSessionGate();
-      resetServerClock();
-      firedCountdownWarningsRef.current.clear();
-      firedTimerPhaseSyncKeysRef.current.clear();
-      lastRadarFetchCoordRef.current = null;
-      initialStartupCacheRef.current = null;
-      lastAuthHydratedRef.current = null;
       setPasswordRecoveryMode(false);
       setPendingPhotoSetup(false);
-      setAccountGateState('UNAUTHENTICATED');
-      radarScopeRef.current = 'turkey';
-      setRadarScope('turkey');
-      intentFilterRef.current = 'all';
-      setIntentFilter('all');
-      setAuthSession(null);
-      setIsVisible(false);
-      savePersistedVisibility(false);
-      setProfiles([]);
-      setMatches([]);
-      setNotifications([]);
-      setCachedUnreadNotificationsCount(0);
-      setTopBanner(null);
-      setActiveMatchId(null);
+      resetClientSessionState(previousUid ?? userRef.current?.id);
     };
 
     const verifyLiveSessionAfterCrossTabChange = () => {
@@ -1387,11 +1483,27 @@ export default function App() {
         setHasPassword(accountStatus.has_password);
       }
 
+      const hasAuthoritativeStatus = Boolean(
+        bootstrap !== null || accountStatus !== null || profileRow !== null
+      );
+
+      if (!hasAuthoritativeStatus) {
+        setAccountGateState('STATUS_UNAVAILABLE');
+        isVisibleRef.current = false;
+        setIsVisible(false);
+        return 'STATUS_UNAVAILABLE';
+      }
+
       // Guard against direct Google OAuth login with an unregistered account
       const oauthIntent = readValidOAuthIntent();
       if (oauthIntent) {
         clearOAuthIntent();
       }
+      const hasRecordedConsent = Boolean(
+        (typeof profileRow?.kvkk_accepted_at === 'string' && profileRow.kvkk_accepted_at.trim()) ||
+          (typeof profileRow?.explicit_consent_at === 'string' &&
+            profileRow.explicit_consent_at.trim())
+      );
       const isUnregisteredOrIncomplete = bootstrap
         ? !bootstrap.profile || bootstrap.profile.onboarding_completed === false
         : accountStatus?.account_state === 'ONBOARDING_REQUIRED' ||
@@ -1399,41 +1511,50 @@ export default function App() {
       if (
         oauthIntent === 'login' &&
         isUnregisteredOrIncomplete &&
+        !hasRecordedConsent &&
         !canAutoCompleteOnboardingFromDbProfile(profileRow)
       ) {
+        let deleteOk = false;
+        let deleteStatus: number | undefined;
         try {
-          await deleteMyAccountViaApi('unregistered_only');
+          const delRes = await deleteMyAccountViaApi('unregistered_only');
+          deleteOk = delRes.ok;
+          deleteStatus = delRes.status;
         } catch {
           // Best-effort cleanup of newly auto-provisioned unregistered Google auth row
         }
-        clearStartupCache();
-        resetServerClock();
-        resetCentralizedSessionGate();
-        setCachedUnreadNotificationsCount(0);
-        await signOutAccount();
-        setAuthSession(null);
-        setAccountGateState('UNAUTHENTICATED');
-        setHasPassword(true);
-        setUser(createEmptyUserProfile());
-        isVisibleRef.current = false;
-        setIsVisible(false);
-        savePersistedVisibility(false);
-        setProfiles([]);
-        setMatches([]);
-        setNotifications([]);
-        setBlockedIds([]);
-        setBlockedUserRecords({});
-        setMutedRequesterRecords([]);
-        blockedIdsRef.current = [];
-        blockedPeerIdsRef.current = [];
-        setTopBanner(null);
-        setActiveMatchId(null);
-        setActiveTab('radar');
-        setAuthInitialTab('signup');
-        setRecoveryAuthError(
-          "Bu Google hesabıyla kayıtlı bir üyelik bulunamadı. Önce 'Kayıt Ol' sekmesinden üye olmalısın."
-        );
-        return 'UNAUTHENTICATED';
+        // 403 means server confirmed this is an existing/linked/consented/older account ->
+        // allow normal onboarding/account gate continuation instead of false rejection.
+        if (deleteOk || deleteStatus !== 403) {
+          clearStartupCache();
+          resetServerClock();
+          resetCentralizedSessionGate();
+          setCachedUnreadNotificationsCount(0);
+          await signOutAccount();
+          setAuthSession(null);
+          setAccountGateState('UNAUTHENTICATED');
+          setHasPassword(true);
+          setUser(createEmptyUserProfile());
+          isVisibleRef.current = false;
+          setIsVisible(false);
+          savePersistedVisibility(false);
+          setProfiles([]);
+          setMatches([]);
+          setNotifications([]);
+          setBlockedIds([]);
+          setBlockedUserRecords({});
+          setMutedRequesterRecords([]);
+          blockedIdsRef.current = [];
+          blockedPeerIdsRef.current = [];
+          setTopBanner(null);
+          setActiveMatchId(null);
+          setActiveTab('radar');
+          setAuthInitialTab('signup');
+          setRecoveryAuthError(
+            "Bu Google hesabıyla kayıtlı bir üyelik bulunamadı. Önce 'Katıl' sekmesinden üye olmalısın."
+          );
+          return 'UNAUTHENTICATED';
+        }
       }
 
       // Initialize launch/login Radar scope to Türkiye Geneli ('turkey') and restore user's saved Radar category filter (default 'all')
@@ -1446,17 +1567,6 @@ export default function App() {
       setRadarScope('turkey');
       intentFilterRef.current = persistedIntentFilter;
       setIntentFilter(persistedIntentFilter);
-
-      const hasAuthoritativeStatus = Boolean(
-        bootstrap !== null || accountStatus !== null || profileRow !== null
-      );
-
-      if (!hasAuthoritativeStatus) {
-        setAccountGateState('STATUS_UNAVAILABLE');
-        isVisibleRef.current = false;
-        setIsVisible(false);
-        return 'STATUS_UNAVAILABLE';
-      }
 
       const isServerFrozen =
         accountStatus?.account_state === 'FROZEN' ||
@@ -1941,34 +2051,12 @@ export default function App() {
       if (event === 'SIGNED_OUT') {
         cancelPendingStartupCache();
         clearStartupCache();
-        clearLocationCaches();
-        clearLocalUserPhotoUrls(userRef.current?.id);
-        resetCentralizedSessionGate();
-        resetServerClock();
-        firedCountdownWarningsRef.current.clear();
-        firedTimerPhaseSyncKeysRef.current.clear();
-        lastRadarFetchCoordRef.current = null;
-        initialStartupCacheRef.current = null;
         isSigningUpRef.current = false;
         isPasswordRecoveryRef.current = false;
-        lastAuthHydratedRef.current = null;
         setPasswordRecoveryMode(false);
         setPendingPhotoSetup(false);
         setPendingEmailVerification(null);
-        setAccountGateState('UNAUTHENTICATED');
-        radarScopeRef.current = 'turkey';
-        setRadarScope('turkey');
-        intentFilterRef.current = 'all';
-        setIntentFilter('all');
-        setAuthSession(null);
-        setIsVisible(false);
-        savePersistedVisibility(false);
-        setProfiles([]);
-        setMatches([]);
-        setNotifications([]);
-        setCachedUnreadNotificationsCount(0);
-        setTopBanner(null);
-        setActiveMatchId(null);
+        resetClientSessionState(userRef.current?.id);
         finishAuthLoading();
         return;
       }
@@ -2680,9 +2768,16 @@ export default function App() {
     [isAuthenticated, pushUserLocationToServer, refreshNearbyProfiles, syncOwnOsmLocation]
   );
 
-  // Silent geolocation permission probe for district label (NEVER sends coordinates when radar is OFF)
+  // Silent geolocation permission probe for district label (NEVER sends coordinates when radar is OFF or account is not ACTIVE)
   useEffect(() => {
-    if (!isAuthenticated || !authGateReady || !authSession?.userId) return;
+    if (
+      !isAuthenticated ||
+      !authGateReady ||
+      accountGateState !== 'ACTIVE' ||
+      !authSession?.userId
+    ) {
+      return;
+    }
     let cancelled = false;
     let permStatusObj: PermissionStatus | null = null;
 
@@ -2757,7 +2852,7 @@ export default function App() {
         permStatusObj.onchange = null;
       }
     };
-  }, [isAuthenticated, authGateReady, authSession?.userId, syncOwnOsmLocation]);
+  }, [isAuthenticated, authGateReady, accountGateState, authSession?.userId, syncOwnOsmLocation]);
 
   // Foreground 5-minute location refresh while Radar is ON and app is visible
   useEffect(() => {
@@ -3832,13 +3927,33 @@ export default function App() {
   // Gated on `authGateReady` and re-runs once `activeMatchId` appears in `matches` after bootstrap
   // so cold-start push deep-links always load full message history cleanly.
   useEffect(() => {
-    if (!activeMatchId || !isAuthenticated || !authGateReady || activeTab !== 'chat') return;
+    if (
+      !activeMatchId ||
+      !isAuthenticated ||
+      !authGateReady ||
+      accountGateState !== 'ACTIVE' ||
+      activeTab !== 'chat'
+    ) {
+      return;
+    }
     const targetMatchId = activeMatchId;
     const activeMatch = matchesRef.current.find((m) => m.id === targetMatchId);
     if (!activeMatch) {
-      void handleRefreshMatchesListRef.current();
+      let cancelledMissing = false;
+      void handleRefreshMatchesListRef.current({
+        force: true,
+        onFreshMatches: (freshMatches) => {
+          if (cancelledMissing || activeMatchIdRef.current !== targetMatchId) return;
+          if (!freshMatches.some((m) => m.id === targetMatchId)) {
+            setActiveMatchId((current) => (current === targetMatchId ? null : current));
+          }
+        },
+      });
+      return () => {
+        cancelledMissing = true;
+      };
     }
-    const matchCreatedAt = activeMatch?.createdAt ?? Date.now();
+    const matchCreatedAt = activeMatch.createdAt ?? Date.now();
     const requestId = chatMessageLoadTrackerRef.current.next();
 
     let cancelled = false;
@@ -3910,7 +4025,14 @@ export default function App() {
       cancelled = true;
       chatMessageLoadTrackerRef.current.invalidate();
     };
-  }, [activeMatchId, activeTab, isAuthenticated, authGateReady, activeMatchExistsInState]);
+  }, [
+    activeMatchId,
+    activeTab,
+    isAuthenticated,
+    authGateReady,
+    accountGateState,
+    activeMatchExistsInState,
+  ]);
 
   // 4a. Dedicated, Stable Supabase Realtime Subscription for Active Chat `public.messages`
   // Isolated from radar/profile re-renders so incoming/outgoing messages are never dropped.
@@ -4298,11 +4420,18 @@ export default function App() {
         return;
       }
 
-      if (!isAuthenticatedRef.current) return;
+      if (!isAuthenticatedRef.current || accountGateStateRef.current !== 'ACTIVE') return;
 
       if (data.type === 'KARSILAS_PUSH_FOREGROUND' && data.payload) {
         const pushType = data.payload.type ?? 'message';
         const pushMatchId = data.payload.matchId ?? '';
+        if (
+          pushMatchId &&
+          lastMatchesFetchedAtRef.current > 0 &&
+          !matchesRef.current.some((m) => m.id === pushMatchId)
+        ) {
+          return;
+        }
         const pushBadgeCount =
           typeof data.payload.badge_count === 'number' &&
           Number.isFinite(data.payload.badge_count) &&
@@ -4365,9 +4494,12 @@ export default function App() {
       activeMatchForRoom?.status === 'expired'
   );
 
+  const hasVerifiedActiveMatchForRoom = Boolean(activeMatchForRoom);
+
   useEffect(() => {
     const canJoinScopedRoom =
       Boolean(authSession?.userId) &&
+      hasVerifiedActiveMatchForRoom &&
       canTrackScopedChatPresence({
         isAuthenticated,
         authGateReady,
@@ -4393,6 +4525,7 @@ export default function App() {
 
     const canTrackNow = () =>
       !cancelled &&
+      hasVerifiedActiveMatchForRoom &&
       typeof document !== 'undefined' &&
       document.visibilityState === 'visible' &&
       canTrackScopedChatPresence({
@@ -4558,6 +4691,7 @@ export default function App() {
     accountGateState,
     user.onboardingCompleted,
     activeMatchId,
+    hasVerifiedActiveMatchForRoom,
     activeMatchRoomPartnerId,
     isActiveMatchBlockedOrClosed,
     realtimeReconnectKey,
@@ -5389,7 +5523,7 @@ export default function App() {
   // 6. Background 1-Second Check for Ephemeral Chat Expiry & 5m / 1m Countdown Warnings
   // (Runs only when authenticated with an active timed match; updates root `now` only on phase/expiry boundaries or foreground resume.)
   useEffect(() => {
-    if (!isAuthenticated || !hasActiveTimedMatch) return;
+    if (!isAuthenticated || accountGateState !== 'ACTIVE' || !hasActiveTimedMatch) return;
 
     const runCountdownTick = (forceSyncNow: boolean) => {
       const tick = getServerNowMs();
@@ -5479,7 +5613,7 @@ export default function App() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isAuthenticated, hasActiveTimedMatch, presentInAppNotification]);
+  }, [isAuthenticated, accountGateState, hasActiveTimedMatch, presentInAppNotification]);
 
   const activeMatchedProfileIdsKey = matches
     .filter((m) => isMatchActiveForRadarExclusion(m, now))
@@ -6206,10 +6340,18 @@ export default function App() {
   // 15000ms polling fallback ONLY when authenticated, page is visible, and Realtime is disconnected.
   // No interval timer is allocated while Supabase Realtime is connected; cleaned up on reconnect/unmount.
   useEffect(() => {
-    if (!isAuthenticated || !authSession?.userId || isChatRealtimeConnected) return;
+    if (
+      !isAuthenticated ||
+      accountGateState !== 'ACTIVE' ||
+      !authSession?.userId ||
+      isChatRealtimeConnected
+    ) {
+      return;
+    }
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
     const intervalId = window.setInterval(() => {
+      if (accountGateStateRef.current !== 'ACTIVE') return;
       const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
       if (
         !shouldRunChatPollingFallback({
@@ -6229,7 +6371,7 @@ export default function App() {
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [isAuthenticated, authSession?.userId, isChatRealtimeConnected]);
+  }, [isAuthenticated, accountGateState, authSession?.userId, isChatRealtimeConnected]);
 
   const handleRefreshNotificationsList = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -7194,12 +7336,21 @@ export default function App() {
         return;
       }
 
+      const serverNowMs = getServerNowMs();
+      const hasFutureExtendedExpiry =
+        typeof res.expiresAt === 'number' &&
+        Number.isFinite(res.expiresAt) &&
+        res.expiresAt > serverNowMs;
+
       setMatches((prev) =>
         prev.map((m) =>
           m.id !== matchId
             ? m
             : {
                 ...m,
+                ...(hasFutureExtendedExpiry && !isMatchChatEnded(m)
+                  ? { status: 'active' as const }
+                  : {}),
                 ...(res.expiresAt !== undefined ? { expiresAt: res.expiresAt } : {}),
                 ...(res.extendedOnce !== undefined ? { extendedOnce: res.extendedOnce } : {}),
                 ...(res.extensionRequestedBy !== undefined
@@ -7230,7 +7381,12 @@ export default function App() {
       return { ok: false, error: 'Mesaj en fazla 2000 karakter olabilir.' };
     }
     const targetMatch = matchesRef.current.find((m) => m.id === matchId);
-    if (!targetMatch || isMatchChatEnded(targetMatch) || isMatchChatBlocked(targetMatch)) {
+    if (
+      !targetMatch ||
+      isMatchChatEnded(targetMatch) ||
+      isMatchChatBlocked(targetMatch) ||
+      isMatchThreadTimerExpired(targetMatch, getServerNowMs())
+    ) {
       const msg = 'Bu sohbette mesaj düzenlenemez.';
       showToast(msg, 3600, 'warning');
       return { ok: false, error: msg };
@@ -7283,7 +7439,12 @@ export default function App() {
     messageId: string
   ): Promise<{ ok: boolean; error?: string }> => {
     const targetMatch = matchesRef.current.find((m) => m.id === matchId);
-    if (!targetMatch || isMatchChatEnded(targetMatch) || isMatchChatBlocked(targetMatch)) {
+    if (
+      !targetMatch ||
+      isMatchChatEnded(targetMatch) ||
+      isMatchChatBlocked(targetMatch) ||
+      isMatchThreadTimerExpired(targetMatch, getServerNowMs())
+    ) {
       const msg = 'Bu sohbette mesaj silinemez.';
       showToast(msg, 3600, 'warning');
       return { ok: false, error: msg };
@@ -7345,6 +7506,17 @@ export default function App() {
     matchId: string,
     messageId: string
   ): Promise<{ ok: boolean; error?: string }> => {
+    const targetMatch = matchesRef.current.find((m) => m.id === matchId);
+    if (
+      !targetMatch ||
+      isMatchChatEnded(targetMatch) ||
+      isMatchChatBlocked(targetMatch) ||
+      isMatchThreadTimerExpired(targetMatch, getServerNowMs())
+    ) {
+      const msg = 'Bu sohbette mesaj sabitlenemez.';
+      showToast(msg, 3600, 'warning');
+      return { ok: false, error: msg };
+    }
     if (isAuthenticated) {
       const res = await togglePinMessageRpc(messageId);
       if (!res.ok) {
@@ -7375,6 +7547,17 @@ export default function App() {
     matchId: string,
     theme: ChatThemeKey
   ): Promise<{ ok: boolean; error?: string }> => {
+    const targetMatch = matchesRef.current.find((m) => m.id === matchId);
+    if (
+      !targetMatch ||
+      isMatchChatEnded(targetMatch) ||
+      isMatchChatBlocked(targetMatch) ||
+      isMatchThreadTimerExpired(targetMatch, getServerNowMs())
+    ) {
+      const msg = 'Bu sohbette tema değiştirilemez.';
+      showToast(msg, 3600, 'warning');
+      return { ok: false, error: msg };
+    }
     const normalized = normalizeChatThemeKey(theme);
     if (isAuthenticated) {
       const res = await setMatchThemeRpc(matchId, normalized);
@@ -8244,56 +8427,21 @@ export default function App() {
   }, [isAuthenticated]);
 
   const handleLogout = async () => {
+    const previousUserId = user.id;
     cancelPendingStartupCache();
     clearStartupCache();
-    clearLocationCaches();
-    clearLocalUserPhotoUrls(user.id);
-    clearPersistedUserPrefs(user.id);
-    resetServerClock();
-    resetCentralizedSessionGate();
-    firedCountdownWarningsRef.current.clear();
-    firedTimerPhaseSyncKeysRef.current.clear();
-    initialStartupCacheRef.current = null;
     clearOAuthIntent();
-    pushSyncedUserIdRef.current = null;
-    resetPushSessionSyncFlag();
     void clearAppBadge();
-    if (isAuthenticated && user.id) {
+    if (isAuthenticated && previousUserId) {
       await Promise.allSettled([
         setActiveChatScreenRpc(null),
         heartbeatMyPresenceRpc(false),
-        clearMyLocationInSupabase(user.id),
+        clearMyLocationInSupabase(previousUserId),
       ]);
       await signOutAccount();
     }
-    setAuthSession(null);
-    setAccountGateState('UNAUTHENTICATED');
+    resetClientSessionState(previousUserId);
     setHasPassword(true);
-    radarScopeRef.current = 'turkey';
-    setRadarScope('turkey');
-    intentFilterRef.current = 'all';
-    setIntentFilter('all');
-    isVisibleRef.current = false;
-    setIsVisible(false);
-    setProfiles([]);
-    setMatches([]);
-    setNotifications([]);
-    setCachedUnreadNotificationsCount(0);
-    setBlockedIds([]);
-    setBlockedUserRecords({});
-    setMutedRequesterRecords([]);
-    blockedIdsRef.current = [];
-    blockedPeerIdsRef.current = [];
-    setNearbyActiveCount(null);
-    setNearbyCountPermission('unknown');
-    countCoordsRef.current = null;
-    lastSyncedCityDistrictRef.current = '';
-    setTopBanner(null);
-    savePersistedVisibility(false);
-    pendingDeepLinkRef.current = null;
-    setActiveMatchId(null);
-    setCelebrationMatch(null);
-    setReportTarget(null);
     setActiveTab('radar');
     showToast('Oturum kapatıldı.');
   };
@@ -8363,6 +8511,12 @@ export default function App() {
         savePersistedVisibility(false);
         clearLocationCaches();
         setProfiles([]);
+        setMatches([]);
+        setNotifications([]);
+        setCachedUnreadNotificationsCount(0);
+        setActiveMatchId(null);
+        setTopBanner(null);
+        accountGateStateRef.current = 'FROZEN';
         setAccountGateState('FROZEN');
         void clearAppBadge();
         showToast('Hesabın geçici olarak donduruldu. Görünürlüğün ve konumun kapatıldı.');
@@ -8370,8 +8524,9 @@ export default function App() {
       }
 
       // Hard Delete: call verified server API `/api/account/delete` (RPC + Storage + auth.users)
-      if (isAuthenticated && user.id) {
-        const delRes = await deleteAccountProfileAndSignOut(user.id);
+      const previousUserId = user.id;
+      if (isAuthenticated && previousUserId) {
+        const delRes = await deleteAccountProfileAndSignOut(previousUserId);
         if (!delRes.ok) {
           showToast(delRes.error ?? 'Hesabın şu an silinemedi. Lütfen tekrar dene.');
           return false;
@@ -8379,42 +8534,10 @@ export default function App() {
       }
       cancelPendingStartupCache();
       clearStartupCache();
-      clearLocationCaches();
-      clearLocalUserPhotoUrls(user.id);
-      clearPersistedUserPrefs(user.id);
-      resetServerClock();
-      resetCentralizedSessionGate();
-      firedCountdownWarningsRef.current.clear();
-      firedTimerPhaseSyncKeysRef.current.clear();
-      initialStartupCacheRef.current = null;
       clearOAuthIntent();
-      pushSyncedUserIdRef.current = null;
-      resetPushSessionSyncFlag();
       void clearAppBadge();
-      try {
-        window.localStorage.removeItem(NOTIF_STORAGE_KEY);
-        window.localStorage.removeItem(CHAT_SAFETY_ACK_STORAGE_KEY);
-        window.localStorage.removeItem(FEEDBACK_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-      setAuthSession(null);
-      setAccountGateState('UNAUTHENTICATED');
+      resetClientSessionState(previousUserId);
       setHasPassword(true);
-      setUser(createEmptyUserProfile());
-      isVisibleRef.current = false;
-      setIsVisible(false);
-      savePersistedVisibility(false);
-      setMatches([]);
-      setNotifications([]);
-      setCachedUnreadNotificationsCount(0);
-      setBlockedIds([]);
-      setBlockedUserRecords({});
-      setMutedRequesterRecords([]);
-      blockedIdsRef.current = [];
-      blockedPeerIdsRef.current = [];
-      setTopBanner(null);
-      setActiveMatchId(null);
       setActiveTab('radar');
       showToast('Hesabın ve tüm verilerin kalıcı olarak silindi.');
       return true;
@@ -8653,11 +8776,13 @@ export default function App() {
           <InAppBrowserBanner />
           <TopInstallBanner isSplashActive={showLaunchSplash} />
 
-          <TopNotificationBanner
-            banner={topBanner}
-            onClick={handleClickTopBanner}
-            onDismiss={() => setTopBanner(null)}
-          />
+          {accountGateState === 'ACTIVE' && (
+            <TopNotificationBanner
+              banner={topBanner}
+              onClick={handleClickTopBanner}
+              onDismiss={() => setTopBanner(null)}
+            />
+          )}
 
           {toastMessage && (
             <div

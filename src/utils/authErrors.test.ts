@@ -4,8 +4,13 @@ import {
   DEFAULT_TURKISH_AUTH_ERROR,
   INVALID_EMAIL_FORMAT_ERROR,
   TURKISH_EMAIL_CHAR_ERROR,
+  TURNSTILE_LOAD_ERROR,
+  TURNSTILE_REQUIRED_ERROR,
   formatBirthDateDDMMYYYY,
   hasTurkishEmailCharacters,
+  isTurnstileAuthError,
+  resolveErrorAfterTurnstileError,
+  resolveErrorAfterTurnstileToken,
   translateAuthError,
 } from './authErrors.ts';
 
@@ -72,4 +77,56 @@ test('translateAuthError maps every Supabase/Auth error to natural Turkish with 
     DEFAULT_TURKISH_AUTH_ERROR
   );
   assert.equal(translateAuthError(null), DEFAULT_TURKISH_AUTH_ERROR);
+});
+
+test('resolveErrorAfterTurnstileToken never clears initialError or non-Turnstile warnings on auto-solve', () => {
+  const unregisteredGoogleWarning =
+    "Bu Google hesabıyla kayıtlı bir üyelik bulunamadı. Önce 'Katıl' sekmesinden üye olmalısın.";
+  const cancelledOAuthWarning = 'Google giriş işlemi iptal edildi.';
+
+  assert.equal(isTurnstileAuthError(TURNSTILE_REQUIRED_ERROR), true);
+  assert.equal(isTurnstileAuthError(TURNSTILE_LOAD_ERROR), true);
+  assert.equal(isTurnstileAuthError(unregisteredGoogleWarning), false);
+
+  // Turnstile auto-solve MUST preserve OAuth/unregistered-login initialError and form errors
+  assert.equal(
+    resolveErrorAfterTurnstileToken(unregisteredGoogleWarning, 'cf-token-123', false),
+    unregisteredGoogleWarning
+  );
+  assert.equal(
+    resolveErrorAfterTurnstileToken(cancelledOAuthWarning, 'cf-token-123', false),
+    cancelledOAuthWarning
+  );
+  assert.equal(
+    resolveErrorAfterTurnstileToken('E-posta adresi veya şifre hatalı.', 'cf-token-123', false),
+    'E-posta adresi veya şifre hatalı.'
+  );
+
+  // Turnstile auto-solve DOES clear Turnstile-specific errors
+  assert.equal(
+    resolveErrorAfterTurnstileToken(TURNSTILE_REQUIRED_ERROR, 'cf-token-123', true),
+    null
+  );
+  assert.equal(
+    resolveErrorAfterTurnstileToken(TURNSTILE_LOAD_ERROR, 'cf-token-123', false),
+    null
+  );
+
+  // Null/empty token never clears anything
+  assert.equal(
+    resolveErrorAfterTurnstileToken(TURNSTILE_REQUIRED_ERROR, null, true),
+    TURNSTILE_REQUIRED_ERROR
+  );
+
+  // Background Turnstile widget error must not overwrite an active OAuth/initialError warning
+  assert.equal(
+    resolveErrorAfterTurnstileError(unregisteredGoogleWarning),
+    unregisteredGoogleWarning
+  );
+  assert.equal(
+    resolveErrorAfterTurnstileError(cancelledOAuthWarning),
+    cancelledOAuthWarning
+  );
+  assert.equal(resolveErrorAfterTurnstileError(null), TURNSTILE_LOAD_ERROR);
+  assert.equal(resolveErrorAfterTurnstileError(TURNSTILE_REQUIRED_ERROR), TURNSTILE_LOAD_ERROR);
 });

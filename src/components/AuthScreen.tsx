@@ -52,7 +52,11 @@ const LegalHubModal = lazy(() =>
 import { DesktopAuthHero } from './DesktopAuthHero';
 import {
   TURKISH_EMAIL_CHAR_ERROR,
+  TURNSTILE_LOAD_ERROR,
+  TURNSTILE_REQUIRED_ERROR,
   hasTurkishEmailCharacters,
+  resolveErrorAfterTurnstileError,
+  resolveErrorAfterTurnstileToken,
   translateAuthError,
 } from '../utils/authErrors';
 import { validateUserTextSafety } from '../utils/contentSafety';
@@ -342,6 +346,7 @@ export function AuthScreen({
   const [copiedLink, setCopiedLink] = useState(false);
 
   const submitLockRef = useRef(false);
+  const turnstileErrorActiveRef = useRef(false);
   const copyResetTimerRef = useRef<number | null>(null);
 
   const resetCaptcha = () => {
@@ -385,6 +390,7 @@ export function AuthScreen({
 
   useEffect(() => {
     if (initialError) {
+      turnstileErrorActiveRef.current = false;
       setForgotMode(false);
       setError(initialError);
     }
@@ -422,6 +428,7 @@ export function AuthScreen({
     setForgotMode(false);
     setResetSuccess(null);
     setSignupInfo(null);
+    turnstileErrorActiveRef.current = false;
     setError(null);
     setCaptchaToken(null);
     onClearInitialError?.();
@@ -430,6 +437,7 @@ export function AuthScreen({
   const handleLoginSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitLockRef.current || submitting || googleLoading) return;
+    turnstileErrorActiveRef.current = false;
     setError(null);
 
     const trimmedEmail = loginEmail.trim();
@@ -443,7 +451,8 @@ export function AuthScreen({
       return;
     }
     if (TURNSTILE_SITE_KEY && !captchaToken) {
-      setError('Lütfen güvenlik doğrulamasını tamamla.');
+      turnstileErrorActiveRef.current = true;
+      setError(TURNSTILE_REQUIRED_ERROR);
       return;
     }
 
@@ -477,6 +486,7 @@ export function AuthScreen({
   const handleForgotSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitLockRef.current || submitting || googleLoading) return;
+    turnstileErrorActiveRef.current = false;
     setError(null);
     setResetSuccess(null);
 
@@ -491,7 +501,8 @@ export function AuthScreen({
       return;
     }
     if (TURNSTILE_SITE_KEY && !captchaToken) {
-      setError('Lütfen güvenlik doğrulamasını tamamla.');
+      turnstileErrorActiveRef.current = true;
+      setError(TURNSTILE_REQUIRED_ERROR);
       return;
     }
 
@@ -575,7 +586,8 @@ export function AuthScreen({
     }
 
     if (TURNSTILE_SITE_KEY && !captchaToken) {
-      setError('Lütfen güvenlik doğrulamasını tamamla.');
+      turnstileErrorActiveRef.current = true;
+      setError(TURNSTILE_REQUIRED_ERROR);
       return;
     }
 
@@ -695,6 +707,14 @@ export function AuthScreen({
     }, 2000);
   };
 
+  const showTopInitialErrorBanner = Boolean(
+    error &&
+      initialError &&
+      error === initialError &&
+      !forgotMode &&
+      (tab === 'login' || (!birthDateStatus.isUnderage && !birthDateStatus.isFuture))
+  );
+
   const renderTurnstileSection = (widgetKey: string) =>
     TURNSTILE_SITE_KEY ? (
       <TurnstileBox
@@ -703,11 +723,24 @@ export function AuthScreen({
         resetKey={captchaResetKey}
         onToken={(token) => {
           setCaptchaToken(token);
-          if (token) setError(null);
+          if (token) {
+            const wasTurnstileError = turnstileErrorActiveRef.current;
+            setError((prev) => {
+              const next = resolveErrorAfterTurnstileToken(prev, token, wasTurnstileError);
+              if (next === null) {
+                turnstileErrorActiveRef.current = false;
+              }
+              return next;
+            });
+          }
         }}
-        onError={() =>
-          setError('Güvenlik doğrulaması yüklenemedi. Sayfayı yenileyip tekrar dene.')
-        }
+        onError={() => {
+          setError((prev) => {
+            const next = resolveErrorAfterTurnstileError(prev);
+            turnstileErrorActiveRef.current = next === TURNSTILE_LOAD_ERROR;
+            return next;
+          });
+        }}
       />
     ) : null;
 
@@ -896,6 +929,21 @@ export function AuthScreen({
               Giriş Yap
             </button>
           </div>
+
+          {showTopInitialErrorBanner && (
+            <div
+              role="alert"
+              data-testid="auth-error-banner"
+              className="mt-3 flex items-start gap-2.5 text-xs font-medium text-red-700 dark:text-[#FCA5A5] bg-red-50 dark:bg-[#EF4444]/12 border border-red-200 dark:border-[#EF4444]/35 rounded-2xl px-3.5 py-2.5 leading-relaxed"
+            >
+              <AlertCircle
+                className="w-4 h-4 text-red-600 dark:text-[#EF4444] shrink-0 mt-0.5"
+                strokeWidth={2.2}
+                aria-hidden="true"
+              />
+              <span>{error}</span>
+            </div>
+          )}
 
           {/* Auth Form Container */}
           <div className="mt-3 lg:mt-3.5 w-full max-w-full min-w-0 rounded-3xl glass-surface lg-auth-card-inner p-4 lg:p-0 lg:rounded-none overflow-hidden">
@@ -1378,7 +1426,10 @@ export function AuthScreen({
 
                 {renderTurnstileSection('turnstile-signup')}
 
-                {error && !birthDateStatus.isUnderage && !birthDateStatus.isFuture && (
+                {error &&
+                  !showTopInitialErrorBanner &&
+                  !birthDateStatus.isUnderage &&
+                  !birthDateStatus.isFuture && (
                   <p
                     role="alert"
                     data-testid="auth-error-banner"
@@ -1622,7 +1673,7 @@ export function AuthScreen({
 
                 {renderTurnstileSection('turnstile-login')}
 
-                {error && (
+                {error && !showTopInitialErrorBanner && (
                   <p
                     role="alert"
                     data-testid="auth-error-banner"

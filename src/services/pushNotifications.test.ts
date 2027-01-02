@@ -322,17 +322,20 @@ test('PUSH-01 unsubscribeCurrentDeviceSubscription deletes ONLY current device e
   const deletedEndpoints: string[] = [];
   let unsubscribedLocal = false;
 
-  // Case 1: Active local subscription deletes ONLY that endpoint and unsubscribes locally
+  // Case 1: Active local subscription unsubscribes locally FIRST, then deletes ONLY that endpoint
+  const callOrder: string[] = [];
   const res1 = await unsubscribeCurrentDeviceSubscription({
     getSubscription: async () => ({
       endpoint: 'https://fcm.googleapis.com/fcm/send/device-a',
       unsubscribe: async () => {
+        callOrder.push('local_unsubscribe');
         unsubscribedLocal = true;
         return true;
       },
       toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/device-a' }),
     }),
     deleteEndpointRow: async (endpoint) => {
+      callOrder.push('db_delete');
       deletedEndpoints.push(endpoint);
       return { error: null };
     },
@@ -341,6 +344,7 @@ test('PUSH-01 unsubscribeCurrentDeviceSubscription deletes ONLY current device e
   assert.equal(res1.deletedEndpoint, 'https://fcm.googleapis.com/fcm/send/device-a');
   assert.deepEqual(deletedEndpoints, ['https://fcm.googleapis.com/fcm/send/device-a']);
   assert.equal(unsubscribedLocal, true);
+  assert.deepEqual(callOrder, ['local_unsubscribe', 'db_delete']);
 
   // Case 2: No local subscription -> NEVER deletes any DB rows (preserves other devices)
   const res2 = await unsubscribeCurrentDeviceSubscription({
@@ -836,6 +840,7 @@ test('/api/push/send enforces fail-closed rate limits, user_blocks, request/matc
         eq: () => builder,
         in: () => builder,
         gte: () => builder,
+        order: () => builder,
         limit: async () => res,
         maybeSingle: async () => res,
         then: (onFulfilled: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) =>
@@ -1271,15 +1276,16 @@ test('RLS-02 detects 42501/RLS push endpoint conflicts and unsubscribes + resubs
   assert.equal(result?.auth, 'A_NEW');
 });
 
-test('/api/push/cron skip warning logs omit raw userId UUIDs', () => {
+test('/api/push/cron avoids per-user console.warn spam and returns aggregate skipReasons without userId UUIDs', () => {
   const secretUid = '99999999-9999-4999-8999-999999999999';
   const capturedWarns: unknown[][] = [];
   const origWarn = console.warn;
   console.warn = (...args: unknown[]) => {
     capturedWarns.push(args);
   };
+  let filteredResult: ReturnType<typeof filterAndDeduplicateSubscriptions>;
   try {
-    filterAndDeduplicateSubscriptions({
+    filteredResult = filterAndDeduplicateSubscriptions({
       rows: [
         {
           user_id: secretUid,
@@ -1295,8 +1301,10 @@ test('/api/push/cron skip warning logs omit raw userId UUIDs', () => {
   } finally {
     console.warn = origWarn;
   }
-  assert.ok(capturedWarns.length >= 1);
-  assert.equal(JSON.stringify(capturedWarns).includes(secretUid), false);
+  assert.equal(capturedWarns.length, 0);
+  assert.equal(filteredResult.skippedUsers, 1);
+  assert.equal(filteredResult.skipReasons.opted_out, 1);
+  assert.equal(JSON.stringify(filteredResult).includes(secretUid), false);
 });
 
 

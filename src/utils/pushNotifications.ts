@@ -81,6 +81,14 @@ export async function unsubscribeCurrentDeviceSubscription(deps: {
   let dbError: unknown = null;
   let localError: unknown = null;
 
+  // Always unsubscribe browser PushManager locally first (endpoint string is already captured)
+  // so slow or failing network deletes during sign-out never leave this device receiving pushes.
+  try {
+    await subscription.unsubscribe();
+  } catch (err) {
+    localError = err;
+  }
+
   try {
     const res = await deps.deleteEndpointRow(endpoint);
     if (res?.error) {
@@ -88,12 +96,6 @@ export async function unsubscribeCurrentDeviceSubscription(deps: {
     }
   } catch (err) {
     dbError = err;
-  }
-
-  try {
-    await subscription.unsubscribe();
-  } catch (err) {
-    localError = err;
   }
 
   if (dbError) {
@@ -651,7 +653,12 @@ export async function unsubscribeFromPushNotifications(userId?: string): Promise
       };
     }
 
-    const supabaseUserId = await resolvePushSupabaseUserId(userId);
+    let supabaseUserId = '';
+    try {
+      supabaseUserId = await resolvePushSupabaseUserId(userId);
+    } catch {
+      supabaseUserId = '';
+    }
     const cleanupRes = await unsubscribeCurrentDeviceSubscription({
       getSubscription: () => registration.pushManager.getSubscription(),
       deleteEndpointRow: async (endpoint) => {

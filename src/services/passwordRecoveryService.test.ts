@@ -28,6 +28,24 @@ describe('passwordRecoveryService — URL parsing & new password validation', ()
     }
   });
 
+  test('maps cancelled OAuth access_denied errors to Google cancel copy instead of expired recovery link', () => {
+    const queryCancel = parseRecoveryUrlState(
+      '?error=access_denied&error_description=The+user+did+not+authorize+the+request',
+      ''
+    );
+    assert.equal(queryCancel.status, 'error');
+    if (queryCancel.status === 'error') {
+      assert.equal(queryCancel.errorCode, 'access_denied');
+      assert.equal(queryCancel.errorMessage, 'Google giriş işlemi iptal edildi.');
+    }
+
+    const hashCancel = parseRecoveryUrlState('', '#error=access_denied');
+    assert.equal(hashCancel.status, 'error');
+    if (hashCancel.status === 'error') {
+      assert.equal(hashCancel.errorMessage, 'Google giriş işlemi iptal edildi.');
+    }
+  });
+
   test('detects PKCE code, token_hash recovery, and implicit hash recovery links', () => {
     const pkce = parseRecoveryUrlState('?code=abc-123-pkce', '');
     assert.equal(pkce.status, 'pkce_code');
@@ -54,9 +72,14 @@ describe('passwordRecoveryService — URL parsing & new password validation', ()
     assert.equal(parseRecoveryUrlState('', '').status, 'none');
   });
 
-  test('validates new recovery password (min 6 chars and matching confirmation)', () => {
+  test('enforces strong 8+ character password policy and matching confirmation on recovery', () => {
     assert.equal(validateRecoveryNewPassword('12345', '12345').valid, false);
-    assert.equal(validateRecoveryNewPassword('123456', '654321').valid, false);
-    assert.equal(validateRecoveryNewPassword('yeniSifre1', 'yeniSifre1').valid, true);
+    assert.equal(validateRecoveryNewPassword('123456', '123456').valid, false);
+    assert.equal(validateRecoveryNewPassword('yeniSifre1', 'yeniSifre1').valid, false);
+    assert.equal(validateRecoveryNewPassword('yenisifre1!', 'yenisifre1!').valid, false);
+    assert.equal(validateRecoveryNewPassword('YENISIFRE1!', 'YENISIFRE1!').valid, false);
+    assert.equal(validateRecoveryNewPassword('YeniSifre!', 'YeniSifre!').valid, false);
+    assert.equal(validateRecoveryNewPassword('YeniSifre1!', 'FarkliSifre1!').valid, false);
+    assert.equal(validateRecoveryNewPassword('YeniSifre1!', 'YeniSifre1!').valid, true);
   });
 });

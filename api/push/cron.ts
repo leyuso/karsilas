@@ -291,6 +291,37 @@ export function isProfileFrozenOrIncomplete(profileRow: Record<string, unknown>)
   return profileRow.is_frozen === true || profileRow.onboarding_completed !== true;
 }
 
+const CRON_ONLINE_RECENT_WINDOW_MS = 5 * 60 * 1000;
+const CRON_ACTIVE_CHAT_RECENT_WINDOW_MS = 2 * 60 * 1000;
+
+export function isProfileCurrentlyActive(
+  profileRow: Record<string, unknown>,
+  nowMs: number = Date.now()
+): boolean {
+  if (profileRow.is_online === true && typeof profileRow.last_seen_at === 'string') {
+    const lastSeenMs = Date.parse(profileRow.last_seen_at);
+    if (Number.isFinite(lastSeenMs) && nowMs - lastSeenMs <= CRON_ONLINE_RECENT_WINDOW_MS) {
+      return true;
+    }
+  }
+
+  const activeChatMatchId =
+    typeof profileRow.active_chat_match_id === 'string'
+      ? profileRow.active_chat_match_id.trim()
+      : '';
+  if (activeChatMatchId && typeof profileRow.active_chat_at === 'string') {
+    const activeChatAtMs = Date.parse(profileRow.active_chat_at);
+    if (
+      Number.isFinite(activeChatAtMs) &&
+      nowMs - activeChatAtMs <= CRON_ACTIVE_CHAT_RECENT_WINDOW_MS
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function buildEngagementPushPayload(template: PushCampaignTemplate) {
   const safeUrl = sanitizeEngagementUrl(template.url);
   const title = sanitizeText(template.title, 70) || DEFAULT_ENGAGEMENT_TEMPLATE.title;
@@ -346,7 +377,6 @@ export function filterAndDeduplicateSubscriptions(params: {
       if (!skippedUserIds.has(userId)) {
         skippedUserIds.add(userId);
         skipReasons.opted_out += 1;
-        console.warn('[Karşılaş /api/push/cron] skipped user', { reason: 'opted_out' });
       }
       continue;
     }
@@ -355,7 +385,6 @@ export function filterAndDeduplicateSubscriptions(params: {
       if (!skippedUserIds.has(userId)) {
         skippedUserIds.add(userId);
         skipReasons.ineligible += 1;
-        console.warn('[Karşılaş /api/push/cron] skipped user', { reason: 'ineligible' });
       }
       continue;
     }
@@ -369,7 +398,6 @@ export function filterAndDeduplicateSubscriptions(params: {
       if (!skippedUserIds.has(userId)) {
         skippedUserIds.add(userId);
         skipReasons.cooldown += 1;
-        console.warn('[Karşılaş /api/push/cron] skipped user', { reason: 'cooldown' });
       }
       continue;
     }
@@ -555,7 +583,9 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
           if (!useFallbackProfileColumns) {
             const primaryProfQuery = await supabaseAdmin
               .from('profiles')
-              .select('id, notifications_enabled, is_frozen, onboarding_completed')
+              .select(
+                'id, notifications_enabled, is_frozen, onboarding_completed, is_online, last_seen_at, active_chat_match_id, active_chat_at'
+              )
               .in('id', userIdChunk);
             profileRows = primaryProfQuery.data;
             profErr = primaryProfQuery.error;
@@ -566,9 +596,10 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
           }
 
           if (useFallbackProfileColumns) {
+            // Never drop `notifications_enabled` in fallback selects; fail closed if unreadable.
             const fallbackProfQuery = await supabaseAdmin
               .from('profiles')
-              .select('id, is_frozen, onboarding_completed')
+              .select('id, notifications_enabled, is_frozen, onboarding_completed')
               .in('id', userIdChunk);
             profileRows = fallbackProfQuery.data;
             profErr = fallbackProfQuery.error;
@@ -591,7 +622,10 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
                 foundProfileIds.add(uid);
                 if (isProfileOptedOutOfPush(rec)) {
                   optedOutUserIds.add(uid);
-                } else if (isProfileFrozenOrIncomplete(rec)) {
+                } else if (
+                  isProfileFrozenOrIncomplete(rec) ||
+                  isProfileCurrentlyActive(rec, now.getTime())
+                ) {
                   ineligibleUserIds.add(uid);
                 }
               }
@@ -631,7 +665,14 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
                 : await orderedLogQuery;
 
             if (pagedLogRes.error || !Array.isArray(pagedLogRes.data)) {
-              break;
+              console.error(
+                '[Karşılaş /api/push/cron] Failed to query push_campaign_logs:',
+                pagedLogRes.error?.message || 'Invalid response'
+              );
+              return res.status(500).json({
+                ok: false,
+                error: 'Failed to verify campaign cooldown logs',
+              });
             }
 
             for (const row of pagedLogRes.data) {
@@ -649,8 +690,15 @@ export function createPushCronHandler(deps: PushCronHandlerDeps = {}) {
               break;
             }
           }
-        } catch {
-          // Proceed gracefully if log table is not yet seeded
+        } catch (logErr) {
+          console.error(
+            '[Karşılaş /api/push/cron] Exception reading push_campaign_logs:',
+            logErr instanceof Error ? logErr.message : 'unknown'
+          );
+          return res.status(500).json({
+            ok: false,
+            error: 'Failed to verify campaign cooldown logs',
+          });
         }
       }
 

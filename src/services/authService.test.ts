@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   EMAIL_CONFIRMATION_NOTICE,
+  OAUTH_INTENT_STORAGE_KEY,
   buildRegistrationProfilePayload,
   calculateAgeFromBirthDate,
   checkPasswordStrength,
+  clearOAuthIntent,
   mapSupabaseAuthError,
   normalizeEmail,
   parseStoredOAuthIntent,
+  readValidOAuthIntent,
+  saveOAuthIntent,
   validateBetaSignIn,
   validateBetaSignUp,
   validateBirthDate,
@@ -190,6 +194,73 @@ describe('authService — Katıl / Giriş Yap validation', () => {
     );
     assert.equal(parseStoredOAuthIntent('not-json', now), null);
     assert.equal(parseStoredOAuthIntent(null, now), null);
+  });
+
+  it('saveOAuthIntent/readValidOAuthIntent/clearOAuthIntent prefer sessionStorage with localStorage fallback', () => {
+    const now = 1_700_000_000_000;
+    const createMemoryStorage = () => {
+      const store = new Map<string, string>();
+      return {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      };
+    };
+
+    const sessionStorage = createMemoryStorage();
+    const localStorage = createMemoryStorage();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+
+    try {
+      (globalThis as { window?: unknown }).window = { sessionStorage, localStorage };
+
+      saveOAuthIntent('login', now);
+      assert.ok(sessionStorage.getItem(OAUTH_INTENT_STORAGE_KEY));
+      assert.equal(localStorage.getItem(OAUTH_INTENT_STORAGE_KEY), null);
+      assert.equal(readValidOAuthIntent(now + 1000), 'login');
+
+      // sessionStorage takes precedence over stale localStorage from another tab
+      localStorage.setItem(
+        OAUTH_INTENT_STORAGE_KEY,
+        JSON.stringify({ intent: 'signup', ts: now })
+      );
+      assert.equal(readValidOAuthIntent(now + 1000), 'login');
+
+      // clearOAuthIntent removes from both storages
+      clearOAuthIntent();
+      assert.equal(sessionStorage.getItem(OAUTH_INTENT_STORAGE_KEY), null);
+      assert.equal(localStorage.getItem(OAUTH_INTENT_STORAGE_KEY), null);
+
+      // Falls back to localStorage when sessionStorage throws
+      (globalThis as { window?: unknown }).window = {
+        sessionStorage: {
+          getItem: () => {
+            throw new Error('blocked');
+          },
+          setItem: () => {
+            throw new Error('blocked');
+          },
+          removeItem: () => {
+            throw new Error('blocked');
+          },
+        },
+        localStorage,
+      };
+      saveOAuthIntent('login', now);
+      assert.equal(readValidOAuthIntent(now + 1000), 'login');
+      clearOAuthIntent();
+      assert.equal(localStorage.getItem(OAUTH_INTENT_STORAGE_KEY), null);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 
   it('validates native email sign-up with strong 8+ char password policy while keeping legacy 6-char login compatible', () => {

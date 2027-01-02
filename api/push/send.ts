@@ -583,6 +583,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
             .or(
               `and(user_a.eq.${senderId},user_b.eq.${recipientId}),and(user_a.eq.${recipientId},user_b.eq.${senderId})`
             )
+            .order('created_at', { ascending: false })
             .limit(5);
 
           if (matchErr) {
@@ -723,31 +724,23 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
 
         const primaryRecipientQuery = await supabaseAdmin
           .from('profiles')
-          .select('id, is_frozen, notifications_enabled, active_chat_match_id, last_seen_at')
+          .select(
+            'id, is_frozen, onboarding_completed, notifications_enabled, active_chat_match_id, last_seen_at'
+          )
           .eq('id', recipientId)
           .maybeSingle();
         recipientProfile = (primaryRecipientQuery.data as Record<string, unknown> | null) ?? null;
         recipientProfileErr = primaryRecipientQuery.error;
 
         if (recipientProfileErr && isMissingColumnError(recipientProfileErr)) {
+          // Never drop `notifications_enabled` or `onboarding_completed` in fallback selects; fail closed if unreadable.
           const fallbackRecipientQuery = await supabaseAdmin
             .from('profiles')
-            .select('id, is_frozen, notifications_enabled')
+            .select('id, is_frozen, onboarding_completed, notifications_enabled')
             .eq('id', recipientId)
             .maybeSingle();
           recipientProfile = (fallbackRecipientQuery.data as Record<string, unknown> | null) ?? null;
           recipientProfileErr = fallbackRecipientQuery.error;
-
-          if (recipientProfileErr && isMissingColumnError(recipientProfileErr)) {
-            const minimalRecipientQuery = await supabaseAdmin
-              .from('profiles')
-              .select('id, is_frozen')
-              .eq('id', recipientId)
-              .maybeSingle();
-            recipientProfile =
-              (minimalRecipientQuery.data as Record<string, unknown> | null) ?? null;
-            recipientProfileErr = minimalRecipientQuery.error;
-          }
         }
 
         if (recipientProfileErr) {
@@ -761,6 +754,7 @@ export function createPushSendHandler(deps: PushSendHandlerDeps = {}) {
         if (
           !recipientProfile ||
           recipientProfile.is_frozen === true ||
+          recipientProfile.onboarding_completed !== true ||
           recipientProfile.notifications_enabled === false
         ) {
           return res.status(200).json({ ok: true });

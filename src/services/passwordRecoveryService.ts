@@ -1,9 +1,20 @@
+import { translateAuthError } from '../utils/authErrors';
+import {
+  STRONG_SIGNUP_PASSWORD_MIN_LENGTH,
+  evaluateStrongSignupPassword,
+} from '../utils/signupPasswordPolicy';
+
 export const RECOVERY_LINK_EXPIRED_ERROR =
   'Şifre sıfırlama bağlantısının süresi dolmuş veya geçersiz. Lütfen yeni bir bağlantı isteyin.';
 
 export const PASSWORD_UPDATED_SUCCESS_MESSAGE = 'Şifren başarıyla güncellendi!';
 
-export const MIN_RECOVERY_PASSWORD_LENGTH = 6;
+export const MIN_RECOVERY_PASSWORD_LENGTH = STRONG_SIGNUP_PASSWORD_MIN_LENGTH;
+
+const RECOVERY_UPPERCASE_REGEX = /[A-ZÇĞİÖŞÜ]/;
+const RECOVERY_LOWERCASE_REGEX = /[a-zçğıöşü]/;
+const RECOVERY_NUMBER_REGEX = /[0-9]/;
+const RECOVERY_SPECIAL_CHAR_REGEX = /[^A-Za-zÇĞİÖŞÜçğıöşü0-9\s]/;
 
 export type ParsedRecoveryUrlState =
   | { status: 'none' }
@@ -33,11 +44,24 @@ export function parseRecoveryUrlState(
 
   const error = hashParams.get('error') || searchParams.get('error');
   const errorCode = hashParams.get('error_code') || searchParams.get('error_code');
+  const errorDescription =
+    hashParams.get('error_description') || searchParams.get('error_description') || '';
   if (error || errorCode) {
+    const combinedRaw = [error, errorCode, errorDescription].filter(Boolean).join(' ');
+    const combinedLower = combinedRaw.toLowerCase();
+    const isRecoveryLinkError =
+      combinedLower.includes('otp_expired') ||
+      combinedLower.includes('otp_disabled') ||
+      combinedLower.includes('email link') ||
+      combinedLower.includes('recovery') ||
+      combinedLower.includes('expired') ||
+      combinedLower.includes('token');
     return {
       status: 'error',
       errorCode: errorCode || error || 'invalid_recovery_link',
-      errorMessage: RECOVERY_LINK_EXPIRED_ERROR,
+      errorMessage: isRecoveryLinkError
+        ? RECOVERY_LINK_EXPIRED_ERROR
+        : translateAuthError(combinedRaw),
     };
   }
 
@@ -80,7 +104,22 @@ export function validateRecoveryNewPassword(
   if (newPassword.length < MIN_RECOVERY_PASSWORD_LENGTH) {
     return {
       valid: false,
-      error: `Yeni şifre en az ${MIN_RECOVERY_PASSWORD_LENGTH} karakter olmalıdır.`,
+      error: `Şifre en az ${MIN_RECOVERY_PASSWORD_LENGTH} karakter olmalıdır.`,
+    };
+  }
+  if (!RECOVERY_UPPERCASE_REGEX.test(newPassword)) {
+    return { valid: false, error: 'Şifre en az 1 büyük harf (A-Z) içermelidir.' };
+  }
+  if (!RECOVERY_LOWERCASE_REGEX.test(newPassword)) {
+    return { valid: false, error: 'Şifre en az 1 küçük harf (a-z) içermelidir.' };
+  }
+  if (!RECOVERY_NUMBER_REGEX.test(newPassword)) {
+    return { valid: false, error: 'Şifre en az 1 rakam (0-9) içermelidir.' };
+  }
+  if (!RECOVERY_SPECIAL_CHAR_REGEX.test(newPassword) && !evaluateStrongSignupPassword(newPassword).valid) {
+    return {
+      valid: false,
+      error: 'Şifre en az 1 özel karakter (ör. !@#$%^&*._-) içermelidir.',
     };
   }
   if (newPassword !== confirmPassword) {

@@ -1,5 +1,5 @@
-import { type FormEvent, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock } from 'lucide-react';
+import { type FormEvent, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Lock } from 'lucide-react';
 import { completePasswordRecovery } from '../services/authService';
 import {
   MIN_RECOVERY_PASSWORD_LENGTH,
@@ -7,6 +7,7 @@ import {
   validateRecoveryNewPassword,
 } from '../services/passwordRecoveryService';
 import { translateAuthError } from '../utils/authErrors';
+import { evaluateStrongSignupPassword } from '../utils/signupPasswordPolicy';
 import { DesktopAuthHero } from './DesktopAuthHero';
 
 interface PasswordRecoveryScreenProps {
@@ -27,7 +28,10 @@ export function PasswordRecoveryScreen({
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const lengthSatisfied = newPassword.length >= MIN_RECOVERY_PASSWORD_LENGTH;
+  const passwordEvaluation = useMemo(
+    () => evaluateStrongSignupPassword(newPassword),
+    [newPassword]
+  );
   const passwordsMatch =
     confirmPassword.length > 0 && newPassword === confirmPassword;
 
@@ -118,7 +122,7 @@ export function PasswordRecoveryScreen({
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">Şifre Sıfırlama</p>
                   <p className="text-[11px] text-slate-600 dark:text-[#94A3B8]">
-                    En az {MIN_RECOVERY_PASSWORD_LENGTH} karakterden oluşan yeni şifreni gir.
+                    En az {MIN_RECOVERY_PASSWORD_LENGTH} karakter; büyük harf, küçük harf, rakam ve sembol içeren yeni şifreni gir.
                   </p>
                 </div>
               </div>
@@ -140,7 +144,8 @@ export function PasswordRecoveryScreen({
                     id="recovery-new-password"
                     data-testid="recovery-new-password-input"
                     type={showNewPw ? 'text' : 'password'}
-                    placeholder="En az 6 karakter"
+                    minLength={MIN_RECOVERY_PASSWORD_LENGTH}
+                    placeholder="Güçlü bir şifre oluştur"
                     value={newPassword}
                     onChange={(e) => {
                       setNewPassword(e.target.value);
@@ -159,17 +164,38 @@ export function PasswordRecoveryScreen({
                     {showNewPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                <p
-                  className={`text-[11px] px-0.5 transition-colors ${
-                    newPassword.length === 0
-                      ? 'text-slate-500 dark:text-[#94A3B8]'
-                      : lengthSatisfied
-                        ? 'text-emerald-600 dark:text-[#34D399]'
-                        : 'text-red-600 dark:text-[#FCA5A5]'
-                  }`}
+                <div
+                  data-testid="recovery-password-checklist"
+                  aria-label="Şifre gereksinimleri"
+                  className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5 px-0.5"
                 >
-                  En az {MIN_RECOVERY_PASSWORD_LENGTH} karakter olmalıdır.
-                </p>
+                  {passwordEvaluation.rules.map((rule) => (
+                    <span
+                      key={rule.id}
+                      data-testid={`recovery-pw-rule-${rule.id}`}
+                      data-met={rule.met ? 'true' : 'false'}
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                        rule.met
+                          ? 'text-emerald-600 dark:text-[#34D399]'
+                          : 'text-slate-500 dark:text-[#94A3B8]'
+                      }`}
+                    >
+                      {rule.met ? (
+                        <Check
+                          className="w-3 h-3 shrink-0 text-emerald-600 dark:text-[#34D399]"
+                          strokeWidth={2.6}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-slate-400/70 shrink-0 mx-0.5"
+                        />
+                      )}
+                      <span>{rule.label}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
 
               {/* Yeni Şifre Tekrar */}

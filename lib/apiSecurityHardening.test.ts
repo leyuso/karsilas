@@ -225,6 +225,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
         },
         in: () => builder,
         gte: () => builder,
+        order: () => builder,
         limit: async () => res,
         maybeSingle: async () => res,
         then: (onFulfilled: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) =>
@@ -274,6 +275,7 @@ test('PE-01, OR-02, IDOR-03, IDOR-08 /api/push/send rejects frozen callers, veri
                 data: {
                   id: RECIPIENT_ID,
                   is_frozen: Boolean(opts.recipientFrozen),
+                  onboarding_completed: true,
                   notifications_enabled: opts.recipientNotificationsEnabled ?? true,
                   active_chat_match_id: opts.activeChat ? 'match-77' : null,
                   last_seen_at: opts.activeChat ? new Date(NOW - 5_000).toISOString() : null,
@@ -957,4 +959,520 @@ test('/api/push/cron paginates push_subscriptions and push_campaign_logs via .ra
   assert.equal(deliveredEndpoints.length, 100);
   assert.equal(res.body.sent, 100);
   assert.equal(res.body.skippedUsers, 520);
+});
+
+test('/api/push/cron fails closed (HTTP 500) on push_campaign_logs errors and exceptions without sending any push', async () => {
+  const NOW_DATE = new Date('2026-06-15T11:00:00Z');
+
+  for (const mode of ['error', 'throw'] as const) {
+    let sentCount = 0;
+    const mockAdmin = {
+      from: (table: string) => {
+        if (table === 'push_campaign_templates') {
+          const b: Record<string, unknown> = {
+            select: () => b,
+            eq: () => b,
+            in: () => b,
+            order: () => b,
+            limit: async () => ({ data: [], error: null }),
+          };
+          return b;
+        }
+        if (table === 'push_subscriptions') {
+          return {
+            select: async () => ({
+              data: [
+                {
+                  id: 'sub-1',
+                  user_id: 'u-1',
+                  endpoint: 'https://fcm.googleapis.com/fcm/send/u1',
+                  p256dh: 'P1',
+                  auth: 'A1',
+                },
+              ],
+              error: null,
+            }),
+          };
+        }
+        if (table === 'profiles') {
+          return {
+            select: () => ({
+              in: async () => ({
+                data: [
+                  {
+                    id: 'u-1',
+                    notifications_enabled: true,
+                    is_frozen: false,
+                    onboarding_completed: true,
+                    is_online: false,
+                    last_seen_at: null,
+                    active_chat_match_id: null,
+                    active_chat_at: null,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          };
+        }
+        if (table === 'push_campaign_logs') {
+          return {
+            select: () => ({
+              gt: async () => {
+                if (mode === 'throw') {
+                  throw new Error('connection reset');
+                }
+                return { data: null, error: { message: 'db timeout' } };
+              },
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    } as unknown as SupabaseClient;
+
+    const handler = createPushCronHandler({
+      env: CRON_ENV,
+      now: () => NOW_DATE,
+      createAdminClient: () => mockAdmin,
+      sendNotification: async () => {
+        sentCount += 1;
+      },
+    });
+
+    const res = createMockRes();
+    await handler(
+      {
+        method: 'GET',
+        headers: { authorization: 'Bearer cron-test-secret' },
+        url: '/api/push/cron',
+      },
+      res as PushCronResponse
+    );
+    assert.equal(res.statusCode, 500, `mode=${mode}`);
+    assert.equal(res.body.ok, false, `mode=${mode}`);
+    assert.equal(sentCount, 0, `mode=${mode} must not send push on cooldown read failure`);
+  }
+});
+
+test('/api/push/cron excludes online/actively-chatting users and preserves notifications_enabled in schema fallback', async () => {
+  const NOW_DATE = new Date('2026-06-15T11:00:00Z');
+  const NOW_MS = NOW_DATE.getTime();
+
+  // 1. Active user exclusion: online <= 5m OR active_chat <= 2m skipped; stale online (>5m) & stale chat (>2m) delivered
+  const deliveredEndpoints: string[] = [];
+  const activeFilterAdmin = {
+    from: (table: string) => {
+      if (table === 'push_campaign_templates') {
+        const b: Record<string, unknown> = {
+          select: () => b,
+          eq: () => b,
+          in: () => b,
+          order: () => b,
+          limit: async () => ({ data: [], error: null }),
+        };
+        return b;
+      }
+      if (table === 'push_subscriptions') {
+        return {
+          select: async () => ({
+            data: [
+              { id: 's1', user_id: 'u-online-now', endpoint: 'https://fcm.googleapis.com/fcm/send/online-now', p256dh: 'P', auth: 'A' },
+              { id: 's2', user_id: 'u-chatting-now', endpoint: 'https://fcm.googleapis.com/fcm/send/chatting-now', p256dh: 'P', auth: 'A' },
+              { id: 's3', user_id: 'u-stale-online', endpoint: 'https://fcm.googleapis.com/fcm/send/stale-online', p256dh: 'P', auth: 'A' },
+              { id: 's4', user_id: 'u-stale-chat', endpoint: 'https://fcm.googleapis.com/fcm/send/stale-chat', p256dh: 'P', auth: 'A' },
+            ],
+            error: null,
+          }),
+        };
+      }
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [
+                {
+                  id: 'u-online-now',
+                  notifications_enabled: true,
+                  is_frozen: false,
+                  onboarding_completed: true,
+                  is_online: true,
+                  last_seen_at: new Date(NOW_MS - 2 * 60 * 1000).toISOString(),
+                  active_chat_match_id: null,
+                  active_chat_at: null,
+                },
+                {
+                  id: 'u-chatting-now',
+                  notifications_enabled: true,
+                  is_frozen: false,
+                  onboarding_completed: true,
+                  is_online: false,
+                  last_seen_at: new Date(NOW_MS - 10 * 60 * 1000).toISOString(),
+                  active_chat_match_id: 'match-99',
+                  active_chat_at: new Date(NOW_MS - 60 * 1000).toISOString(),
+                },
+                {
+                  id: 'u-stale-online',
+                  notifications_enabled: true,
+                  is_frozen: false,
+                  onboarding_completed: true,
+                  is_online: true,
+                  last_seen_at: new Date(NOW_MS - 8 * 60 * 1000).toISOString(),
+                  active_chat_match_id: null,
+                  active_chat_at: null,
+                },
+                {
+                  id: 'u-stale-chat',
+                  notifications_enabled: true,
+                  is_frozen: false,
+                  onboarding_completed: true,
+                  is_online: false,
+                  last_seen_at: new Date(NOW_MS - 15 * 60 * 1000).toISOString(),
+                  active_chat_match_id: 'match-old',
+                  active_chat_at: new Date(NOW_MS - 5 * 60 * 1000).toISOString(),
+                },
+              ],
+              error: null,
+            }),
+          }),
+        };
+      }
+      if (table === 'push_campaign_logs') {
+        return {
+          select: () => ({ gt: async () => ({ data: [], error: null }) }),
+          insert: async () => ({ error: null }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  } as unknown as SupabaseClient;
+
+  const activeRes = createMockRes();
+  await createPushCronHandler({
+    env: CRON_ENV,
+    now: () => NOW_DATE,
+    createAdminClient: () => activeFilterAdmin,
+    sendNotification: async (sub) => {
+      deliveredEndpoints.push(sub.endpoint);
+    },
+  })(
+    { method: 'GET', headers: { authorization: 'Bearer cron-test-secret' }, url: '/api/push/cron' },
+    activeRes as PushCronResponse
+  );
+  assert.equal(activeRes.statusCode, 200);
+  assert.deepEqual(deliveredEndpoints, [
+    'https://fcm.googleapis.com/fcm/send/stale-online',
+    'https://fcm.googleapis.com/fcm/send/stale-chat',
+  ]);
+  assert.equal(activeRes.body.skippedUsers, 2);
+
+  // 2. Schema fallback preserves `notifications_enabled` and never sends to opted-out users
+  const fallbackSelects: string[] = [];
+  const fallbackDelivered: string[] = [];
+  const fallbackAdmin = {
+    from: (table: string) => {
+      if (table === 'push_campaign_templates') {
+        const b: Record<string, unknown> = {
+          select: () => b,
+          eq: () => b,
+          in: () => b,
+          order: () => b,
+          limit: async () => ({ data: [], error: null }),
+        };
+        return b;
+      }
+      if (table === 'push_subscriptions') {
+        return {
+          select: async () => ({
+            data: [
+              { id: 's-optout', user_id: 'u-optout', endpoint: 'https://fcm.googleapis.com/fcm/send/optout', p256dh: 'P', auth: 'A' },
+              { id: 's-optin', user_id: 'u-optin', endpoint: 'https://fcm.googleapis.com/fcm/send/optin', p256dh: 'P', auth: 'A' },
+            ],
+            error: null,
+          }),
+        };
+      }
+      if (table === 'profiles') {
+        return {
+          select: (cols: string) => {
+            fallbackSelects.push(cols);
+            return {
+              in: async () => {
+                if (cols.includes('active_chat_at')) {
+                  return { data: null, error: { code: '42703', message: 'column active_chat_at does not exist' } };
+                }
+                return {
+                  data: [
+                    { id: 'u-optout', notifications_enabled: false, is_frozen: false, onboarding_completed: true },
+                    { id: 'u-optin', notifications_enabled: true, is_frozen: false, onboarding_completed: true },
+                  ],
+                  error: null,
+                };
+              },
+            };
+          },
+        };
+      }
+      if (table === 'push_campaign_logs') {
+        return {
+          select: () => ({ gt: async () => ({ data: [], error: null }) }),
+          insert: async () => ({ error: null }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  } as unknown as SupabaseClient;
+
+  const fallbackRes = createMockRes();
+  await createPushCronHandler({
+    env: CRON_ENV,
+    now: () => NOW_DATE,
+    createAdminClient: () => fallbackAdmin,
+    sendNotification: async (sub) => {
+      fallbackDelivered.push(sub.endpoint);
+    },
+  })(
+    { method: 'GET', headers: { authorization: 'Bearer cron-test-secret' }, url: '/api/push/cron' },
+    fallbackRes as PushCronResponse
+  );
+  assert.equal(fallbackRes.statusCode, 200);
+  assert.equal(fallbackSelects.length, 2);
+  assert.ok(fallbackSelects[1]?.includes('notifications_enabled'));
+  assert.deepEqual(fallbackDelivered, ['https://fcm.googleapis.com/fcm/send/optin']);
+});
+
+test('/api/push/send orders matches newest-first, enforces recipient onboarding_completed, and preserves notifications_enabled in fallback', async () => {
+  resetIpRateLimitParamCacheForTests();
+  const NOW = Date.parse('2026-06-15T12:00:00Z');
+
+  function makeSendAdmin(opts: {
+    recipientOnboardingCompleted?: boolean;
+    recipientNotificationsEnabled?: boolean;
+    missingActiveChatCol?: boolean;
+    missingNotificationsCol?: boolean;
+    capturedMatchOrder?: Array<{ col: string; ascending?: boolean }>;
+    capturedRecipientSelects?: string[];
+  }) {
+    const baseChain = (res: { data: unknown; error: unknown }) => {
+      const builder: Record<string, unknown> = {
+        select: () => builder,
+        or: () => builder,
+        eq: () => builder,
+        in: () => builder,
+        gte: () => builder,
+        order: () => builder,
+        limit: async () => res,
+        maybeSingle: async () => res,
+        then: (onFulfilled: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) =>
+          Promise.resolve(res).then(onFulfilled, onRejected),
+      };
+      return builder;
+    };
+
+    return {
+      auth: {
+        getUser: async () => ({ data: { user: { id: SENDER_ID } }, error: null }),
+      },
+      rpc: async () => ({ data: true, error: null }),
+      from: (table: string) => {
+        if (table === 'profiles') {
+          let queriedId = '';
+          let selectedCols = '';
+          const builder: Record<string, unknown> = {
+            select: (cols: string) => {
+              selectedCols = cols;
+              return builder;
+            },
+            eq: (col: string, val: unknown) => {
+              if (col === 'id') queriedId = String(val);
+              return builder;
+            },
+            maybeSingle: async () => {
+              if (queriedId === SENDER_ID) {
+                return {
+                  data: {
+                    is_frozen: false,
+                    onboarding_completed: true,
+                    display_name: 'Deniz',
+                    nickname: null,
+                    full_name: null,
+                  },
+                  error: null,
+                };
+              }
+              opts.capturedRecipientSelects?.push(selectedCols);
+              if (opts.missingActiveChatCol && selectedCols.includes('active_chat_match_id')) {
+                return {
+                  data: null,
+                  error: { code: '42703', message: 'column active_chat_match_id does not exist' },
+                };
+              }
+              if (opts.missingNotificationsCol && selectedCols.includes('notifications_enabled')) {
+                return {
+                  data: null,
+                  error: { code: '42703', message: 'column notifications_enabled does not exist' },
+                };
+              }
+              return {
+                data: {
+                  id: RECIPIENT_ID,
+                  is_frozen: false,
+                  onboarding_completed: opts.recipientOnboardingCompleted ?? true,
+                  notifications_enabled: opts.recipientNotificationsEnabled ?? true,
+                  active_chat_match_id: null,
+                  last_seen_at: null,
+                },
+                error: null,
+              };
+            },
+          };
+          return builder;
+        }
+        if (table === 'user_blocks') return baseChain({ data: [], error: null });
+        if (table === 'meetup_request_rejections') return baseChain({ data: [], error: null });
+        if (table === 'matches') {
+          const builder: Record<string, unknown> = {
+            select: () => builder,
+            or: () => builder,
+            order: (col: string, orderOpts?: { ascending?: boolean }) => {
+              opts.capturedMatchOrder?.push({ col, ascending: orderOpts?.ascending });
+              return builder;
+            },
+            limit: async () => ({
+              data: [
+                {
+                  id: 'match-latest',
+                  status: 'active',
+                  ended_at: null,
+                  expires_at: '2026-06-15T12:30:00Z',
+                },
+              ],
+              error: null,
+            }),
+          };
+          return builder;
+        }
+        if (table === 'messages') {
+          return baseChain({
+            data: {
+              id: MESSAGE_ID,
+              match_id: 'match-latest',
+              sender_id: SENDER_ID,
+              body: 'Merhaba',
+              image_url: null,
+              is_deleted: false,
+            },
+            error: null,
+          });
+        }
+        if (table === 'push_subscriptions') {
+          return baseChain({
+            data: [
+              {
+                endpoint: 'https://fcm.googleapis.com/fcm/send/recipient-1',
+                p256dh: 'P1',
+                auth: 'A1',
+              },
+            ],
+            error: null,
+          });
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    } as unknown as SupabaseClient;
+  }
+
+  // 1. Match lookup orders by created_at DESC before limit(5) and skips un-onboarded recipient
+  const matchOrders: Array<{ col: string; ascending?: boolean }> = [];
+  let sentToUnonboarded = 0;
+  const unonboardedRes = createMockRes();
+  await createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeSendAdmin({
+        recipientOnboardingCompleted: false,
+        capturedMatchOrder: matchOrders,
+      }),
+    sendNotification: async () => {
+      sentToUnonboarded += 1;
+    },
+  })(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'message', messageId: MESSAGE_ID },
+    },
+    unonboardedRes as PushApiResponse
+  );
+  assert.deepEqual(matchOrders, [{ col: 'created_at', ascending: false }]);
+  assert.equal(unonboardedRes.statusCode, 200);
+  assert.deepEqual(unonboardedRes.body, { ok: true });
+  assert.equal(sentToUnonboarded, 0);
+
+  // 2. Fallback recipient query preserves notifications_enabled (still suppresses opted-out recipient)
+  const fallbackRecipientSelects: string[] = [];
+  let sentToOptedOut = 0;
+  const fallbackOptOutRes = createMockRes();
+  await createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeSendAdmin({
+        missingActiveChatCol: true,
+        recipientNotificationsEnabled: false,
+        capturedRecipientSelects: fallbackRecipientSelects,
+      }),
+    sendNotification: async () => {
+      sentToOptedOut += 1;
+    },
+  })(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'message', messageId: MESSAGE_ID },
+    },
+    fallbackOptOutRes as PushApiResponse
+  );
+  assert.equal(fallbackOptOutRes.statusCode, 200);
+  assert.equal(sentToOptedOut, 0);
+  assert.equal(fallbackRecipientSelects.length, 2);
+  assert.ok(fallbackRecipientSelects[1]?.includes('notifications_enabled'));
+  assert.ok(fallbackRecipientSelects[1]?.includes('onboarding_completed'));
+
+  // 3. If notifications_enabled itself is unreadable, fail closed with 503 (never drop opt-out check)
+  let sentOnMissingOptOutCol = 0;
+  const failClosedRes = createMockRes();
+  await createPushSendHandler({
+    env: PUSH_ENV,
+    nowMs: () => NOW,
+    createAdminClient: () =>
+      makeSendAdmin({
+        missingNotificationsCol: true,
+      }),
+    sendNotification: async () => {
+      sentOnMissingOptOutCol += 1;
+    },
+  })(
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer tok',
+        ...TRUSTED_IP_HEADER,
+      },
+      body: { recipientId: RECIPIENT_ID, type: 'message', messageId: MESSAGE_ID },
+    },
+    failClosedRes as PushApiResponse
+  );
+  assert.equal(failClosedRes.statusCode, 503);
+  assert.equal(sentOnMissingOptOutCol, 0);
 });

@@ -9,6 +9,10 @@ import {
   getCountdownWarningThreshold,
   isInAppNotificationVisible,
   mapNotificationRowWithProfile,
+  resolveEffectiveUnreadNotificationCount,
+  rollbackFailedClearAllNotifications,
+  rollbackFailedMarkAllNotificationsRead,
+  rollbackFailedNotificationDelete,
   truncateNotificationBody,
 } from './notificationService';
 import {
@@ -272,6 +276,164 @@ describe('notificationService — real-time notifications, Turkish timestamps & 
 
     assert.equal(mappedMatch.title, 'Eşleştiniz ✨');
     assert.equal(mappedMatch.body, 'Selin ile eşleştin ✨');
+  });
+
+  it('uses cached unread count only before hydration and never sticks at non-zero once emptied', () => {
+    // Before notifications are loaded, startup/bootstrap cache drives badge
+    assert.equal(
+      resolveEffectiveUnreadNotificationCount({
+        notifications: [],
+        notificationsHydrated: false,
+        cachedUnreadCount: 3,
+      }),
+      3
+    );
+
+    // Once hydrated/mutated to empty [], stale cachedUnreadCount must NOT stick
+    assert.equal(
+      resolveEffectiveUnreadNotificationCount({
+        notifications: [],
+        notificationsHydrated: true,
+        cachedUnreadCount: 3,
+      }),
+      0
+    );
+
+    const readNotif: AppNotification = {
+      id: 'n-read',
+      userId: 'u-me',
+      type: 'match',
+      title: 'Eşleşme',
+      body: 'Okundu',
+      status: 'info',
+      isRead: true,
+      createdAt: '2026-06-01T12:00:00.000Z',
+    };
+    assert.equal(
+      resolveEffectiveUnreadNotificationCount({
+        notifications: [readNotif],
+        notificationsHydrated: true,
+        cachedUnreadCount: 5,
+      }),
+      0
+    );
+  });
+
+  it('rolls back a single failed notification delete without dropping realtime inserts or resurrecting other deletions', () => {
+    const notifA: AppNotification = {
+      id: 'n-a',
+      userId: 'u-me',
+      type: 'meetup_request',
+      title: 'İstek A',
+      body: 'A',
+      status: 'pending',
+      isRead: false,
+      createdAt: '2026-06-01T12:00:00.000Z',
+    };
+    const notifC: AppNotification = {
+      id: 'n-c',
+      userId: 'u-me',
+      type: 'meetup_request',
+      title: 'Yeni Realtime İstek C',
+      body: 'C',
+      status: 'pending',
+      isRead: false,
+      createdAt: '2026-06-01T12:05:00.000Z',
+    };
+
+    // Initial state was [A, B]; user deleted A (fails) and B (succeeds), while Realtime inserted C -> current is [C]
+    const rolledBack = rollbackFailedNotificationDelete([notifC], notifA);
+    assert.deepEqual(
+      rolledBack.map((n) => n.id),
+      ['n-c', 'n-a']
+    );
+
+    // Idempotent if item is already present
+    const noDup = rollbackFailedNotificationDelete(rolledBack, notifA);
+    assert.deepEqual(
+      noDup.map((n) => n.id),
+      ['n-c', 'n-a']
+    );
+  });
+
+  it('rolls back failed mark-all-read only for originally unread IDs while preserving realtime notifications', () => {
+    const nAlreadyRead: AppNotification = {
+      id: 'n-read',
+      userId: 'u-me',
+      type: 'match',
+      title: 'Eski',
+      body: 'Okunmuş',
+      status: 'info',
+      isRead: true,
+      createdAt: '2026-06-01T11:50:00.000Z',
+    };
+    const nWasUnread: AppNotification = {
+      id: 'n-unread',
+      userId: 'u-me',
+      type: 'meetup_request',
+      title: 'Eski İstek',
+      body: 'Okunmamış',
+      status: 'pending',
+      isRead: true, // optimistically marked read
+      createdAt: '2026-06-01T11:55:00.000Z',
+    };
+    const nRealtimeNew: AppNotification = {
+      id: 'n-realtime',
+      userId: 'u-me',
+      type: 'meetup_request',
+      title: 'Yeni Realtime',
+      body: 'Yeni',
+      status: 'pending',
+      isRead: false,
+      createdAt: '2026-06-01T12:05:00.000Z',
+    };
+
+    const restored = rollbackFailedMarkAllNotificationsRead(
+      [nRealtimeNew, nWasUnread, nAlreadyRead],
+      new Set(['n-unread'])
+    );
+    assert.equal(restored.find((n) => n.id === 'n-realtime')?.isRead, false);
+    assert.equal(restored.find((n) => n.id === 'n-unread')?.isRead, false);
+    assert.equal(restored.find((n) => n.id === 'n-read')?.isRead, true);
+  });
+
+  it('rolls back failed clear-all by merging previous items without dropping newly arrived realtime notifications', () => {
+    const prevA: AppNotification = {
+      id: 'n-a',
+      userId: 'u-me',
+      type: 'meetup_request',
+      title: 'A',
+      body: 'A',
+      status: 'pending',
+      isRead: false,
+      createdAt: '2026-06-01T12:00:00.000Z',
+    };
+    const prevB: AppNotification = {
+      id: 'n-b',
+      userId: 'u-me',
+      type: 'match',
+      title: 'B',
+      body: 'B',
+      status: 'info',
+      isRead: true,
+      createdAt: '2026-06-01T11:50:00.000Z',
+    };
+    const realtimeC: AppNotification = {
+      id: 'n-c',
+      userId: 'u-me',
+      type: 'meetup_request',
+      title: 'C',
+      body: 'C',
+      status: 'pending',
+      isRead: false,
+      createdAt: '2026-06-01T12:05:00.000Z',
+    };
+
+    const merged = rollbackFailedClearAllNotifications([realtimeC], [prevA, prevB]);
+    assert.deepEqual(
+      merged.map((n) => n.id),
+      ['n-c', 'n-a', 'n-b']
+    );
   });
 });
 

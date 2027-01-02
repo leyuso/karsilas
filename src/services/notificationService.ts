@@ -136,6 +136,77 @@ export function computeUnreadNotificationCount(list: readonly AppNotification[])
 }
 
 /**
+ * Resolves the authoritative unread notification count.
+ * Once notifications have been loaded or mutated in the current session,
+ * always compute directly from the live `notifications` array (even when empty)
+ * so a stale bootstrap/startup cached count can never stick on the badge.
+ */
+export function resolveEffectiveUnreadNotificationCount(params: {
+  notifications: readonly AppNotification[];
+  notificationsHydrated: boolean;
+  cachedUnreadCount: number;
+}): number {
+  if (params.notificationsHydrated || params.notifications.length > 0) {
+    return computeUnreadNotificationCount(params.notifications);
+  }
+  const safeCached = Number.isFinite(params.cachedUnreadCount) ? params.cachedUnreadCount : 0;
+  return Math.max(0, Math.floor(safeCached));
+}
+
+function compareNotificationsNewestFirst(a: AppNotification, b: AppNotification): number {
+  const aMs = Date.parse(a.createdAt);
+  const bMs = Date.parse(b.createdAt);
+  const safeA = Number.isFinite(aMs) ? aMs : 0;
+  const safeB = Number.isFinite(bMs) ? bMs : 0;
+  return safeB - safeA;
+}
+
+/**
+ * Concurrent-safe rollback for a failed/timed-out single notification deletion:
+ * re-inserts ONLY the single failed item if its ID is not already present,
+ * preserving newest-first order and any concurrent Realtime inserts or other deletions.
+ */
+export function rollbackFailedNotificationDelete(
+  current: readonly AppNotification[],
+  failedItem: AppNotification | undefined
+): AppNotification[] {
+  if (!failedItem) return [...current];
+  if (current.some((item) => item.id === failedItem.id)) return [...current];
+  return [...current, failedItem].sort(compareNotificationsNewestFirst);
+}
+
+/**
+ * Concurrent-safe rollback for a failed/timed-out "mark all read" call:
+ * restores `isRead: false` ONLY for notification IDs that were unread before the
+ * optimistic mutation, leaving newly arrived Realtime items and already-read rows untouched.
+ */
+export function rollbackFailedMarkAllNotificationsRead(
+  current: readonly AppNotification[],
+  originallyUnreadIds: ReadonlySet<string>
+): AppNotification[] {
+  if (originallyUnreadIds.size === 0) return [...current];
+  return current.map((item) =>
+    originallyUnreadIds.has(item.id) ? { ...item, isRead: false } : item
+  );
+}
+
+/**
+ * Concurrent-safe rollback for a failed/timed-out "clear all" call:
+ * merges back ONLY items from `previousSnapshot` whose IDs are not already present
+ * in `current`, preserving any Realtime notifications that arrived during the failed call.
+ */
+export function rollbackFailedClearAllNotifications(
+  current: readonly AppNotification[],
+  previousSnapshot: readonly AppNotification[]
+): AppNotification[] {
+  if (previousSnapshot.length === 0) return [...current];
+  const existingIds = new Set(current.map((item) => item.id));
+  const missing = previousSnapshot.filter((item) => !existingIds.has(item.id));
+  if (missing.length === 0) return [...current];
+  return [...current, ...missing].sort(compareNotificationsNewestFirst);
+}
+
+/**
  * Pure helper that removes any notifications whose `actorId` belongs to a blocked
  * user (either blocked by current user or who blocked current user).
  */

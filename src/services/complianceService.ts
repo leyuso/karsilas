@@ -21,6 +21,7 @@ import { isValidLatLng } from './locationService';
 
 export const MAX_FEEDBACK_DESCRIPTION_LENGTH = 400;
 export const MAX_FEEDBACK_EMAIL_LENGTH = 254;
+export const MAX_SUPPORT_MAILTO_URL_LENGTH = 1800;
 
 export interface AbstractAvatarOption {
   id: string;
@@ -30,15 +31,16 @@ export interface AbstractAvatarOption {
 
 export type FeedbackTopicId = 'beta_feedback' | 'bug_report' | 'safety_appeal';
 
-export interface FeedbackRecord {
-  id: string;
-  referenceCode: string;
+export interface SupportMailtoDraft {
+  recipient: string;
   topic: FeedbackTopicId;
   topicLabel: string;
   contactEmail: string;
   description: string;
-  createdAt: number;
-  status: string;
+  subject: string;
+  body: string;
+  mailtoUrl: string;
+  copyText: string;
 }
 
 export const FEEDBACK_STORAGE_KEY = 'karsilas_beta_feedback_v1';
@@ -315,55 +317,63 @@ export function validateFeedbackInput(input: {
   return { valid: true };
 }
 
-export function loadFeedbackRecords(): FeedbackRecord[] {
-  try {
-    if (typeof window === 'undefined') return [];
-    const raw = window.localStorage.getItem(FEEDBACK_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as FeedbackRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function submitFeedbackRecord(
-  input: {
-    topic: FeedbackTopicId;
-    contactEmail: string;
-    description: string;
-  },
-  now = Date.now()
-): { ok: boolean; error?: string; record?: FeedbackRecord; records: FeedbackRecord[] } {
+export function buildSupportMailtoPayload(input: {
+  topic: FeedbackTopicId;
+  contactEmail: string;
+  description: string;
+}): { ok: boolean; error?: string; draft?: SupportMailtoDraft } {
   const check = validateFeedbackInput(input);
-  const existing = loadFeedbackRecords();
   if (!check.valid) {
-    return { ok: false, error: check.error, records: existing };
+    return { ok: false, error: check.error };
   }
 
   const topicMeta = FEEDBACK_TOPICS.find((t) => t.id === input.topic) ?? FEEDBACK_TOPICS[0];
-  const refDigits = String(now).slice(-6);
-  const record: FeedbackRecord = {
-    id: `fb_${now}`,
-    referenceCode: `GB-${refDigits}`,
-    topic: input.topic,
-    topicLabel: topicMeta.label,
-    contactEmail: sanitizeDisplayUnicode(input.contactEmail).trim().slice(0, MAX_FEEDBACK_EMAIL_LENGTH),
-    description: sanitizeDisplayUnicode(input.description).trim().slice(0, MAX_FEEDBACK_DESCRIPTION_LENGTH),
-    createdAt: now,
-    status: 'Alındı · İnceleniyor',
-  };
+  const contactEmail = sanitizeDisplayUnicode(input.contactEmail)
+    .trim()
+    .slice(0, MAX_FEEDBACK_EMAIL_LENGTH);
+  const description = sanitizeDisplayUnicode(input.description)
+    .trim()
+    .slice(0, MAX_FEEDBACK_DESCRIPTION_LENGTH);
 
-  const updated = [record, ...existing].slice(0, 20);
-  try {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(updated));
-    }
-  } catch {
-    // ignore storage errors
+  const subject = `[Karşılaş] ${topicMeta.label}`.slice(0, 120);
+  const buildBody = (descText: string) =>
+    [
+      `Konu: ${topicMeta.label}`,
+      `İletişim E-postası: ${contactEmail}`,
+      '',
+      'Açıklama:',
+      descText,
+    ].join('\n');
+
+  let boundedDescription = description;
+  let body = buildBody(boundedDescription);
+  let mailtoUrl = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  // Ensure the encoded mailto: URI remains safely bounded on mobile OSes and WebViews
+  while (mailtoUrl.length > MAX_SUPPORT_MAILTO_URL_LENGTH && boundedDescription.length > 20) {
+    boundedDescription = boundedDescription.slice(0, Math.max(20, boundedDescription.length - 40)).trimEnd();
+    body = buildBody(`${boundedDescription}…`);
+    mailtoUrl = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   }
 
-  return { ok: true, record, records: updated };
+  const copyText = [`Alıcı: ${SUPPORT_EMAIL}`, `Konu: ${subject}`, '', buildBody(description)].join(
+    '\n'
+  );
+
+  return {
+    ok: true,
+    draft: {
+      recipient: SUPPORT_EMAIL,
+      topic: topicMeta.id,
+      topicLabel: topicMeta.label,
+      contactEmail,
+      description,
+      subject,
+      body,
+      mailtoUrl,
+      copyText,
+    },
+  };
 }
 
 export function hasSeenIntro(): boolean {

@@ -461,7 +461,11 @@ import {
   isInAppNotificationVisible,
   markAllNotificationsReadInSupabase,
   markNotificationReadInSupabase,
+  resolveEffectiveUnreadNotificationCount,
   respondToMeetupRequestInSupabase,
+  rollbackFailedClearAllNotifications,
+  rollbackFailedMarkAllNotificationsRead,
+  rollbackFailedNotificationDelete,
   type RawNotificationRow,
 } from './services/notificationService';
 import { useTheme } from './hooks/useTheme';
@@ -698,6 +702,7 @@ export default function App() {
   const [cachedUnreadNotificationsCount, setCachedUnreadNotificationsCount] = useState<number>(
     () => initialStartupCacheRef.current?.unreadNotificationCount ?? 0
   );
+  const [notificationsHydrated, setNotificationsHydrated] = useState<boolean>(false);
   const [notificationsLoading, setNotificationsLoading] = useState<boolean>(false);
   const [topBanner, setTopBanner] = useState<TopBannerNotification | null>(null);
   const topBannerTimerRef = useRef<number | null>(null);
@@ -1101,6 +1106,7 @@ export default function App() {
       setReportTarget(null);
       setMatches([]);
       setNotifications([]);
+      setNotificationsHydrated(false);
       setCachedUnreadNotificationsCount(0);
       setActiveMatchId(null);
       setTopBanner(null);
@@ -1121,6 +1127,7 @@ export default function App() {
       setProfiles([]);
       setMatches([]);
       setNotifications([]);
+      setNotificationsHydrated(false);
       setCachedUnreadNotificationsCount(0);
       setActiveMatchId(null);
       setTopBanner(null);
@@ -1642,6 +1649,7 @@ export default function App() {
           setProfiles([]);
           setMatches([]);
           setNotifications([]);
+          setNotificationsHydrated(false);
           setBlockedIds([]);
           setBlockedUserRecords({});
           setMutedRequesterRecords([]);
@@ -1954,8 +1962,13 @@ export default function App() {
         blockedPeerIdsRef.current = mergedBlockedPeers;
 
         if (params.notifs) {
-          setCachedUnreadNotificationsCount(0);
-          setNotifications(filterNotificationsExcludingBlocked(params.notifs, mergedBlockedPeers));
+          const filteredNotifs = filterNotificationsExcludingBlocked(
+            params.notifs,
+            mergedBlockedPeers
+          );
+          setNotificationsHydrated(true);
+          setCachedUnreadNotificationsCount(computeUnreadNotificationCount(filteredNotifs));
+          setNotifications(filteredNotifs);
         }
         if (params.blockedUsers) {
           const ids = params.blockedUsers.map((u) => u.id);
@@ -3537,6 +3550,8 @@ export default function App() {
           }
           if (freshNotifs) {
             const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+            setNotificationsHydrated(true);
+            setCachedUnreadNotificationsCount(computeUnreadNotificationCount(filtered));
             setNotifications(filtered);
             const chatUnread = matchesRef.current.reduce(
               (sum, match) => sum + resolveChatListUnreadCount(match, currentUid),
@@ -3862,6 +3877,12 @@ export default function App() {
         setNow(serverNow);
         setAppConfig(bootstrap.app_config);
         setCachedUnreadNotificationsCount(bootstrap.counts.unread_notifications);
+        if (
+          bootstrap.counts.unread_notifications !==
+          computeUnreadNotificationCount(notificationsRef.current)
+        ) {
+          void handleRefreshNotificationsListRef.current();
+        }
 
         if (bootstrap.profile) {
           if (bootstrap.profile.is_frozen === true) {
@@ -5897,10 +5918,12 @@ export default function App() {
 
   const unreadNotificationsCount = useMemo(
     () =>
-      notifications.length > 0
-        ? computeUnreadNotificationCount(notifications)
-        : cachedUnreadNotificationsCount,
-    [notifications, cachedUnreadNotificationsCount]
+      resolveEffectiveUnreadNotificationCount({
+        notifications,
+        notificationsHydrated,
+        cachedUnreadCount: cachedUnreadNotificationsCount,
+      }),
+    [notifications, notificationsHydrated, cachedUnreadNotificationsCount]
   );
 
   // Persist sanitized minimal startup cache (karsilas_cache_v1) for instant next-visit first paint
@@ -6609,14 +6632,15 @@ export default function App() {
     }
     if (freshNotifs) {
       const filtered = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+      const nextUnread = computeUnreadNotificationCount(filtered);
+      setNotificationsHydrated(true);
+      setCachedUnreadNotificationsCount(nextUnread);
       setNotifications(filtered);
       const chatUnread = matchesRef.current.reduce(
         (sum, match) => sum + resolveChatListUnreadCount(match, uid),
         0
       );
-      void syncAppBadge(
-        computeTotalUnreadBadgeCount(computeUnreadNotificationCount(filtered), chatUnread)
-      );
+      void syncAppBadge(computeTotalUnreadBadgeCount(nextUnread, chatUnread));
     }
   }, [authSession?.userId, isAuthenticated]);
 
@@ -6641,7 +6665,10 @@ export default function App() {
       }
       if (freshNotifs) {
         const excluded = [...blockedIdsRef.current, ...blockedPeerIdsRef.current];
-        setNotifications(filterNotificationsExcludingBlocked(freshNotifs, excluded));
+        const filteredNotifs = filterNotificationsExcludingBlocked(freshNotifs, excluded);
+        setNotificationsHydrated(true);
+        setCachedUnreadNotificationsCount(computeUnreadNotificationCount(filteredNotifs));
+        setNotifications(filteredNotifs);
       }
     };
 
@@ -6971,6 +6998,18 @@ export default function App() {
       trackEvent('first_match');
       const matchId = acceptRes.matchId;
 
+      const nextAcceptedPreview = notificationsRef.current.map((item) =>
+        item.id === notification.id
+          ? {
+              ...item,
+              status: 'accepted' as const,
+              isRead: true,
+              referenceId: matchId,
+            }
+          : item
+      );
+      setNotificationsHydrated(true);
+      setCachedUnreadNotificationsCount(computeUnreadNotificationCount(nextAcceptedPreview));
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === notification.id
@@ -7001,6 +7040,8 @@ export default function App() {
           freshNotifications,
           blockedPeerIdsRef.current
         );
+        setNotificationsHydrated(true);
+        setCachedUnreadNotificationsCount(computeUnreadNotificationCount(filteredNotifs));
         setNotifications(filteredNotifs);
       }
 
@@ -7066,6 +7107,11 @@ export default function App() {
     const prevStatus = notification.status;
     const prevIsRead = notification.isRead;
     try {
+      const nextRejectedPreview = notificationsRef.current.map((item) =>
+        item.id === notification.id ? { ...item, status: 'rejected' as const, isRead: true } : item
+      );
+      setNotificationsHydrated(true);
+      setCachedUnreadNotificationsCount(computeUnreadNotificationCount(nextRejectedPreview));
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === notification.id ? { ...item, status: 'rejected', isRead: true } : item
@@ -7078,6 +7124,12 @@ export default function App() {
         'reject_meetup_request'
       );
       if (!res.ok) {
+        const restoredPreview = notificationsRef.current.map((item) =>
+          item.id === notification.id
+            ? { ...item, status: prevStatus, isRead: prevIsRead }
+            : item
+        );
+        setCachedUnreadNotificationsCount(computeUnreadNotificationCount(restoredPreview));
         setNotifications((prev) =>
           prev.map((item) =>
             item.id === notification.id
@@ -7094,6 +7146,10 @@ export default function App() {
       }
       showToast('Tanışma isteği reddedildi.');
     } catch {
+      const restoredPreview = notificationsRef.current.map((item) =>
+        item.id === notification.id ? { ...item, status: prevStatus, isRead: prevIsRead } : item
+      );
+      setCachedUnreadNotificationsCount(computeUnreadNotificationCount(restoredPreview));
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === notification.id
@@ -7148,6 +7204,11 @@ export default function App() {
         MUTATION_RPC_TIMEOUT_MS,
         'mute_reject_notification'
       ).catch(() => {});
+      const remainingNotifs = notificationsRef.current.filter(
+        (item) => item.id !== notification.id
+      );
+      setNotificationsHydrated(true);
+      setCachedUnreadNotificationsCount(computeUnreadNotificationCount(remainingNotifs));
       setNotifications((prev) => prev.filter((item) => item.id !== notification.id));
       showToast('Bu kullanıcıdan gelen tanışma istekleri engellendi.');
     } catch {
@@ -7163,14 +7224,15 @@ export default function App() {
       const nextNotifs = notificationsRef.current.map((item) =>
         item.id === notification.id ? { ...item, isRead: true } : item
       );
+      const nextUnread = computeUnreadNotificationCount(nextNotifs);
+      setNotificationsHydrated(true);
+      setCachedUnreadNotificationsCount(nextUnread);
       setNotifications(nextNotifs);
       const chatUnread = matchesRef.current.reduce(
         (sum, match) => sum + resolveChatListUnreadCount(match, uid),
         0
       );
-      void syncAppBadge(
-        computeTotalUnreadBadgeCount(computeUnreadNotificationCount(nextNotifs), chatUnread)
-      );
+      void syncAppBadge(computeTotalUnreadBadgeCount(nextUnread, chatUnread));
       void markNotificationReadInSupabase(
         notification.id,
         userRef.current.id || authSession?.userId || undefined
@@ -7201,8 +7263,12 @@ export default function App() {
 
   const handleMarkAllNotificationsRead = () => {
     const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
-    const prevNotifications = notificationsRef.current;
+    const originallyUnreadIds = new Set(
+      notificationsRef.current.filter((item) => !item.isRead).map((item) => item.id)
+    );
     notificationsFetchSeqRef.current += 1;
+    setNotificationsHydrated(true);
+    setCachedUnreadNotificationsCount(0);
     setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
     const chatUnread = matchesRef.current.reduce(
       (sum, match) => sum + resolveChatListUnreadCount(match, uid),
@@ -7218,13 +7284,16 @@ export default function App() {
         .then((res) => {
           if (!res.ok) {
             if (activeAuthUidRef.current === uid) {
-              setNotifications(prevNotifications);
-              void syncAppBadge(
-                computeTotalUnreadBadgeCount(
-                  computeUnreadNotificationCount(prevNotifications),
-                  chatUnread
-                )
+              const restoredPreview = rollbackFailedMarkAllNotificationsRead(
+                notificationsRef.current,
+                originallyUnreadIds
               );
+              const restoredUnread = computeUnreadNotificationCount(restoredPreview);
+              setCachedUnreadNotificationsCount(restoredUnread);
+              setNotifications((cur) =>
+                rollbackFailedMarkAllNotificationsRead(cur, originallyUnreadIds)
+              );
+              void syncAppBadge(computeTotalUnreadBadgeCount(restoredUnread, chatUnread));
             }
             showToast(res.error ?? 'Bildirimler güncellenemedi. Lütfen tekrar dene.', 3800, 'warning');
           } else {
@@ -7234,13 +7303,16 @@ export default function App() {
         })
         .catch(() => {
           if (activeAuthUidRef.current === uid) {
-            setNotifications(prevNotifications);
-            void syncAppBadge(
-              computeTotalUnreadBadgeCount(
-                computeUnreadNotificationCount(prevNotifications),
-                chatUnread
-              )
+            const restoredPreview = rollbackFailedMarkAllNotificationsRead(
+              notificationsRef.current,
+              originallyUnreadIds
             );
+            const restoredUnread = computeUnreadNotificationCount(restoredPreview);
+            setCachedUnreadNotificationsCount(restoredUnread);
+            setNotifications((cur) =>
+              rollbackFailedMarkAllNotificationsRead(cur, originallyUnreadIds)
+            );
+            void syncAppBadge(computeTotalUnreadBadgeCount(restoredUnread, chatUnread));
           }
           showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 3800, 'warning');
         });
@@ -7253,6 +7325,8 @@ export default function App() {
     const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
     const prevNotifications = notificationsRef.current;
     notificationsFetchSeqRef.current += 1;
+    setNotificationsHydrated(true);
+    setCachedUnreadNotificationsCount(0);
     setNotifications([]);
     if (isAuthenticated && uid) {
       void withTimeout(
@@ -7263,7 +7337,15 @@ export default function App() {
         .then((res) => {
           if (!res.ok) {
             if (activeAuthUidRef.current === uid) {
-              setNotifications(prevNotifications);
+              const restoredPreview = rollbackFailedClearAllNotifications(
+                notificationsRef.current,
+                prevNotifications
+              );
+              setCachedUnreadNotificationsCount(computeUnreadNotificationCount(restoredPreview));
+              setNotifications((cur) =>
+                rollbackFailedClearAllNotifications(cur, prevNotifications)
+              );
+              void handleRefreshNotificationsListRef.current();
             }
             showToast(res.error ?? 'Bildirimler temizlenemedi. Lütfen tekrar dene.', 3800, 'warning');
           } else {
@@ -7272,7 +7354,13 @@ export default function App() {
         })
         .catch(() => {
           if (activeAuthUidRef.current === uid) {
-            setNotifications(prevNotifications);
+            const restoredPreview = rollbackFailedClearAllNotifications(
+              notificationsRef.current,
+              prevNotifications
+            );
+            setCachedUnreadNotificationsCount(computeUnreadNotificationCount(restoredPreview));
+            setNotifications((cur) => rollbackFailedClearAllNotifications(cur, prevNotifications));
+            void handleRefreshNotificationsListRef.current();
           }
           showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 3800, 'warning');
         });
@@ -7283,8 +7371,11 @@ export default function App() {
 
   const handleDeleteNotification = (notificationId: string) => {
     const uid = toSupabaseUuid(userRef.current.id || authSession?.userId || '');
-    const prevNotifications = notificationsRef.current;
+    const failedItem = notificationsRef.current.find((item) => item.id === notificationId);
+    const nextPreview = notificationsRef.current.filter((item) => item.id !== notificationId);
     notificationsFetchSeqRef.current += 1;
+    setNotificationsHydrated(true);
+    setCachedUnreadNotificationsCount(computeUnreadNotificationCount(nextPreview));
     setNotifications((prev) => prev.filter((item) => item.id !== notificationId));
     if (isAuthenticated && uid) {
       void withTimeout(
@@ -7295,14 +7386,24 @@ export default function App() {
         .then((res) => {
           if (!res.ok) {
             if (activeAuthUidRef.current === uid) {
-              setNotifications(prevNotifications);
+              const restoredPreview = rollbackFailedNotificationDelete(
+                notificationsRef.current,
+                failedItem
+              );
+              setCachedUnreadNotificationsCount(computeUnreadNotificationCount(restoredPreview));
+              setNotifications((cur) => rollbackFailedNotificationDelete(cur, failedItem));
             }
             showToast(res.error ?? 'Bildirim silinemedi. Lütfen tekrar dene.', 3800, 'warning');
           }
         })
         .catch(() => {
           if (activeAuthUidRef.current === uid) {
-            setNotifications(prevNotifications);
+            const restoredPreview = rollbackFailedNotificationDelete(
+              notificationsRef.current,
+              failedItem
+            );
+            setCachedUnreadNotificationsCount(computeUnreadNotificationCount(restoredPreview));
+            setNotifications((cur) => rollbackFailedNotificationDelete(cur, failedItem));
           }
           showToast('Bağlantı zaman aşımına uğradı. Lütfen tekrar dene.', 3800, 'warning');
         });
@@ -7320,14 +7421,15 @@ export default function App() {
       const nextNotifs = notificationsRef.current.map((item) =>
         item.id === banner.notificationId ? { ...item, isRead: true } : item
       );
+      const nextUnread = computeUnreadNotificationCount(nextNotifs);
+      setNotificationsHydrated(true);
+      setCachedUnreadNotificationsCount(nextUnread);
       setNotifications(nextNotifs);
       const chatUnread = matchesRef.current.reduce(
         (sum, match) => sum + resolveChatListUnreadCount(match, uid),
         0
       );
-      void syncAppBadge(
-        computeTotalUnreadBadgeCount(computeUnreadNotificationCount(nextNotifs), chatUnread)
-      );
+      void syncAppBadge(computeTotalUnreadBadgeCount(nextUnread, chatUnread));
       void markNotificationReadInSupabase(
         banner.notificationId,
         userRef.current.id || authSession?.userId || undefined

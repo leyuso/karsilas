@@ -5,10 +5,12 @@ import {
   FEMALE_SILHOUETTE_AVATAR,
   LEGAL_HUB_URLS,
   MALE_SILHOUETTE_AVATAR,
+  MAX_SUPPORT_MAILTO_URL_LENGTH,
   NEUTRAL_SILHOUETTE_AVATAR,
   OFFICIAL_SOCIAL_LINKS,
   OFFICIAL_WEB_URL,
   SUPPORT_EMAIL,
+  buildSupportMailtoPayload,
   checkProfanityOrAbuse,
   formatPostgisPointWkt,
   getDefaultAvatarForGender,
@@ -87,6 +89,51 @@ describe('complianceService — Closed Beta moderation, invite code & WKT helper
       }).valid,
       false
     );
+  });
+
+  it('builds a pre-filled bounded mailto: URL and copyText fallback for support and safety appeals', () => {
+    const invalid = buildSupportMailtoPayload({
+      topic: 'safety_appeal',
+      contactEmail: 'invalid',
+      description: 'Hesabımla ilgili acil güvenlik bildirimi.',
+    });
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.draft, undefined);
+
+    const res = buildSupportMailtoPayload({
+      topic: 'safety_appeal',
+      contactEmail: 'user@example.com',
+      description: 'Hesabımın yanlışlıkla kısıtlandığını düşünüyorum, inceler misiniz?',
+    });
+    assert.equal(res.ok, true);
+    assert.ok(res.draft);
+    assert.equal(res.draft.recipient, SUPPORT_EMAIL);
+    assert.ok(res.draft.mailtoUrl.startsWith(`mailto:${SUPPORT_EMAIL}?subject=`));
+    assert.ok(res.draft.mailtoUrl.includes('&body='));
+    assert.ok(res.draft.mailtoUrl.length <= MAX_SUPPORT_MAILTO_URL_LENGTH);
+
+    const parsed = new URL(res.draft.mailtoUrl);
+    assert.equal(parsed.pathname, SUPPORT_EMAIL);
+    assert.equal(parsed.searchParams.get('subject'), '[Karşılaş] Güvenlik Bildirimi / Hesap İtirazı');
+    const decodedBody = parsed.searchParams.get('body') ?? '';
+    assert.ok(decodedBody.includes('Konu: Güvenlik Bildirimi / Hesap İtirazı'));
+    assert.ok(decodedBody.includes('İletişim E-postası: user@example.com'));
+    assert.ok(
+      decodedBody.includes('Hesabımın yanlışlıkla kısıtlandığını düşünüyorum, inceler misiniz?')
+    );
+
+    assert.ok(res.draft.copyText.includes(`Alıcı: ${SUPPORT_EMAIL}`));
+    assert.ok(res.draft.copyText.includes('user@example.com'));
+
+    // Multi-byte Turkish max-length description must remain bounded under MAX_SUPPORT_MAILTO_URL_LENGTH
+    const longTurkish = buildSupportMailtoPayload({
+      topic: 'bug_report',
+      contactEmail: 'uzun.adres@example.com',
+      description: 'ŞĞÜÖÇİşığüöç '.repeat(35).slice(0, 400),
+    });
+    assert.equal(longTurkish.ok, true);
+    assert.ok(longTurkish.draft);
+    assert.ok(longTurkish.draft.mailtoUrl.length <= MAX_SUPPORT_MAILTO_URL_LENGTH);
   });
 
   it('exposes official karsilas.app legal URLs, contact email, and social links', () => {
